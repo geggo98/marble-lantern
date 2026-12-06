@@ -1,0 +1,192 @@
+{
+ "fixtures": {
+  "acvp-hash-hmac-aes.json": {
+   "bytes": 439924,
+   "sha256": "725ee16b4a0b037001e7de61478f1ff5e1fb62fa0f48805e99e12f7b0ff50974"
+  },
+  "acvp-mldsa87.json": {
+   "bytes": 800969,
+   "sha256": "1cb9cc31e5ef2b6352d6cef3c0f208903ea51811df11d38c0e3fdc220023a341"
+  },
+  "acvp-mlkem1024.json": {
+   "bytes": 287861,
+   "sha256": "0f9ddb9034753f7489fcb687a75e1331ab23dd28a8014a2386cbe542c1487def"
+  },
+  "composite.json": {
+   "bytes": 21211,
+   "sha256": "799dd4139dd0dfcd67da371824f811eeda72e8977e6326955c1ede8ca21a2ef3"
+  },
+  "rfc-vectors.json": {
+   "bytes": 11630,
+   "sha256": "9d09baea7dd848d970ef8dafd7e7432859894b23a87bb64cc0ed385403645661"
+  },
+  "wycheproof-mldsa87.json": {
+   "bytes": 458628,
+   "sha256": "5f76c7c299303587b51dba17dfee32aada160a97610ae1e780064b91a307d13e"
+  },
+  "wycheproof-mlkem1024.json": {
+   "bytes": 210944,
+   "sha256": "e9cd8d811d44fe0e5eb30f42a4f1fcee5d700f94c1d3207b261e13d084ea9833"
+  },
+  "wycheproof-small.json": {
+   "bytes": 519708,
+   "sha256": "57454d0b45e64d0042da955c14957dc9fc1cdeca3b333114a7712c3a74b0b682"
+  }
+ },
+ "originals": {
+  "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip": {
+   "bytes": 9154174,
+   "sha256": "f9fc479e134cde2980b3bb7cddbcb567b2cd96fd753835243ed067699f26a023"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/aes_gcm_test.json": {
+   "bytes": 213177,
+   "sha256": "985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/ed448_test.json": {
+   "bytes": 63688,
+   "sha256": "3b3c7995853deb2fbbb49fba0fd292f314dc081f9154bd33252f294ca211289a"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/hkdf_sha512_test.json": {
+   "bytes": 141660,
+   "sha256": "bb9a21f4e86041caf5d7792b030349f8ff289087f195b2fbc0fc0afc39deca6f"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/hmac_sha512_test.json": {
+   "bytes": 88023,
+   "sha256": "b6c90477bdb4a6fc8ee3d1f7b2c0b69a8dfffab34718abaa6cabd71cc2ba1207"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mldsa_87_sign_seed_test.json": {
+   "bytes": 1114925,
+   "sha256": "6e801c2916fee64e71cd845928513726cdbfe688ef41be4544e472e4d8742c8e"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mldsa_87_verify_test.json": {
+   "bytes": 2590324,
+   "sha256": "54adffe10f6dad7941ffd97f77ad4e5c85cb3a54d44cf5ce1c95cb1757b9ba14"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mlkem_1024_encaps_test.json": {
+   "bytes": 1323251,
+   "sha256": "da41e8daf57e40a6b334a722e3f56067817352f5583fdb2434da1a2cd611358e"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mlkem_1024_keygen_seed_test.json": {
+   "bytes": 980689,
+   "sha256": "cd9241bf5d65a78e005866ea2c660615c17f50caa9afc2b96fd1573cc65617b5"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mlkem_1024_semi_expanded_decaps_test.json": {
+   "bytes": 117386,
+   "sha256": "a4a7c88152df3d8d4b3f33aad584167dfaff67195cfde08aac4b981030b4d05c"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/mlkem_1024_test.json": {
+   "bytes": 1269556,
+   "sha256": "17c5b764d78c05522f1980fcb41d82add573f11de5d13004ae0b83bf46d9c43a"
+  },
+  "https://raw.githubusercontent.com/C2SP/wycheproof/c0cfeee0654850a5f407628a00381e6e685227cd/testvectors_v1/x448_test.json": {
+   "bytes": 322218,
+   "sha256": "0f8f7199dbd47d1805cb9b13dfb29c207406bc786827bfd9ba7b73374b830fe5"
+  },
+  "https://raw.githubusercontent.com/lamps-wg/draft-composite-kem/17a8c023c586666f2e2fc9ab724f739a1dd2e936/src/testvectors.json": {
+   "bytes": 184203,
+   "sha256": "857fbec704b341f82eafe9c1de6a73dbb18ff250da1299175a3934944b988800"
+  },
+  "https://raw.githubusercontent.com/lamps-wg/draft-composite-sigs/7b2bf64dc4a7df710c19ca330adc15a4163100bb/src/testvectors.json": {
+   "bytes": 491883,
+   "sha256": "a60f697f9fd94c3cd5e4501a40c4396d9a9ffc7cf0f8a1ddd87dedbb46a7abf0"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/HMAC-SHA2-512-2.0/expectedResults.json": {
+   "bytes": 14141,
+   "sha256": "fadff25e07aab49182eec5fb8fed2fbc0fc1ef21c5b77bf2c732b86065e7631f"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/HMAC-SHA2-512-2.0/prompt.json": {
+   "bytes": 83340,
+   "sha256": "2c4623928673b6d2d564098c7468a332b4311f6feba66447b581a1378bbe68a1"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-keyGen-FIPS204/expectedResults.json": {
+   "bytes": 873632,
+   "sha256": "2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-keyGen-FIPS204/prompt.json": {
+   "bytes": 10062,
+   "sha256": "e452891e6849605ece0dedaf0d4cd216cda283abd950d7503921e7b46a3f7953"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigGen-FIPS204/expectedResults.json": {
+   "bytes": 2511972,
+   "sha256": "17bf0355c6e30c58bf2947d01c1018c0290cb675faf1801a480ab2887e435261"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigGen-FIPS204/prompt.json": {
+   "bytes": 5032196,
+   "sha256": "ac916a58f4db15d30684686deaec4426b8d713932f0389ff2728e93abd7f62d6"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/expectedResults.json": {
+   "bytes": 13956,
+   "sha256": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-DSA-sigVer-FIPS204/prompt.json": {
+   "bytes": 3233913,
+   "sha256": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203/expectedResults.json": {
+   "bytes": 190940,
+   "sha256": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-encapDecap-FIPS203/prompt.json": {
+   "bytes": 624189,
+   "sha256": "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-keyGen-FIPS203/expectedResults.json": {
+   "bytes": 544032,
+   "sha256": "f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/ML-KEM-keyGen-FIPS203/prompt.json": {
+   "bytes": 16066,
+   "sha256": "41fba17a98bd1f1964b0aadc5ea0c719a25c2a147a953a8671e55a5008363fec"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA2-512-1.0/expectedResults.json": {
+   "bytes": 214621,
+   "sha256": "1090b3c115b283f55e7d43596da631d1acb33dc7d9153104c5fbcfaf1e12bb8e"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA2-512-1.0/prompt.json": {
+   "bytes": 1847067,
+   "sha256": "02b393b7e6e0f09fa1f9ee1f5b16abcbfec3b0352a1642b211b77b757d17a88b"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA2-512-256-1.0/expectedResults.json": {
+   "bytes": 142433,
+   "sha256": "245a1110190f879f06cf28ee4574032100ebf70dc1844b4c37dcd5845bcd696b"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA2-512-256-1.0/prompt.json": {
+   "bytes": 1831504,
+   "sha256": "b577fb8a07f2062b743a8339ee666f8cc5a542b6b0ee8025b811d782f53d5946"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA3-256-2.0/expectedResults.json": {
+   "bytes": 164189,
+   "sha256": "f3d600d1cd031bb339f8d32ff94e19a6ab5f4e82d3f6115e564ebbf521d22e70"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHA3-256-2.0/prompt.json": {
+   "bytes": 1102048,
+   "sha256": "1dd47c747b93dfdef583d62074a2097f207753d94969766a84ce3e917a1e1446"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHAKE-256-FIPS202/expectedResults.json": {
+   "bytes": 94813,
+   "sha256": "7a346ad391c2e945d099eb8ad8fbb3d9d7f9526a3a2d094927c0055df8c0e068"
+  },
+  "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SHAKE-256-FIPS202/prompt.json": {
+   "bytes": 868965,
+   "sha256": "b9d6e0e74cbfe485e7f3c0ccec98d21f3e68216678b1486d0ac49e821310d662"
+  },
+  "https://www.rfc-editor.org/rfc/rfc4231.txt": {
+   "bytes": 17725,
+   "sha256": "72178527ce93500e730bc8eb182b857e583096d652b64ece0879c52ba1df973b"
+  },
+  "https://www.rfc-editor.org/rfc/rfc7748.txt": {
+   "bytes": 39298,
+   "sha256": "279ca0ecc5e92e2962e27b846986aeb74729d9dd34bd4a04a362f80dcb596ad3"
+  },
+  "https://www.rfc-editor.org/rfc/rfc8032.txt": {
+   "bytes": 103210,
+   "sha256": "ed63657ff389301282b169b0abde9b5dd2c7e4d524fdfa5da6ff3094fc93c4c3"
+  }
+ },
+ "pins": {
+  "ACVP-Server": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+  "draft-composite-kem": "17a8c023c586666f2e2fc9ab724f739a1dd2e936",
+  "draft-composite-sigs": "7b2bf64dc4a7df710c19ca330adc15a4163100bb",
+  "wycheproof": "c0cfeee0654850a5f407628a00381e6e685227cd"
+ }
+}
