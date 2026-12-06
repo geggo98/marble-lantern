@@ -1,0 +1,22 @@
+{
+  // Placeholders only. Phase P7 (owner's infrastructure repository) sets the real
+  // route, secrets and rate-limit namespace IDs. Secrets (not stored here):
+  // TURN_KEY_ID, TURN_KEY_API_TOKEN, RL_PEPPER.
+  "name": "marble-lantern-signal",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "RENDEZVOUS", "class_name": "Rendezvous" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Rendezvous"] }],
+  "ratelimits": [
+    { "name": "RL_CONNECT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_TURN", "namespace_id": "1002", "simple": { "limit": 5, "period": 60 } },
+    { "name": "RL_MAILBOX", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "http://localhost:5173",
+    "STUN_URLS": "stun:stun.cloudflare.com:3478"
+  }
+}

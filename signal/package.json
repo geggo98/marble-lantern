@@ -1,0 +1,19 @@
+{
+  "name": "marble-lantern-signal",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Signalling Worker for the opt-in online mode (presence, relay, invite mailbox, TURN credentials)",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.9.0",
+    "@cloudflare/workers-types": "5.20261121.1",
+    "@types/node": "22.15.17",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5",
+    "wrangler": "4.166.0"
+  }
+}
