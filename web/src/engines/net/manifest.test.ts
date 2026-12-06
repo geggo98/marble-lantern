@@ -13,8 +13,9 @@ const built = existsSync(path);
 const suite = built ? describe : describe.skip;
 
 suite(built ? 'engines.json net groups' : 'engines.json net groups (SKIPPED: web/public/engines/engines.json is not built)', () => {
-  const manifest = JSON.parse(readFileSync(path, 'utf8')) as EnginesManifest;
-  const files = (id: 'net-wasm' | 'net-webgpu'): string[] => (manifest.engines[id]?.files ?? []).map((f) => f.path).sort();
+  // Read lazily: vitest runs the body of a skipped describe too (to collect its tests), so a read here would throw when the file is not built.
+  const manifestOf = (): EnginesManifest => JSON.parse(readFileSync(path, 'utf8')) as EnginesManifest;
+  const files = (id: 'net-wasm' | 'net-webgpu'): string[] => (manifestOf().engines[id]?.files ?? []).map((f) => f.path).sort();
 
   it('net-wasm and net-webgpu list the same nine files', () => {
     expect(files('net-wasm')).toHaveLength(9);
@@ -32,7 +33,7 @@ suite(built ? 'engines.json net groups' : 'engines.json net groups (SKIPPED: web
 
   it('each group carries downloadGzipBytes: facade (wasm + runtime) and the relaxed flavour, less than all files', () => {
     for (const id of ['net-wasm', 'net-webgpu'] as const) {
-      const g = manifest.engines[id]!;
+      const g = manifestOf().engines[id]!;
       const gz = (name: string): number => g.files.find((f) => f.path === `engines/net/${name}`)!.gzipBytes;
       const typical = gz('engine-net.wasm') + gz('engine-net.wasm-runtime.js') + gz('engine-net-nn-relaxed.js') + gz('engine-net-nn-relaxed.wasm');
       expect(g.downloadGzipBytes).toBe(typical);
