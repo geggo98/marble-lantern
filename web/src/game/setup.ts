@@ -7,7 +7,7 @@
 //   humanVsTwoEngines(humanSeat, level)   three players, one human, two engines
 // One level applies to all engine seats (the engine card has one strength setting).
 //
-// Extension point: a 'network' seat (a neural network player) has a type but no controller support and no UI yet. Do not build
+// Extension point: a 'neural-network' seat (a neural network player) has a type but no controller support and no UI yet. Do not build
 // that UI before the controller plays such a seat.
 import type { EngineId } from '../engines/engine';
 import type { ControllerSeat } from './game';
@@ -15,7 +15,7 @@ import { DEFAULT_VARIANT, withCamps, withRows } from './variant';
 import type { BoardRows, ForeignCamps, JumpRule, Player, Variant } from './variant';
 import type { Side } from './board-state';
 
-export type SeatKind = 'human' | 'engine' | 'network';
+export type SeatKind = 'human' | 'engine' | 'neural-network';
 
 export interface Seat {
   kind: SeatKind;
@@ -125,18 +125,18 @@ export function withAllEngines(setup: GameSetup, fallbackLevel = 0): GameSetup {
 /** The seats in the form the controller takes (`human` or `engine`); throws for a seat it cannot play. */
 export function controllerSeats(setup: GameSetup): ControllerSeat[] {
   return setup.seats.map((s) => {
-    if (s.kind === 'network') throw new Error('the game controller does not play network seats yet');
+    if (s.kind === 'neural-network') throw new Error('the game controller does not play neural-network seats yet');
     return s.kind;
   });
 }
 
 /**
- * True when the controller can play this setup: the seat count fits the player count and no seat is a network seat. Two players:
+ * True when the controller can play this setup: the seat count fits the player count and no seat is a neural-network seat. Two players:
  * one human and one engine, or two engines. Three players: at most two humans (hot-seat has two, one engine).
  */
 export function isSupported(setup: GameSetup): boolean {
   const variant = variantOf(setup);
-  if (setup.seats.length !== variant.players || setup.seats.some((s) => s.kind === 'network')) return false;
+  if (setup.seats.length !== variant.players || setup.seats.some((s) => s.kind === 'neural-network')) return false;
   if (variant.players === 2) return humanSideOf(setup) !== null || isDemo(setup);
   return humanSeatsOf(setup).length <= 2;
 }

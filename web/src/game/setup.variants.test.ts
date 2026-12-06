@@ -47,11 +47,11 @@ describe('GameSetup for three players', () => {
     const three = { jump: 'adjacent', players: 3 } as const;
     expect(isSupported({ variant: three, seats: [{ kind: 'human' }, { kind: 'engine' }] })).toBe(false);
     expect(isSupported({ variant: three, seats: [{ kind: 'human' }, { kind: 'human' }, { kind: 'human' }] })).toBe(false);
-    expect(isSupported({ variant: three, seats: [{ kind: 'human' }, { kind: 'network' }, { kind: 'engine' }] })).toBe(false);
+    expect(isSupported({ variant: three, seats: [{ kind: 'human' }, { kind: 'neural-network' }, { kind: 'engine' }] })).toBe(false);
   });
 
-  it('turns seats into controller seats and refuses network seats', () => {
+  it('turns seats into controller seats and refuses neural-network seats', () => {
     expect(controllerSeats(hotSeatVsEngine(2))).toEqual(['human', 'human', 'engine']);
-    expect(() => controllerSeats({ seats: [{ kind: 'human' }, { kind: 'network' }] })).toThrow(/network/);
+    expect(() => controllerSeats({ seats: [{ kind: 'human' }, { kind: 'neural-network' }] })).toThrow(/neural-network/);
   });
 });
