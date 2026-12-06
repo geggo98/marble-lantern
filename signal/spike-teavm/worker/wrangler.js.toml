@@ -1,0 +1,9 @@
+name = "spike-js"
+main = "src/worker-js.js"
+compatibility_date = "2026-11-01"
+[[durable_objects.bindings]]
+name = "SIGNAL"
+class_name = "SignalDO"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalDO"]
