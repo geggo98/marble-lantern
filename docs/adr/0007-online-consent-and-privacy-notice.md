@@ -1,0 +1,1031 @@
+# ADR 0007: Consent, privacy notice and user controls of the online mode
+
+- **Status:** proposed. Six owner decisions and seven delegated decisions of 2026-12-06 are built in ([Owner decisions](#owner-decisions-this-adr-builds-on)); the owner decides the [open questions](#open-questions-for-the-owner), and a lawyer should check at least points L1 to L6 of [Points for a lawyer](#points-for-a-lawyer) before the online mode goes public.
+- **Date:** 2026-12-06
+- **Decided by:** proposed; not yet accepted by the project owner
+- **Code:** none yet. Phase P6 builds the screens and settings, phase P8 the privacy notice page, phases P3 and P7 the server settings that this design relies on ([phases](#terms)).
+
+**TL;DR:** This architecture decision record (ADR) designs how the opt-in online mode informs players, asks for their consent and lets them control their data. It is research and design, not legal advice. The online mode sends each player's Internet Protocol (IP) address to Cloudflare. Cloudflare is a company of the United States of America (USA, also US) with a worldwide network. Unless the player hides it, the other player's app receives it too, in the setup messages of each game. Game content is end-to-end encrypted. The legal minimum for the operator, a private person in Germany, is: a privacy notice with the items of Article 13 of the General Data Protection Regulation (GDPR); a legal basis for each purpose; Cloudflare's data processing addendum, which is part of its self-serve terms; a basis for the transfer to the USA, on 2026-12-06 the EU-US Data Privacy Framework (DPF) with standard contractual clauses as fallback; probably name and address on the site; a short record of processing; and a breach procedure. Storing keys and contacts on the device most likely needs no separate consent under § 25 of the German Telekommunikation-Digitale-Dienste-Datenschutz-Gesetz (TDDDG) (inferred; [Storage on the device](#storage-on-the-device), lawyer point L7). We propose consent as the legal basis of the online mode and legitimate interest for abuse protection. The design follows the guidance of the European Data Protection Board (EDPB), the French and British regulators, and usability research. Its one consent screen appears only when the user opens an online feature. The screen has two equal buttons and a highlighted warning that data may leave the user's country and the EU. Details are one tap away, and the full notice has its own page. Before the first game with each contact, a notice offers "Hide my IP address", which routes the game through Cloudflare's relay. Online mode turns off with one tap; "Delete all online data" and "Reset online identity" remove local data. The app asks again when the user turns the online mode on after turning it off, and after a material change of the consent text; never for a typo or a new translation. Draft UI texts in English and German and an outline of the privacy notice page are included. Three uncertainties weigh most: the pending appeal against the DPF (case C-703/25 P); Cloudflare's unpublished retention of IP addresses; and whether a free hobby app is an "information society service". The last point decides whether the GDPR's child-consent rule and the Digital Services Act apply.
+
+## Contents
+
+- [Not legal advice](#not-legal-advice)
+- [Terms](#terms)
+- [Owner decisions this ADR builds on](#owner-decisions-this-adr-builds-on)
+- [Context](#context)
+- [Data inventory](#data-inventory)
+- [Legal analysis](#legal-analysis)
+- [Required by law](#required-by-law)
+- [Recommended practice](#recommended-practice)
+- [Decision](#decision)
+- [Consent and control design](#consent-and-control-design)
+- [Draft UI texts](#draft-ui-texts)
+- [Outline of the privacy notice page](#outline-of-the-privacy-notice-page)
+- [Where this ADR departs from the plan](#where-this-adr-departs-from-the-plan)
+- [Consequences](#consequences)
+- [Alternatives](#alternatives)
+- [Points for a lawyer](#points-for-a-lawyer)
+- [Open questions for the owner](#open-questions-for-the-owner)
+- [When to revisit](#when-to-revisit)
+- [Sources](#sources)
+
+## Not legal advice
+
+This ADR is research and design by a software project, not legal advice. Nobody with legal training wrote or checked it. It reads laws, court decisions and regulator guidance as an engineer reads a specification. It marks every application of a rule to this app as inferred. Where the answer depends on a fact that this ADR could not verify, the text says so.
+
+The scope is the opt-in online mode and, because it shares the privacy notice, the static app itself. The operator is a private person in Germany who publishes a free hobby and demo app. Users may live anywhere and may be minors.
+
+Before the online mode goes public, the owner should have a lawyer check at least points L1 to L6 of [Points for a lawyer](#points-for-a-lawyer).
+
+## Terms
+
+- **Operator:** the private person who publishes the app and runs the signalling server. Under the GDPR the operator is the controller.
+- **Owner:** the project owner, who approved the plan, made the [owner decisions](#owner-decisions-this-adr-builds-on) and decides this ADR's [open questions](#open-questions-for-the-owner). In this project the owner and the operator are the same person; the ADR says "owner" for project decisions and "operator" for legal duties.
+- **Row and text IDs:** D1 to D16 are rows of the [Data inventory](#data-inventory), R1 to R20 of [Required by law](#required-by-law), B1 to B15 of [Recommended practice](#recommended-practice), S1 to S12, S2b and S3b of [What the app shows when](#what-the-app-shows-when), and L1 to L12 of [Points for a lawyer](#points-for-a-lawyer). A D-number after "ADR 0006", as in "ADR 0006, Decision, row D9", names a row of the Decision table of [ADR 0006](0006-online-crypto-suite-and-threat-model.md#decision), not a row of this ADR's Data inventory. IDs that start with W- (W-CONSENT, W-DETAILS, W-GLOBAL, W-IP, W-RELAY, W-RELAY-BUSY, W-OFF, W-RESET, W-AGE, W-IOS, W-CHANGE) name the texts of [Draft UI texts](#draft-ui-texts).
+- **Placeholders:** angle brackets mark values that the owner fills in outside the repository. They are `<operator name>`, `<postal address>` and `<contact address>` ([open question 3](#open-questions-for-the-owner)); `<app origin>`, the web address that serves the app with the online mode ([open question 2](#open-questions-for-the-owner)); and `<supervisory authority>` ([open question 4](#open-questions-for-the-owner)).
+- **The plan:** the owner's planning document for the online mode, of 2026-12-06. It lies outside the repository. This ADR uses only the passages that it quotes: [Context](#context) quotes its sections "Opt-in" and "Verification", and row [R14](#required-by-law) quotes its section "P7 provisioning". Row D10 rests on the third bullet of Context, item 2.
+- **v1:** the first released version of the online mode, which [owner decision 6](#owner-decisions-this-adr-builds-on) calls "the first versions". It is not consent version 1 ([Consent record and versioning](#consent-record-and-versioning)) and not version 1 of the wire protocol of the [P3 spec][spec-p3].
+- **The first tests:** the test period that owner decision 6 names. It ends when two things have happened: the hallway test of [B7](#recommended-practice) is done, and the online mode has run on the Cloudflare edge for four weeks after the first deployment of phase P7. The four weeks are a guess under owner decision 6. Delegated decision 6b (no EU-only promise) is reviewed earlier: for it, the first tests are the first deployments on the Cloudflare edge in phase P7, as the [signal README][signal-readme], section "Decision: jurisdiction of the Durable Object", says, because these deployments show whether the free plan accepts the jurisdiction `eu`.
+- **Phases P1 to P8:** the build steps of the plan. P1 is the crypto module in `web/src/online/crypto/` ([P1 spec](../plans/2026-12-06-online-crypto.spec.md)). P2 is the contact store and the invite link or QR code. P3 is the signalling Worker in `signal/` ([P3 spec][spec-p3]). P4 is the WebRTC transport, P5 the game integration. P6 is the user interface of the online mode: consent, settings, contacts, invites, lobby, challenges and connection status. P7 provisions the Worker, the domain and the WAF rate-limiting rule on Cloudflare from the owner's infrastructure repository, outside this repository. P8 writes the documentation, including the privacy notice.
+- **Screens of the online mode:** phase P6 builds them; none exists yet. The *lobby* shows the online contacts and their challenges. The *contact page* shows one contact and its settings. The *challenge screen* opens when a player challenges a contact or accepts a challenge. The *join page* opens from an invite link.
+- **WAF rate-limiting rule:** the one rule of Cloudflare's Web Application Firewall (WAF) that the free plan allows. It counts requests per IP address and blocks a source that sends too many, before the request reaches the Worker ([ADR 0005, Cloudflare: limits and prices](0005-signalling-hosting-cloudflare-vs-ionos.md#cloudflare-limits-and-prices)). The UI texts call it "the firewall". It is not the same as the *rate-limit bindings*: the Workers Rate Limiting API, configured as `ratelimits` in `signal/wrangler.jsonc`, which the Worker's own code calls with the IP pseudonym after the request has passed the WAF ([P3 spec][spec-p3], "Rate limits").
+- **IP pseudonym:** a 16-byte keyed hash of the IP address, which the Worker computes with the secret key `RL_PEPPER` and uses instead of the address for its rate limits (D3; [P3 spec][spec-p3], "Terms").
+- **Controller, processor, recipient:** GDPR Article 4(7) to (9). The controller decides why and how personal data are processed. A processor processes them on the controller's behalf. A recipient is anyone to whom data are disclosed.
+- **EEA, third country:** the European Economic Area (EEA) is the European Union (EU) plus Iceland, Liechtenstein and Norway. A third country is any country outside it. The UI texts say "outside the EU" as the plain-language form.
+- **Adequacy decision, DPF:** a decision of the European Commission under GDPR Article 45 that a third country protects personal data adequately. For the USA it is Decision (EU) 2023/1795 of 2023-07-10, which covers US companies certified under the EU-US Data Privacy Framework (DPF).
+- **SCC:** standard contractual clauses (SCC), the model contract of Commission Implementing Decision (EU) 2021/914 for transfers to third countries.
+- **Transfer impact assessment:** the exporter's documented check, made before it relies on the SCC, whether the law of the destination country lets the importer keep the clauses. The duty comes from the CJEU judgment *Schrems II* (C-311/18) and EDPB Recommendations 01/2020; this ADR did not read either (unknown).
+- **WP260 rev.01:** the Guidelines on transparency of the Article 29 Working Party (WP29), the body of the national data protection authorities before the EDPB existed, last revised 2018-04-11 ([WP260][wp260]).
+- **DPA:** Cloudflare's Data Processing Addendum (DPA), the processor contract under GDPR Article 28.
+- **ISS:** information society service (ISS): "any service normally provided for remuneration, at a distance, by electronic means and at the individual request of a recipient of services" (Directive (EU) 2015/1535, quoted in EDPB Guidelines 05/2020, footnote 62).
+- **CJEU:** the Court of Justice of the European Union (CJEU). Its General Court decides at first instance; appeals go to the Court of Justice.
+- **IP address:** the Internet Protocol address of a device. A *public* IP address is what servers and other players see. It often reveals the region or city and the internet provider (inferred; not measured for this ADR). A *local* address is the address inside a home network. In WebRTC connection data, browsers replace local addresses with a random name in the form `<random>.local`. The technique is called multicast Domain Name System (mDNS); this ADR did not re-verify which browsers use it.
+- **Signalling server, STUN, TURN, relay:** as defined in [ADR 0005](0005-signalling-hosting-cloudflare-vs-ionos.md#terms). The signalling server is a Cloudflare Worker with a Durable Object (DO). STUN (Session Traversal Utilities for NAT, where NAT is network address translation) tells a browser its public address. TURN (Traversal Using Relays around NAT) relays traffic when no direct path works. *Relay* in this ADR always means Cloudflare's TURN service. ICE and SDP come from WebRTC and are defined in [ADR 0006, Terms](0006-online-crypto-suite-and-threat-model.md#terms): ICE (Interactive Connectivity Establishment) finds the network path between the two browsers and reports its progress in `RTCPeerConnection.iceConnectionState`, whose value `failed` means that no path works; an *ICE restart* searches a new path inside an existing connection; SDP (Session Description Protocol) describes the connection that a browser offers. `turn` is the client's request to the signalling server for TURN credentials ([P3 spec][spec-p3], "Client to server").
+- **Direct path, relay path:** on a direct path the two browsers exchange packets with each other, so each sees the other's public IP address. On a relay path both send their packets to Cloudflare's TURN server, and Cloudflare sees both addresses. Before either path exists, each app sends the other its connection candidates in the encrypted setup messages (D5). A candidate contains the player's public IP address unless that player hides it, so the other player's app learns the address also when the game then runs over the relay ([ADR 0006, Residual risks][adr6-risks], item 2: the setup messages "carry SDP and ICE candidates with IP addresses"). Only "Hide my IP address" (WebRTC `iceTransportPolicy: 'relay'`) keeps the address out of the candidates.
+- **Relay fallback:** when neither player hides the IP address, the app asks the signalling server for TURN credentials only after the first path attempt has failed, for the ICE restart of [ADR 0006, Signalling blobs](0006-online-crypto-suite-and-threat-model.md#signalling-blobs) ("the plan's TURN fallback after about 8 s"). Phase P4 decides which side asks. So only a game that uses the relay uses a credential of the daily budget.
+- **Contact, pairing, pending pairing, SAS, presence, invite, mailbox, fingerprint, bundle, pair secret, installation secret:** as defined in [ADR 0006](0006-online-crypto-suite-and-threat-model.md#terms). A contact is a person the player paired with by Quick Response (QR) code or invite link. The short authentication string (SAS) is the 6-digit code that both people compare during pairing. A pending pairing is a pairing whose code comparison has not finished. The mailbox is the server-side store of the encrypted pairing messages (D6). The fingerprint identifies a contact's public key bundle. The pair secret is shared by two contacts. The installation secret is 32 random bytes per installation, created when the user turns the online mode on; the padding tokens and the daily connection ID derive from it.
+- **Presence token, padding token, connection ID:** a presence token is a value that both contacts of a pair compute for each UTC day; its length does not matter for this ADR. A client subscribes to the tokens of its contacts on the signalling server, and the server tells two connections on one token about each other. Padding tokens are extra tokens that fill the set up to a multiple of 8, so that the server does not learn the exact number of contacts. The connection ID is a 16-byte value per installation and UTC day. All three are defined in [ADR 0006, Pair keys and presence tokens](0006-online-crypto-suite-and-threat-model.md#pair-keys-and-presence-tokens).
+- **Online mode:** the opt-in feature in which people play each other over WebRTC. It is not what [the web UI](../web-ui.md) calls the "online mode" and the About page of the app calls the "online build": the Vaadin Hilla app (Gradle module `app`) that adds engines that run on a server.
+- **Layer 1, 2, 3:** the three levels of information of this design: the short consent screen (layer 1), the details that expand from it (layer 2), and the full privacy notice page (layer 3).
+- **Just-in-time notice:** a short notice shown when a data use starts, for example before the first game with a contact.
+- **Consent record:** a small entry on the device that stores which version of the consent text the user accepted, in which language and when.
+- **Consent version, material change:** the consent version is a whole number that grows by one with every material change of the consent text. A material change is defined in [Consent record and versioning](#consent-record-and-versioning).
+- **Certainty labels:** *read* means that this ADR read the cited source on 2026-12-06; *inferred* means derived from read facts, which the text names; *unknown* means that only a secondary source reports it, or that nobody checked.
+- **Grade 8:** the reading level of the eighth school year in the USA, roughly age 13 to 14. It is the target of the UI texts. [Draft UI texts](#draft-ui-texts) gives the one measurement made.
+
+## Owner decisions this ADR builds on
+
+On 2026-12-06 the owner answered the open questions of [ADR 0004](0004-signalling-worker-language.md), [ADR 0005](0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items) and [ADR 0006](0006-online-crypto-suite-and-threat-model.md#decided-items). The table below is this ADR's record of the answers it relies on; the "Decided items" sections of ADRs 0005 and 0006 and the status line of ADR 0004 record the same answers for their topics. Decisions 1 to 6 are the owner's own. The rows marked *delegated* are the guesses that decision 6 asks for; each is **decided by delegation 2026-12-06, revisit after the first tests** ([Terms](#terms), the first tests).
+
+| # | Decision | Kind | Where this ADR uses it |
+|---|---|---|---|
+| 1 | Use Cloudflare (ADR 0005, option 1). Add a clear warning for global, non-local and especially non-EU processing. | owner | [Data inventory](#data-inventory); warning texts W-GLOBAL |
+| 2 | Research what is legally required and what is best practice, also for usability: the user stays in control without being overwhelmed and can still decide well informed. | owner | the whole ADR |
+| 3 | Losing old settings is fine (the app is a demo); the online mode ships from an origin of its own ([ADR 0006, Decided items](0006-online-crypto-suite-and-threat-model.md#decided-items), item 1). | owner | [D1](#data-inventory); [open question 2](#open-questions-for-the-owner) |
+| 4 | The SAS comparison is required for every pairing; no skipping, no "verified" badge. | owner | [What the app shows when](#what-the-app-shows-when), row S6 |
+| 5 | The audit status of the crypto libraries `@noble/post-quantum` and `@noble/curves` is accepted as is ([ADR 0006, Residual risks][adr6-risks], item 4). | owner | not used here |
+| 6 | For every other open question: make a good guess and test it in the first versions. Rows 6a to 6g are the guesses that this ADR relies on; items 3 and 4 of [ADR 0005, Decided items](0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items) (the monthly TURN cost at which the owner compares IONOS again, and a separate server if IONOS ever comes back) are guesses under the same decision and are recorded only there. | owner | rows 6a to 6g; the hallway test of [B7](#recommended-practice); [When to revisit](#when-to-revisit) |
+| 6a | Workers Free plan to start; move to Workers Paid when a free daily limit runs out, that is, when requests fail until 00:00 UTC. The daily budget of TURN credentials bounds the number of relays, not the bytes, so the TURN charge has no confirmed bound; the cost alarm and the kill switch of phase P7 watch it ([ADR 0005, Decided items](0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items), item 5; [Requirements for P7](0005-signalling-hosting-cloudflare-vs-ionos.md#requirements-for-p7), condition 2). | delegated | cost of "Hide my IP address" ([Controls](#controls)) |
+| 6b | No EU-only promise. | delegated | warning texts; [Alternatives](#alternatives) |
+| 6c | No app lock and no key passphrase in v1. | delegated | backup notice in layer 2 |
+| 6d | iOS: recommend the Home Screen install and show a warning in a Safari tab. | delegated | row S2; text W-IOS |
+| 6e | The TURN limits of phase P3, a shared daily budget of 1,000 credentials and at most 5 credentials a minute per IP address ([P3 spec][spec-p3], "TURN credentials" and "Rate limits"), plus a cost alarm and a kill switch in phase P7 ([ADR 0005, Decided items](0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items), item 6). | delegated | [Controls](#controls) |
+| 6f | Backups are not protected; the consent text carries a notice, and the app offers "reset online identity". | delegated | layer 2; texts W-RESET |
+| 6g | The crypto parameters stay as ADR 0006 proposed them ([ADR 0006, Decided items](0006-online-crypto-suite-and-threat-model.md#decided-items), items 4, 5 and 7). | delegated | not used here |
+
+## Context
+
+The browser app plays locally. The online mode is an opt-in addition: two players, later three, play each other over WebRTC. A Cloudflare Worker only sets up the session; contacts exchange keys out of band; there are no accounts ([ADR 0006](0006-online-crypto-suite-and-threat-model.md#context)). The plan for the online mode ([Terms](#terms)) already fixes four things for consent in its section "Opt-in":
+
+1. Without consent the app sends no network request to the Worker. An end-to-end test in the plan's section "Verification" checks this: "without consent, zero requests to the Worker origin".
+2. The consent dialog says three things, the *plan's three bullets*: data go over the internet, also outside the EU (Cloudflare is a US company with a global network, and TURN cannot be pinned to the EU); at least the IP address is processed and "may be stored (logs, rate limits)"; on a direct connection the other player sees the IP address.
+3. The consent is versioned, and the user can withdraw it.
+4. Withdrawal deletes keys, contacts and the invite mailbox: the local data at once, the mailbox on the server when it expires.
+
+The plan left four questions open: which legal basis applies, which texts the law requires, how the app informs without overwhelming, and what the operator must do outside the app. This ADR answers them as far as research without a lawyer can.
+
+## Data inventory
+
+This chapter lists who receives which data, where, for how long and why. It also serves as the core of the record of processing that [R13](#required-by-law) asks for.
+
+```mermaid
+flowchart LR
+  A["Player A's browser"] -->|"app files"| H["Host of the app (GitHub Pages)"]
+  A -->|"WebSocket"| W["Cloudflare Worker and Durable Object"]
+  B["Player B's browser"] -->|"WebSocket"| W
+  A -->|"STUN"| S["Cloudflare STUN"]
+  A <-->|"direct path"| B
+  A <-->|"relay path"| T["Cloudflare TURN"]
+  T <--> B
+```
+
+Every arrow carries the IP address of the browser that sends. An arrow to Cloudflare can end in any country. The Worker, STUN and TURN answer from the Cloudflare location nearest the player; the Durable Object runs in one location that Cloudflare chooses (D4).
+
+| # | Data | Who receives it | Where | How long | Why | Proposed legal basis | Source, certainty |
+|---|---|---|---|---|---|---|---|
+| D1 | App files: IP address, browser type, requested page, time | the host of `<app origin>`; on GitHub Pages, GitHub | GitHub's servers; location not checked | GitHub logs the visitor's IP address "for security purposes"; no period stated | deliver the app | Art. 6(1)(f), the operator's interest in serving the app; GitHub decides on its own security logs | [GitHub Pages][gh-pages]: read. Roles: inferred. Retention: unknown |
+| D2 | Signalling connection: IP address, port, encryption handshake data, browser type, `Origin` header, time | Cloudflare, as processor | the Cloudflare location nearest the player, anywhere in the world | the Worker holds the IP address in memory only to compute the pseudonym and stores it nowhere; Cloudflare's own retention is not published | find contacts, relay setup messages | consent, Art. 6(1)(a) | [P3 spec][spec-p3], "Privacy constraints": read. Cloudflare retention: unknown |
+| D3 | IP pseudonym (a 16-byte keyed hash of the IP address) and rate-limit counters | the Worker | Worker and DO memory; the rate-limit bindings (see [Terms](#terms), WAF rate-limiting rule) | in DO memory until the last connection from that IP address closes; in the rate-limit bindings, which count per pseudonym in windows of 60 s, up to 60 s after the last request that they counted for that address. They also count an upgrade that the connect limit refuses ([P3 spec][spec-p3], "Privacy constraints", Limits), so the pseudonym of a refused address stays there up to 60 s although no connection lives | stop abuse | legitimate interest, Art. 6(1)(f) and Recital 49 | [P3 spec][spec-p3], "Rate limits", and the 60-second periods in `signal/wrangler.jsonc`: read. That Cloudflare drops a counter when its window ends: inferred, not checked |
+| D4 | Presence tokens, padding tokens, one connection ID per installation and day in Coordinated Universal Time (UTC), and which tokens share one connection | the Worker | DO memory and WebSocket attachments; the DO runs in one Cloudflare location that Cloudflare chooses; in phase P3 it is not pinned to the EU, and phase P7 tries the jurisdiction `eu` and uses it if the free plan accepts it ([ADR 0005, Requirements for P7](0005-signalling-hosting-cloudflare-vs-ionos.md#requirements-for-p7), condition 4) | until the connection closes | show online contacts | consent | [P3 spec][spec-p3], [ADR 0006][adr6-who]: read. Jurisdiction: [signal README][signal-readme], "Decision: jurisdiction of the Durable Object": read |
+| D5 | Encrypted setup messages; inside, unreadable for the server, the IP addresses of both players | the Worker passes them on; only the two players can read them | DO memory | not stored | set up the connection | consent | [P3 spec][spec-p3]: read |
+| D6 | Invite mailbox: encrypted pairing data, invite ID, expiry time | the Worker | DO storage | all data of one invite expire 48 hours after the first of them was written and are deleted at most 1 hour later, so at most 49 hours. The P3 spec deletes nothing before expiry (its "Non-goals"); ADR 0006 also lets either side delete the mailbox with its capability `capA` or `capB`, which stays open work. Neither "Delete all online data" nor turning the online mode off deletes a mailbox on the server, because the app sends no request after the user turns the online mode off | pairing | consent | [P3 spec][spec-p3], "Invite mailbox" and "Non-goals"; [ADR 0006, Decision][adr6-decision], row D9 (invite link and mailbox): read. The code on 2026-12-06 still differs ([Consequences](#consequences), phase P3) |
+| D7 | Number of TURN credentials issued on the current UTC day | the Worker | DO storage | until 00:00 UTC | bound the relay cost | not personal data | [P3 spec][spec-p3]: read |
+| D8 | STUN request: public IP address and port | Cloudflare | nearest Cloudflare location | not published | find a direct path | consent | [ADR 0005][adr5-ip]: read |
+| D9 | Relay: IP addresses and ports of both players, timing, amount of data; the game data stay encrypted | Cloudflare | "the nearest available Cloudflare data center" to each player | not published | connect when no direct path works (the relay fallback of [Terms](#terms)), or when one of the two players hides the IP address | consent | [TURN FAQ][cf-turn-faq]: read. Retention: unknown |
+| D10 | To the other player: public IP address and port, in the connection candidates of the setup messages (D5) and, on a direct path, in every packet | the other player's browser; the other player can read it with the browser's developer tools | the other player's device | outside the operator's control | set up the connection and play | consent, with the control "Hide my IP address", which keeps the address out of both | the plan ([Context](#context), item 2): read; the candidates: [ADR 0006, Residual risks][adr6-risks], item 2: read; developer tools: inferred |
+| D11 | Firewall events: IP address, country, request and time of requests that the WAF rate-limiting rule blocked | Cloudflare; the operator sees them in the dashboard | Cloudflare | up to 31 days; the free plan shows a sample ("Sampled logs only") | abuse protection | legitimate interest | [Security Events][cf-sec-events]: read, including an "IP address" column. That this column holds the client's address: inferred. The other fields: unknown |
+| D12 | Live log, only while the operator runs `wrangler tail` | the operator's terminal | — | Cloudflare does not store it | look into an incident | legitimate interest | [Real-time logs][cf-tail]: read. That the request headers include the client IP address: inferred |
+| D13 | Cloudflare's own "Network Data", for example to block malicious traffic | Cloudflare, as controller | worldwide | "consistent with the business purposes"; no period stated | Cloudflare's own security | Cloudflare's own basis | [Cloudflare privacy policy][cf-privacy]: read |
+| D14 | On the device: identity key, installation secret, contacts (fingerprint, public key bundle, the name the player typed, pair secret), the set of seen session IDs (replay protection, [ADR 0006, Threats](0006-online-crypto-suite-and-threat-model.md#threats-and-how-the-design-answers-them)), pending invites, pending pairings, consent record, online settings (the stored setting "online mode", the global switches "Hide my IP address" and "Show me online only in the lobby", and per contact the IP choice of row S7 and "Hide my presence from this contact"), the flag that W-RELAY has been shown on this device (row S9), game state | only the player's own browser; device backups can copy it | IndexedDB and `localStorage` of the app's origin | until the player deletes it or clears the site data, or the browser evicts it | run the online mode | storage: § 25(2) no. 2 TDDDG; the operator never receives these data | [ADR 0006, Key storage][adr6-keys]: read |
+| D15 | Invite link or QR code: fingerprint and invite secret | whoever the player shares it with, and every channel, history or clipboard the link passes | outside the operator's control | until the invite is used, or 24 hours after the player created it (`expiresAt`, [ADR 0006, Invite link](0006-online-crypto-suite-and-threat-model.md#invite-link)); the mailbox of D6 lives longer for the code comparison: it expires 48 hours after its first write and is deleted at most 1 hour later ([ADR 0006, Where this ADR departs from the plan](0006-online-crypto-suite-and-threat-model.md#where-this-adr-departs-from-the-plan), item 11) | pairing | the player's own act | [ADR 0006, residual risk 6][adr6-risks]: read |
+| D16 | Game moves and messages | the other player only, end-to-end encrypted | both devices | as game state, until the player deletes the game | play | consent | [ADR 0006][adr6-who]: read |
+
+## Legal analysis
+
+This chapter explains how the GDPR, German law and the guidance apply to the online mode. Each conclusion carries a certainty label. The tables in [Required by law](#required-by-law) and [Recommended practice](#recommended-practice) collect the results.
+
+### Who is responsible
+
+The operator is the controller. The household exemption of GDPR Article 2(2)(c) covers only "a purely personal or household activity" ([Art. 2][gdpr-2], read). The CJEU held in *Lindqvist* that publishing data on the internet "so that those data are made accessible to an indefinite number of people" is not such an activity ([C-101/01, para. 47][lindqvist], read). A public online service is therefore inside the GDPR (inferred).
+
+Cloudflare has two roles. Under its DPA it is a processor for the operator's Worker, its logs and the content that transits its network. Under its privacy policy it is also "a data controller for the personal information collected from all categories of data subjects", except what the policy calls Customer Logs (the logs that Cloudflare keeps for a customer, here the operator) and content, and it processes "Network Data" to "identify, analyze, mitigate, prevent, and block malicious activities" ([privacy policy][cf-privacy], effective 2025-11-04, read). The privacy notice must therefore name Cloudflare both as processor and as a recipient that also processes for its own security purposes (inferred).
+
+GitHub logs the IP address of every visitor of a Pages site "for security purposes" ([GitHub Pages][gh-pages], read). This applies to the static app with or without the online mode. GitHub decides about these logs; the operator chose GitHub as host (inferred). The site therefore needs a privacy notice even before the online mode ships.
+
+The other player is a private person; the household exemption most likely covers what the other player's browser does with the IP address (inferred). The operator's role in the direct disclosure is less clear. In *Fashion ID* the CJEU held that a site that embeds a plugin is a joint controller for the "collection and disclosure by transmission" that the plugin causes ([C-40/17][fashion-id], reported by a case summary, unknown). The app's code makes the browser send its IP address to the other player. The operator should therefore treat that disclosure as its own processing (inferred; [L3](#points-for-a-lawyer)).
+
+### IP addresses are personal data
+
+In *Breyer* the CJEU held that a dynamic IP address registered by a website operator is personal data for that operator "where the latter has the legal means which enable it to identify the data subject with additional data which the internet service provider has about that person" ([C-582/14, operative part 1][breyer], read). In *EDPS v SRB* (European Data Protection Supervisor against Single Resolution Board) of 2025-09-04 the Court added that pseudonymised data are not personal data "in all cases and for every person", and that a recipient's position depends on the means it can reasonably use ([C-413/23 P][srb], reported by case summaries, unknown).
+
+For this app, the IP address and the IP pseudonym are personal data for the operator while a connection from that address lives and while a rate-limit counter holds the pseudonym, at most 60 s after the last request counted for that address, also a refused one (D3; inferred from *Breyer*; the P3 spec says so for the connection's lifetime in "Privacy constraints": "the pseudonym is still personal data while the connection lives"). Two more cases give the operator the IP address itself: the firewall events of blocked requests, which the dashboard shows for up to 31 days (D11), and the live log while the operator runs `wrangler tail` (D12). In both the IP address is personal data for the operator for as long as the operator can see it (inferred). The encrypted blobs in the mailbox might not be personal data for the operator, who holds no key. This ADR still treats them as personal data, because the IP address of their writer passes the same server (inferred).
+
+### Legal basis
+
+GDPR Article 6(1) offers three bases that could fit. The controller must choose before processing and must say which one it uses: "it is not allowed to retrospectively utilise the legitimate interest basis", and controllers "must have decided in advance of collection what the applicable lawful basis is" ([EDPB 05/2020, para. 123][edpb-consent], read).
+
+| Basis | Fit for the online mode | Problem |
+|---|---|---|
+| (a) consent | The user decides, which is what the owner wants. Withdrawal is simply turning the online mode off. The offline game works without it, so refusing costs nothing (Article 7(4)). | The EDPB says: "If a controller seeks to process personal data that are in fact necessary for the performance of a contract, then consent is not the appropriate lawful basis" ([para. 31][edpb-consent], read). If the online mode is an ISS offered directly to children, Article 8 applies (see [Children and age](#children-and-age)). |
+| (b) contract | The processing is necessary to provide the service the user asks for. | It needs a contract. A free hobby service with no terms of use may be a mere favour under German law rather than a contract (inferred; [L1](#points-for-a-lawyer)). A contract with a minor raises questions of German contract law (unknown). |
+| (f) legitimate interest | Fits abuse protection: Recital 49 names "network and information security" and "stopping 'denial of service' attacks" as a legitimate interest ([Recital 49][gdpr-r49], read). | For the core of the online mode, a balancing test that users cannot refuse fits the owner's wish for user control less well; children's interests weigh more (inferred). |
+
+**Proposal:** consent, Article 6(1)(a), for the online mode as a whole: signalling, STUN, TURN and the direct path. Legitimate interest, Article 6(1)(f), for abuse protection: the IP pseudonym, the rate limits and the firewall events. Legitimate interest for hosting the static app. The privacy notice states all three from the start, so no basis is swapped later. Reason: the app forms no contract, the owner wants the user to decide, and consent maps one-to-one onto the on/off switch. This choice is inferred and is lawyer point [L1](#points-for-a-lawyer).
+
+One consent covers one purpose: playing online with contacts. Signalling, STUN, relay and the direct path are technical means of that purpose, not separate purposes, so the design does not split the consent (inferred). The disclosure to the other player, through the setup messages and on a direct path, gets its own control, "Hide my IP address", because it is the one disclosure to another private person.
+
+### Transfers outside the EU
+
+A transfer to a third country needs a basis under GDPR Chapter V. The privacy notice must state "the fact that the controller intends to transfer personal data to a third country" and "the existence or absence of an adequacy decision" ([Art. 13(1)(f)][gdpr-13], read).
+
+State of the DPF on 2026-12-06:
+
+- The Commission adopted the adequacy decision for the DPF on 2023-07-10 ([datalenk][datalenk], reported, unknown).
+- The General Court dismissed Philippe Latombe's action against it in case T-553/23 on 2025-09-03. Latombe appealed on 2025-10-31; the appeal is case C-703/25 P before the Court of Justice. On 2026-06-04 the Court admitted Microsoft as intervener in support of the Commission ([DataGuidance][dataguidance], [WilmerHale][wilmerhale], reported, unknown).
+- On 2026-10-27 and 2026-11-20 two trackers found no hearing date and no opinion of the Advocate General, the adviser of the Court whose opinion usually comes some months before the judgment ([datalenk][datalenk], [Captain Compliance][captaincompliance], reported, unknown). The second tracker also reports that the EDPB asked the Commission in July 2026 to assess the effect of the US Supreme Court's *Trump v. Slaughter* decision, and that a US appeals court heard a case about the dismissal of members of the US Privacy and Civil Liberties Oversight Board on 2026-11-17 (unknown). *Trump v. Slaughter* concerns the power of the US President to dismiss members of independent federal agencies; such a power could weaken the US oversight bodies on which the adequacy decision relies (this explanation: general knowledge, not checked against the decision, unknown). This ADR did not read the CJEU docket.
+- Cloudflare, Inc. is listed as "Active" for the EU-U.S. DPF, the United Kingdom (UK) Extension and the Swiss-U.S. DPF; its next certification is due on 2027-09-15 ([DPF list][dpf-cloudflare], read). A third-party monitor reported the listing as "Inactive" on 2026-10-26 and "Active" on 2026-11-30 ([CertReports][certreports], unknown). The owner should check the listing again before launch.
+- Cloudflare's DPA, version 6.4 of 2026-04-03, says that transfers under the DPF "shall not be a Restricted Transfer". Cloudflare "will notify Customer if its Data Privacy Framework certification lapses", and then the EU SCC apply: Module Two where the customer is a controller ([DPA, clauses 6.2 and 6.4][cf-dpa], read). The DPA forms part of the Self-Serve Subscription Agreement ([DPA preamble][cf-dpa], [GDPR FAQ][cf-gdpr], read).
+- Cloudflare and its sub-processors "may process outside of the European Economic Area" ([DPA, clause 6.1][cf-dpa], read). TURN allocations are "homed in the nearest available Cloudflare data center to the TURN client via anycast routing" ([TURN FAQ][cf-turn-faq], read). The Data Localization Suite, which keeps traffic in a region, is an Enterprise add-on and does not list TURN ([ADR 0005][adr5-ip], read on 2026-12-06 by that ADR).
+
+**Conclusion:** on 2026-12-06 the transfer to Cloudflare rests on the adequacy decision, with the SCC in the DPA as fallback (read). Explicit consent under Article 49(1)(a) is no substitute. The EDPB says the derogations "must be interpreted restrictively so that the exception does not become the rule", and the consent must be informed "particularly as to the possible risks of the transfer" ([EDPB 2/2018][edpb-derog], read). If the Court of Justice annuls the adequacy decision, the SCC take over. Whether they then need a transfer impact assessment and further measures is lawyer point [L4](#points-for-a-lawyer).
+
+The law requires the information of Article 13(1)(f), not a warning. The owner's warning about global, non-local and non-EU processing goes beyond the minimum (owner decision 1). It also fits the advice that the first layer should cover "the processing which has the most impact on the data subject and processing which could surprise them" ([WP260 rev.01, para. 36][wp260], read).
+
+### Storage on the device
+
+§ 25(1) TDDDG allows storing information in the user's terminal equipment, or reading information stored there, only with consent. § 25(2) no. 2 makes an exception where the storage or access "unbedingt erforderlich ist, damit der Anbieter eines digitalen Dienstes einen vom Nutzer ausdrücklich gewünschten digitalen Dienst zur Verfügung stellen kann" ([§ 25 TDDDG][tdddg-25], read). The joint body of the German supervisory authorities, the Datenschutzkonferenz (DSK), explains both conditions ([DSK guidance, version 1.2, paras. 70 and 78][dsk-oh], read). A user wants an added function only when they actively choose it, the way a web shop's cart is wanted only once a product goes into it. "Unbedingt erforderlich" means technically necessary for the wanted service.
+
+For this app: turning on the online mode is the explicit wish. The identity key, the pair secrets and the contacts are technically necessary to play with contacts. So the storage needs no consent under § 25 (inferred; [L7](#points-for-a-lawyer)). The condition holds only if the app stores nothing for the online mode before the user turns it on. The plan requires only that no request leaves the app before consent ([Context](#context), item 1), so this ADR adds the storage rule itself in [R17](#required-by-law); design rule 5 shows what the rule means for the iOS warning. The settings of the offline game in `localStorage` serve functions the user uses and fall under the same exception (inferred).
+
+Collecting connection candidates for WebRTC may also count as access to the terminal equipment ([EDPB 2/2023, version 2, paras. 53 to 55][edpb-53], read). The EDPB says that information produced on the device and sent "back over the network to a server" under the instruction of client-side code "would constitute a 'gaining of access to information already stored'". IP addresses can fall under the rule where they originate from the terminal equipment, for example IPv6 addresses. The same exception covers it, because the connection is the wanted service (inferred).
+
+### Children and age
+
+Article 8 applies only when both conditions hold: the processing is based on consent, and it relates to "the offer of information society services directly to a child". In Germany the age is 16, because Germany did not set a lower age ([Art. 8][gdpr-8], read; German age: reported by [a comparison table][age-de], unknown). The controller "shall make reasonable efforts to verify" parental consent ([Art. 8(2)][gdpr-8], read).
+
+Two facts make Article 8 uncertain here. First, an ISS is a service "normally provided for remuneration" ([EDPB 05/2020, footnote 62][edpb-consent], read); a free hobby app without advertising may not be one (inferred; [L2](#points-for-a-lawyer)). Second, a service is not "offered directly to a child" when the provider "makes it clear to potential users that it is only offering its service to persons aged 18 or over" ([EDPB 05/2020, para. 130][edpb-consent], read). A board game invites children, so that route does not fit (inferred).
+
+The EDPB accepts light checks for low risk: "In some low-risk situations, it may be appropriate to require a new subscriber to a service to disclose their year of birth or to fill out a form stating they are (not) a minor" ([para. 135][edpb-consent], read). The online mode processes IP addresses and no other identifying data, so this ADR rates the risk as low (inferred). **Proposal:** a self-statement in layer 1: users under 16 need the agreement of a parent or guardian. The app asks for no age and stores none.
+
+Outside the EU, two child-related rules are relevant to name. The rule under the US Children's Online Privacy Protection Act (COPPA) applies to an operator whose site "is operated for commercial purposes" (Title 16 of the Code of Federal Regulations (CFR), [section 312.2][coppa], read). A free hobby site most likely is not (inferred). The UK Children's code applies to an ISS likely to be accessed by children in the UK ([Information Commissioner's Office (ICO)][ico-intro], read). This ADR adopts its standards on transparency and defaults as best practice, not as law.
+
+### Operator identification
+
+§ 5 of the German Digitale-Dienste-Gesetz (DDG) requires a full imprint only for "geschäftsmäßige, in der Regel gegen Entgelt angebotene digitale Dienste" ([§ 5 DDG][ddg-5], read), so it most likely does not apply (inferred). § 18(1) of the Medienstaatsvertrag (MStV) requires "Anbieter von Telemedien, die nicht ausschließlich persönlichen oder familiären Zwecken dienen" to keep their name and address "leicht erkennbar, unmittelbar erreichbar und ständig verfügbar" ([MStV § 18, quoted in an opinion of the research service of the parliament of North Rhine-Westphalia][mstv-18], read). The same opinion says the exception for personal purposes must be read narrowly. A public app is therefore likely to need the operator's name and address (inferred; [L6](#points-for-a-lawyer)). GDPR Article 13(1)(a) independently requires "the identity and the contact details of the controller" ([Art. 13][gdpr-13], read).
+
+This conflicts with the owner's rule for this project: the repository becomes public, so it holds no personal names, e-mail addresses or hostnames. This ADR is the only place in the repository that states the whole rule (checked on 2026-12-06); the repository records no date for it (origin unknown). The [P3 spec][spec-p3], "Decided", row "Repository content", applies the part on hostnames, zones, account IDs and secrets to `signal/`. The repository therefore keeps placeholders, and the build fills them in from a value outside the repository ([open question 3](#open-questions-for-the-owner)).
+
+### Other regimes
+
+- **Digital Services Act (DSA):** it governs intermediary services, which are ISS. If the online mode is no ISS (see [Children and age](#children-and-age)), the DSA does not apply. If it is, the signalling relay is most likely a "mere conduit" (inferred; [L2](#points-for-a-lawyer)): under DSA Article 4, a service that only transmits information and is not liable for it if it neither starts the transmission, nor selects the receiver, nor selects or changes the information. This ADR did not read the DSA; the explanation of Article 4 is from general knowledge (unknown).
+- **Users outside the EU:** the GDPR applies to the operator because the operator is established in the EU, wherever the user lives (inferred). The UK GDPR, the Swiss Federal Act on Data Protection (FADP) and US state privacy laws have their own scopes. This ADR did not read them. In practice a hobby operator writes one notice to the GDPR standard, targets no country and adds the age statement (inferred).
+- **Reform:** the Commission proposed the Digital Omnibus on 2025-11-19, which would change the definition of personal data and the rules on terminal equipment. On 2026-11-26 it was not law: the Council had a negotiating mandate of 2026-10-21, and the European Parliament had no position ([veracitas][omnibus], reported, unknown).
+
+### Records, security, breaches and rights
+
+- **Records:** Article 30(5) exempts organisations with fewer than 250 employees, unless, among other cases, "the processing is not occasional" ([Art. 30][gdpr-30], read). The online mode processes data whenever someone plays, so the exemption most likely does not apply (inferred). A one-page record built from the [Data inventory](#data-inventory) is enough for a hobby operator (inferred).
+- **Breaches:** the controller notifies the supervisory authority "without undue delay and, where feasible, not later than 72 hours after having become aware of it", "unless the personal data breach is unlikely to result in a risk" ([Art. 33(1)][gdpr-33], read). Cloudflare notifies the customer "without undue delay" ([DPA, clause 3.1(e)][cf-dpa], read). Likely cases: a stolen Cloudflare API token, a leaked `RL_PEPPER` (the secret key of the IP pseudonym, D3; [P3 spec][spec-p3], "Terms"), and a malicious update of the app code, which could read every player's keys (inferred: ADR 0006 trusts the app code and excludes protection against a malicious update, [ADR 0006, Actors and trust assumptions](0006-online-crypto-suite-and-threat-model.md#actors-and-trust-assumptions) and [Non-goals](0006-online-crypto-suite-and-threat-model.md#non-goals)).
+- **Rights:** the operator cannot identify players who connect normally: there are no accounts, and the pseudonym lives only while a connection from that address lives and in the rate-limit counters at most 60 s after the last request counted for that address (D3). For them, Article 11(2) lifts the duties of Articles 15 to 20 unless the person provides information that allows identification ([Art. 11][gdpr-11], read). The firewall events (D11) differ: for up to 31 days they show the IP address and time of each blocked request, so a person who gives their IP address and a time could be found there, and the operator would then have to answer, for example, a request for access (inferred; [L9](#points-for-a-lawyer)). The live log of `wrangler tail` (D12) is stored nowhere, so nothing remains to answer from. Most data lie on the player's own device, so the controls of this design are the practical way to exercise the rights (inferred).
+- **Data protection impact assessment (DPIA):** this ADR did not check whether Article 35 requires one; [L9](#points-for-a-lawyer).
+
+## Required by law
+
+Each row is a legal requirement, the design's answer and how certain the reading is. "Read" in the last column refers to the source; whether the requirement applies to this app is inferred unless the row says otherwise.
+
+| # | Requirement | Source | How the design meets it | Certainty |
+|---|---|---|---|---|
+| R1 | Name the controller and a contact on the consent screen and in the notice | GDPR Art. 13(1)(a); EDPB 05/2020 para. 64 and footnote 42 (identity in the first layer) | operator name and contact address in the small print of layer 1 and at the top of layer 3 | read |
+| R2 | Give the Article 13 information at the time of collection, "in a concise, transparent, intelligible and easily accessible form, using clear and plain language, in particular for any information addressed specifically to a child" | GDPR Art. 12(1), 13 | three layers; layer 3 reachable from the footer, the About page, layer 1, W-DETAILS and Settings, the first two also without the online mode | read |
+| R3 | Fix and state a legal basis for each purpose before processing | GDPR Art. 6(1), 13(1)(c); EDPB 05/2020 paras. 121 to 123 | consent for the online mode and legitimate interest for abuse protection, named in layers 2 and 3; legitimate interest for hosting the static app, named in layer 3 | read; the choice: inferred ([L1](#points-for-a-lawyer)) |
+| R4 | Consent is freely given, specific, informed and unambiguous; a clear affirmative act; the request distinguishable from other matters | GDPR Art. 4(11), 7(2), 7(4); pre-ticked boxes are no consent ([Planet49, C-673/17][planet49]) | one button "Turn on online mode"; an equal "Not now"; offline play unchanged without consent; nothing pre-selected; consent never mixed with the SAS step | Art. 4 and 7: read; Planet49: unknown |
+| R5 | Tell the user before consent that withdrawal is possible; withdrawal "as easy as to give consent", through the same interface | GDPR Art. 7(3); EDPB 05/2020 para. 114 | a line in layer 1; one tap on the switch on the "Online privacy" page in Settings | read |
+| R6 | Be able to demonstrate consent | GDPR Art. 7(1) | consent record on the device; versioned texts in the public repository; an end-to-end test that the app sends no request before consent | read; whether this suffices: unknown ([L8](#points-for-a-lawyer)) |
+| R7 | Children: if consent and an ISS offered directly to a child, consent of a parent below 16 in Germany, with reasonable efforts | GDPR Art. 8; EDPB 05/2020 paras. 127 to 135 | self-statement in layer 1; no age data | read; whether Art. 8 applies: unknown ([L2](#points-for-a-lawyer)) |
+| R8 | By default, process only data necessary for each purpose, and do not make data accessible to an indefinite number of persons without the person's intervention | GDPR Art. 25(2) | online mode off by default; the signalling Worker writes no logs; IP pseudonym instead of the IP address; presence visible to contacts only; the Worker stores no personal data except the mailbox, for at most 49 hours (D6) | read |
+| R9 | A processor contract with Cloudflare | GDPR Art. 28 (not re-read) | Cloudflare DPA version 6.4, part of the Self-Serve Subscription Agreement | DPA: read |
+| R10 | A transfer basis, and information about the transfer and the adequacy decision | GDPR Art. 13(1)(f), Chapter V | DPF adequacy decision (Cloudflare "Active"), SCC fallback in the DPA; layers 1 to 3 | read; appeal status: unknown |
+| R11 | State the storage period, or the criteria for it | GDPR Art. 13(2)(a) | table of periods in layer 3; for Cloudflare's own logs: "not published" | read; Cloudflare's periods: unknown |
+| R12 | Inform about the rights, including the right to withdraw consent and to complain to a supervisory authority; facilitate the rights; inform the person when identification is impossible | GDPR Art. 11(2), 12(2), 13(2)(b) to (d) | rights section in layer 3; contact address; delete and reset functions on the device | read |
+| R13 | Keep a record of processing activities | GDPR Art. 30(1), 30(5) | the operator keeps a one-page record built from [Data inventory](#data-inventory) | read; applicability: inferred |
+| R14 | Secure the processing | GDPR Art. 32 (not re-read) | [ADR 0006](0006-online-crypto-suite-and-threat-model.md); the signalling Worker writes no logs; a Cloudflare API token of its own for the Worker and TURN, which the plan's phase P7 prefers: "preferably a separate token so the blast radius stays separate" | inferred |
+| R15 | Notify the supervisory authority of a breach without undue delay and, where feasible, within 72 hours after becoming aware of it, unless it is unlikely to result in a risk | GDPR Art. 33 | the short breach procedure that phase P8 writes for the operator ([Consequences](#consequences)) | read |
+| R16 | Name the recipients, including the other player | GDPR Art. 13(1)(e) | bullet on the other player's view of the IP address in layer 1; recipients list in layer 3 | read |
+| R17 | No storage on the device for the online mode without consent, unless strictly necessary for a service the user explicitly asked for | § 25 TDDDG; DSK guidance paras. 70, 78; EDPB 2/2023 paras. 53 to 55 | nothing stored before the user turns the online mode on; afterwards only what the online mode needs | read; exemption: inferred ([L7](#points-for-a-lawyer)) |
+| R18 | Name and address of the provider on the site | MStV § 18(1); DDG § 5 only for commercial services | an imprint page next to the privacy notice, filled in at build time | read; applicability: inferred ([L6](#points-for-a-lawyer)) |
+| R19 | A privacy notice for the static app too, because the host logs IP addresses | GDPR Art. 13; GitHub Pages documentation | layer 3 covers the app and the online mode | inferred |
+| R20 | Inform before processing for a new purpose | GDPR Art. 13(3) | the consent versioning re-asks before the change takes effect | read |
+
+**Origin:** the laws, judgments and guidance cited in each row, read on 2026-12-06 as the [Sources](#sources) list. **Rationale:** these are the operator's legal obligations as far as this research can tell; each design element answers one of them. **Limits:** not legal advice; whether a row applies to this app is inferred unless the row says otherwise; the rows cover EU and German law only.
+
+## Recommended practice
+
+Each row is a practice that guidance or research recommends, whether this design adopts it, and why. The guidance comes from the EDPB, its predecessor the Article 29 Working Party (WP29), the UK Information Commissioner's Office (ICO), the French Commission nationale de l'informatique et des libertés (CNIL) and the German DSK.
+
+| # | Practice | Source | Adopted | Why |
+|---|---|---|---|---|
+| B1 | Layered information; the first layer names the purposes, the controller and the rights, plus "the processing which has the most impact on the data subject and processing which could surprise them" | WP260 rev.01 paras. 35, 36; EDPB 05/2020 para. 69 | yes | the warning about global processing and the other player's view of the IP address stand in layer 1 |
+| B2 | Just-in-time ("push") notices at the moment a data use starts, and "pull" access through dashboards | WP260 rev.01 para. 39; ICO Children's code, standard 4 ("bite-sized" explanations "at the point that use is activated"); Schaub et al. 2015 (timing, channel, modality, control) | yes | the IP notice before the first game with each contact, the relay indicator, the iOS warning, and one "Online privacy" settings page |
+| B3 | Refusing as easy as accepting, on the first layer, with equal visual weight | CNIL enforcement campaigns of 2021; DSK guidance 1.2 (reported); Nouwens et al. 2020: removing the refuse button from the first page raised consent by 22 to 23 percentage points; Utz et al. 2019: a highlighted "Accept" raised acceptance (50.8 % against 39.2 % on mobile) | yes | two buttons of the same size, style and colour, side by side |
+| B4 | No deceptive design: overloading, skipping, stirring, obstructing, fickle, left in the dark | EDPB Guidelines 03/2022, version 2.0 of 2023-02-14 | yes | [What the app never does](#what-the-app-never-does) |
+| B5 | Few prompts, to avoid click fatigue and habituation | EDPB 05/2020 paras. 87, 88 ("the actual warning effect of consent mechanisms is diminishing"); Anderson et al. 2015: brain response drops after the second exposure to a warning; Akhawe and Felt 2013: well-designed warnings stop 70 % or more of risky visits | yes | one consent prompt; the IP notice in full once per contact, then one line; no reminders |
+| B6 | Short texts; users rarely read long policies | Obar and Oeldorf-Hirsch 2020: 74 % skipped the policy, average reading time 73 seconds; McDonald and Cranor 2008: reading every policy would cost about 201 hours a year (reported) | yes | the English layer 1 has 261 words, headings, buttons and small print included ([Draft UI texts](#draft-ui-texts)) |
+| B7 | Test whether users understand the texts | WP260 rev.01 para. 9 ("user panels, readability testing") | in part | a hallway test with about five people, no formal study (a guess under owner decision 6); how to run it: [Consequences](#consequences), "Hallway test of the texts" |
+| B8 | Language for children; high-privacy defaults | WP260 rev.01 para. 14; ICO Children's code, standards 4 and 7 | in part | online mode off, presence visible to contacts only, nothing public. Not adopted: relay by default for contacts, because every relayed game uses the shared daily budget of 1,000 TURN credentials and makes Cloudflare see both IP addresses. For co-players who are not contacts, a case of the three-player mode that v1 does not have, this ADR proposes relay by default to the later ADR on that mode ([Controls](#controls)) |
+| B9 | A standard summary ("privacy nutrition label") | Kelley et al. 2010: standard formats improved accuracy and speed of finding information; Li et al. 2022: developers made errors when filling Apple's labels | in part | a five-row "at a glance" table at the top of layer 3, written from the data inventory; no icons, because "icons cannot be used to replace information" (WP260 rev.01, reported by a summary) |
+| B10 | One purpose per dialog; no highlighted "select all" | Machuletz and Böhme 2020: the number of purposes had no significant effect, a highlighted default button raised acceptance and later regret | yes | one purpose, one decision |
+| B11 | Announce changes so that users notice them, and explain their effect | WP260 rev.01 paras. 29 to 31 | yes | [Consent record and versioning](#consent-record-and-versioning) |
+| B12 | Load no third-party resources | Landgericht (LG, regional court) München I, judgment of 2022-01-20, 3 O 17493/20, on Google Fonts (reported) | yes | the app serves all files from its own origin; `web/index.html` loads nothing from other hosts (checked on 2026-12-06) |
+| B13 | Keep a public history of the consent texts | inferred from GDPR Art. 7(1) and the accountability principle | yes | texts in the i18n files of the repository; a "Changes" list in layer 3 |
+| B14 | Keep processing in the EU | owner's ADR 0005 comparison | no | owner decision 1 and delegated decision 6b: Cloudflare, no EU-only promise |
+| B15 | Verify age beyond a self-statement | EDPB 05/2020 para. 135 | no | low risk; checking age would collect more data than the online mode itself |
+
+**Origin:** the guidance and studies in each row, read on 2026-12-06 as listed in [Sources](#sources); B12 from the cited judgment as reported. **Rationale:** the law sets the minimum; these practices decide whether users actually understand and control the processing. **Limits:** guidance of the EDPB and its predecessor binds no court; the ICO and CNIL documents concern UK and French law; the studies tested cookie banners, social networks and browser warnings, not a game, so their effect sizes may not carry over.
+
+## Decision
+
+> In the context of an opt-in online mode of a free hobby game, run by a private person in Germany, that sends players' IP addresses to Cloudflare, a US company with a worldwide network, and, unless the player hides it, to the other player,
+> facing the GDPR's rules on transparency and consent, a transfer to the USA whose legal basis is under appeal, users of any age and country, and the owner's wish that users stay in control without being overwhelmed,
+>
+> we propose consent under Article 6(1)(a) GDPR as the legal basis of the online mode and legitimate interest for abuse protection and hosting; one consent screen, shown only after a user action, with two equal buttons and a highlighted warning about processing outside the user's country and the EU; information in three layers; a notice before the first game with each contact, with a "Hide my IP address" control; one-tap turn-off, "Delete all online data" and "Reset online identity"; and a versioned consent text that the app asks again when the user turns the online mode on after turning it off, and after a material change, but never for a typo or a new translation,
+> and against a consent banner at app start, separate consents for each technical step, an EU-only promise, the relay as default for contacts, and age checks beyond a self-statement,
+>
+> to achieve the legal minimum plus the practice of the EDPB, the Article 29 Working Party (WP29), the UK Information Commissioner's Office (ICO) and the French Commission nationale de l'informatique et des libertés (CNIL), with one decision per screen,
+> accepting that Cloudflare's retention of IP addresses is unknown, that the transfer basis may fall with appeal C-703/25 P, that a self-statement does not stop a child, and that the design is not legal advice until a lawyer has checked the listed points.
+
+## Consent and control design
+
+### Design rules
+
+1. **One decision per screen.** The consent screen asks one question. The SAS comparison, the IP notice and the iOS warning each get their own moment.
+2. **Ask when the user wants to go online, never before.** The consent screen appears only after a user action: opening an online feature (the online lobby, "Invite a contact", or an invite link), or turning the Online mode switch on. That switch exists only on the "Online privacy" page in Settings. The switch stays off until the user taps "Turn on online mode". App start shows nothing.
+3. **The two answers weigh the same.** "Turn on online mode" and "Not now" in layer 1, and "Keep online mode on" and "Turn it off" in W-CHANGE, have the same size, style and colour. The two buttons of each pair stand side by side, and neither is pre-selected.
+4. **The most surprising facts come first.** Layer 1 says where the data go (Cloudflare, worldwide, the USA) and that the other player can see the IP address.
+5. **Information never blocks play twice.** A notice that has been shown in full becomes a one-line indicator. One case differs. Before consent the app stores nothing for the online mode (R17), so it forgets at each app start that it showed W-IOS. W-IOS therefore blocks at most once per app start, and only while the user has not consented; after consent a one-line hint in the lobby takes its place (rows S2 and S2b).
+6. **Every control is easy to find.** Settings has one "Online privacy" page with every global control of [Controls](#controls) and a link to each contact page; while the online mode is off, the page shows only the controls that the paragraph after the Controls table names. The per-contact controls sit on the contact page, and the IP choice also in the challenge screen.
+7. **No silent change of a choice.** If the relay is unavailable while "Hide my IP address" is on, then the app asks. It never falls back to a direct path on its own.
+
+**Origin:** owner decision 2 of 2026-12-06; the guidance and studies of [Recommended practice](#recommended-practice) rows B1 to B11. **Rationale:** the EDPB reports click fatigue ("consent questions are no longer read", para. 88), and the habituation studies show that repeated prompts lose effect; few, well-timed prompts keep the one decision informed. **Limits:** these rules cover the online mode; pairing security (the SAS step) follows ADR 0006 and owner decision 4.
+
+### Layers
+
+| Layer | Form | Content | Where |
+|---|---|---|---|
+| 1 | one screen of 261 words in English; a sheet on phones, a dialog on desktops | what happens, the global warning, the other player's view of the IP address, data on the device, the age statement, how to turn it off, the operator, the text version, two buttons, two links | before the first connection, and again when the user turns the online mode on after turning it off; after a material change the shorter text W-CHANGE takes its place (row S4) |
+| 2 | sections that expand inside layer 1 and on the "Online privacy" page | each recipient and data item, periods, transfers and the court case, data on the device and backups, legal bases, controls | "More details" in layer 1; Settings |
+| 3 | a page of its own, readable without the online mode | the full notice of [Outline of the privacy notice page](#outline-of-the-privacy-notice-page), with a five-row summary at the top | footer, About page, layer 1, W-DETAILS, Settings |
+
+### Consent or information
+
+| Item | Kind | Reason |
+|---|---|---|
+| "Turn on online mode" in layer 1 | consent, Art. 6(1)(a) | covers signalling, STUN, relay, the direct path and the transfer |
+| "Hide my IP address", global or per contact | a control inside the consent | narrows the processing; needs no consent of its own |
+| IP notice before the first game with a contact | information with a control | the consent covers the direct path; the notice shows its effect when it happens |
+| Relay indicator | information | — |
+| Warning about global and non-EU processing | information inside layer 1 | owner decision 1; Art. 13(1)(f) |
+| Age statement | information and self-statement | Art. 8, if it applies |
+| iOS Safari warning | information | the risk is data loss, not processing |
+| Backup notice | information | delegated decision 6f |
+| SAS comparison during pairing | a security step, not consent | owner decision 4 |
+| Rate limits and firewall | information only | legitimate interest; a user who objects stops connecting |
+| Storage on the device | information only | § 25(2) no. 2 TDDDG |
+| Hosting of the app | information in layer 3 | legitimate interest |
+| Screen after a material change | new consent | [Consent record and versioning](#consent-record-and-versioning) |
+
+### Controls
+
+| Control | Default | Where | Effect | Cost and limits |
+|---|---|---|---|---|
+| Online mode | off | Settings, "Online privacy"; layer 1 | on: the app connects at start and shows presence to contacts, unless "Show me online only in the lobby" is on; off: the app closes every connection at once and sends no further request | none |
+| Hide my IP address from other players (all games) | off | "Online privacy" | every game uses the relay only (WebRTC `iceTransportPolicy: 'relay'`); other players see a Cloudflare address | games may react a little slower; each game uses the shared daily budget of 1,000 TURN credentials, which resets at 00:00 UTC; one IP address (or one IPv6 `/64` network) gets at most 5 credentials a minute; two players who share one internet connection, for example the same Wi-Fi or one shared address of a mobile carrier, get no relay (`no_peer`); all three: [P3 spec][spec-p3], "TURN credentials" and "Rate limits"; Cloudflare TURN sees both players' IP addresses; the signalling server still sees the IP address |
+| Hide my IP address for this contact | asked in the challenge screen until a choice is stored for the contact (row S7); off unless chosen | challenge screen; contact page | as above, for games with this contact | as above |
+| Show me online only in the lobby | off | "Online privacy"; lobby | the app connects only while the lobby or a pairing screen is open, or a game runs. A pairing screen is "Invite a contact", the join page or the code comparison of row S6; the app needs the connection there for the mailbox (D6), and a pending pairing goes on only while one of these screens is open. While the lobby is open, the app subscribes to the contacts' presence tokens, so the player and the online contacts see each other and can challenge each other; presence always works both ways ([Terms](#terms), presence token). When the player leaves the lobby and no game runs and no pairing screen is open, the app closes the connection and contacts see the player as offline | the player receives challenges only while the lobby is open; Cloudflare sees the IP address while the app is connected |
+| Hide my presence from this contact | off | contact page | the app does not subscribe to this pair's token | works both ways: neither sees the other online. It also stops games between the two: challenges and setup messages travel as `relay` on the pair's token, and the server answers `relay` and `turn` with `not_subscribed` from a connection that does not hold the token, or with `no_peer` when no other connection holds it ([P3 spec][spec-p3], "Client to server"; [ADR 0006, Signalling blobs](0006-online-crypto-suite-and-threat-model.md#signalling-blobs)). To play this contact, the player turns the switch off |
+| Delete contact | — | contact page | deletes the pair secret, the name and the public keys of this contact | the other side keeps its entry until it deletes it (v1 has no revocation, [ADR 0006](0006-online-crypto-suite-and-threat-model.md#key-storage)) |
+| Rename contact | — | contact page | changes the local name only | — |
+| Delete all online data | — | "Online privacy"; the sheet after turning off | deletes every online item of D14 and the online games of D16: the identity, the installation secret, all contacts with their per-contact settings, pending invites and pending pairings, the set of seen session IDs, the consent record, the online settings ("Hide my IP address", "Show me online only in the lobby") and the flag of row S9; turns the online mode off. It keeps the offline games and the settings of the offline game | cannot be undone; each contact must be paired again |
+| Reset online identity | — | "Online privacy" | creates a new identity and a new installation secret, so that the new daily connection IDs cannot be linked to the old ones; deletes all contacts with their per-contact settings, pending invites, pending pairings and the set of seen session IDs. It keeps the consent record, the online mode, the global settings, the flag of row S9 and the stored games | contacts must pair again and should delete the old entry; old device backups keep the old identity |
+| Privacy notice, details | — | footer, About page, layer 1, W-DETAILS, Settings | opens layer 2 or 3 | — |
+
+The global setting wins over the per-contact one. While "Hide my IP address from other players (all games)" is on, every game uses the relay and the app shows no IP notice (rows S7 and S8). The per-contact switches then show as on and cannot be turned off, and the stored per-contact choices stay unchanged. When the player turns the global setting off again, each per-contact switch shows its stored choice again, and a contact without a stored choice gets W-IP at the next challenge (row S7). The per-contact switch can only add hiding for one contact while the global setting is off.
+
+While the online mode is off, the "Online privacy" page shows only the warning W-GLOBAL, the Online mode switch, the links to layers 2 and 3 and, if online data are stored on the device, "Delete all online data". The other controls of this table, and the links to the contact pages, appear only while the online mode is on. So no control can store an online setting before consent (R17), and after withdrawal the only change to the kept data is deleting them.
+
+In a three-player game, a co-player may not be one of the player's contacts. That case does not exist in v1; [ADR 0006, When to revisit](0006-online-crypto-suite-and-threat-model.md#when-to-revisit), leaves the introduction of such players to a new ADR. This ADR proposes to that ADR the relay as the default for such a co-player, because the player has not chosen to show the IP address to a stranger (B8; [Alternatives](#alternatives)).
+
+#### Labels of the controls
+
+The first column of the Controls table names each control in this ADR. The UI shows the labels below.
+
+| Control | English label | German label | Taken from |
+|---|---|---|---|
+| Online mode | Online mode | Online-Modus | W-OFF |
+| Hide my IP address from other players (all games) | Hide your IP address in all games | IP-Adresse in allen Spielen verbergen | W-DETAILS |
+| Hide my IP address for this contact, on the contact page | Hide your IP address in games with this contact | IP-Adresse in Spielen mit diesem Kontakt verbergen | W-DETAILS |
+| Hide my IP address for this contact, in the challenge screen | Hide my IP address in games with [name] | Meine IP-Adresse in Spielen mit [name] verbergen | W-IP |
+| Show me online only in the lobby | Show me online only in the lobby | Nur in der Lobby online zeigen | W-DETAILS |
+| Hide my presence from this contact | Hide from this contact; below the switch, the rest of the W-DETAILS line | Vor diesem Kontakt verbergen; unter dem Schalter der Rest der Zeile aus W-DETAILS | W-DETAILS |
+| Delete contact | Delete this contact | Diesen Kontakt löschen | W-DETAILS |
+| Rename contact | Rename contact | Kontakt umbenennen | this table |
+| Delete all online data | Delete all online data | Alle Online-Daten löschen | W-DETAILS |
+| Reset online identity | Reset online identity | Online-Identität zurücksetzen | W-DETAILS |
+| Privacy notice, details | More details · Privacy notice | Mehr erfahren · Datenschutzerklärung | W-CONSENT |
+
+A label taken from W-DETAILS or W-CONSENT reuses the `online.consent.` key of that line, so that the label and layer 2 never differ; a changed label therefore raises at least the text revision ([Consent record and versioning](#consent-record-and-versioning)). The W-DETAILS line "Hide from this contact" gets two keys: the label, and the rest of the line. The labels taken from W-OFF, from W-IP and from this table get keys that start with `online.` but not with `online.consent.`, like the just-in-time texts.
+
+### What the app shows when
+
+One row per event and condition. "Blocks" means the user must answer before the action continues.
+
+| # | Event | Condition | The app shows | Blocks | Kind |
+|---|---|---|---|---|---|
+| S1 | The user opens an online feature: the lobby, "Invite a contact", or an invite link (the join page keeps the invite in memory, [ADR 0006, Decision][adr6-decision], row D9); or the user turns the Online mode switch on, on the "Online privacy" page in Settings | the stored setting "online mode" is off or absent (never turned on, or turned off since) | layer 1; no request before "Turn on online mode"; the switch stays off until then | yes | consent |
+| S2 | as S1 | as S1 (online mode off or absent), and the app runs in a Safari tab on iOS or iPadOS, not from the Home Screen, and W-IOS has not been shown since the app started. The app tests this with `isIosSafari` and `isStandalone` in `web/src/pwa/pwa.ts`, which the existing iOS install hint of the app already uses (`web/src/ui/PwaUi.tsx`, key `pwa.install.ios`) | text W-IOS before layer 1, with "Show me how" and "Continue in Safari". "Show me how" shows the install instruction below the text of W-IOS and keeps W-IOS open, so the user can install the app and leave, or tap "Continue in Safari" afterwards. "Continue in Safari" closes W-IOS and shows layer 1 (row S1). Closing W-IOS in any other way counts as "Not now" (row S5). The app remembers in memory only that it showed W-IOS | yes, one tap | information |
+| S2b | The lobby opens | online mode on, the app runs in a Safari tab on iOS or iPadOS (tested as in S2) | the one-line hint of W-IOS at the top of the lobby; the full W-IOS does not appear while the setting is on, also not in the paused state of row S4 | no | information |
+| S3 | The app starts | online mode on, stored consent version equals the current one, "Show me online only in the lobby" off | nothing; the app connects | no | — |
+| S3b | The app starts | as S3, but "Show me online only in the lobby" on | nothing; the app connects only when the user opens the lobby or a pairing screen, or a game starts ([Controls](#controls)) | no | — |
+| S4 | The app starts | online mode on, stored consent version lower than the current one | no connection; the "Online privacy" page shows the switch as on and under it the line "Online mode paused" of W-CHANGE; text W-CHANGE, which takes the place of layer 1, when the user opens an online feature or taps that line; tapping the switch turns the online mode off as in row S11 | only the online features | new consent |
+| S5 | The user taps "Not now" | — | nothing more; the entry points stay; S1 again only after the next user action. On the join page the invite stays in memory until the page closes, so turning the online mode on later in the same visit still continues the pairing | no | — |
+| S6 | Pairing | every pairing | the SAS comparison of ADR 0006; no skip, no "verified" badge (owner decision 4) | yes | security step |
+| S7 | The player challenges a contact or accepts a challenge | no IP choice stored for this contact, global "Hide my IP address" off | text W-IP inside the challenge screen, with the per-contact box. When the player sends or accepts the challenge, the app stores the choice for this contact: "hidden" if the box is ticked, "direct" if not. A player who leaves the challenge screen without sending or accepting stores nothing and sees W-IP again next time | part of the challenge screen | information and control |
+| S8 | as S7 | a choice stored for this contact, global "Hide my IP address" off | one line: for "direct", "Direct: [name] sees your IP address · Change"; for "hidden", "Hidden: through a Cloudflare server · Change" | no | information |
+| S9 | The connection uses the relay | first time on this device | the connection status line shows W-RELAY for 5 seconds, then only the relay icon with its label. W-RELAY has two forms: with the second sentence "[name] does not see your IP address" only while this player's own "Hide my IP address" is on, globally or for this contact; otherwise only the first sentence, because the setup messages have already given the other player the address ([Terms](#terms), direct path) | no | information |
+| S10 | "Hide my IP address" is on, globally or for this contact; the side with the setting on asks for TURN credentials and sees this row | the relay cannot be used: the server answers the client's `turn` request with an error ([P3 spec][spec-p3], "Client to server"), or the relayed connection fails: its ICE connection state becomes `failed`, or it is not `connected` 15 seconds after the TURN credentials arrived (this ADR's choice; if phase P4 sets another timeout for relayed connections, this row uses that one) | text W-RELAY-BUSY, with the first line that matches the cause ([W-RELAY-BUSY](#w-relay-and-w-relay-busy-the-relay)), and "Try later" and "Play directly this time" | yes | control |
+| S11 | The user turns the online mode off | — | the switch acts at once; then text W-OFF with "Keep for later" and "Delete now"; closing W-OFF without a choice counts as "Keep for later" | no | withdrawal |
+| S12 | The user opens the privacy notice | — | layer 3 | no | information |
+
+### Consent record and versioning
+
+- The consent text is layer 1 (with the age line of W-AGE and the warning that W-GLOBAL repeats), layer 2, W-CHANGE, and the sections of layer 3 that describe the online mode (headings 2 and 4 to 15 of the [outline](#outline-of-the-privacy-notice-page)). Headings 1, 3 and 16 of layer 3 summarise or cover only the static app and the imprint; a change there raises only the text revision. The just-in-time texts W-IP, W-RELAY, W-RELAY-BUSY, W-OFF, W-RESET and W-IOS are not consent text: they repeat facts of layers 1 to 3 when the facts apply, and a change to them raises no number. Whoever changes a fact in layers 1 to 3 also checks these texts against it.
+- The consent text has a **consent version**, a whole number that starts at 1, and a **text revision**, a whole number per consent version that starts at 0. The first published text is therefore version 1.0. Both stand in layer 1 and layer 3.
+- Phase P6 keeps both numbers, the date of the text revision and the date of the last check of Cloudflare's DPF listing as constants in one new source file in `web/src/online/`, for example a file `consent.ts`, which does not exist yet. The app shows these values in the square brackets of W-CONSENT, W-DETAILS and layer 3; layer 3 holds a placeholder for each value, not the value itself, so a new date changes no hashed text. The test of [Consequences](#consequences) compares the stored consent version with this constant.
+- The texts of layers 1 and 2 and of W-CHANGE get i18n keys that start with `online.consent.` in `web/src/i18n/en.json` and `web/src/i18n/de.json`; the just-in-time texts get keys that start with `online.` but not with `online.consent.`. Layer 3 is one page per language; phase P8 decides whether it lives in these files, then also under `online.consent.`, or in page files of its own. Whoever changes a consent text raises the numbers in the same commit. A unit test of phase P6 makes sure that no such change goes unnoticed. It computes a SHA-256 hash over the English and German values of all `online.consent.` keys, and over the whole layer 3 page files if phase P8 uses them. It compares that hash with a hash stored in the same source file as the constants. So a changed text fails the test until the author stores the new hash. The test enforces only the hash, not the numbers: storing the new hash alone makes it pass. The author raises the numbers, and because the hash and the numbers stand in the same file, whoever reviews the commit sees whether both changed. Every change of layer 3 raises at least the text revision, so the hash may cover all of it. The test cannot tell a material change from another one; the author decides that by the list below. Until the first public release the numbers stay at 1.0, because nobody has consented to an earlier text; only the hash changes.
+- The owner updates the DPF check date after each check of the listing ([Consequences](#consequences), "Before public launch"; [When to revisit](#when-to-revisit)). A new date alone raises neither number. If the listing shows Cloudflare as no longer "Active", the transfer basis changes to the SCC, and that is a material change.
+- The app writes a consent record when the user taps "Turn on online mode" in layer 1 or "Keep online mode on" in W-CHANGE. The record holds the consent version, the text revision, the language and the time in UTC. The new record replaces the old one, so row S4 does not fire again. "Turn it off" in W-CHANGE acts like the switch in Settings (row S11). The record never leaves the device.
+- The stored setting "online mode" (on or off) is separate from the record. Rows S1, S3, S3b and S4 read the setting; rows S3, S3b and S4 also read the consent version in the record. If the setting is on but no record exists, or the record holds a consent version higher than the current one (after a rollback of the app), the app sets the setting to off and connects nothing; the next user action that opens an online feature shows layer 1 (row S1). Turning the online mode off sets the setting to off and adds the time of withdrawal in UTC to the record. "Keep for later" keeps that ended record; "Delete now" deletes it with the other online data.
+- A **material change** raises the consent version and resets the text revision to 0. Material changes are: a new purpose; a new recipient or processor; a new country or region of processing beyond what layer 1 already says (Cloudflare's worldwide locations and the USA), for example a new provider in another country, or giving up the jurisdiction `eu` of the Durable Object after layer 3 has named it (a new Cloudflare location is no material change); a new category of data; a longer storage period; another controller; another legal basis; a change in how users exercise their rights. This list follows WP260 rev.01 paras. 29 and 30, which name "enlargement of the categories of recipients or introduction of transfers to a third country" as fundamental changes.
+- Every other change, such as a typo, clearer wording or a new translation, raises only the text revision. The app does not ask again; layer 3 shows the new date.
+- After a material change the app shows text W-CHANGE instead of layer 1, before any connection (row S4). W-CHANGE lists in one to three lines what changed and why, and links to layer 3.
+- The repository keeps the texts in `web/src/i18n/en.json` and `web/src/i18n/de.json`, the layer 3 pages wherever phase P8 puts them, and a "Changes" list in layer 3. The git history is the archive of every version.
+- Turning the online mode off ends the consent. Turning it on again shows layer 1 again, because a new consent needs the information again.
+
+**Origin:** GDPR Art. 7(1) and 13(3); WP260 rev.01 paras. 29 to 31; the plan's rule that the consent is versioned ([Context](#context), item 3). **Rationale:** the record lets the app tell which text a user accepted without any server-side data; the split into version and revision keeps the app from asking again for a typo, which would train users to click through (B5). **Limits:** the record is on the device, so it proves nothing to a third party by itself; whether the code, the tests and the git history together demonstrate consent is lawyer point [L8](#points-for-a-lawyer).
+
+### What the app never does
+
+1. It sends no request to the signalling server, to STUN or to TURN before the user taps "Turn on online mode", and none after the user turns the online mode off. An end-to-end test checks both; it extends the plan's test, which checks only requests to the Worker before consent ([Context](#context), item 1).
+2. It pre-selects nothing, highlights neither answer, and gives "Not now" the same size, style and colour as "Turn on online mode".
+3. It shows the consent screen only after a user action: no pop-up at app start, no timer, no badge or red dot, no reminder after "Not now".
+4. It makes the offline game neither worse nor busier when the user refuses.
+5. It never falls back to a direct path while "Hide my IP address" is on (design rule 7).
+6. It uses no emotional pressure ("Your friends are waiting", "Don't miss out") and no shaming refusal text ("No, I prefer playing alone").
+7. It never hides the switch that turns the online mode off and adds no step to turning it off; only the irreversible actions "Delete" and "Reset" ask for confirmation.
+8. It keeps the meaning of a setting across versions; a changed meaning is a material change.
+9. It makes no claim beyond the facts: no "verified" badge (owner decision 4), and no "anonymous", "GDPR compliant", "EU servers" or "no data leave your device".
+10. It contains no analytics, tracking, advertising or third-party embeds.
+11. It never mixes consent into terms of use, into the SAS step or into the iOS warning.
+12. It asks for no age and stores none.
+
+**Origin:** EDPB Guidelines 03/2022 (deceptive design patterns); EDPB 05/2020 paras. 87 to 89 and 114; the CNIL campaigns on refusing as easily as accepting; owner decisions 2 and 4; the plan (no request before consent). **Rationale:** each item removes one pattern that the studies of B3, B5 and B10 show to shift choices or to wear out attention. **Limits:** item 1 does not cover the download of the app itself from its host (D1), which happens before any choice and is covered by layer 3.
+
+## Draft UI texts
+
+These are drafts for phase P6. The owner decides whether they stay ([open question 9](#open-questions-for-the-owner)). They target grade 8. The English layer 1 has 261 words and a Flesch-Kincaid grade of about 4.5, measured on 2026-12-06 over the English draft of W-CONSENT below, with headings, buttons, links and the small print. The method: drop the Markdown marks; a word is any space-separated token with a letter or digit, so a placeholder such as `<operator name>` counts as two words; a sentence ends at ".", "!" or "?", and a line without one, such as a heading or the button row, counts as one sentence; syllables are groups of the vowels a, e, i, o, u and y per word, minus one when the word has more than one group and ends in "e" but not in "le"; at least one per word; grade = 0.39 × words per sentence + 11.8 × syllables per word − 15.59. The syllable rule is a heuristic, and counting headings and button rows as sentences lowers the grade, so the real grade is likely somewhat higher (inferred). The German texts were not measured. The German texts use "du", as the app does (`web/src/i18n/de.json`). Square brackets mark values that the app fills in, angle brackets the operator's details. Each text has an ID that phase P6 maps to i18n keys.
+
+Two facts of the [Data inventory](#data-inventory) shape the texts. First, the names that a player types for contacts never leave the device. The server learns no names; a contact learns presence, fingerprint, public keys, the moves ([ADR 0006, "Who learns what"][adr6-who]) and, unless the player hides it, the IP address, through the setup messages and on a direct path ([Terms](#terms), direct path; [ADR 0006, Residual risks][adr6-risks], item 2). Second, Cloudflare publishes no retention period for the IP addresses it processes at its edge, for STUN or for TURN ([privacy policy][cf-privacy], [TURN FAQ (frequently asked questions)][cf-turn-faq], read). The texts therefore say "Cloudflare does not say how long it keeps IP addresses" instead of a number.
+
+### W-CONSENT: layer 1
+
+**English**
+
+> **Play online with your contacts**
+>
+> Online mode lets you play with people you add as contacts. It stays off until you turn it on.
+>
+> **What happens when you turn it on**
+>
+> - Your device connects to Cloudflare, a company that runs servers for this app. This is how your contacts find you and how games start. Cloudflare sees your IP address, your address on the internet. It can show roughly where you are and which internet provider you use.
+> - Your moves are encrypted. Only you and the other player can read them. Nobody else can, not Cloudflare and not the operator.
+> - Unless you hide your IP address, the other player can see it. If you hide it, the game runs through a Cloudflare server.
+> - Your online identity and your contacts are saved only on this device. There is no account.
+>
+> **⚠ Your data can leave your country and the EU**
+>
+> Cloudflare is a US company with servers all over the world. Your IP address goes to the Cloudflare server nearest to you. That server can be in another country, also outside the EU. Cloudflare can also send data to the USA, where authorities can demand data from US companies.
+>
+> If you are under 16, a parent or guardian must agree first.
+>
+> You can turn online mode off at any time in Settings. While online mode is off, the app sends nothing for it. By tapping "Turn on online mode", you agree to this.
+>
+> [Turn on online mode] [Not now]
+>
+> More details · Privacy notice
+>
+> Operator: `<operator name>`, `<contact address>`. Text version [n].[r] of [date].
+
+**Deutsch**
+
+> **Online mit deinen Kontakten spielen**
+>
+> Im Online-Modus spielst du mit Menschen, die du als Kontakt hinzugefügt hast. Er bleibt aus, bis du ihn einschaltest.
+>
+> **Was passiert, wenn du ihn einschaltest**
+>
+> - Dein Gerät verbindet sich mit Cloudflare. Diese Firma betreibt Server für diese App. So finden dich deine Kontakte, und so starten Spiele. Cloudflare sieht dabei deine IP-Adresse, also deine Adresse im Internet. Sie zeigt ungefähr, wo du bist und welchen Internetanbieter du nutzt.
+> - Deine Züge sind verschlüsselt. Nur du und dein Mitspieler könnt sie lesen. Sonst niemand, auch nicht Cloudflare oder der Betreiber.
+> - Wenn du deine IP-Adresse nicht verbirgst, kann dein Mitspieler sie sehen. Wenn du sie verbirgst, läuft das Spiel über einen Server von Cloudflare.
+> - Deine Online-Identität und deine Kontakte speichert nur dieses Gerät. Es gibt kein Konto.
+>
+> **⚠ Deine Daten können dein Land und die EU verlassen**
+>
+> Cloudflare ist eine Firma aus den USA mit Servern auf der ganzen Welt. Deine IP-Adresse geht an den Cloudflare-Server, der dir am nächsten ist. Dieser Server kann in einem anderen Land stehen, auch außerhalb der EU. Cloudflare kann Daten auch in die USA schicken. Dort können Behörden Daten von US-Firmen verlangen.
+>
+> Wenn du unter 16 bist, muss zuerst ein Elternteil oder eine andere sorgeberechtigte Person zustimmen.
+>
+> Du kannst den Online-Modus jederzeit in den Einstellungen ausschalten. Solange er aus ist, sendet die App nichts für den Online-Modus. Mit „Online-Modus einschalten“ stimmst du dem zu.
+>
+> [Online-Modus einschalten] [Jetzt nicht]
+>
+> Mehr erfahren · Datenschutzerklärung
+>
+> Betreiber: `<operator name>`, `<contact address>`. Textversion [n].[r] vom [date].
+
+### W-DETAILS: layer 2
+
+Each heading is a section that expands. The app fills in the square brackets: [date] is the date of the last check of Cloudflare's DPF listing, from the constants of [Consent record and versioning](#consent-record-and-versioning); [link] is the in-app link to the privacy notice page (layer 3).
+
+**English**
+
+> **What goes where**
+>
+> - To Cloudflare's game server: your IP address, the time, and secret codes that let your contacts find you. The server does not save your IP address. While you are connected, and for up to a minute after, it keeps a scrambled form of it to stop abuse.
+> - To Cloudflare's connection helper (STUN): your IP address, so that your device can find a direct path to the other player.
+> - To Cloudflare's relay (TURN): the IP addresses of both players, when you play and how much data you send. This happens only when a direct path does not work or when one of you hides the IP address. The game itself stays encrypted.
+> - To the other player: your IP address, unless you hide it. The other player's app gets it while the game is set up, also if the game then runs through Cloudflare's relay.
+> - When you add a contact, the server keeps encrypted pairing data for at most 49 hours.
+> - Invite links: anyone who sees your link can try to use it for 24 hours. Show the QR code in person when you can.
+>
+> **How long**
+>
+> Cloudflare does not say how long it keeps IP addresses. When the firewall blocks a request, the operator can see its IP address for up to 31 days. Everything on your device stays until you delete it or your browser removes it (see "On this device").
+>
+> **Where**
+>
+> Cloudflare handles your data at the location nearest to you and can send it to the USA. The EU has decided that US companies on the "Data Privacy Framework" list protect data well enough. Cloudflare is on that list (checked on [date]). A court case against this EU decision is open. If the decision falls, Cloudflare's contract uses the EU's standard contract clauses instead.
+>
+> **On this device**
+>
+> This device saves:
+>
+> - your online identity (a secret key),
+> - your contacts, with the names you gave them,
+> - a note of what you agreed to.
+>
+> Backups of your device can contain them too. Anyone with such a backup could pretend to be you to your contacts. If you lose a device or a backup, use "Reset online identity". On iPhone and iPad, Safari can delete these data if you do not use the app for a while. Add the app to your Home Screen to keep them.
+>
+> **Why, and on what legal basis**
+>
+> To let you play online: your consent. To stop abuse, such as floods of requests, the server limits requests per IP address: legitimate interest. Both legal bases come from Article 6(1) of the EU's General Data Protection Regulation (GDPR), points (a) and (f).
+>
+> **Your choices**
+>
+> In Settings › Online privacy:
+>
+> - Turn online mode off
+> - Hide your IP address in all games
+> - Show me online only in the lobby
+> - Delete all online data
+> - Reset online identity
+>
+> On the page of a contact, which Online privacy links to:
+>
+> - Hide your IP address in games with this contact
+> - Hide from this contact: neither of you sees the other online, and you cannot play each other
+> - Delete this contact
+>
+> **Who is responsible**
+>
+> `<operator name>`, `<postal address>`, `<contact address>`. Full privacy notice: [link].
+
+**Deutsch**
+
+> **Was wohin geht**
+>
+> - An den Spielserver von Cloudflare: deine IP-Adresse, die Uhrzeit und geheime Codes, über die dich deine Kontakte finden. Der Server speichert deine IP-Adresse nicht. Solange du verbunden bist, und bis zu einer Minute danach, behält er eine unkenntlich gemachte Form davon, um Missbrauch zu stoppen.
+> - An den Verbindungshelfer von Cloudflare (STUN): deine IP-Adresse. So findet dein Gerät einen direkten Weg zu deinem Mitspieler.
+> - An den Weiterleitungsserver von Cloudflare (TURN): die IP-Adressen beider Spieler, wann ihr spielt und wie viele Daten ihr sendet. Das passiert nur, wenn kein direkter Weg klappt oder wenn einer von euch seine IP-Adresse verbirgt. Das Spiel selbst bleibt verschlüsselt.
+> - An deinen Mitspieler: deine IP-Adresse, wenn du sie nicht verbirgst. Die App deines Mitspielers bekommt sie, während das Spiel aufgebaut wird, auch wenn das Spiel dann über den Weiterleitungsserver von Cloudflare läuft.
+> - Wenn du einen Kontakt hinzufügst, hält der Server verschlüsselte Daten dafür höchstens 49 Stunden.
+> - Einladungslinks: Wer deinen Link sieht, kann ihn 24 Stunden lang ausprobieren. Zeig lieber den QR-Code, wenn ihr euch trefft.
+>
+> **Wie lange**
+>
+> Cloudflare sagt nicht, wie lange es IP-Adressen speichert. Wenn die Firewall eine Anfrage blockiert, sieht der Betreiber deren IP-Adresse bis zu 31 Tage lang. Alles auf deinem Gerät bleibt, bis du es löschst oder dein Browser es entfernt (siehe „Auf diesem Gerät“).
+>
+> **Wo**
+>
+> Cloudflare verarbeitet deine Daten am Standort, der dir am nächsten ist, und kann sie in die USA schicken. Die EU hat entschieden: US-Firmen auf der Liste des „Data Privacy Framework“ schützen Daten ausreichend. Cloudflare steht auf dieser Liste (geprüft am [date]). Gegen diese Entscheidung der EU läuft ein Gerichtsverfahren. Fällt die Entscheidung, gelten in Cloudflares Vertrag stattdessen die Standardvertragsklauseln der EU.
+>
+> **Auf diesem Gerät**
+>
+> Dieses Gerät speichert:
+>
+> - deine Online-Identität (einen geheimen Schlüssel),
+> - deine Kontakte, mit den Namen, die du ihnen gegeben hast,
+> - einen Vermerk, wozu du zugestimmt hast.
+>
+> Auch Sicherungskopien deines Geräts können diese Daten enthalten. Wer so eine Sicherung hat, könnte sich bei deinen Kontakten als du ausgeben. Wenn du ein Gerät oder eine Sicherung verlierst, nutze „Online-Identität zurücksetzen“. Auf iPhone und iPad kann Safari diese Daten löschen, wenn du die App eine Weile nicht nutzt. Füge die App zum Home-Bildschirm hinzu, damit sie bleiben.
+>
+> **Warum, und auf welcher Rechtsgrundlage**
+>
+> Damit du online spielen kannst: deine Einwilligung. Um Missbrauch zu stoppen, etwa eine Flut von Anfragen, begrenzt der Server die Anfragen je IP-Adresse: berechtigtes Interesse. Beide Rechtsgrundlagen stehen in Art. 6 Abs. 1 der Datenschutz-Grundverordnung (DSGVO) der EU, Buchstaben a und f.
+>
+> **Deine Möglichkeiten**
+>
+> Unter Einstellungen › Online-Privatsphäre:
+>
+> - Online-Modus ausschalten
+> - IP-Adresse in allen Spielen verbergen
+> - Nur in der Lobby online zeigen
+> - Alle Online-Daten löschen
+> - Online-Identität zurücksetzen
+>
+> Auf der Seite eines Kontakts, auf die Online-Privatsphäre verlinkt:
+>
+> - IP-Adresse in Spielen mit diesem Kontakt verbergen
+> - Vor diesem Kontakt verbergen: Ihr seht einander nicht online und könnt nicht miteinander spielen
+> - Diesen Kontakt löschen
+>
+> **Wer verantwortlich ist**
+>
+> `<operator name>`, `<postal address>`, `<contact address>`. Vollständige Datenschutzerklärung: [link].
+
+### W-GLOBAL: the warning on its own
+
+The "Online privacy" page in Settings and heading 6 of layer 3 repeat the warning of layer 1 word for word, under the same heading, so that the user meets one wording everywhere. On the "Online privacy" page the warning stands at the top, above the switch, and shows also while the online mode is off; which controls the page shows in that state says the paragraph after the table of [Controls](#controls).
+
+### W-IP: before the first game with a contact
+
+**English**
+
+> **Your IP address in games with [name]**
+>
+> [name] can see your IP address. It shows roughly where you are and which internet provider you use.
+>
+> [ ] Hide my IP address in games with [name]
+>
+> The game then runs through a Cloudflare server. It can be a little slower.
+
+**Deutsch**
+
+> **Deine IP-Adresse in Spielen mit [name]**
+>
+> [name] kann deine IP-Adresse sehen. Sie zeigt ungefähr, wo du bist und welchen Internetanbieter du nutzt.
+>
+> [ ] Meine IP-Adresse in Spielen mit [name] verbergen
+>
+> Das Spiel läuft dann über einen Server von Cloudflare. Es kann etwas langsamer sein.
+
+### W-RELAY and W-RELAY-BUSY: the relay
+
+W-RELAY-BUSY starts with one of four first lines, chosen by the cause (row S10). Only the daily budget restarts at a known time, 00:00 UTC. The server answers `turn_unavailable` both when the budget is used up and when Cloudflare's TURN service fails ([P3 spec][spec-p3], "TURN credentials" and "Failure modes"). The app cannot tell the two causes apart, so line A names both. It gives the restart time of the daily limit only; no line promises a time by which the relay works again.
+
+| Cause | First line |
+|---|---|
+| `turn_unavailable` | A |
+| `rate_limited` | B |
+| `no_peer` | C |
+| the relayed connection fails | D |
+| `not_subscribed` or `bad_request` | D |
+
+The server answers `not_subscribed` when the asking connection does not hold the token, and `bad_request` when a field is malformed ([P3 spec][spec-p3], "Client to server" and "TURN credentials"). A correct client sends `turn` only for a token it holds and in the format of the spec, so both answers mean a fault of the app or a lost subscription, not a busy relay. Line D is therefore the honest description.
+
+"Try later" ends this game start: the app closes the challenge screen, ends the challenge or the acceptance, and tells the other player through an app message that the game did not start. App messages are the encrypted messages between the two apps whose format phase P5 defines, among them the challenge and its acceptance ([ADR 0006, Signalling blobs](0006-online-crypto-suite-and-threat-model.md#signalling-blobs)); the challenge screen has no game connection yet, so this message goes as a setup message through the server, like the challenge itself; phase P6 writes that text. The app does not retry on its own; the player challenges again later. "Play directly this time" starts this one game as if "Hide my IP address" were off, so the other player gets the IP address; the stored choice for the contact and the global setting stay as they are.
+
+**English**
+
+> W-RELAY, while "Hide my IP address" is on: Connected through a Cloudflare server. [name] does not see your IP address.
+>
+> W-RELAY, otherwise: Connected through a Cloudflare server.
+>
+> Label of the relay icon (row S9): Via Cloudflare
+>
+> W-RELAY-BUSY:
+>
+> - A: The Cloudflare server for hidden IP addresses is not available right now. Either it has a problem, or its daily limit for all players is used up. The daily limit starts again at [local time of 00:00 UTC].
+> - B: You asked for the Cloudflare server too often. Wait a minute, then try again.
+> - C: The Cloudflare server for hidden IP addresses cannot connect you and [name]. This happens when [name] is no longer online, or when you both use the same internet connection, for example the same Wi-Fi.
+> - D: The connection through the Cloudflare server failed.
+>
+> Or play directly this time; then [name] sees your IP address.
+>
+> [Try later] [Play directly this time]
+
+**Deutsch**
+
+> W-RELAY, solange „IP-Adresse verbergen“ an ist: Verbunden über einen Server von Cloudflare. [name] sieht deine IP-Adresse nicht.
+>
+> W-RELAY, sonst: Verbunden über einen Server von Cloudflare.
+>
+> Beschriftung des Relay-Symbols (Zeile S9): Über Cloudflare
+>
+> W-RELAY-BUSY:
+>
+> - A: Der Cloudflare-Server für verborgene IP-Adressen ist gerade nicht erreichbar. Entweder hat er ein Problem, oder sein Tageslimit für alle Spieler ist aufgebraucht. Das Tageslimit beginnt um [Ortszeit von 00:00 UTC] neu.
+> - B: Du hast den Cloudflare-Server zu oft angefragt. Warte eine Minute und versuch es dann noch einmal.
+> - C: Der Cloudflare-Server für verborgene IP-Adressen kann dich nicht mit [name] verbinden. Das passiert, wenn [name] nicht mehr online ist oder wenn ihr dieselbe Internetverbindung nutzt, zum Beispiel dasselbe WLAN.
+> - D: Die Verbindung über den Cloudflare-Server ist fehlgeschlagen.
+>
+> Oder spiel dieses Mal direkt; dann sieht [name] deine IP-Adresse.
+>
+> [Später versuchen] [Dieses Mal direkt spielen]
+
+### W-OFF: withdrawal
+
+**English**
+
+> Switch on the Online privacy page: **Online mode** · On: your contacts can see when you are online. The settings below can limit that.
+>
+> After turning it off: **Online mode is off.** The app has closed all online connections. Your online identity and your contacts are still saved on this device, so you can turn online mode on again later.
+>
+> [Keep for later] [Delete now]
+>
+> Before deleting: **Delete all online data?** This deletes your online identity, your contacts, your open invites, your online games and your online settings on this device. You cannot undo this. To play again, you have to add each contact again. Ask your contacts to delete you from their list.
+>
+> [Delete] [Cancel]
+
+**Deutsch**
+
+> Schalter auf der Seite Online-Privatsphäre: **Online-Modus** · An: Deine Kontakte sehen, wann du online bist. Die Einstellungen darunter können das einschränken.
+>
+> Nach dem Ausschalten: **Der Online-Modus ist aus.** Die App hat alle Online-Verbindungen beendet. Deine Online-Identität und deine Kontakte bleiben auf diesem Gerät gespeichert. So kannst du den Online-Modus später wieder einschalten.
+>
+> [Für später behalten] [Jetzt löschen]
+>
+> Vor dem Löschen: **Alle Online-Daten löschen?** Das löscht auf diesem Gerät deine Online-Identität, deine Kontakte, deine offenen Einladungen, deine Online-Spiele und deine Online-Einstellungen. Das lässt sich nicht rückgängig machen. Um wieder zu spielen, musst du jeden Kontakt neu hinzufügen. Bitte deine Kontakte, dich aus ihrer Liste zu löschen.
+>
+> [Löschen] [Abbrechen]
+
+### W-RESET: reset online identity
+
+**English**
+
+> **Reset online identity**
+>
+> Creates a new online identity and deletes all your contacts and open invites. Your general settings and games stay. Use this if you lost a device or a backup. Your contacts must add you again and should delete your old entry.
+>
+> [Reset] [Cancel]
+
+**Deutsch**
+
+> **Online-Identität zurücksetzen**
+>
+> Erstellt eine neue Online-Identität und löscht alle deine Kontakte und offenen Einladungen. Deine allgemeinen Einstellungen und Spiele bleiben. Nutze das, wenn du ein Gerät oder eine Sicherung verloren hast. Deine Kontakte müssen dich neu hinzufügen und sollten deinen alten Eintrag löschen.
+>
+> [Zurücksetzen] [Abbrechen]
+
+### W-AGE: age statement
+
+**English**
+
+> Layer 1: If you are under 16, a parent or guardian must agree first.
+>
+> Layer 3: Online mode is not meant for children under 16 without the agreement of a parent or guardian. The app does not ask for your age and does not save it.
+
+**Deutsch**
+
+> Ebene 1: Wenn du unter 16 bist, muss zuerst ein Elternteil oder eine andere sorgeberechtigte Person zustimmen.
+>
+> Ebene 3: Der Online-Modus ist nicht für Kinder unter 16 gedacht, wenn kein Elternteil und keine andere sorgeberechtigte Person zugestimmt hat. Die App fragt nicht nach deinem Alter und speichert es nicht.
+
+### W-IOS: Safari tab on iPhone and iPad
+
+WebKit's announcement of 2020-03-24 gives seven days, which this ADR did not re-verify for current iOS ([ADR 0006, Key storage][adr6-keys]). The texts therefore say "some days" ("einige Tage"). Phase P6 replaces these words with a number only if a current Apple or WebKit source states it; a test on a device would need days of Safari use and is not planned.
+
+Other browsers on iOS and iPadOS, such as Chrome, Firefox and Edge, get no W-IOS in v1. `isIosSafari` excludes them, delegated decision 6d names only the Safari tab, and this ADR did not check whether these browsers delete site data in the same way (unknown). The review after the first tests decides whether they need a variant of W-IOS.
+
+**English**
+
+> **Add the app to your Home Screen first**
+>
+> On iPhone and iPad, Safari can delete this app's data after some days in which you use Safari but not this app. You would lose your online identity and your contacts. Add the app to your Home Screen to keep them.
+>
+> [Show me how] [Continue in Safari]
+>
+> One-line hint in the lobby (row S2b): Safari can delete your contacts. Add the app to your Home Screen · Show me how
+
+**Deutsch**
+
+> **Füge die App zuerst zum Home-Bildschirm hinzu**
+>
+> Auf iPhone und iPad kann Safari die Daten dieser App löschen, wenn du einige Tage lang Safari nutzt, diese App aber nicht. Dann wären deine Online-Identität und deine Kontakte weg. Füge die App zum Home-Bildschirm hinzu, damit sie bleiben.
+>
+> [Zeig mir, wie] [In Safari weiter]
+>
+> Einzeiliger Hinweis in der Lobby (Zeile S2b): Safari kann deine Kontakte löschen. Füge die App zum Home-Bildschirm hinzu · Zeig mir, wie
+
+The button "Show me how" and the link of the same name in the lobby hint get a new key under `online.`, like the rest of W-IOS. Tapping either shows the install instruction below the text, unchanged from the existing key `pwa.install.ios` in `web/src/i18n/en.json` and `web/src/i18n/de.json`: "To install the app, tap Share, then “Add to Home Screen”." The existing iOS install hint (`web/src/ui/PwaUi.tsx`) shows the same text.
+
+### W-CHANGE: after a material change
+
+**English**
+
+> **Online mode has changed**
+>
+> Online mode now handles your data differently:
+>
+> [one to three short lines: what changed and what it means for you]
+>
+> Online mode is paused until you decide.
+>
+> [Keep online mode on] [Turn it off]
+>
+> Full privacy notice
+>
+> Line under the switch on the Online privacy page (row S4): Online mode paused. Tap to decide.
+
+**Deutsch**
+
+> **Der Online-Modus hat sich geändert**
+>
+> Der Online-Modus geht jetzt anders mit deinen Daten um:
+>
+> [eine bis drei kurze Zeilen: was sich ändert und was es für dich bedeutet]
+>
+> Bis du entscheidest, ist der Online-Modus pausiert.
+>
+> [Online-Modus anlassen] [Ausschalten]
+>
+> Vollständige Datenschutzerklärung
+>
+> Zeile unter dem Schalter auf der Seite Online-Privatsphäre (Zeile S4): Online-Modus pausiert. Tippe, um zu entscheiden.
+
+### Notes for phase P6
+
+- Layer 1 is longer than one phone screen at 360 CSS pixels width. The text scrolls; the two buttons stay fixed at the bottom, side by side, and the details expand below the text.
+- The two buttons of layer 1 get the same component and variant, and so do the two buttons of W-CHANGE. Neither "Turn on online mode" nor "Keep online mode on" is the default button of its dialog; Enter does nothing until one button has focus.
+- The warning box reuses the style of the warnings of the net engines (the neural-network engines `net-wasm` and `net-webgpu`, [web UI, net engines](../web-ui.md#net-engines)), the class `ml-netwarn__item` in `web/src/ui/net.css`. That style has the background `--ml-color-info-bg` and a left border in `--ml-color-ink`, both from `web/design/tokens.css`. The box adds the existing icon `alert` of the `Icon` component (`web/src/ui/primitives.tsx`, used for example in `web/src/ui/Screens.tsx`) and a text label, so that it does not depend on colour alone. The app has no caution colour, and phase P6 adds none. `--ml-color-danger` marks errors and illegal moves in `web/src/ui/ui.css` (checked on 2026-12-06), and a warning about data flows is no error.
+- The relay indicator is an icon with a text label in the connection status, not a toast that hides the board.
+- Missing translations fall back to English, never to an empty string.
+
+## Outline of the privacy notice page
+
+Layer 3 is one page per language, reachable from the footer, the About page, layer 1, W-DETAILS and Settings; the footer and the About page reach it also without the online mode. Each heading carries the GDPR item it answers.
+
+| # | English heading | German heading | Content | GDPR item |
+|---|---|---|---|---|
+| 1 | At a glance | Auf einen Blick | five rows: what, who, where, how long, your choices; written from the data inventory | — (B9) |
+| 2 | Who is responsible | Wer verantwortlich ist | `<operator name>`, `<postal address>`, `<contact address>`; no data protection officer | Art. 13(1)(a), (b) |
+| 3 | Using the app without online mode | Die App ohne Online-Modus | the host logs IP addresses (D1); settings and games in `localStorage`; no cookies, no tracking, no analytics, no external fonts | Art. 13(1)(c), (e) |
+| 4 | Online mode: what happens and why | Online-Modus: was passiert und warum | D2 to D10, D16; purposes; legal bases (consent; legitimate interest for abuse protection, with the interest named) | Art. 13(1)(c), (d) |
+| 5 | Who receives data | Wer Daten erhält | Cloudflare as processor; Cloudflare's own Network Data; GitHub; other players; nobody else; no sale, no advertising | Art. 13(1)(e) |
+| 6 | Data outside the EU | Daten außerhalb der EU | the warning W-GLOBAL; DPF adequacy decision; Cloudflare's listing with the date checked, filled in from the constant of [Consent record and versioning](#consent-record-and-versioning); the pending appeal C-703/25 P; SCC fallback and where to read them (Cloudflare DPA) | Art. 13(1)(f) |
+| 7 | How long data are kept | Wie lange Daten gespeichert werden | table from the data inventory; "Cloudflare does not publish a period" where true | Art. 13(2)(a) |
+| 8 | Data on your device | Daten auf deinem Gerät | D14; storage under § 25(2) no. 2 TDDDG; backups; Safari's deletion rule; how to delete | § 25 TDDDG; Art. 13(2)(a) |
+| 9 | Your choices | Deine Möglichkeiten | the [Controls](#controls) table in plain words | Art. 7(3), 13(2)(c) |
+| 10 | Your rights | Deine Rechte | access, rectification, erasure, restriction, objection to the abuse protection, portability; withdrawal "at any time, without affecting the lawfulness of processing based on consent before its withdrawal"; complaint to a supervisory authority, naming `<supervisory authority>`; the operator cannot identify players (Art. 11) | Art. 11(2), 13(2)(b) to (d) |
+| 11 | Is it required? | Musst du das? | no; without consent the offline game works as before | Art. 13(2)(e) |
+| 12 | Children | Kinder | text W-AGE, layer 3 version | Art. 8, 12(1) |
+| 13 | Security | Sicherheit | end-to-end encryption; the signalling Worker writes no logs; Cloudflare's firewall keeps blocked requests for up to 31 days (D11); Cloudflare's own Network Data (D13); what remains visible (IP addresses, timing); backups | Art. 32 (information only) |
+| 14 | No automated decisions | Keine automatisierten Entscheidungen | none | Art. 13(2)(f) |
+| 15 | Changes to this notice | Änderungen | consent version and text revision; list of changes with dates | Art. 13(3); B11 |
+| 16 | Imprint | Impressum | name and address (MStV § 18(1)); may be a page of its own | MStV § 18(1) |
+
+## Where this ADR departs from the plan
+
+1. **Withdrawal keeps the local data unless the user deletes them.** The plan said that withdrawing consent deletes keys, contacts and the invite mailbox. This ADR stops every connection at once and then offers "Keep for later" and "Delete now" (text W-OFF). A switch that deletes all pairings in one tap is easy to hit by mistake and cannot be undone. What ends the operator's processing is that the app stops connecting (inferred; [L10](#points-for-a-lawyer)). The mailbox on the server still ends by expiry, as in the plan, but within 49 hours instead of the plan's 24 hours (D6; the plan's value as quoted in the [P3 spec][spec-p3], "Invite mailbox", Origin: "the plan (TTL 24 h, encrypted)").
+2. **The consent text is longer and more precise than the plan's three bullets ([Context](#context), item 2).** It also names Cloudflare's worldwide locations, the USA, access by US authorities, the encryption, the data on the device, the age statement and the operator.
+3. **The plan's "may be stored (logs, rate limits)" becomes concrete.** The Worker stores no IP address. Firewall events keep IP addresses for up to 31 days. Cloudflare publishes no period for its own logs.
+
+## Consequences
+
+- **Phase P6** builds layers 1 and 2 and the "Online privacy" settings page. It also builds the IP notice inside the challenge screen, the relay indicator, the iOS warning, the withdrawal and delete flows, and the consent record. It adds the i18n keys for the W texts in English and German. It builds the links "Privacy notice" of layer 1, [link] of W-DETAILS, the link on the "Online privacy" page in Settings, the footer and the About page to one route of layer 3. Until phase P8 has written layer 3, that route shows the text of layer 2 and a line that the full notice is not written yet; such a build is for tests only.
+- **Phase P8** writes layer 3 and the imprint in both languages from the [outline](#outline-of-the-privacy-notice-page). For the operator it writes a one-page record of processing and a short breach procedure.
+- **Tests** in phase P6:
+  - no request to the Worker origin, to STUN or to TURN before consent and after turning off (extends the plan's test of [Context](#context), item 1, which checks only the Worker before consent);
+  - "Hide my IP address" produces a peer connection with `iceTransportPolicy: 'relay'` and never a direct path;
+  - a raised consent version blocks connections until the user answers;
+  - the two buttons of layer 1, and the two buttons of W-CHANGE, use the same component and variant;
+  - the hash over the `online.consent.` keys matches the stored hash ([Consent record and versioning](#consent-record-and-versioning)).
+- **Phases P3 and P7** keep `observability.enabled = false` in `signal/wrangler.jsonc` and in the deployed configuration, set `workers_dev = false` and `preview_urls = false`, and set the WAF rate-limiting rule ([ADR 0005, Requirements for P7](0005-signalling-hosting-cloudflare-vs-ionos.md#requirements-for-p7), condition 1; [P3 spec][spec-p3], "Rate limits"). The operator avoids `wrangler tail` against production except in an incident (D12).
+- **Phase P3** changes `MAILBOX_TTL_MS` in `signal/src/limits.ts` from 24 hours per blob, the value on 2026-12-06, to the spec's 48 hours after the first blob of an invite. The [P3 spec][spec-p3], "Changes of 2026-12-06", and the [signal README][signal-readme], "Open work", require this change. The 49 hours of D6 and of W-DETAILS assume it. In the same change phase P3 updates the [signal README][signal-readme], sections "Rule: the consent screen warns about processing outside the EU" and "Open work", which on 2026-12-06 still quote W-DETAILS with 25 hours.
+- **Hallway test of the texts** ([B7](#recommended-practice)): the owner runs it on the first build of phase P6 that has the screens, before the online mode goes public.
+  1. Find about five people, at least three of whom do not know the project.
+  2. Let each person read layer 1 alone.
+  3. Ask each person four questions: where do the data go; who can see your IP address; how do you hide it; how do you turn the online mode off.
+  4. Mark for a rewrite each passage whose question two or more people answer wrongly; the other texts stay ([open question 9](#open-questions-for-the-owner)).
+- **Before public launch:** phase P8 has written layer 3 and the imprint; the online mode goes public only after that, because Article 13 requires the full information at collection (R2). The owner fills in the placeholders outside the repository, checks Cloudflare's DPF listing, and has at least lawyer points L1 to L6 checked. The owner also checks that a counter of the rate-limit bindings ends with its 60-second period (D3, inferred on 2026-12-06). If no Cloudflare source confirms it, every text that states the 60-second bound changes in the same commit. W-DETAILS drops "and for up to a minute after" and its German counterpart, and says instead that Cloudflare does not say how long its counters last. Row D3, the section [IP addresses are personal data](#ip-addresses-are-personal-data), the bullet "Rights" of [Records, security, breaches and rights](#records-security-breaches-and-rights) and layer 3 drop the bound too.
+- **The static app** needs layer 3 and the imprint even if the online mode never ships (R18, R19).
+
+## Alternatives
+
+| Alternative | Outcome and reason |
+|---|---|
+| Legitimate interest or contract as the only basis, with an information screen and no consent | Rejected for now: no contract exists, and the owner wants the user to decide. Revisit if a lawyer prefers it ([L1](#points-for-a-lawyer)); the texts would then say "Turn on" without "you agree" |
+| A consent banner at app start | Rejected: the offline game processes nothing that needs consent; a banner would interrupt everyone for a feature few use and train users to click it away (B5) |
+| Separate consents for signalling, STUN, relay and the direct path | Rejected: one purpose with technical means; four questions would overload the user (EDPB 03/2022, "overloading"). The direct path keeps its own control |
+| Explicit consent under Art. 49(1)(a) for the transfer | Rejected: the adequacy decision applies; the EDPB reads the derogations restrictively ([EDPB 2/2018][edpb-derog]) |
+| EU-only processing (ADR 0005, option 2) | Rejected by owner decision 1 and delegated decision 6b |
+| The relay by default for every game | Rejected for contacts: every relayed game uses the shared daily budget of 1,000 credentials, costs money above 1,000 GB a month ([ADR 0005][adr5-ip]) and makes Cloudflare see both IP addresses. For co-players who are not contacts, a case of the three-player mode that v1 does not have, this ADR proposes it to the later ADR on that mode ([Controls](#controls)) |
+| Age verification (year of birth, parental e-mail) | Rejected: low risk; it would collect personal data that the online mode does not need |
+| Icons instead of text | Rejected: no standard icon set exists that this ADR found, and icons cannot replace the information |
+| Deleting all local data when the user turns the online mode off | Rejected: [departure 1](#where-this-adr-departs-from-the-plan) |
+
+## Points for a lawyer
+
+1. **L1, legal basis:** consent (Art. 6(1)(a)) for the online mode, or contract (Art. 6(1)(b)) or legitimate interest (Art. 6(1)(f))? Does free use of a hobby app form a contract under German law, also with minors?
+2. **L2, information society service:** is a free hobby app without advertising "normally provided for remuneration"? The answer decides whether Article 8 GDPR (consent of children under 16) and the Digital Services Act apply. Is the self-statement of W-AGE enough?
+3. **L3, roles:** is the operator controller, alone or jointly, for the disclosure of the IP address to the other player, through the setup messages and on a direct path (*Fashion ID*)? Is the operator controller for data that the app stores only on the device? How should the notice describe Cloudflare's own "Network Data"?
+4. **L4, transfers:** is reliance on the DPF with the SCC fallback of Cloudflare's DPA enough? Does the fallback need a transfer impact assessment? What must the operator do on the day the Court of Justice decides C-703/25 P?
+5. **L5, texts:** do the draft texts and the outline meet Articles 12 and 13, in particular the description of US authority access and of the pending appeal?
+6. **L6, imprint:** does § 18(1) MStV apply to this app? Is a service address or a "c/o" address acceptable instead of a home address?
+7. **L7, terminal equipment:** does § 25(2) no. 2 TDDDG cover the keys, contacts and the gathering of WebRTC connection candidates, once the user has turned the online mode on?
+8. **L8, demonstrating consent:** do a consent record on the device, the public versioned texts and an end-to-end test demonstrate consent under Art. 7(1)?
+9. **L9, records, impact assessment and rights:** is a record of processing (Art. 30) required, and a data protection impact assessment (Art. 35)? Does Article 11(2) lift the duties of Articles 15 to 20 although the firewall events show the operator the IP addresses of blocked requests for up to 31 days (D11)?
+10. **L10, withdrawal:** may the app keep the local data after the user turns the online mode off and chooses "Keep for later"?
+11. **L11, hosting:** how should the notice describe GitHub's role for the IP logs of the static app, and does a custom domain change it?
+12. **L12, users outside the EU:** does the UK GDPR, the Swiss FADP or any US state law require more than the GDPR notice for a free hobby app?
+
+## Open questions for the owner
+
+- [ ] 1. **Legal basis.** Accept consent for the online mode and legitimate interest for abuse protection and hosting, subject to L1?
+- [ ] 2. **Origin and host.** Which origin and host serve the app with the online mode: a custom domain on GitHub Pages, or another host? Layer 3 names the host and its logs (D1).
+- [ ] 3. **Operator details.** Name and postal address for the imprint and layer 3, and a contact address. How should the build fill them in without putting them into the public repository, for example from a secret of the build pipeline or a file outside the repository?
+- [ ] 4. **Supervisory authority.** Which state data protection authority is responsible for the operator's place of residence? Layer 3 names it.
+- [ ] 5. **Age.** Keep "under 16 with the agreement of a parent or guardian", or state "16 and older only"?
+- [ ] 6. **Withdrawal.** Accept that turning the online mode off keeps local data until the user deletes them ([departure 1](#where-this-adr-departs-from-the-plan))?
+- [ ] 7. **Firewall events.** Accept that the free plan's Security Events show the operator the IP addresses of blocked requests for up to 31 days, or limit the WAF rate-limiting rule to counting without logging, if Cloudflare offers that (not checked)?
+- [ ] 8. **Lawyer.** Which of L1 to L12 should a lawyer check before launch? This ADR recommends L1 to L6 as the minimum.
+- [ ] 9. **Texts.** Do the draft texts stay, or should a new pass rewrite them after the first hallway test? The texts say "the operator", not "I" or "we"; is that the voice you want?
+
+## When to revisit
+
+- **The Court of Justice decides C-703/25 P,** or the Commission suspends or amends the adequacy decision: update layers 2 and 3 and section [Transfers outside the EU](#transfers-outside-the-eu); a change of transfer basis is a material change.
+- **Every month, and at once when Cloudflare reports that its DPF certification lapsed** (Cloudflare promises this notice in [DPA, clause 6.4][cf-dpa]; the next certification is due on 2027-09-15): the owner checks the listing and updates the check date in the constant of [Consent record and versioning](#consent-record-and-versioning), which layers 2 and 3 show. A status other than "Active" changes the transfer basis to the SCC, which is a material change ([Consent record and versioning](#consent-record-and-versioning)). A third-party monitor reported one change already: "Inactive" on 2026-10-26, "Active" on 2026-11-30 ([Transfers outside the EU](#transfers-outside-the-eu); unknown). The monthly interval is this ADR's choice, a guess under owner decision 6.
+- **Cloudflare publishes retention periods** for edge, STUN or TURN data: replace "not published".
+- **The Digital Omnibus becomes law:** check the definition of personal data and the rules on terminal equipment.
+- **After the first tests** ([Terms](#terms); [owner decision 6](#owner-decisions-this-adr-builds-on)): review the delegated decisions, the result of the hallway test of the texts ([B7](#recommended-practice); [Consequences](#consequences)), and the use of TURN. The owner reads the TURN use from the usage that Cloudflare shows for the TURN key, the Cloudflare Realtime TURN key whose ID and API token the Worker holds as `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` ([P3 spec][spec-p3], "TURN credentials"); which figures the dashboard shows was not checked. The cost alarm of phase P7 (delegated decision 6e) gives no TURN figures, because it is a budget alert on the whole bill ([ADR 0005, Requirements for P7](0005-signalling-hosting-cloudflare-vs-ionos.md#requirements-for-p7), condition 2). The app has no analytics and the Worker writes no logs, so the share of games that use the relay is not measured.
+- **Phase P1 reports whether device backups include IndexedDB** ([ADR 0006, When to revisit](0006-online-crypto-suite-and-threat-model.md#when-to-revisit)): adjust the backup notice.
+- **The three-player mode or any new data category** (for example chat): new purposes or recipients are material changes.
+- **The Durable Object can be pinned to the EU on the plan in use:** the warning can then say that the stored pairing data stay in the EU; signalling at the edge, STUN and TURN stay global.
+
+## Sources
+
+All sources were read on 2026-12-06 unless a line says otherwise. "Reported" marks a source that reports a fact which this ADR did not check in the original.
+
+**Law**
+
+- [gdpr-2]: GDPR Article 2, <https://gdpr-info.eu/art-2-gdpr/>; Articles 4, 6, 7, 8, 11, 12, 13, 25, 30, 33 and 49 at the same site under `art-<n>-gdpr/`; Recital 49 [gdpr-r49]. The site reproduces the official text of Regulation (EU) 2016/679, <https://eur-lex.europa.eu/eli/reg/2016/679/oj>, which this ADR did not open. Articles 5, 28, 32, 35 and 44 to 46 were not re-read.
+- [tdddg-25]: § 25 TDDDG, <https://www.gesetze-im-internet.de/ttdsg/__25.html>.
+- [ddg-5]: § 5 DDG, <https://www.gesetze-im-internet.de/ddg/__5.html>.
+- [mstv-18]: § 18 MStV, quoted in an opinion of the Parlamentarischer Beratungs- und Gutachterdienst of the Landtag Nordrhein-Westfalen, <https://www.landtag.nrw.de/portal/WWW/dokumentenarchiv/Dokument/MMI17-371.pdf>.
+- [coppa]: 16 CFR 312.2, definition of "Operator", <https://www.law.cornell.edu/cfr/text/16/312.2>.
+
+**Court decisions**
+
+- [breyer]: CJEU, C-582/14, *Breyer*, 2016-10-19, operative part and paras. 45 to 49, <https://ipcuria.eu/case?reference=C-582%2F14>.
+- [lindqvist]: CJEU, C-101/01, *Lindqvist*, 2003-11-06, para. 47, <https://www.dpcuria.eu/case?reference=C-101%2F01>.
+- [srb]: CJEU, C-413/23 P, *EDPS v SRB*, 2025-09-04; reported by <https://ndaact.ai/en/docs/guides/cjue-c-413-23-donnee-pseudonymisee> and <https://www.taylorwessing.com/en/insights-and-events/insights/2025/09/analysis-of-the-cjeu-judgment>.
+- [fashion-id]: CJEU, C-40/17, *Fashion ID*, 2019-07-29; reported by <https://www.thedelatorrereview.com/fashion-id-when-a-facebook-like-button-makes-a-website-a-joint-controller>.
+- [planet49]: CJEU, C-673/17, *Planet49*, 2019-10-01; reported by <https://vektora.eu/en/briefs/cookie-consent-germany-startups>.
+- Landgericht (LG) München I, 2022-01-20, 3 O 17493/20 (Google Fonts); reported by <https://shopbetreiber-blog.de/2022/02/01/lg-muenchen-dynamische-nutzung-von-google-fonts-ohne-einwilligung-verstoesst-gegen-dsgvo>.
+
+**Guidance**
+
+- [edpb-consent]: EDPB, Guidelines 05/2020 on consent, version 1.1, paras. 31, 64 to 69, 86 to 88, 112 to 123, 126 to 137, <https://www.edpb.europa.eu/sites/default/files/files/file1/edpb_guidelines_202005_consent_en.pdf>.
+- [edpb-derog]: EDPB, Guidelines 2/2018 on derogations of Article 49, adopted 2018-05-25, <https://www.edpb.europa.eu/sites/default/files/files/file1/edpb_guidelines_2_2018_derogations_en.pdf>.
+- [edpb-53]: EDPB, Guidelines 2/2023 on the technical scope of Art. 5(3) of the ePrivacy Directive, version 2 (published October 2024; the adoption date was not read), paras. 53 to 55, <https://www.edpb.europa.eu/system/files/documents/2024-10/edpb_guidelines_202302_technical_scope_art_53_eprivacydirective_v2_en_0.pdf>.
+- EDPB, Guidelines 03/2022 on deceptive design patterns in social media platform interfaces, version 2.0 of 2023-02-14, categories and version history, <https://www.edpb.europa.eu/system/files/2023-02/edpb_03-2022_guidelines_on_deceptive_design_patterns_in_social_media_platform_interfaces_v2_en_0.pdf>.
+- [wp260]: Article 29 Working Party, Guidelines on transparency, WP260 rev.01, last revised 2018-04-11, paras. 8 to 10, 14, 29 to 31, 36, 39; copy hosted by the CNIL, <https://www.cnil.fr/sites/default/files/atoms/files/wp260_enpdf_transparency.pdf>. The statement on icons (paras. 49 to 53) is reported by <https://natlawreview.com/article/article-29-working-party-releases-guideline-wp260-transparency-under-gdpr>.
+- [dsk-oh]: Datenschutzkonferenz, Orientierungshilfe für Anbieter:innen von digitalen Diensten, version 1.2 of November 2024, paras. 70 and 78, <https://www.datenschutz-berlin.de/fileadmin/user_upload/pdf/publikationen/DSK/orientierungshilfen/2024_DSK-OH_Digitale-Dienste.pdf>.
+- [ico-intro]: ICO, Introduction to the Children's code, <https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/childrens-information/childrens-code-guidance-and-resources/introduction-to-the-childrens-code>; standards 4 and 7, <https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/childrens-information/childrens-code-guidance-and-resources/age-appropriate-design-a-code-of-practice-for-online-services/code-standards>.
+- CNIL, "Refuser les cookies doit être aussi simple qu'accepter", 2021-09-14, <https://www.cnil.fr/fr/refuser-les-cookies-doit-etre-aussi-simple-quaccepter-bilan-de-la-deuxieme-campagne-de-mises-en>.
+- [age-de]: German age of digital consent (16), reported by <https://alphabetaminds.com/tools/digital-age-of-consent-europe>.
+
+**Transfers and the DPF**
+
+- [dpf-cloudflare]: Data Privacy Framework List, Cloudflare, Inc., <https://www.dataprivacyframework.gov/participant/5666>.
+- [certreports]: CertReports, Cloudflare page, listing history, <https://certreports.com/vendors/cloudflare/gdpr> (reported).
+- [datalenk]: Latombe v. Commission tracker, last checked 2026-10-27 by its authors, <https://datalenk.com/blog/latombe-v-commission-data-privacy-framework> (reported).
+- [captaincompliance]: DPF litigation status, 2026-11-20, <https://captaincompliance.com/education/eu-us-data-privacy-framework-litigation-status-2026> (reported).
+- [dataguidance]: Microsoft admitted as intervener in C-703/25 P, 2026-06-17, <https://www.dataguidance.com/news/eu-cjeu-admits-microsoft-intervener-appeal-concerning> (reported).
+- [wilmerhale]: European Court of Justice to review the challenge, 2025-12-01, <https://www.wilmerhale.com/en/insights/blogs/wilmerhale-privacy-and-cybersecurity-law/20251201-european-court-of-justice-to-review-challenge-to-eu-us-data-privacy-framework> (reported).
+- [omnibus]: Digital Omnibus status of 2026-11-26, <https://veracitas.ai/articles/digital-omnibus-gdpr-ai-training> (reported).
+
+**Cloudflare and GitHub**
+
+- [cf-privacy]: Cloudflare Privacy Policy, effective 2025-11-04, <https://www.cloudflare.com/privacypolicy/>.
+- [cf-dpa]: Cloudflare Data Processing Addendum, version 6.4, effective 2026-04-03, clauses 3.1, 4.4, 6.1 to 6.4, 8.1 to 8.4, <https://www.cloudflare.com/cloudflare-customer-dpa/>; sub-processors: <https://www.cloudflare.com/gdpr/subprocessors/> (not opened).
+- [cf-gdpr]: Cloudflare GDPR FAQ, <https://www.cloudflare.com/trust-hub/gdpr>.
+- Cloudflare transparency report, period 2025-07-01 to 2025-12-31, <https://www.cloudflare.com/transparency/>: Cloudflare states that it "has never installed any law enforcement software or equipment anywhere on our network" and would "exhaust all legal remedies" against requests it believes illegal.
+- [cf-turn-faq]: Cloudflare Realtime TURN FAQ, <https://developers.cloudflare.com/realtime/turn/faq/>.
+- [cf-tail]: Workers real-time logs, <https://developers.cloudflare.com/workers/observability/logs/real-time-logs/>; Workers Logs (on by default, up to 7 days), <https://developers.cloudflare.com/workers/observability/logs/workers-logs/>.
+- [cf-sec-events]: Web Application Firewall (WAF) Security Events, retention by plan, <https://developers.cloudflare.com/waf/analytics/security-events/>.
+- [gh-pages]: GitHub Docs, "What is GitHub Pages?", section "Data collection", <https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection>.
+
+**Studies**
+
+- Obar, Oeldorf-Hirsch, "The Biggest Lie on the Internet", Information, Communication & Society 23(1), 2020, abstract, <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2757465>.
+- McDonald, Cranor, "The Cost of Reading Privacy Policies", 2008; reported by <https://btlj.org/2016/06/the-nutrition-label-approach-to-privacy-policies>.
+- Nouwens et al., "Dark Patterns after the GDPR", CHI 2020, abstract, <https://arxiv.org/abs/2001.02479>.
+- Utz et al., "(Un)informed Consent: Studying GDPR Consent Notices in the Field", CCS 2019, <https://arxiv.org/html/1909.02638v2>.
+- Machuletz, Böhme, "Multiple Purposes, Multiple Problems", PoPETs 2020, <https://petsymposium.org/popets/2020/popets-2020-0037.pdf>.
+- Schaub et al., "A Design Space for Effective Privacy Notices", SOUPS 2015, <https://www.oag.ca.gov/sites/all/files/agweb/pdfs/privacy/schaub-effective-privacy-notices.pdf>.
+- Kelley et al., "Standardizing Privacy Notices: An Online Study of the Nutrition Label Approach", CHI 2010, abstract, <https://pgk.io/papers/2010-standardizing-privacy-notices-an-online-study-of-the>.
+- Li et al., "Understanding Challenges for Developers to Create Accurate Privacy Nutrition Labels", CHI 2022, abstract, <https://www.synergylabs.org/publications/2022-04-29-Tianshi-Li-Understa>.
+- Akhawe, Felt, "Alice in Warningland", USENIX Security 2013, <https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_akhawe.pdf>.
+- Anderson et al., "How Polymorphic Warnings Reduce Habituation in the Brain", CHI 2015, abstract, <https://scholarsarchive.byu.edu/facpub/9306>.
+
+**Project documents**
+
+- The plan for the online mode (owner's planning document of 2026-12-06, outside the repository): sections "Opt-in", "Verification" and "P7 provisioning".
+- [adr5-ip]: [ADR 0005](0005-signalling-hosting-cloudflare-vs-ionos.md#cloudflare-data-location-and-ip-handling), data location and IP handling.
+- [adr6-who], [adr6-keys], [adr6-risks], [adr6-decision]: [ADR 0006](0006-online-crypto-suite-and-threat-model.md), sections "Who learns what", "Key storage", "Residual risks", "Decision".
+- [spec-p3]: [P3 spec](../plans/2026-12-06-signal-worker.spec.md).
+- [signal-readme]: [signal README](../../signal/README.md), sections "Decision: jurisdiction of the Durable Object", "Measured and not measured" and "Open work".
+- [ADR 0001](0001-browser-mode-without-rows1.md): format of this ADR.
+
+[gdpr-2]: https://gdpr-info.eu/art-2-gdpr/
+[gdpr-8]: https://gdpr-info.eu/art-8-gdpr/
+[gdpr-11]: https://gdpr-info.eu/art-11-gdpr/
+[gdpr-13]: https://gdpr-info.eu/art-13-gdpr/
+[gdpr-30]: https://gdpr-info.eu/art-30-gdpr/
+[gdpr-33]: https://gdpr-info.eu/art-33-gdpr/
+[gdpr-r49]: https://gdpr-info.eu/recitals/no-49/
+[tdddg-25]: https://www.gesetze-im-internet.de/ttdsg/__25.html
+[ddg-5]: https://www.gesetze-im-internet.de/ddg/__5.html
+[mstv-18]: https://www.landtag.nrw.de/portal/WWW/dokumentenarchiv/Dokument/MMI17-371.pdf
+[coppa]: https://www.law.cornell.edu/cfr/text/16/312.2
+[breyer]: https://ipcuria.eu/case?reference=C-582%2F14
+[lindqvist]: https://www.dpcuria.eu/case?reference=C-101%2F01
+[srb]: https://ndaact.ai/en/docs/guides/cjue-c-413-23-donnee-pseudonymisee
+[fashion-id]: https://www.thedelatorrereview.com/fashion-id-when-a-facebook-like-button-makes-a-website-a-joint-controller
+[planet49]: https://vektora.eu/en/briefs/cookie-consent-germany-startups
+[edpb-consent]: https://www.edpb.europa.eu/sites/default/files/files/file1/edpb_guidelines_202005_consent_en.pdf
+[edpb-derog]: https://www.edpb.europa.eu/sites/default/files/files/file1/edpb_guidelines_2_2018_derogations_en.pdf
+[edpb-53]: https://www.edpb.europa.eu/system/files/documents/2024-10/edpb_guidelines_202302_technical_scope_art_53_eprivacydirective_v2_en_0.pdf
+[wp260]: https://www.cnil.fr/sites/default/files/atoms/files/wp260_enpdf_transparency.pdf
+[dsk-oh]: https://www.datenschutz-berlin.de/fileadmin/user_upload/pdf/publikationen/DSK/orientierungshilfen/2024_DSK-OH_Digitale-Dienste.pdf
+[ico-intro]: https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/childrens-information/childrens-code-guidance-and-resources/introduction-to-the-childrens-code
+[age-de]: https://alphabetaminds.com/tools/digital-age-of-consent-europe
+[dpf-cloudflare]: https://www.dataprivacyframework.gov/participant/5666
+[certreports]: https://certreports.com/vendors/cloudflare/gdpr
+[datalenk]: https://datalenk.com/blog/latombe-v-commission-data-privacy-framework
+[captaincompliance]: https://captaincompliance.com/education/eu-us-data-privacy-framework-litigation-status-2026
+[dataguidance]: https://www.dataguidance.com/news/eu-cjeu-admits-microsoft-intervener-appeal-concerning
+[wilmerhale]: https://www.wilmerhale.com/en/insights/blogs/wilmerhale-privacy-and-cybersecurity-law/20251201-european-court-of-justice-to-review-challenge-to-eu-us-data-privacy-framework
+[omnibus]: https://veracitas.ai/articles/digital-omnibus-gdpr-ai-training
+[cf-privacy]: https://www.cloudflare.com/privacypolicy/
+[cf-dpa]: https://www.cloudflare.com/cloudflare-customer-dpa/
+[cf-gdpr]: https://www.cloudflare.com/trust-hub/gdpr
+[cf-turn-faq]: https://developers.cloudflare.com/realtime/turn/faq/
+[cf-tail]: https://developers.cloudflare.com/workers/observability/logs/real-time-logs/
+[cf-sec-events]: https://developers.cloudflare.com/waf/analytics/security-events/
+[gh-pages]: https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection
+[adr5-ip]: 0005-signalling-hosting-cloudflare-vs-ionos.md#cloudflare-data-location-and-ip-handling
+[adr6-who]: 0006-online-crypto-suite-and-threat-model.md#who-learns-what
+[adr6-keys]: 0006-online-crypto-suite-and-threat-model.md#key-storage
+[adr6-risks]: 0006-online-crypto-suite-and-threat-model.md#residual-risks
+[adr6-decision]: 0006-online-crypto-suite-and-threat-model.md#decision
+[spec-p3]: ../plans/2026-12-06-signal-worker.spec.md
+[signal-readme]: ../../signal/README.md
