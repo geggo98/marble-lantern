@@ -110,6 +110,10 @@ interface Entry {
   retryAt: number;
   attempt: number;
   chain: Promise<void>;
+  /** A pass that is queued and has not started: a further request joins it instead of queueing a second pass. */
+  queued?: { wantRead: boolean };
+  /** A pass is running: its requests wait for the connection, so a connection that appears needs no second pass. */
+  running?: boolean;
 }
 
 export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort; clock?: Clock; locks?: LockPort; appUrl?: string }): Pairing {
@@ -642,15 +646,26 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
 
   /** Runs a pass after the previous pass of this entry; errors of a step show as C11 on the view and never escape. */
   function drive(e: Entry, wantRead: boolean): Promise<void> {
+    // At an activation the start and the first `onAvailable` both ask for a pass: one queued pass serves both (spec 45: one read per open invite)
+    if (e.queued) {
+      e.queued.wantRead ||= wantRead;
+      return e.chain;
+    }
+    const job = { wantRead };
+    e.queued = job;
     e.chain = e.chain.then(async () => {
+      e.queued = undefined;
+      e.running = true;
       try {
-        await pass(e, wantRead);
+        await pass(e, job.wantRead);
       } catch (err) {
         if (err instanceof ConsentRequiredError) {
           e.ended = true;
           stopEntry(e);
         } else if (!e.ended) e.text = 'C11'; // for example QuotaExceededError: the step failed before any blob was sent
         emit();
+      } finally {
+        e.running = false;
       }
     });
     return e.chain;
@@ -698,7 +713,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
             e.cancelRetry = undefined;
             e.retryAt = 0; // a connection is there: no reason to wait for the backoff
             e.attempt = 0;
-            void drive(e, true);
+            if (!e.running) void drive(e, true); // a running pass has its requests queued for this connection
           }
         }),
         store.onChange((what) => {
@@ -706,7 +721,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
         }),
       );
       await reconcile();
-      for (const e of entries.values()) if (!e.ended) void drive(e, true);
+      for (const e of entries.values()) if (!e.ended && !e.running && !e.queued) void drive(e, true); // `reconcile` already drove the entries it found
     },
     close() {
       closed = true;

@@ -71,7 +71,7 @@ function imports(text: string): string[] {
 
 const FORBIDDEN_GLOBALS = /(?<![\w.$])(window|document|navigator|self|indexedDB|localStorage|sessionStorage|Buffer|process)\b(?!\s*:)/;
 const CLOCK = /\b(Date\s*\.\s*now|performance\s*\.\s*now|Math\s*\.\s*random)\b/;
-const RANDOM_CALLERS = new Set(['online/crypto/compsig.ts', 'online/crypto/compkem.ts', 'online/crypto/seal.ts', 'online/crypto/identity.ts', 'online/crypto/pairing.ts', 'online/crypto/handshake.ts']);
+const RANDOM_CALLERS = new Set(['online/crypto/compsig.ts', 'online/crypto/compkem.ts', 'online/crypto/seal.ts', 'online/crypto/identity.ts', 'online/crypto/pairing.ts', 'online/crypto/handshake.ts', 'online/crypto/session-values.ts']);
 
 export function scan(sources: Source[]): Violation[] {
   const v: Violation[] = [];
@@ -178,6 +178,10 @@ describe('criterion 40: each rule is seen red against a planted violation', () =
     expect(rules([{ path: 'online/crypto/random.ts', text: 'globalThis.crypto.getRandomValues(b);' }])).toEqual([]);
     expect(rules([{ path: INSIDE, text: "import { random } from './random.ts';" }])).toContain('random-import-outside-wrappers');
     expect(rules([{ path: 'online/crypto/seal.ts', text: "import { random } from './random.ts';" }])).toEqual([]);
+    // criterion 65: session-values.ts is a production wrapper; taken out of the list it would be flagged
+    const sv = readFileSync(join(CRYPTO_DIR, 'session-values.ts'), 'utf8');
+    expect(rules([{ path: 'online/crypto/session-values.ts', text: sv }])).toEqual([]);
+    expect(rules([{ path: INSIDE, text: sv }])).toContain('random-import-outside-wrappers');
   });
 });
 

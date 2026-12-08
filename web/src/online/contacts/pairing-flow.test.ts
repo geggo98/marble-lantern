@@ -941,3 +941,45 @@ describe('criterion 31 (activation guard): a contact of the same person that app
     expect((await B.call(() => rawGet<{ name: string }>('contacts', planted.id)))!.name).toBe('Other');
   }, 90_000);
 });
+
+describe('criterion 45 (P1 62), the reads of an activation', () => {
+  /**
+   * Expected value: ADR 0006, "Pairing states" with "at each app start" read as "at each activation" (owner decision D8) and the transport spec,
+   * criterion 45: one read per open invite at each activation. Coverage contribution: the start of the runner and the first `onAvailable`
+   * share one pass (`drive`, `running`).
+   */
+  const reads = (d: Device): number => d.port.calls.filter((c) => c.fn === 'read').length;
+
+  it('after a reload, with the connection available, the open invite is read once', async () => {
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('limit');
+    await until(() => viewOf(A, viewA.id)?.link !== undefined, 'invite link');
+    await new Promise((r) => setTimeout(r, 100)); // the passes of the invite itself are over
+    const before = reads(A);
+    await A.reload();
+    await until(() => reads(A) > before, 'a read after the reload');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(reads(A) - before).toBe(1);
+  }, 60_000);
+
+  it('a connection that becomes available while the first pass waits for a reply does not start a second read', async () => {
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('limit');
+    await until(() => viewOf(A, viewA.id)?.link !== undefined, 'invite link');
+    await new Promise((r) => setTimeout(r, 100));
+    let asked = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const read = A.port.read.bind(A.port);
+    A.port.read = async (m) => (asked++, await held, read(m)); // the reply of the first read is pending
+    await A.reload();
+    await until(() => asked > 0, 'the first read of the activation');
+    A.port.setConnected(false);
+    A.port.setConnected(true); // the connection is claimed: `onAvailable` fires
+    await new Promise((r) => setTimeout(r, 200));
+    expect(asked).toBe(1);
+    release();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(asked).toBe(1);
+  }, 60_000);
+});
