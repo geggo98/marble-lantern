@@ -16,6 +16,7 @@ export { generateIdentity, serialiseIdentity, loadIdentity, encodeBundle, parseB
 export { encodeInvite, inviteLink, parseInvite, mailboxId, capVerifier, type ParsedInvite } from './invite.ts';
 export {
   createInvite, answerOffer, confirmAnswer, finishPairing, confirmSas, sealSasOk, openSasOk, activateContact,
+  restoreInviterState, restorePendingPairing, restoreComparison,
   type NewContact, type InviterState, type PendingPairing, type SasComparison, type SasResult,
 } from './pairing.ts';
 export { utcDay, pairContext, presenceToken, connectionId, subscriptionSet } from './presence.ts';

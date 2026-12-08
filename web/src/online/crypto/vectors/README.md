@@ -54,6 +54,11 @@ now, and whether it changed against draft-24, is task 50 of the spec and is not 
 | `wycheproof-small.json` | Wycheproof x448, ed448, hmac_sha512, hkdf_sha512, aes_gcm (256-bit key, 96-bit IV, 128-bit tag) | primitives.test.ts, criteria 3, 4, 7, 8, 9; composite.test.ts, criterion 26 |
 | `protocol-v1.json` | layer C: byte-exact protocol vectors of the pairing (two SAS cases), presence and session flows from an independent implementation (`scripts/online/gen-protocol-vectors.py`) | protocol-vectors.test.ts, criteria 19 to 21 |
 
+Ten points of `protocol-v1.json` rest on readings that ADR 0006 did not state when the generator was written on 2026-12-07,
+for example the dates of the six presence instants and the encoding of a code in `u32(sas_A)`. ADR 0006 decides each of
+them since 2026-12-08, in the section that defines the value, and the file follows every decision (ADR 0006, section
+"Decision log", entry of 2026-12-08).
+
 ## Original files
 
 Every original that was downloaded, with its SHA-256 (of the bytes as downloaded):

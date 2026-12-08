@@ -12,8 +12,8 @@
 import { ascii, be64, concat, equalBytes, u32, u64, type Bytes } from './bytes.ts';
 import { compKemKeyGen, compDecaps, compEncapsDerand, COMPKEM_CT } from './compkem.ts';
 import { compSignDerand, compVerify } from './compsig.ts';
-import { fail, guarded } from './errors.ts';
-import { BUNDLE_LENGTH, parseBundle, fingerprint, type Identity } from './identity.ts';
+import { fail, guarded, guardedSync } from './errors.ts';
+import { BUNDLE_LENGTH, parseBundle, fingerprint, pinBundle, type Identity } from './identity.ts';
 import { capVerifier, encodeInvite, mailboxId, type ParsedInvite } from './invite.ts';
 import { H, PREFIX, aeadOpen, aeadSeal, kdf, mac, macVerify } from './primitives.ts';
 import { random } from './random.ts';
@@ -492,4 +492,147 @@ export function activateContact(c: SasComparison, now: number): NewContact {
   const contact: NewContact = { fp: c.fpPeer.slice(), bundle: c.bundlePeer.slice(), pairSecret: c.pendingPairSecret.slice(), name: c.name };
   endComparison(c);
   return contact;
+}
+
+// ---------------------------------------------------------------- restoring stored state (P2 spec, "Restoring stored pairing state")
+
+const OFFER_BLOB = 9138;
+const ANSWER_BLOB = 9082;
+const CONFIRM_BLOB = 146;
+const SAS_OK_BLOB = 114;
+
+type Plain = Record<string, unknown>;
+
+/** The value must be a plain object with exactly the named own keys, none inherited and none more. */
+function plainWithKeys(value: unknown, keys: readonly string[]): Plain {
+  if (typeof value !== 'object' || value === null) fail();
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) fail();
+  const own = Object.keys(value);
+  if (own.length !== keys.length || !keys.every((k) => Object.hasOwn(value, k))) fail();
+  return value as Plain;
+}
+function bytesOf(v: Plain, key: string, n: number): Bytes {
+  const b = v[key];
+  if (!(b instanceof Uint8Array) || b.length !== n) fail();
+  return b.slice();
+}
+function timeOf(v: Plain, key: string): number {
+  const t = v[key];
+  if (typeof t !== 'number' || !Number.isSafeInteger(t) || t < 0) fail();
+  return t;
+}
+function nameOf(v: Plain): string {
+  const n = v.name;
+  if (typeof n !== 'string' || n.length === 0) fail();
+  return n;
+}
+function boolOf(v: Plain, key: string): boolean {
+  const b = v[key];
+  if (typeof b !== 'boolean') fail();
+  return b;
+}
+function digitsOf(v: Plain, key: string): string {
+  const s = v[key];
+  if (typeof s !== 'string' || !/^[0-9]{6}$/.test(s)) fail();
+  return s;
+}
+
+/** Checks a value that was read from storage and returns a new, plain `InviterState`; throws OnlineCryptoError otherwise. */
+export function restoreInviterState(value: unknown): InviterState {
+  return guardedSync(() => {
+    const v = plainWithKeys(value, ['name', 'fpA', 'inviteSecret', 'inviteKemSeed', 'nA', 'capA', 'mailboxId', 'createdAt', 'expiresAt', 'offer']);
+    const createdAt = timeOf(v, 'createdAt');
+    const expiresAt = timeOf(v, 'expiresAt');
+    if (expiresAt !== createdAt + DAY_MS) fail();
+    return {
+      name: nameOf(v),
+      fpA: bytesOf(v, 'fpA', 32),
+      inviteSecret: bytesOf(v, 'inviteSecret', 32),
+      inviteKemSeed: bytesOf(v, 'inviteKemSeed', 120),
+      nA: bytesOf(v, 'nA', 32),
+      capA: bytesOf(v, 'capA', 32),
+      mailboxId: bytesOf(v, 'mailboxId', 32),
+      createdAt,
+      expiresAt,
+      offer: bytesOf(v, 'offer', OFFER_BLOB),
+    };
+  });
+}
+
+/** The same for `PendingPairing`. The bundle must match the pinned fingerprint `fpA`. */
+export function restorePendingPairing(value: unknown): PendingPairing {
+  return guardedSync(() => {
+    const v = plainWithKeys(value, ['name', 'fpA', 'bundleA', 'mailboxId', 'expiresAt', 'ss', 'tp', 'cA', 'pendingPairSecret', 'confirmKey', 'sasOkKey', 'capB', 'answer']);
+    const fpA = bytesOf(v, 'fpA', 32);
+    const bundle = v.bundleA;
+    if (!(bundle instanceof Uint8Array)) fail();
+    return {
+      name: nameOf(v),
+      fpA,
+      bundleA: pinBundle(bundle, fpA).bytes,
+      mailboxId: bytesOf(v, 'mailboxId', 32),
+      expiresAt: timeOf(v, 'expiresAt'),
+      ss: bytesOf(v, 'ss', 32),
+      tp: bytesOf(v, 'tp', 64),
+      cA: bytesOf(v, 'cA', 64),
+      pendingPairSecret: bytesOf(v, 'pendingPairSecret', 32),
+      confirmKey: bytesOf(v, 'confirmKey', 64),
+      sasOkKey: bytesOf(v, 'sasOkKey', 64),
+      capB: bytesOf(v, 'capB', 32),
+      answer: bytesOf(v, 'answer', ANSWER_BLOB),
+    };
+  });
+}
+
+/**
+ * The same for `SasComparison`. Besides shape and sizes it checks the order of steps 5 to 8 (ADR 0006): a live comparison has 0 to 2
+ * wrong entries and has not ended; an own confirmation exists only after the code check; the inviter seals only after the peer's
+ * confirmation verified; the invitee opens the peer's confirmation only after it sealed its own.
+ */
+export function restoreComparison(value: unknown): SasComparison {
+  return guardedSync(() => {
+    const v = plainWithKeys(value, [
+      'role', 'name', 'fpPeer', 'bundlePeer', 'mailboxId', 'deadline', 'ss', 'tp', 'pendingPairSecret', 'sasOkKey', 'cap', 'sasShown', 'sasExpected',
+      'wrongEntries', 'sasMatched', 'confirmBlob', 'ownOkBlob', 'peerOkVerified', 'ended',
+    ]);
+    const role = v.role;
+    if (role !== 'inviter' && role !== 'invitee') fail();
+    const fpPeer = bytesOf(v, 'fpPeer', 32);
+    const bundle = v.bundlePeer;
+    if (!(bundle instanceof Uint8Array)) fail();
+    const wrongEntries = v.wrongEntries;
+    if (wrongEntries !== 0 && wrongEntries !== 1 && wrongEntries !== 2) fail();
+    if (v.ended !== false) fail();
+    const sasMatched = boolOf(v, 'sasMatched');
+    const peerOkVerified = boolOf(v, 'peerOkVerified');
+    const rawConfirm = v.confirmBlob;
+    const confirmBlob = role === 'inviter' ? bytesOf(v, 'confirmBlob', CONFIRM_BLOB) : rawConfirm === null ? null : fail();
+    const rawOwn = v.ownOkBlob;
+    const ownOkBlob = rawOwn === null ? null : bytesOf(v, 'ownOkBlob', SAS_OK_BLOB);
+    if (ownOkBlob !== null && !sasMatched) fail();
+    if (role === 'inviter' && ownOkBlob !== null && !peerOkVerified) fail();
+    if (role === 'invitee' && peerOkVerified && ownOkBlob === null) fail();
+    return {
+      role,
+      name: nameOf(v),
+      fpPeer,
+      bundlePeer: pinBundle(bundle, fpPeer).bytes,
+      mailboxId: bytesOf(v, 'mailboxId', 32),
+      deadline: timeOf(v, 'deadline'),
+      ss: bytesOf(v, 'ss', 32),
+      tp: bytesOf(v, 'tp', 64),
+      pendingPairSecret: bytesOf(v, 'pendingPairSecret', 32),
+      sasOkKey: bytesOf(v, 'sasOkKey', 64),
+      cap: bytesOf(v, 'cap', 32),
+      sasShown: digitsOf(v, 'sasShown'),
+      sasExpected: digitsOf(v, 'sasExpected'),
+      wrongEntries,
+      sasMatched,
+      confirmBlob,
+      ownOkBlob,
+      peerOkVerified,
+      ended: false,
+    };
+  });
 }
