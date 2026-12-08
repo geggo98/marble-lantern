@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const calls = { storeLoaded: 0, transportLoaded: 0, probe: 0, open: 0, create: [] as string[] };
 let probeResult: { record: unknown; settings: unknown } | null = null;
 let openError: unknown = null;
+let createdState: 'idle' | 'off' = 'idle';
+const fakeOnline = { fake: 'online', state: () => ({ connection: { kind: createdState }, contacts: {}, sessions: [] }), subscribe: () => () => undefined, shutdown: () => undefined };
 vi.mock('./contacts/store.ts', () => {
   calls.storeLoaded++;
   return {
@@ -20,7 +22,7 @@ vi.mock('./contacts/store.ts', () => {
 });
 vi.mock('./transport/index.ts', () => {
   calls.transportLoaded++;
-  return { createOnline: async (d: { signalUrl: string }) => (calls.create.push(d.signalUrl), { fake: 'online' }) };
+  return { createOnline: async (d: { signalUrl: string }) => (calls.create.push(d.signalUrl), fakeOnline) };
 });
 
 const GOOD = { record: { consentVersion: 1, textRevision: 0, language: 'en', acceptedAt: 1, withdrawnAt: null }, settings: { onlineMode: true, hideIp: false, lobbyOnly: false, relayNoticeShown: false } };
@@ -30,6 +32,7 @@ beforeEach(() => {
   calls.create = [];
   probeResult = GOOD;
   openError = null;
+  createdState = 'idle';
   vi.resetModules();
 });
 afterEach(() => void vi.unstubAllEnvs());
@@ -96,7 +99,7 @@ describe('openOnline', () => {
     vi.stubEnv('VITE_ML_SIGNAL_URL', 'wss://signal.example.test/v2/ws');
     const { openOnline } = await gate();
     const r = await openOnline();
-    expect(r).toEqual({ kind: 'ready', online: { fake: 'online' }, store: { fake: 'store' } });
+    expect(r).toEqual({ kind: 'ready', online: fakeOnline, store: { fake: 'store' } });
     expect(calls.create).toEqual(['wss://signal.example.test/v2/ws']);
     expect(calls.open).toBe(1);
   });
@@ -109,5 +112,21 @@ describe('openOnline', () => {
     expect(await openOnline()).toEqual({ kind: 'consent-required' });
     openError = new Error('database broke');
     await expect(openOnline()).rejects.toThrow('database broke');
+  });
+
+  it('an instance that createOnline returns already shut down (the consent ended meanwhile) gives consent-required and leaves the page offline', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', 'wss://signal.example.test/v2/ws');
+    createdState = 'off';
+    const { openOnline, activation } = await gate();
+    expect(await openOnline()).toEqual({ kind: 'consent-required' });
+    expect(activation()).toEqual({ kind: 'offline-default', leaderGone: false });
+  });
+
+  it('an unexpected error of the store leaves the page offline and reaches the caller', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', 'wss://signal.example.test/v2/ws');
+    openError = new Error('database broke');
+    const { openOnline, activation } = await gate();
+    await expect(openOnline()).rejects.toThrow('database broke');
+    expect(activation()).toEqual({ kind: 'offline-default', leaderGone: false });
   });
 });

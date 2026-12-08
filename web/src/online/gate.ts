@@ -8,6 +8,12 @@
  * page without consent never loads the transport code, let alone constructs a socket.
  * Limits: the gate cannot stop code of the same origin that calls `WebSocket` itself; ADR 0006 trusts the code that the app
  * origin serves. `ws:` is allowed on the loopback host for the tests; a production build passes `wss:`.
+ *
+ * Activation (owner decision D8, spec "Activation per page load and per tab"): the activation state lives in the memory of this module, so a page
+ * load, a reload and a new tab each start in `offline-default`. Only a call of `openOnline()` from the handler of the user's click takes the tab
+ * online; this file calls it from nowhere, and nothing here reads a stored consent, a setting or a store change as a reason to connect. Nothing is
+ * written to any storage. `leaveOnline()` returns the tab to `offline-default`, also when the instance ended on its own (consent withdrawn or the data
+ * deleted in another tab).
  */
 import { ConsentRequiredError, isCurrentConsent } from './consent.ts';
 import type { ContactsStore } from './contacts/store.ts';
@@ -27,27 +33,133 @@ export function isValidSignalUrl(v: unknown): v is string {
   return u.protocol === 'ws:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
 }
 
-export type OpenOnlineResult = { kind: 'not-configured' } | { kind: 'consent-required' } | { kind: 'ready'; online: OnlineCore; store: ContactsStore };
+/** The activation state of this tab (spec "Activation per page load and per tab"); in memory only. */
+export type Activation =
+  | { kind: 'offline-default'; leaderGone: boolean } // after every page load; `leaderGone` is set by the follower logic of part B, step 2
+  | { kind: 'activating' }
+  | { kind: 'online' }
+  | { kind: 'leaving' };
 
-export async function openOnline(): Promise<OpenOnlineResult> {
+/**
+ * `cancelled`: `leaveOnline()` ran while this call was `activating`; nothing stays open. (The spec lists three results; the fourth says what the
+ * pending call reports in that case and is the one deviation from the spec's type.)
+ */
+export type OpenOnlineResult =
+  | { kind: 'not-configured' }
+  | { kind: 'consent-required' }
+  | { kind: 'ready'; online: OnlineCore; store: ContactsStore }
+  | { kind: 'cancelled' };
+
+const OFFLINE: Activation = { kind: 'offline-default', leaderGone: false };
+let current: Activation = OFFLINE;
+const listeners = new Set<(a: Activation) => void>();
+/** Counts the clicks that `leaveOnline()` withdrew: a running `openOnline()` whose generation is not the current one ends as `cancelled`. */
+let generation = 0;
+let pending: Promise<OpenOnlineResult> | null = null;
+let active: { online: OnlineCore; store: ContactsStore; result: OpenOnlineResult; stopWatching: () => void } | null = null;
+
+function set(a: Activation): void {
+  current = a;
+  for (const l of [...listeners]) {
+    try {
+      l(a);
+    } catch {
+      // a listener that throws must not stop the state change or the other listeners
+    }
+  }
+}
+
+export function activation(): Activation {
+  return current;
+}
+
+export function onActivation(listener: (a: Activation) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/**
+ * The activation: only the handler of the user's click calls it. A second call while `activating` returns the result of the first; a call
+ * while `online` returns the running instance.
+ */
+export function openOnline(): Promise<OpenOnlineResult> {
+  if (current.kind === 'activating' && pending) return pending;
+  if (current.kind === 'online' && active) return Promise.resolve(active.result);
+  const mine = ++generation;
+  set({ kind: 'activating' });
+  const run = start(mine).then((r) => {
+    if (pending === run) pending = null;
+    return r;
+  });
+  pending = run;
+  return run;
+}
+
+/** "Go offline": synchronous. In `online` it shuts the instance down; in `activating` it withdraws the running click; in `offline-default` it does nothing. */
+export function leaveOnline(): void {
+  if (current.kind === 'activating') {
+    generation++; // the running openOnline() ends as `cancelled` and shuts down what it created
+    pending = null;
+    set(OFFLINE);
+    return;
+  }
+  if (current.kind !== 'online' || !active) return;
+  const mine = active;
+  active = null;
+  set({ kind: 'leaving' });
+  mine.stopWatching();
+  mine.online.shutdown(); // closes every socket with 1000 and every peer connection, in this task
+  set(OFFLINE);
+}
+
+async function start(mine: number): Promise<OpenOnlineResult> {
+  const cancelled = (): boolean => generation !== mine;
+  const back = (r: OpenOnlineResult): OpenOnlineResult => {
+    if (!cancelled()) set(OFFLINE);
+    return r;
+  };
   const url: unknown = import.meta.env.VITE_ML_SIGNAL_URL;
-  if (!isValidSignalUrl(url)) return { kind: 'not-configured' };
+  if (!isValidSignalUrl(url)) return back({ kind: 'not-configured' });
   const storeModule = await import('./contacts/store.ts');
+  if (cancelled()) return { kind: 'cancelled' };
   const meta = await storeModule.probeConsent();
-  if (meta === null || !isCurrentConsent(meta.record, meta.settings)) return { kind: 'consent-required' };
+  if (cancelled()) return { kind: 'cancelled' };
+  if (meta === null || !isCurrentConsent(meta.record, meta.settings)) return back({ kind: 'consent-required' });
   let store: ContactsStore;
   try {
     store = await storeModule.openStore();
   } catch (e) {
-    if (e instanceof ConsentRequiredError) return { kind: 'consent-required' };
+    if (e instanceof ConsentRequiredError) return back({ kind: 'consent-required' });
+    back({ kind: 'consent-required' }); // an unexpected error: the tab is offline again, the caller sees the error
     throw e;
   }
+  if (cancelled()) return { kind: 'cancelled' };
   const { createOnline } = await import('./transport/index.ts');
+  if (cancelled()) return { kind: 'cancelled' };
+  let online: OnlineCore;
   try {
-    const online = await createOnline({ store, signalUrl: url });
-    return { kind: 'ready', online, store };
+    online = await createOnline({ store, signalUrl: url });
   } catch (e) {
-    if (e instanceof ConsentRequiredError) return { kind: 'consent-required' }; // the consent ended between the probe and here
+    if (e instanceof ConsentRequiredError) return back({ kind: 'consent-required' }); // the consent ended between the probe and here
+    back({ kind: 'consent-required' });
     throw e;
   }
+  if (cancelled()) {
+    online.shutdown(); // `leaveOnline()` ran while the instance was created: nothing stays open
+    return { kind: 'cancelled' };
+  }
+  if (online.state().connection.kind === 'off') return back({ kind: 'consent-required' }); // the consent ended while the instance was created
+  const result: OpenOnlineResult = { kind: 'ready', online, store };
+  // an instance that shuts itself down (consent withdrawn, data deleted in another tab) returns the tab to offline
+  const stopWatching = online.subscribe((s) => {
+    if (s.connection.kind !== 'off' || active?.online !== online) return;
+    active = null;
+    stopWatching();
+    const gone = online.leaderGone(); // a follower whose leader ended: P6 asks the user whether to go online in this tab (ADR 0007, row S15)
+    set({ kind: 'leaving' });
+    set(gone ? { kind: 'offline-default', leaderGone: true } : OFFLINE);
+  });
+  active = { online, store, result, stopWatching };
+  set({ kind: 'online' });
+  return result;
 }
