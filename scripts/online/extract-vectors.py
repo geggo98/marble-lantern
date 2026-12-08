@@ -1,12 +1,29 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv --quiet run --frozen --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+#
+# [tool.uv]
+# exclude-newer = "2026-11-01T00:00:00Z"
+# ///
 """Extract the layer A and B test vectors of the online crypto module (spec 2026-12-06-online-crypto, criteria 1 to 11).
 
-usage: python3 -I scripts/online/extract-vectors.py <out-dir>
+usage: scripts/online/extract-vectors.py <out-dir>              (downloads, rewrites fixtures, MANIFEST.json, README.md)
+       scripts/online/extract-vectors.py --render-only <out-dir>  (no network: rebuilds MANIFEST.json and README.md from the files on disk)
+       scripts/online/extract-vectors.py --check <out-dir>        (no network, writes nothing: exit 1 if --render-only would change a file)
+       `python3 -I scripts/online/extract-vectors.py <out-dir>` works too; the script needs only the standard library.
 
 Downloads the original files from the pinned commits below, reduces them to what the tests need
 (parameter set ML-KEM-1024, ML-DSA-87, AES-256-GCM with 96-bit nonce, a spread of SHA messages and so on)
 and writes compact JSON fixtures plus vectors/MANIFEST.json (source URL, commit, sha256 of every
 original file, sha256 and size of every fixture). The Python standard library only; no dependency.
+
+protocol-v1.json (layer C) is not extracted: scripts/online/gen-protocol-vectors.py writes it. When the file exists,
+MANIFEST.json lists it with sha256 and size, and the README carries its row, the paragraph on the ten readings
+(ADR 0006) and the section "Independent implementation". Those rows of the section that only the generator knows
+(source, command, date) are copied from the existing README; the sha256 and the size come from the file.
+Check of idempotency: run `--check <out-dir>` (offline, exit 0 = a rerun changes nothing), also after every run of the
+generator. The "Generated on" date of the README stays while the rest of the text is unchanged.
 
 Origin: ADR 0006, "Test plan, Layer A and B": "A script extracts only the needed parameter sets into small
 fixture files; each fixture records the source URL, the commit and the SHA-256 of the original file."
@@ -409,7 +426,7 @@ now, and whether it changed against draft-24, is task 50 of the spec and is not 
 | File | Content | Used by |
 |---|---|---|
 {fixtures}
-
+{readings}
 ## Original files
 
 Every original that was downloaded, with its SHA-256 (of the bytes as downloaded):
@@ -418,12 +435,7 @@ Every original that was downloaded, with its SHA-256 (of the bytes as downloaded
 |---|---|---|
 {originals}
 
-## Independent implementation
-
-No fixture was produced with the code under test. The expected values come from the files above. Layer C (`protocol-v1.json`,
-produced by `scripts/online/gen-protocol-vectors.py` with OpenSSL 3.5 or later) is a separate task of the generator author and is
-not part of this directory yet.
-"""
+{independent}"""
 
 FIXTURE_ROLES = {
     "acvp-mlkem1024.json": ("ACVP ML-KEM-1024: keyGen, encapsulation, decapsulation (implicit rejection), encapsulation key check", "primitives.test.ts, criterion 1"),
@@ -433,45 +445,149 @@ FIXTURE_ROLES = {
     "wycheproof-small.json": ("Wycheproof x448, ed448, hmac_sha512, hkdf_sha512, aes_gcm (256-bit key, 96-bit IV, 128-bit tag)", "primitives.test.ts, criteria 3, 4, 7, 8, 9; composite.test.ts, criterion 26"),
     "acvp-hash-hmac-aes.json": ("ACVP SHA2-512, SHA2-512/256, SHA3-256, SHAKE-256, HMAC-SHA2-512; NIST CAVP AES-256-GCM", "primitives.test.ts, criteria 5 to 7, 9"),
     "composite.json": ("RFC 10073 vector id-MLDSA87-Ed448-SHAKE256 and draft-24 vector id-MLKEM1024-X448-SHA3-256 (base64 as in the drafts)", "composite.test.ts, criteria 10 and 11"),
+    "protocol-v1.json": ("layer C: byte-exact protocol vectors of the pairing (two SAS cases), presence and session flows from an independent implementation (`scripts/online/gen-protocol-vectors.py`)", "protocol-vectors.test.ts, criteria 19 to 21"),
     "rfc-vectors.json": ("RFC 7748 section 5.2 and 6.2 (X448), RFC 8032 section 7.4 (Ed448, Ed448 with context), RFC 4231 (HMAC-SHA-512)", "primitives.test.ts, criteria 3, 4, 7"),
 }
 
 
-def write_readme(out, manifest):
-    fx = "\n".join(f"| `{n}` | {FIXTURE_ROLES[n][0]} | {FIXTURE_ROLES[n][1]} |" for n in sorted(manifest["fixtures"]))
-    orig = "\n".join(f"| {u} | {o['bytes']} | `{o['sha256']}` |" for u, o in sorted(manifest["originals"].items()))
+PROTOCOL = "protocol-v1.json"
+
+READINGS = """
+Ten points of `protocol-v1.json` rest on readings that ADR 0006 did not state when the generator was written on 2026-12-07,
+for example the dates of the six presence instants and the encoding of a code in `u32(sas_A)`. ADR 0006 decides each of
+them since 2026-12-08, in the section that defines the value, and the file follows every decision (ADR 0006, section
+"Decision log", entry of 2026-12-08).
+"""
+
+INDEPENDENT_NONE = """## Independent implementation
+
+No fixture was produced with the code under test. The expected values come from the files above. Layer C (`protocol-v1.json`,
+produced by `scripts/online/gen-protocol-vectors.py` with OpenSSL 3.5 or later) is a separate task of the generator author and is
+not part of this directory yet.
+"""
+
+# Same text as `section` in scripts/online/gen-protocol-vectors.py (update_readme); keep both in step.
+INDEPENDENT = """## Independent implementation
+
+No fixture of layers A and B was produced with the code under test. The expected values come from the files above.
+
+`protocol-v1.json` (layer C) is different: no outside source exists for the labels, field order, transcripts and
+key schedule of the protocol, so it is produced by an independent implementation, written from ADR 0006 alone.
+
+| | |
+|---|---|
+| Source | {source} |
+| Command | {command} |
+| Generated on | {generated} |
+| sha256 of `protocol-v1.json` | `{sha}` |
+| Size | {size} bytes |
+
+The generator needs network on a cold cache: it downloads three pinned originals (Wycheproof `hkdf_sha512_test.json`
+and the two composite draft vectors, URLs and sha256 as in the table above) for its self-checks. The output is the same
+byte for byte on every run; the date above is the only part of this README that changes with a new run.
+The tests of layer C take every expected value from this file and never from the code under test; the builder of the
+module never edits the file or the generator (spec, criterion 22).
+"""
+
+# Rows of the table that only the generator knows. Used when no README exists yet; a rerun copies the existing rows.
+GEN_DEFAULTS = {
+    "source": "`scripts/online/gen-protocol-vectors.py`",
+    "command": "`scripts/online/gen-protocol-vectors.py`",
+    "generated": "unknown",
+}
+
+
+def old_row(old, label):
+    # matches:  | Command | `nix shell nixpkgs#openssl_3_5 -c scripts/online/gen-protocol-vectors.py` |   ->  group 1 = the cell
+    section = (old or "")[(old or "").find("## Independent implementation") % (len(old or "") + 1):]  # the generator rows live only here; the licence table also starts with "| Source |"
+    m = re.search(r"^\| " + re.escape(label) + r" \| (?P<cell>.*) \|$", section, re.M)
+    return m["cell"] if m else None
+
+
+def render_readme(manifest, old, today):
     pins = manifest["pins"]
+    names = sorted(n for n in manifest["fixtures"] if n != PROTOCOL) + ([PROTOCOL] if PROTOCOL in manifest["fixtures"] else [])
+    fx = "\n".join(f"| `{n}` | {FIXTURE_ROLES[n][0]} | {FIXTURE_ROLES[n][1]} |" for n in names)
+    orig = "\n".join(f"| {u} | {o['bytes']} | `{o['sha256']}` |" for u, o in sorted(manifest["originals"].items()))
     total = sum(v["bytes"] for v in manifest["fixtures"].values())
-    text = README_HEAD.format(date=datetime.date.today().isoformat(), total=total, acvp=pins["ACVP-Server"], wy=pins["wycheproof"], sigs=pins["draft-composite-sigs"], kem=pins["draft-composite-kem"], fixtures=fx, originals=orig)
-    (out / "README.md").write_text(text)
+    if PROTOCOL in manifest["fixtures"]:
+        p = manifest["fixtures"][PROTOCOL]
+        gen = {k: old_row(old, label) or GEN_DEFAULTS[k] for k, label in (("source", "Source"), ("command", "Command"), ("generated", "Generated on"))}
+        independent = INDEPENDENT.format(sha=p["sha256"], size=p["bytes"], **gen)
+        readings = READINGS
+    else:
+        independent, readings = INDEPENDENT_NONE, ""
+    def fill(date):
+        return README_HEAD.format(date=date, total=total, acvp=pins["ACVP-Server"], wy=pins["wycheproof"], sigs=pins["draft-composite-sigs"], kem=pins["draft-composite-kem"], fixtures=fx, readings=readings, originals=orig, independent=independent)
+    # matches:  Generated on 2026-12-06. The fixtures add up ...   ->  group 1 = 2026-12-06
+    m = re.search(r"^Generated on (\d{4}-\d{2}-\d{2})\.", old or "", re.M)
+    if m and fill(m[1]) == old:
+        return old
+    return fill(today)  # content changed, or no README yet: the date of this run
 
 
-def main(out_dir):
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    fixtures = {
-        "acvp-mlkem1024.json": mlkem(),
-        "wycheproof-mlkem1024.json": wy_mlkem(),
-        "acvp-mldsa87.json": mldsa(),
-        "wycheproof-mldsa87.json": wy_mldsa(),
-        "wycheproof-small.json": wy_small(),
-        "acvp-hash-hmac-aes.json": acvp_small(),
-        "composite.json": composite(),
-        "rfc-vectors.json": {"rfc7748": rfc7748(), "rfc8032Ed448": rfc8032(), "rfc4231HmacSha512": rfc4231()},
+def disk_fixtures(out, extracted):
+    """Manifest rows of the extracted fixtures plus protocol-v1.json when the file exists."""
+    rows = {}
+    for name, raw in extracted.items():
+        rows[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    f = out / PROTOCOL
+    if f.is_file():
+        raw = f.read_bytes()
+        rows[PROTOCOL] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    return rows
+
+
+def render(out, manifest):
+    """Returns {file name: text} for MANIFEST.json and README.md; writes nothing."""
+    old = (out / "README.md").read_text() if (out / "README.md").is_file() else None
+    return {
+        "MANIFEST.json": json.dumps(manifest, indent=1, sort_keys=True) + "\n",
+        "README.md": render_readme(manifest, old, datetime.date.today().isoformat()),
     }
-    manifest = {"originals": originals, "fixtures": {}}
-    for name, data in fixtures.items():
-        raw = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
-        (out / name).write_bytes(raw)
-        manifest["fixtures"][name] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
-    manifest["pins"] = {"ACVP-Server": ACVP[1], "wycheproof": WYCH[1], "draft-composite-sigs": SIGS[1], "draft-composite-kem": KEM[1]}
-    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
-    write_readme(out, manifest)
+
+
+def main(out_dir, mode="extract"):
+    out = Path(out_dir)
+    if mode == "extract":
+        out.mkdir(parents=True, exist_ok=True)
+        fixtures = {
+            "acvp-mlkem1024.json": mlkem(),
+            "wycheproof-mlkem1024.json": wy_mlkem(),
+            "acvp-mldsa87.json": mldsa(),
+            "wycheproof-mldsa87.json": wy_mldsa(),
+            "wycheproof-small.json": wy_small(),
+            "acvp-hash-hmac-aes.json": acvp_small(),
+            "composite.json": composite(),
+            "rfc-vectors.json": {"rfc7748": rfc7748(), "rfc8032Ed448": rfc8032(), "rfc4231HmacSha512": rfc4231()},
+        }
+        extracted = {}
+        for name, data in fixtures.items():
+            extracted[name] = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+            (out / name).write_bytes(extracted[name])
+        manifest = {"originals": originals, "fixtures": disk_fixtures(out, extracted)}
+        manifest["pins"] = {"ACVP-Server": ACVP[1], "wycheproof": WYCH[1], "draft-composite-sigs": SIGS[1], "draft-composite-kem": KEM[1]}
+    else:  # --render-only, --check: originals and pins from the existing manifest, fixtures from the files on disk
+        old = json.loads((out / "MANIFEST.json").read_text())
+        extracted = {n: (out / n).read_bytes() for n in old["fixtures"] if n != PROTOCOL}
+        manifest = {"originals": old["originals"], "pins": old["pins"], "fixtures": disk_fixtures(out, extracted)}
+    texts = render(out, manifest)
+    if mode == "check":
+        changed = [n for n, t in texts.items() if not (out / n).is_file() or (out / n).read_text() != t]
+        print("unchanged: a rerun leaves README.md and MANIFEST.json as they are" if not changed else "would change: " + ", ".join(changed), file=sys.stderr)
+        return 1 if changed else 0
+    for n, t in texts.items():
+        (out / n).write_text(t)
     total = sum(v["bytes"] for v in manifest["fixtures"].values())
-    print(f"{len(fixtures)} fixtures, {total} bytes, {len(originals)} original files", file=sys.stderr)
+    print(f"{len(manifest['fixtures'])} fixtures, {total} bytes, {len(manifest['originals'])} original files", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    mode = "extract"
+    if len(args) == 2 and args[0] in ("--render-only", "--check"):
+        mode, args = ("check" if args[0] == "--check" else "render"), args[1:]
+    if len(args) != 1:
         sys.exit(__doc__)
-    main(sys.argv[1])
+    sys.exit(main(args[0], mode))
