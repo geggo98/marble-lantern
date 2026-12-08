@@ -161,9 +161,7 @@ export class SignallingClient {
     if (this.#off) return () => undefined;
     const id = this.#needSeq++;
     this.#needs.set(id, kind);
-    const userAction = kind !== 'presence';
-    if (this.#state.kind === 'unreachable' && userAction) this.#restartSeries();
-    else this.#evaluate();
+    this.#evaluate(); // never leaves `unreachable`: only `retryNow()` does (spec "Close codes and reconnect"; criterion 50)
     return () => {
       if (this.#needs.delete(id)) this.#evaluate();
     };

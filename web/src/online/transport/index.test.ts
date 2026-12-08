@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONSENT_VERSION, ConsentRequiredError } from '../consent.ts';
 import type { ConsentRecord, OnlineSettings } from '../contract.ts';
 import { createOnline, type OnlineCore } from './index.ts';
+import { FakeBrowser } from './testing/fake-tabs.ts';
 import { FakeNet, type FakePeer } from './testing/fake-peer.ts';
 import { until, settle } from './testing/fake-clock.ts';
 import { DEFAULT_SETTINGS, FakeStore, GOOD_CONSENT } from './testing/fake-store.ts';
@@ -27,7 +28,7 @@ function setup(over: { settingsA?: Partial<OnlineSettings>; settingsB?: Partial<
   storeB.contactList = over.contactsB === false ? [] : [contactOf(IDENTITY_A)];
   storeA.settingsValue = { ...DEFAULT_SETTINGS, ...over.settingsA };
   storeB.settingsValue = { ...DEFAULT_SETTINGS, ...over.settingsB };
-  const make = (store: FakeStore) => createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+  const make = (store: FakeStore) => createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
   return { ...w, net, storeA, storeB, make };
 }
 const bothOnline = async (w: ReturnType<typeof setup>, a: OnlineCore, b: OnlineCore) => {

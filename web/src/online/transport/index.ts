@@ -6,23 +6,27 @@
  * Rationale: this is the only file that names `WebSocket` and `RTCPeerConnection`, and only to build the default factories.
  * `createOnline` reads the consent before it calls any factory; every later change of the store re-reads it; `shutdown()`
  * closes every socket and peer connection in the same task and makes each later call fail with `ConsentRequiredError`.
- * Limits: this part holds no leader or follower logic and no `MailboxPort`: the instance acts as the leader tab (part B of
- * the work order adds `mailbox`, `takeOver` and the tab forwarding). It logs nothing.
+ * Limits: `createOnline` adds the tab layer of `leader.ts` (election, forwarding, `takeOver`); `createCore` is the leader tab's instance and holds no tab logic. It logs nothing.
  */
-import type { Bytes, Clock, StorePort, ContactRecord, OnlineSettings } from '../contract.ts';
+import type { Bytes, Clock, StorePort, ContactRecord, MailboxPort, OnlineSettings } from '../contract.ts';
 import { ConsentRequiredError, isCurrentConsent } from '../consent.ts';
 import { connectionId, type Identity } from '../crypto/index.ts';
 import { Hub } from './hub.ts';
+import { createTabbed, defaultTabs, NotLeaderError, type TabsEnv } from './leader.ts';
+import { createMailboxPort } from './mailbox-port.ts';
 import type { PeerConnectionLike, WebSocketLike } from './ports.ts';
 import { PeerSessionImpl, type PeerSession, type SessionHost } from './session.ts';
 import { SignallingClient, type NeedKind, type Reply } from './signalling-client.ts';
 import type { ConnectionState, OnlineState, RelayLine, SendOutcome } from './states.ts';
 
 export { ConsentRequiredError } from '../consent.ts';
+export { NotLeaderError };
 export type { PeerSession } from './session.ts';
 export type { OnlineState, SessionState, ConnectionState, PresenceState, SendOutcome } from './states.ts';
 
 export interface OnlineCore {
+  /** The mailbox requests of the pairing flow, for P2's runner (contract rule K1); P6 passes it to `createPairing`. */
+  readonly mailbox: MailboxPort;
   state(): OnlineState;
   subscribe(listener: (s: OnlineState) => void): () => void;
   need(kind: 'lobby' | 'game'): () => void;
@@ -34,6 +38,10 @@ export interface OnlineCore {
   connect(contactId: string, sessionId: Bytes, opts?: { directOnce?: boolean }): Promise<PeerSession>;
   onIncomingSession(listener: (s: PeerSession) => void): () => void;
   retryNow(): void;
+  /** A user action (spec "One connection per installation"): in a follower tab it steals the Web Lock and makes this tab the leader; in a leader tab in `replaced` it connects again; otherwise it does nothing. */
+  takeOver(): Promise<void>;
+  /** True after this instance ended because the leader tab ended; the gate reads it to set `leaderGone`. */
+  leaderGone(): boolean;
   shutdown(): void;
 }
 
@@ -45,6 +53,8 @@ export interface OnlineDeps {
   sockets?: (url: string) => WebSocketLike;
   /** Default: `new RTCPeerConnection(config)`. */
   peers?: (config: RTCConfiguration) => PeerConnectionLike;
+  /** Default: `navigator.locks` and `BroadcastChannel` of the browser (`defaultTabs`). */
+  tabs?: TabsEnv;
 }
 
 export const MAX_SESSIONS_TOTAL = 3;
@@ -71,7 +81,19 @@ const realClock: Clock = {
   },
 };
 
+/**
+ * The instance of one tab: it takes part in the election of the leader tab (`leader.ts`) and builds the leader core only when it wins the Web Lock.
+ * The consent is read first, so that a tab without a current consent touches neither the lock nor the channel.
+ */
 export async function createOnline(deps: OnlineDeps): Promise<OnlineCore> {
+  const first = await deps.store.consent();
+  if (!isCurrentConsent(first.record, first.settings)) throw new ConsentRequiredError();
+  const tabs = deps.tabs ?? defaultTabs();
+  if (!tabs) return createCore(deps); // a browser without Web Locks or BroadcastChannel: the only tab is the leader
+  return createTabbed({ tabs, clock: deps.clock ?? realClock, store: deps.store, makeCore: () => createCore(deps) });
+}
+
+export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
   // 1. The consent, before any factory or constructor.
   const first = await deps.store.consent();
   if (!isCurrentConsent(first.record, first.settings)) throw new ConsentRequiredError();
@@ -109,7 +131,7 @@ export async function createOnline(deps: OnlineDeps): Promise<OnlineCore> {
     sessions: [...sessions].map((s) => ({ contactId: s.contactId, role: s.role, state: s.state() })),
   });
 
-  const holder: { hub?: Hub } = {};
+  const holder: { hub?: Hub; mailbox?: ReturnType<typeof createMailboxPort> } = {};
   const client = new SignallingClient({
     url: deps.signalUrl,
     sockets,
@@ -122,11 +144,15 @@ export async function createOnline(deps: OnlineDeps): Promise<OnlineCore> {
         holder.hub?.setConnected(s.kind === 'online');
         publish();
       },
+      claimed: () => holder.mailbox?.notifyAvailable(),
       relay: (t, b) => holder.hub?.onRelay(t, b),
       presence: (on, off) => holder.hub?.onPresence(on, off),
       tokensFull: (t) => holder.hub?.onTokensFull(t),
     },
   });
+
+  const mailbox = createMailboxPort({ client, clock, dead: () => dead });
+  holder.mailbox = mailbox;
 
   const sessionOf = (contactId: string, sessionId: Bytes): PeerSessionImpl | undefined =>
     [...sessions].find((s) => s.contactId === contactId && s.live && hexOf(s.sessionId) === hexOf(sessionId));
@@ -302,6 +328,7 @@ export async function createOnline(deps: OnlineDeps): Promise<OnlineCore> {
   }
 
   return {
+    mailbox: mailbox.port,
     state: snapshot,
     subscribe(l) {
       stateListeners.add(l);
@@ -358,6 +385,11 @@ export async function createOnline(deps: OnlineDeps): Promise<OnlineCore> {
       guard();
       client.retryNow();
     },
+    async takeOver() {
+      guard();
+      client.resume(); // only acts in `replaced`: the lock of this tab is already held (spec, "One connection per installation")
+    },
+    leaderGone: () => false,
     shutdown,
   };
 }

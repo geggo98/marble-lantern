@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConsentRequiredError } from '../consent.ts';
 import { createOnline } from './index.ts';
+import { FakeBrowser } from './testing/fake-tabs.ts';
 import { FakeNet } from './testing/fake-peer.ts';
 import { settle, until } from './testing/fake-clock.ts';
 import { DEFAULT_SETTINGS, FakeStore, GOOD_CONSENT } from './testing/fake-store.ts';
@@ -35,7 +36,7 @@ describe('a StoreChange that fires while createOnline reads the store', () => {
     const net = new FakeNet(w.clock);
     const store = new WithdrawDuringIdentity(IDENTITY_A);
     store.contactList = [contactOf(IDENTITY_B)];
-    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     await w.clock.advance(1);
     await settle(10);
     expect(w.server.conns).toHaveLength(0);
@@ -50,7 +51,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     const net = new FakeNet(w.clock);
     const store = new FakeStore(IDENTITY_A);
     store.settingsValue = { ...DEFAULT_SETTINGS, lobbyOnly: true }; // no presence need: the first socket comes from need()
-    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     withdraw(store); // silently: the broadcast is lost
     a.need('lobby');
     await w.clock.advance(1);
@@ -63,7 +64,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     const w = world();
     const net = new FakeNet(w.clock);
     const store = new FakeStore(IDENTITY_A);
-    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     await w.clock.advance(1);
     await until('online', () => a.state().connection.kind === 'online');
     expect(w.server.conns).toHaveLength(1);
@@ -81,7 +82,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     const net = new FakeNet(w.clock);
     const store = new FakeStore(IDENTITY_A);
     store.settingsValue = { ...DEFAULT_SETTINGS, lobbyOnly: true };
-    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+    const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     a.need('lobby');
     await w.clock.advance(1);
     await until('online', () => a.state().connection.kind === 'online');

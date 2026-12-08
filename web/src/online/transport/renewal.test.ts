@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createOnline } from './index.ts';
+import { FakeBrowser } from './testing/fake-tabs.ts';
 import { FakeNet } from './testing/fake-peer.ts';
 import { until, settle } from './testing/fake-clock.ts';
 import { DEFAULT_SETTINGS, FakeStore } from './testing/fake-store.ts';
@@ -27,8 +28,8 @@ describe('TURN renewal of a relayed session', () => {
     storeB.contactList = [contactOf(IDENTITY_A)];
     storeA.settingsValue = { ...DEFAULT_SETTINGS };
     storeB.settingsValue = { ...DEFAULT_SETTINGS };
-    const a = await createOnline({ store: storeA, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
-    const b = await createOnline({ store: storeB, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers });
+    const a = await createOnline({ store: storeA, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
+    const b = await createOnline({ store: storeB, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     await w.clock.advance(1);
     await until('both online', () => a.state().contacts[idB] === 'online' && b.state().contacts[idA] === 'online', 15_000);
     const sid = new Uint8Array(16).fill(0x31);

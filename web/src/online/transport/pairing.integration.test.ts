@@ -1,7 +1,7 @@
 /**
  * P2's pairing runner over the REAL local service on two `fake-indexeddb` stores (criterion 43; P1 criteria 59 and 60): a full pairing with
  * the five slots, the delete with `capA` after a mismatch, and for each of the five writes a lost acknowledgement with a reload of the page.
- * The runner talks to the service through the stand-in `MailboxPort` over the real `SignallingClient` (testing/mailbox-port.ts).
+ * The runner talks to the service through the production `MailboxPort` (`online.mailbox` of `createOnline`) over the real `SignallingClient`; a reload builds a new online instance, as a page load and a click do.
  *
  * Expected values: ADR 0006, "Pairing over the mailbox" (steps 1 to 8, the order of the slots, the SAS entry rules, "Abort", "Writes and
  * retries") and the P3 mailbox table; the fingerprints come from the stored identities of the two devices, the mailbox ID from the invite
@@ -180,4 +180,71 @@ describe.each(SLOTS)('criterion 43 (P1 59 and 60): the acknowledgement of the %s
     expect(end.kind).toBe('slots');
     if (end.kind === 'slots') for (const s of SLOTS) expect(end.slots[s], `slot ${s}`).not.toBeNull();
   }, 240_000);
+});
+
+describe('criterion 45 (P1 62), reads while an SAS screen is shown', () => {
+  const sc = new Scenario();
+  beforeEach(async (ctx) => sc.setup(ctx.skip), 120_000);
+  afterEach(() => sc.teardown());
+
+  it('while the comparison is watched, a read reaches the service every 5 s on each side (ADR 0006, "Pairing states")', async () => {
+    const { A, B } = sc;
+    await sc.toComparison();
+    const from = Date.now();
+    await new Promise((r) => setTimeout(r, 17_000));
+    for (const d of [A, B]) {
+      const reads = d.frames.filter((f) => f.t === 'mailbox.get' && f.at >= from).map((f) => f.at);
+      expect(reads.length, `${d.name}: reads in 17 s`).toBeGreaterThanOrEqual(3); // at 5, 10 and 15 s, give or take the pass in flight
+      expect(reads.length).toBeLessThanOrEqual(4);
+      for (let i = 1; i < reads.length; i++) {
+        expect(reads[i]! - reads[i - 1]!, `${d.name}: gap ${i}`).toBeGreaterThanOrEqual(4_900);
+        expect(reads[i]! - reads[i - 1]!).toBeLessThanOrEqual(6_500);
+      }
+    }
+  }, 180_000);
+});
+
+describe('criterion 45 (P1 62), reads at each activation', () => {
+  const sc = new Scenario();
+  beforeEach(async (ctx) => sc.setup(ctx.skip), 120_000);
+  afterEach(() => sc.teardown());
+  /** Reads that the runner asked its port for since `from`. */
+  const portReads = (d: RealDevice, from: number): number => d.port.calls.filter((c) => c.fn === 'read' && c.at >= from).length;
+  /** Frames of type `mailbox.get` that reached the socket since `from`: the runner's reads and the check after a `slot_taken`. */
+  const getFrames = (d: RealDevice, from: number): number => d.frames.filter((f) => f.t === 'mailbox.get' && f.at >= from).length;
+
+  it('after a reload, one read per open invite reaches the service when the page goes online again, and none before', async () => {
+    const { A } = sc;
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('contact limit');
+    await until('invite link shown', () => sc.view(A, viewA.id)?.link !== undefined, 60_000);
+    await new Promise((r) => setTimeout(r, 1500)); // the passes of the invite itself are over
+    const reload = Date.now();
+    await A.reload();
+    await new Promise((r) => setTimeout(r, 8000)); // no watcher: no poll
+    expect(portReads(A, reload)).toBe(1); // start and the first availability share one pass
+    expect(getFrames(A, reload)).toBeLessThanOrEqual(2); // that read, and at most the check of the offer that the runner writes again after a reload
+  }, 180_000);
+
+  it('with "Show me online only in the lobby" on, the reads of the activation wait until a connection exists: none before, one per open invite after', async () => {
+    const { A } = sc;
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('contact limit');
+    await until('invite link shown', () => sc.view(A, viewA.id)?.link !== undefined, 60_000);
+    await new Promise((r) => setTimeout(r, 1500)); // the passes of the invite itself are over
+    await A.call(() => A.store.setSettings({ lobbyOnly: true }));
+    await new Promise((r) => setTimeout(r, 500));
+    const reload = Date.now();
+    const socketsBefore = A.sockets;
+    await A.reload();
+    await new Promise((r) => setTimeout(r, 8000));
+    expect(A.sockets).toBe(socketsBefore); // no presence need, no pairing screen: no socket
+    expect(getFrames(A, reload)).toBe(0); // the runner asked its port, which answered retry at once (rule K4); nothing reached the service
+    const release = A.online.need('lobby');
+    const lobby = Date.now();
+    await until('a read after the connection', () => getFrames(A, lobby) >= 1, 30_000);
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(portReads(A, lobby)).toBe(1);
+    release();
+  }, 180_000);
 });

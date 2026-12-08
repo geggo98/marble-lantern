@@ -429,7 +429,7 @@ describe('replaced, idle and dormant (criteria 12, 13, 19)', () => {
     expect(s.server.last.closedByClient).toBeNull();
   });
 
-  it('unreachable: a new need that a user action raised starts a new series, the presence need does not', async () => {
+  it('unreachable: a new lobby, game or pairing need starts no attempt within 10 minutes; retryNow does (spec "Close codes and reconnect", criterion 50)', async () => {
     const s = setup();
     s.server.opts.refuseUpgrade = true;
     s.client.acquire('presence');
@@ -440,11 +440,14 @@ describe('replaced, idle and dormant (criteria 12, 13, 19)', () => {
       if (st.kind === 'waiting') await s.clock.setTo(st.retryAt);
     }
     await until('unreachable', () => s.last().kind === 'unreachable');
-    s.client.acquire('presence');
-    await s.clock.advance(1);
     expect(s.server.attempts).toHaveLength(10);
-    s.client.acquire('lobby');
-    await s.clock.advance(1);
+    for (const kind of ['presence', 'lobby', 'game', 'pairing'] as const) {
+      s.client.acquire(kind);
+      await s.clock.advance(600_000);
+      expect(s.server.attempts, kind).toHaveLength(10);
+      expect(s.last().kind, kind).toBe('unreachable');
+    }
+    s.client.retryNow();
     await until('11th', () => s.server.attempts.length === 11);
   });
 

@@ -3,18 +3,16 @@
  * "Browser suite"): it wires the real store, the real pairing runner, the real signalling client and `createOnline` in one page and exposes
  * a small `window.H` that the Playwright test drives with `page.evaluate`. It has no user interface and is no build input.
  *
- * Pairing runs through a stand-in `MailboxPort` over its own `SignallingClient` (the production port of part B does not exist yet). That
- * client and the one inside `createOnline` claim the same connection ID, so the test stops the pairing client before it starts `createOnline`.
- * Limits: one installation per page; sessions are kept by index.
+ * `boot` is the page load followed by the user's click on "Go online" (owner decision D8): it opens the store, creates the online instance and runs
+ * the pairing on that instance's production `MailboxPort` (`online.mailbox`), so one signalling connection serves pairing, presence and sessions.
+ * Limits: one installation per page; sessions are kept by index. The harness calls `createOnline` itself and not `openOnline()` of the gate,
+ * because it needs the `WebSocket` of the page with its own origin; the gate's activation states are tested in `src/online/activation.test.ts`.
  */
-import { connectionId } from '../../src/online/crypto/index.ts';
 import { parsePastedInvite } from '../../src/online/contacts/invite.ts';
 import { createPairing, type Pairing } from '../../src/online/contacts/pairing-runner.ts';
-import { openStore, optIn, type ContactsStore } from '../../src/online/contacts/store.ts';
+import { openStore, optIn, optOut, type ContactsStore } from '../../src/online/contacts/store.ts';
 import { createOnline, type OnlineCore, type PeerSession } from '../../src/online/transport/index.ts';
-import { standInMailbox, type StandIn } from '../../src/online/transport/testing/mailbox-port.ts';
 import type { Clock } from '../../src/online/contract.ts';
-import type { WebSocketLike } from '../../src/online/transport/ports.ts';
 
 const clock: Clock = {
   now: () => Date.now(),
@@ -32,7 +30,6 @@ const dec = new TextDecoder();
 let signalUrl = '';
 let store: ContactsStore;
 let pairing: Pairing;
-let stand: StandIn | null = null;
 let online: OnlineCore | null = null;
 const sessions: { session: PeerSession; sid: string; received: string[]; openAt: number | null; log: string[] }[] = [];
 const emitted: string[] = [];
@@ -61,11 +58,10 @@ const H = {
     await optIn('en');
     store = await openStore();
     const identity = await store.identity();
-    stand = standInMailbox({
-      url, clock, sockets: (u) => new WebSocket(u) as unknown as WebSocketLike,
-      connectionId: (day) => connectionId(identity.installSecret, day),
-    });
-    pairing = createPairing({ store, mailbox: stand.port, appUrl: `${location.origin}/` });
+    online = await createOnline({ store, signalUrl });
+    online.subscribe((s) => emitted.push(JSON.stringify(s)));
+    online.onIncomingSession((s) => incoming.push(track(s)));
+    pairing = createPairing({ store, mailbox: online.mailbox, appUrl: `${location.origin}/` });
     await pairing.start();
     return { fp: b64url(identity.fp) };
   },
@@ -98,14 +94,10 @@ const H = {
   },
   stopPairing(): void {
     pairing.close();
-    stand?.client.shutdown();
-    stand = null;
   },
-  /** The real instance: the consent gate's `createOnline` with the page's `WebSocket` and `RTCPeerConnection`. */
+  /** Kept for the spec's order of steps: the instance exists since `boot` (the click), and its connection serves presence and sessions as well. */
   async startOnline(): Promise<void> {
-    online = await createOnline({ store, signalUrl });
-    online.subscribe((s) => emitted.push(JSON.stringify(s)));
-    online.onIncomingSession((s) => incoming.push(track(s)));
+    if (online === null) throw new Error('boot first');
   },
   onlineState: (): unknown => online?.state() ?? null,
   expectOffer(contactId: string, sidHex: string): void {
@@ -130,6 +122,18 @@ const H = {
     return sentLog().filter((f) => f.at >= from && f.at <= e.openAt! && f.t !== 'ping').length;
   },
   now: (): number => performance.now(),
+  /** The frames of type `t` that this page sent at or after `from` (a `performance.now()` value): their times. */
+  sentSince: (from: number, t: string): number[] => sentLog().filter((f) => f.at >= from && f.t === t).map((f) => f.at),
+  /** The pair secrets of the stored contacts in hex and base64url: values that no state, channel message or error text may contain (criterion 44). */
+  async secrets(): Promise<string[]> {
+    return (await store.contacts()).flatMap((c) => [hex(c.pairSecret), b64url(c.pairSecret)]);
+  },
+  /** "Hide my IP address" (ADR 0007, row S7): the next session of this page runs relay only. */
+  async setHideIp(on: boolean): Promise<void> {
+    await store.setSettings({ hideIp: on });
+  },
+  /** "Turn the online mode off": records the withdrawal; the instance of every tab of this context shuts down. */
+  withdraw: (): Promise<void> => optOut(),
   emitted: (): string[] => [...emitted],
   /** Closes every RTCPeerConnection of this page at once, without any message: the page's side of the path vanishes. */
   dropTransport(): number {

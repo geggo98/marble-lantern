@@ -90,7 +90,8 @@ const ONLINE = 'online/';
 const TRANSPORT = 'online/transport/';
 const GATE = 'online/gate.ts';
 const NETWORK_NAMES = /\b(fetch|XMLHttpRequest|EventSource|sendBeacon)\b/;
-const RANDOM_OK = new Set(['online/transport/ids.ts', 'online/transport/signalling-client.ts']);
+// leader.ts: the tab ID, 16 random bytes from crypto.getRandomValues (spec, "One connection per installation"); it is no protocol value and no secret
+const RANDOM_OK = new Set(['online/transport/ids.ts', 'online/transport/signalling-client.ts', 'online/transport/leader.ts']);
 
 export function scan(sources: Source[]): Violation[] {
   const v: Violation[] = [];
@@ -163,6 +164,7 @@ describe('criterion 3: each rule is seen red against a planted violation', () =>
   it('getRandomValues outside the jitter and the probe', () => {
     expect(rules([{ path: T, text: 'crypto.getRandomValues(a)' }])).toContain('getRandomValues-outside-ids-and-jitter');
     expect(rules([{ path: 'online/transport/ids.ts', text: 'crypto.getRandomValues(a)' }])).toEqual([]);
+    expect(rules([{ path: 'online/transport/leader.ts', text: 'crypto.getRandomValues(a)' }])).toEqual([]);
   });
   it('an own copy of the base64url alphabet and an import of a crypto internal', () => {
     expect(rules([{ path: T, text: "const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabc';" }])).toContain('own-base64-alphabet');
