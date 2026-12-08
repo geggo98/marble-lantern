@@ -71,3 +71,6 @@ __pycache__/
 # Vaadin/Hilla generated output
 /app/src/main/bundles/
 /app/vite.generated.ts
+
+# vitest json reporter output
+/web/.vitest/
