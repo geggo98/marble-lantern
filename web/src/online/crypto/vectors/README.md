@@ -52,6 +52,7 @@ now, and whether it changed against draft-24, is task 50 of the spec and is not 
 | `wycheproof-mldsa87.json` | Wycheproof ML-DSA-87: sign_seed, verify | primitives.test.ts, criterion 2 |
 | `wycheproof-mlkem1024.json` | Wycheproof ML-KEM-1024: test, encaps, keygen_seed, semi_expanded_decaps | primitives.test.ts, criterion 1 |
 | `wycheproof-small.json` | Wycheproof x448, ed448, hmac_sha512, hkdf_sha512, aes_gcm (256-bit key, 96-bit IV, 128-bit tag) | primitives.test.ts, criteria 3, 4, 7, 8, 9; composite.test.ts, criterion 26 |
+| `protocol-v1.json` | layer C: byte-exact protocol vectors of the pairing (two SAS cases), presence and session flows from an independent implementation (`scripts/online/gen-protocol-vectors.py`) | protocol-vectors.test.ts, criteria 19 to 21 |
 
 ## Original files
 
@@ -99,6 +100,21 @@ Every original that was downloaded, with its SHA-256 (of the bytes as downloaded
 
 ## Independent implementation
 
-No fixture was produced with the code under test. The expected values come from the files above. Layer C (`protocol-v1.json`,
-produced by `scripts/online/gen-protocol-vectors.py` with OpenSSL 3.5 or later) is a separate task of the generator author and is
-not part of this directory yet.
+No fixture of layers A and B was produced with the code under test. The expected values come from the files above.
+
+`protocol-v1.json` (layer C) is different: no outside source exists for the labels, field order, transcripts and
+key schedule of the protocol, so it is produced by an independent implementation, written from ADR 0006 alone.
+
+| | |
+|---|---|
+| Source | `scripts/online/gen-protocol-vectors.py` (Python 3, `cryptography` 50.0.2; ML-KEM-1024 and ML-DSA-87 from OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026); X448, Ed448, AES-GCM from pyca/cryptography; hashes and HMAC from `hashlib`; HKDF written by hand and checked against Wycheproof `hkdf_sha512`) |
+| Command | `nix shell nixpkgs#openssl_3_5 -c scripts/online/gen-protocol-vectors.py` |
+| Generated on | 2026-12-07 |
+| sha256 of `protocol-v1.json` | `a0f320823e4e083871af16d1be8c057053cde41a2738ac014ab2bc91326e3c8b` |
+| Size | 427705 bytes |
+
+The generator needs network on a cold cache: it downloads three pinned originals (Wycheproof `hkdf_sha512_test.json`
+and the two composite draft vectors, URLs and sha256 as in the table above) for its self-checks. The output is the same
+byte for byte on every run; the date above is the only part of this README that changes with a new run.
+The tests of layer C take every expected value from this file and never from the code under test; the builder of the
+module never edits the file or the generator (spec, criterion 22).

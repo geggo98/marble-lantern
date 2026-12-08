@@ -16,6 +16,10 @@
    "bytes": 21211,
    "sha256": "799dd4139dd0dfcd67da371824f811eeda72e8977e6326955c1ede8ca21a2ef3"
   },
+  "protocol-v1.json": {
+   "bytes": 427705,
+   "sha256": "a0f320823e4e083871af16d1be8c057053cde41a2738ac014ab2bc91326e3c8b"
+  },
   "rfc-vectors.json": {
    "bytes": 11630,
    "sha256": "9d09baea7dd848d970ef8dafd7e7432859894b23a87bb64cc0ed385403645661"
