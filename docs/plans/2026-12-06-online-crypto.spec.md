@@ -1,15 +1,21 @@
 # Spec: online crypto module (`web/src/online/crypto/`, phase P1)
 
-**TL;DR:** `web/src/online/crypto/` implements protocol version 1 of [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) as pure TypeScript: the identity, the invite, the pairing with its required code comparison (SAS), the presence tokens, the signalling codec, the session handshake and the record channel. It does no I/O, reads no clock, has no DOM dependency and draws randomness only in its production wrappers. Every failure that network input causes throws one opaque error class, `OnlineCryptoError` ([Errors](#errors)). Code for an earlier version of this spec already exists; this spec is the revision that the code must follow ([Status](#status)).
+**TL;DR:** `web/src/online/crypto/` implements protocol version 1 of [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) as pure TypeScript: the identity, the invite, the pairing with its required code comparison (SAS), the presence tokens, the signalling codec, the session handshake and the record channel. It does no I/O, reads no clock, has no DOM dependency and draws randomness only in its production wrappers. Every failure that network input causes throws one opaque error class, `OnlineCryptoError` ([Errors](#errors)). The code follows this spec, except two functions that do not exist yet, `newSessionId` and `newProbe` ([Status](#status)).
 
 ## Status
 
-Status on 2026-12-06. The commit `1b24407` (`feat(online): hybrid post-quantum crypto module (P1)`) on the branch `feat/online-mode` added the module, built from an earlier version of this spec, before the owner made the SAS comparison required (ADR, D15) and before the attack reviews of 2026-12-06 (ADR, section "Decision log", findings R16 to R28).
+Status on 2026-12-08. Three commits on the branch `feat/online-mode` built the module:
+
+- `1b24407` (`feat(online): hybrid post-quantum crypto module (P1)`) added it, from an earlier version of this spec, before the owner made the SAS comparison required (ADR, D15) and before the attack reviews of 2026-12-06 (ADR, section "Decision log", findings R16 to R28).
+- `a32530b` (`feat(online): required SAS comparison and independent protocol vectors (P1)`) brought the pairing to [Pairing](#pairing), with the SAS functions. It added layer C: the generator `scripts/online/gen-protocol-vectors.py` with its lock file `gen-protocol-vectors.py.lock`, and the vector file `web/src/online/crypto/vectors/protocol-v1.json`.
+- `50c5316` added the three restore functions of the [P2 spec](2026-12-08-online-contacts.spec.md), section "Restoring stored pairing state".
+
+The state of the parts:
 
 - **Done and kept:** `web/package.json` pins `@noble/post-quantum` 0.7.1, `@noble/curves` 2.4.0 and `@noble/hashes` 2.4.0 exactly (supply chain step 3). The layer A and B vectors sit in `web/src/online/crypto/vectors/`, with `MANIFEST.json` and `README.md`. The static check is `web/src/online/crypto/static.test.ts`; the bench script is `web/bench/online-crypto.ts`.
-- **To change:** the pairing functions. Today `confirmAnswer` and `finishPairing` return a contact and one SAS; they must follow [Pairing](#pairing), and the SAS functions are new. Other parts change where this spec and the code differ.
-- **Blocked:** layer C. `scripts/online/gen-protocol-vectors.py` and `web/src/online/crypto/vectors/protocol-v1.json` do not exist, so criteria 19 to 21 are `it.todo` in `web/src/online/crypto/protocol-vectors.test.ts` ([Layer C](#layer-c-protocol-vectors)).
-- **For the builder of the revision:** every criterion of [Done looks like](#done-looks-like) is checked again on the revised code. Of the [Supply chain](#supply-chain) steps, the builder runs 1, 2, 4, 5, 6 and 7 again on the day of the revision, with the outputs of 1, 2, 4 and 5 and the licences of 6 in the build report. Step 3 is done; step 9 applies only to an extract that the revision adds; step 10 applies whenever a download is blocked.
+- **Done:** layer C. `web/src/online/crypto/protocol-vectors.test.ts` checks criteria 19 to 21 against `protocol-v1.json` and holds no `it.todo`. On 2026-12-08, `npx vitest run src/online/crypto/protocol-vectors.test.ts` in `web/` passed 73 of 73 tests.
+- **Open:** `newSessionId()` and `newProbe()` of [Session and probe values](#session-and-probe-values). Neither exists under `web/src/online/crypto/` on 2026-12-08: `grep -rn newSessionId web/src/online/crypto` finds nothing, and `index.ts` exports neither. The transport (P4) needs both ([P4 spec](2026-12-08-online-transport.spec.md), "Status", precondition Pre-1).
+- **For the builder of the two functions:** criteria 64 and 65 come first and are seen red against the code without the functions. The change adds no package, so no [Supply chain](#supply-chain) step applies. Every other criterion of [Done looks like](#done-looks-like) still passes afterwards.
 
 ## Terms
 
@@ -147,6 +153,7 @@ Types are TypeScript. `Bytes` is `Uint8Array`. A function with the return type `
 | | `sealSasOk(c: SasComparison, now: number): Promise<…>` | steps 6 and 7; resolves to `{ blob /*114*/, comparison: SasComparison }`, the own SAS confirmation (`sasOkB` for the invitee, `sasOkA` for the inviter); `blob` is the same bytes as `comparison.ownOkBlob`. A second call returns the stored bytes |
 | | `openSasOk(c: SasComparison, blob: Bytes, now: number): Promise<SasComparison>` | steps 7 and 8; verifies the peer's SAS confirmation; resolves to the updated `SasComparison` |
 | | `activateContact(c: SasComparison, now: number): NewContact` | steps 7 and 8; synchronous; the only function that returns a usable contact |
+| | `restoreInviterState(value: unknown): InviterState`, `restorePendingPairing(value: unknown): PendingPairing`, `restoreComparison(value: unknown): SasComparison` | synchronous; validate a state that P2 read from IndexedDB and return it, or throw `OnlineCryptoError`; defined in the [P2 spec](2026-12-08-online-contacts.spec.md), section "Restoring stored pairing state", and tested by its criteria 34 to 37 |
 | | `interface SasComparison` | see [Pairing](#pairing) |
 | | `interface NewContact { fp: Bytes; bundle: Bytes; pairSecret: Bytes /*32*/; name: string }` | `name` is the pairing name, the default name of the contact |
 | Presence | `utcDay(now: number): number` | `floor(now / 86,400,000)` |
@@ -159,8 +166,8 @@ Types are TypeScript. `Bytes` is `Uint8Array`. A function with the return type `
 | | `interface PairKeys { pairSecret: Bytes; fpSelf: Bytes; fpPeer: Bytes }` | |
 | | `interface SignalMessage { type: number; sessionId: Bytes /*16*/; sentAt: number; seq: number; payload: string }` | |
 | | `dtlsFingerprintSet(sdp: string): Bytes` | the encoding of the ADR, section "Signalling blobs", "DTLS fingerprints" |
-| | `newSessionId(): Bytes` | `random(16)`: the `sessionId` that the initiator draws for each session (ADR, "Randomness") and passes in `SignalMessage` and `SessionParams` |
-| | `newProbe(): Bytes` | `random(16)`: the `probe` of each presence ping, which P4 passes in the `sessionId` field of a `0x09` (ADR, "Presence confirmation") |
+| | `newSessionId(): Bytes` | synchronous; a new 16-byte `sessionId` from `random(16)`, drawn by the initiator for each session; see [Session and probe values](#session-and-probe-values) |
+| | `newProbe(): Bytes` | synchronous; a new 16-byte `probe` from `random(16)`, drawn for each presence ping; see [Session and probe values](#session-and-probe-values) |
 | Session | `InitiatorHandshake`, `ResponderHandshake` | see [Session handshake](#session-handshake) |
 | | `RecordChannel` | see [Record channel](#record-channel) |
 | Constants | `REPLY_DELAY_MS = 300`, `HANDSHAKE_TIMEOUT_MS = 15_000`, `MAX_SKEW_MS = 300_000`, `SESSION_LIFETIME_MS = 86_400_000`, `MAX_MESSAGE_BYTES = 16_384` | ADR values; P4 imports them instead of copying |
@@ -328,6 +335,30 @@ Origin: the ADR for the codec and checks. Case-insensitive hex is this spec: bot
 Rationale: the codec holds every key and every byte layout, so P4 never handles a key. The stateful rules need storage and timers, which this module does not have.
 Limits: `openSignal` does not prove freshness beyond the 300 s window; P4's seen-set and `seq` rules do.
 
+### Session and probe values
+
+```ts
+export function newSessionId(): Bytes;   // 16 bytes, new on each call
+export function newProbe(): Bytes;       // 16 bytes, new on each call
+```
+
+| | `newSessionId()` | `newProbe()` |
+|---|---|---|
+| Returns | a new `Uint8Array` of exactly 16 bytes that owns its buffer: `byteOffset` 0, `buffer.byteLength` 16 | the same |
+| Source | one call of `random(16)` of `random.ts`; the function returns that array unchanged. `random.ts` calls `crypto.getRandomValues` (ADR, D14) | the same |
+| Caller | the initiator I of a session, once per session. P5 draws it before it calls `connect(contactId, sessionId)` of P4, for each game connection and for each reconnect, because a reconnect is a new session (ADR, "Records, limits and close", "Reconnect"). R never draws one; it takes the `sessionId` of the `0x01` that it accepted. An ICE restart keeps the session and draws none | P4, once per presence ping, for each probe of a contact (ADR, "Presence confirmation", step 1) |
+| Where the value goes | `SignalMessage.sessionId` of every blob of the session, and `SessionParams.sessionId` of both handshakes, so that it enters `T0` | `SignalMessage.sessionId` of the ping, type `0x09`, with `seq` 0. The pong, type `0x0A`, carries the same 16 bytes back |
+| What depends on it | P4's seen-set and `seq` table use it as key (ADR, "Signalling blobs"); a repeated value would let a recorded `0x01` pass as new | P4 accepts a pong only for a probe that it sent at most 30 s ago and that no earlier pong answered (ADR, "Presence confirmation", step 3); a value that nobody can predict keeps a recorded or prepared pong from counting |
+
+- Both functions take no argument, keep no state, cache nothing and never return the same array twice.
+- Neither has a `Derand` form. A test that needs a fixed value passes it as `SignalMessage.sessionId` or `SessionParams.sessionId` ([Randomness](#randomness)).
+- The file that defines them is a production wrapper in the sense of criterion 40: it may import `random.ts`, and the list of such files in `web/src/online/crypto/static.test.ts` (`RANDOM_CALLERS`) gains it.
+- Code outside this module draws neither value itself. P4's stopgap `web/src/online/transport/ids.ts` becomes a re-export of `newProbe` from `index.ts` once the function exists ([P4 spec](2026-12-08-online-transport.spec.md), "Status", precondition Pre-1).
+
+Origin: the ADR, "Randomness" (D14), table rows `sessionId` (16 bytes, "each session (I)") and `probe` (16 bytes, "each presence ping"); the ADR, "Signalling blobs", body row 1 ("`sessionId`, chosen with `random(16)` by the initiator; for types `0x09` and `0x0A` the probe"); the ADR, "Presence confirmation", steps 1 and 3. The two names, the owned buffer and the rule that the functions keep no state are this spec.
+Rationale: P4 and P5 must take every protocol value from this module (ADR, D14) and have no other source; the two functions give them one without a hook that replaces the random source. Two names state the purpose at each call site, although both bodies are `random(16)`. An array that owns its buffer can go through structured clone and byte-wise comparison without a copy, and no other caller shares its memory.
+Limits: 16 random bytes make a repeated value unlikely, not impossible: by the birthday bound a repeat becomes likely only after about 2^64 values. The seen-set catches a repeated `0x01` only within 15 minutes. The functions cannot check that a caller draws a new value for each session; P4 criteria 26 and 36 check that.
+
 ### Session handshake
 
 ```mermaid
@@ -418,7 +449,7 @@ Limits: the order of the checks inside a step is not observable through the erro
 
 ## Randomness
 
-The ADR, section "Randomness" (D14), applies to this module without change. Every random value of the ADR's table is a named parameter of a `Derand` function; the production wrapper draws it with `random(n)` and passes it. Two values of the table, `sessionId` and `probe`, are already parameters of the package API (`SignalMessage.sessionId`, `SessionParams.sessionId`), so tests pass them directly; production code draws them with `newSessionId()` and `newProbe()`, which call `random(16)`. These two functions have no `Derand` form, and P4 calls no random source of its own. Production code passes noble's random inputs itself (`extraEntropy` for ML-DSA, the message `m` of `encapsulate`, the X448 secret) and never lets a library draw them. No code assigns to `crypto.getRandomValues` or `globalThis.crypto`, passes a random source to noble, or exports a setter for randomness.
+The ADR, section "Randomness" (D14), applies to this module without change. Every random value of the ADR's table is a named parameter of a `Derand` function; the production wrapper draws it with `random(n)` and passes it. Two values of the table, `sessionId` and `probe`, are already parameters of the package API (`SignalMessage.sessionId`, `SessionParams.sessionId`), so tests pass them directly; production code draws them with `newSessionId()` and `newProbe()`, which call `random(16)` ([Session and probe values](#session-and-probe-values)). These two functions have no `Derand` form, and P4 calls no random source of its own for a protocol value. Production code passes noble's random inputs itself (`extraEntropy` for ML-DSA, the message `m` of `encapsulate`, the X448 secret) and never lets a library draw them. No code assigns to `crypto.getRandomValues` or `globalThis.crypto`, passes a random source to noble, or exports a setter for randomness.
 
 Origin: the ADR, D14 and the review finding R7 of 2026-12-06 (ADR, section "Decision log").
 Rationale: the task brief of P1 asks for "an injectable random source for tests". ADR 0006 rejects exactly that (Alternatives, "An injectable random source for tests"). Such a hook ships in the bundle. Once a leftover flag or an XSS reaches it, every key, salt and nonce becomes predictable. The `Derand` functions give tests the same control without such a hook. Where the brief and the ADR differ, this spec follows the ADR, because the ADR is the accepted decision (status "accepted", 2026-12-06).
@@ -485,7 +516,7 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 
 ### Layer C: protocol vectors
 
-The orchestrator starts the generator author as a separate run, in parallel with the builder. The generator author receives the ADR, criteria 17 and 18 and supply chain step 8, and nothing of the TypeScript code. It defines the JSON schema of `protocol-v1.json` and documents it in the generator's header comment. Until the file exists, criteria 19 to 21 stay `it.todo` in `protocol-vectors.test.ts`: the builder reports them as blocked, not as failed, and P1 is not done while they are blocked.
+The orchestrator starts the generator author as a separate run, in parallel with the builder. The generator author receives the ADR, criteria 17 and 18 and supply chain step 8, and nothing of the TypeScript code. It defines the JSON schema of `protocol-v1.json` and documents it in the generator's header comment. The generator and `protocol-v1.json` exist since commit `a32530b`, and `protocol-vectors.test.ts` checks criteria 19 to 21 against the file ([Status](#status)).
 
 | # | Criterion | Source |
 |---|---|---|
@@ -556,8 +587,17 @@ The owner made the SAS comparison required on 2026-12-06 (ADR, D15). Its criteri
 | 59 | Stored blobs: at each of the five writes (offer, answer, confirmation, `sasOkB`, `sasOkA`), a simulated reload between the store of the state and the acknowledgement leads to a retry with byte-identical bytes, a refusal with those bytes in the slot counts as accepted, and the pairing completes on both sides | P2, P4 | ADR, "Writes and retries" |
 | 60 | Lost acknowledgement: the server stores `sasOkA`, A gets no acknowledgement; B reads `sasOkA`, activates and sends no delete; A writes again, finds its own blob and activates. Both sides end with a contact, also when both users had agreed to replace an existing contact | P4 | ADR, "SAS comparison", step 8 and residual risk 10 |
 | 61 | Two tabs: both load a comparison with `wrongEntries` 0; two wrong entries in each tab end the pairing at the third entry overall. A tab with a stale copy cannot store a lower `wrongEntries`, clear `sasMatched` or `peerOkVerified`, change `confirmBlob` or `ownOkBlob`, or store an ended comparison again. A typed entry changes only the comparison of the open SAS screen | P2 | ADR, "Stored state across tabs" |
-| 62 | Both typing orders: with both SAS screens open, A types first in one run and B types first in another; both runs end with text C10 on both devices without a further user action. While the SAS screen is visible, P4 reads the mailbox every 5 s; at app start it reads the mailbox of every pending pairing once | P4, P6 | ADR, "Pairing states"; text C9 |
+| 62 | Both typing orders: with both SAS screens open, A types first in one run and B types first in another; both runs end with text C10 on both devices without a further user action. While the SAS screen is visible, P2's runner reads the mailbox every 5 s through P4; at each activation of a tab it reads the mailbox of every pending pairing once, and before the activation it reads nothing | P4, P6 | ADR, "Pairing states", with "at each app start" read as "at each activation" under owner decision D8 of 2026-12-08 ([P4 spec](2026-12-08-online-transport.spec.md), "Activation per page load and per tab"); text C9 |
 | 63 | Web address: A's SAS screen names `<app origin>` and shows text C3; B's SAS screen shows text C4 in a browser tab and not in the installed app (`display-mode: standalone`); the share text of a link names `<app origin>` and the paste field. A reviewer reads the German and English wording against the ADR texts once before release | P2, P6 | ADR, "What the SAS screen says", "Invite link", residual risk 9 |
+
+### Session ID and probe functions
+
+These criteria belong to P1. They follow number 63, so that the criterion numbers that test files already cite stay valid.
+
+| # | Criterion | Source |
+|---|---|---|
+| 64 | `newSessionId` and `newProbe`, each with `random.ts` mocked by a call-through spy as in `web/src/online/crypto/wrappers.test.ts`: one call makes exactly one `random` call, with the argument 16, and returns the very array that `random` returned (`toBe`), with length 16, `byteOffset` 0 and `buffer.byteLength` 16. Two calls make two `random` calls and return two different arrays with different bytes. Seen red against three mutations: a constant `new Uint8Array(16)`, `random(32).subarray(0, 16)`, and a value cached across calls | ADR, "Randomness" (D14), rows `sessionId` and `probe`; [Session and probe values](#session-and-probe-values) |
+| 65 | `index.ts` exports both functions. A type test with `@ts-expect-error` shows that neither accepts an argument, and `npm run typecheck` passes. Criterion 40 passes with the file that defines them in `RANDOM_CALLERS`, and its part "random.ts imported outside the production wrappers" is seen red when that file is taken out of the list | ADR, D14; [Session and probe values](#session-and-probe-values) |
 
 ## Run the phone bench
 
@@ -605,6 +645,6 @@ Limits: ML-DSA-87 and draft-24 are decided by delegation 2026-12-06, revisit aft
 
 ## Other documents that must follow
 
-- The P3 spec [`2026-12-06-signal-worker.spec.md`](2026-12-06-signal-worker.spec.md) defines 32-byte tokens and an append-only mailbox. This module produces 16-byte tokens, 32-byte mailbox IDs and five write-once slots with capability verifiers (ADR, "Consequences"). P3 must change before P4 connects the two.
+- The P3 spec [`2026-12-06-signal-worker.spec.md`](2026-12-06-signal-worker.spec.md) follows this module since its revision of 2026-12-07: 16-byte tokens, 32-byte mailbox IDs and five write-once slots with capability verifiers (ADR, "Consequences"). The Worker in `signal/` follows it since commit `bb74c7f`.
 - The ADR was accepted on 2026-12-06. This spec follows its text of that day, including D15 and the revision after the attack reviews of the same day. A change by the owner to D1 to D15 changes this spec first.
-- The P1 code was built before D15 ([Status](#status)); it must follow this spec before P2 uses it. [Public API](#public-api) is the full contract. Among the differences from the existing code: the SAS functions, `newSessionId` and `newProbe` are new; `createInvite` and `answerOffer` take `name`, and `confirmAnswer` and `finishPairing` take `now`; the state types gain the fields `name`, `offer`, `answer`, `confirmBlob` and `ownOkBlob`. The revision after the attack reviews changed no byte layout, label or derivation (ADR, "Decision log"), so the generator author can write the layer C generator from the ADR as it stands.
+- The P1 code follows D15 since commit `a32530b` ([Status](#status)). [Public API](#public-api) is the full contract. The one difference from the code of 2026-12-08: `newSessionId` and `newProbe` are missing ([Session and probe values](#session-and-probe-values)). The revision after the attack reviews changed no byte layout, label or derivation (ADR, "Decision log"), so the layer C generator was written from the ADR as it stands.

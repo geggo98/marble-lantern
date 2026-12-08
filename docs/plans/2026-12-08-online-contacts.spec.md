@@ -4,7 +4,7 @@
 
 ## Status
 
-Status on 2026-12-08: no code exists under `web/src/online/contacts/`. The crypto module of P1 (`web/src/online/crypto/`, commit `a32530b`) provides every pairing function this spec uses; it lacks the restore functions of [Restoring stored pairing state](#restoring-stored-pairing-state), which this phase adds. The shared files `web/src/online/contract.ts` and `web/src/online/consent.ts` come first ([P4 spec, work order](2026-12-08-online-transport.spec.md#work-order-of-p2-and-p4), step 1).
+Status on 2026-12-08, after commit `50c5316`: `web/src/online/contacts/` holds the store, invites, the join page, the QR encoder, sharing, the pairing machine and its runner, with their tests; the crypto module exports the three restore functions of [Restoring stored pairing state](#restoring-stored-pairing-state); `web/src/online/contract.ts` and `web/src/online/consent.ts` exist. Owner decision D8 of 2026-12-08 (P4 spec, "Terms") adds criterion 39; the code of `50c5316` was built before it, and criterion 39 has no test yet.
 
 ## Terms
 
@@ -15,7 +15,7 @@ Status on 2026-12-08: no code exists under `web/src/online/contacts/`. The crypt
 - **Pairing record:** the stored state of one open invite or one pending pairing, keyed by its mailbox ID ([Records](#records)).
 - **Pairing machine:** the pure transition function of [Pairing](#pairing). **Runner:** the code that executes the machine's commands against the store, the crypto module, the `MailboxPort` and the clock.
 - **Watch:** a handle that P6 holds while the invite screen or the SAS screen of one pairing is visible.
-- **Online settings:** the controls of ADR 0007, "Controls", that the store keeps: the online mode switch, "Hide my IP address" globally and per contact, "Show me online only in the lobby" and "Hide my presence from this contact". The task of wave 2 calls the presence controls "invisible mode"; this spec uses ADR 0007's names.
+- **Online settings:** the controls of ADR 0007, "Controls", that the store keeps: the online mode switch, "Hide my IP address" globally and per contact, "Show me online only in the lobby" and "Hide my presence from this contact". The task of wave 2 calls the presence controls "invisible mode"; this spec uses ADR 0007's names. The stored online mode switch (`onlineMode`) records that the user consented and has not withdrawn. It never starts a connection: every page load and every tab starts offline, and only the user's click takes a tab online (owner decision D8; P4 spec, "Activation per page load and per tab").
 - **Fake, seen red, proposal, measurement build:** as the P4 spec, "Terms", defines them.
 - **Oracle:** a source of expected values outside the code under test (skill `testing`).
 
@@ -52,6 +52,7 @@ The online mode has no accounts and no server-side state that names a person, so
 | No network code in `web/src/online/contacts/` and no import of `web/src/online/transport/` | shared contract, rule K1; P4 criterion 3 |
 | Nothing written to IndexedDB, `localStorage` or `sessionStorage` for the online mode before the user taps "Turn on online mode" | ADR 0007, "Design rules", rule 5 ("Before consent the app stores nothing for the online mode", R17) |
 | B never writes a parsed invite to IndexedDB, `localStorage`, `sessionStorage` or a URL | ADR 0006, D9 and "Invite link" |
+| No stored setting, record field or flag turns the online mode on or records that a tab was online; the store holds no "remember my choice" for going online, and no code of this module calls `openOnline()` or imports `web/src/online/gate.ts` | owner decision D8 of 2026-12-08 (P4 spec, "Terms"); ADR 0007, "What the app never does", item 13 |
 | Every random value comes from the crypto module's production wrappers; this module draws none | ADR 0006, "Randomness" (D14) |
 | Each step from step 2 to step 8 that stores or changes a pairing record holds the Web Lock `marble-lantern-pairing-<mailboxId>` | ADR 0006, "Stored state across tabs" |
 | Every blob is stored before its first send, in the transaction of the state it belongs to | ADR 0006, "Writes and retries" |
@@ -151,7 +152,8 @@ Limits: IndexedDB protects nothing against code of the same origin or a copied p
 | Action (ADR 0007, "Controls") | Order of effects | Kept | Network |
 |---|---|---|---|
 | Opt-in ("Turn on online mode", or "Keep online mode on" in W-CHANGE) | 1. `generateIdentity()` if no identity is stored. 2. One transaction: the consent record with `CONSENT_VERSION`, `TEXT_REVISION`, the language, `acceptedAt = now`, `withdrawnAt = null`; `onlineMode = true`; the identity. 3. `navigator.storage.persist()`, once ([Persistence](#persistence-request-and-storage-risk)) | everything | none from this module |
-| Withdrawal (switch off; "Turn it off" in W-CHANGE) | 1. If an online instance runs, the caller calls its `shutdown()` (P4 spec, "Consent gate"); in the paused state of ADR 0007, row S4, none runs. 2. The caller calls `optOut()`, which writes one transaction: `onlineMode = false`, `withdrawnAt = now` | every record; the user can turn the mode on again, which asks for consent again | none |
+| Go online, Go offline (ADR 0007, rows S13 and S14) | P6 calls `openOnline()` or `leaveOnline()` of P4 (P4 spec, "Activation per page load and per tab"). This module writes nothing for either | everything | P4's connection, only after the click |
+| Withdrawal (switch off; "Turn it off" in W-CHANGE) | 1. If an online instance runs, the caller calls `leaveOnline()`, which calls its `shutdown()` (P4 spec, "Consent gate"); in the paused state of ADR 0007, row S4, none runs. 2. The caller calls `optOut()`, which writes one transaction: `onlineMode = false`, `withdrawnAt = now` | every record; the user can turn the mode on again, which asks for consent again | none |
 | Delete all online data | 1. the caller's `shutdown()`. 2. Broadcast `deleted` on the store channel, so every tab shuts down and closes its database connection. 3. Close the own connection and call `indexedDB.deleteDatabase('marble-lantern-online')`. 4. If the deletion stays `blocked` for 5,000 ms *(proposal)*, report `blocked`; the request goes on and completes when the other connections close | the offline games and the offline settings, which live elsewhere | none: no mailbox delete, no request of any kind (ADR 0007, row D6) |
 | Reset online identity | 1. For each pairing record on A's side (`invite`, or `comparing` with role `inviter`), one `MailboxPort.deleteOnce` with its `capA`; the runner waits for these at most 5,000 ms in total and ignores their outcomes. 2. `generateIdentity()`. 3. One transaction of [Transactions](#transactions), row "Reset of the identity". 4. Broadcast `identity`, `contacts` and `pairings` | the consent record, the online mode, the global settings, the flag of row S9, the online games | the deletes of step 1 only |
 
@@ -202,7 +204,7 @@ export interface ContactsStore extends StorePort {                        // Sto
 export function storageRisk(): Promise<'ios-safari-tab' | 'not-persisted' | 'persisted' | 'unknown'>;
 ```
 
-`optIn` is the only function that creates the database; P6 calls it from the tap on "Turn on online mode" or "Keep online mode on". P6 calls `optOut` from the Online mode switch and from "Turn it off" in W-CHANGE, which acts like the switch (ADR 0007, "Consent record and versioning"). `optOut` is a standalone function and no method of `ContactsStore`, because `openStore()` rejects in the paused state of ADR 0007, row S4. In that state the stored consent version is lower than `CONSENT_VERSION`. `deleteAllOnlineData` works while the online mode is off, because the "Online privacy" page offers it then if online data are stored (ADR 0007, "Controls"). The reset lives in the pairing API, because it needs the `MailboxPort` ([Pairing API](#pairing-api-for-p6)).
+`optIn` is the only function that creates the database; P6 calls it from the tap on "Turn on online mode" or "Keep online mode on", and then calls `openOnline()` of P4 in the same handler, because that tap is the activation click of the page load (P4 spec, "Activation per page load and per tab", rule 5). `optIn` itself starts no connection. P6 calls `optOut` from the Online mode switch and from "Turn it off" in W-CHANGE, which acts like the switch (ADR 0007, "Consent record and versioning"). `optOut` is a standalone function and no method of `ContactsStore`, because `openStore()` rejects in the paused state of ADR 0007, row S4. In that state the stored consent version is lower than `CONSENT_VERSION`. `deleteAllOnlineData` works while the online mode is off, because the "Online privacy" page offers it then if online data are stored (ADR 0007, "Controls"). The reset lives in the pairing API, because it needs the `MailboxPort` ([Pairing API](#pairing-api-for-p6)).
 
 ## Invites
 
@@ -224,7 +226,7 @@ export function storageRisk(): Promise<'ios-safari-tab' | 'not-persisted' | 'per
 - The entry module `web/src/join-main.ts` imports no module under `web/src/online/` statically; it loads `contacts/invite.ts` through a dynamic `import()`. `contacts/invite.ts` reaches `@noble/hashes` through the crypto module's `invite.ts` and `primitives.ts`, and the crypto chunk then loads after the page's first paint (P4 criterion 3).
 - `takeJoinInvite()` in `contacts/invite.ts` returns `{ kind: 'invite', invite }` for a fragment `#i=v1.…` that `parseInvite` accepts, `{ kind: 'invalid' }` for any other non-empty fragment, and `{ kind: 'none' }` for an empty one. A second call returns `none`.
 - The parsed invite stays in memory only: in the join page's pairing flow until B's `answered` record is stored, or until the flow fails before that ([Pairing](#pairing)). If the user leaves the page first, the invite is gone, and the user opens the link again (ADR 0006, "Invite link").
-- The page parses the invite before consent and sends nothing until the user has opted in (ADR 0006, "Invite link").
+- The page parses the invite before consent. It sends nothing until the user clicks there: the consent tap of layer 1, or "Go online" when the consent is current. A stored consent alone sends nothing, because the join page starts offline like every page load (ADR 0006, "Invite link"; owner decision D8; P4 spec, "Activation per page load and per tab", rule 6).
 - The service worker of the online build sends a navigation to `join/` to the network. `routeRequest` in `web/src/pwa/sw-core.ts` already serves the cached shell only for the scope root and `index.html` (read on 2026-12-08); criterion 13 pins that. The precache manifest should not list `join/index.html`.
 
 Origin: ADR 0006, D9, "Invite link", "The invite page", "Share text", departure 8 and the finding on iOS storage separation ("the installed app therefore needs a field to paste an invite (P2, P6)"); P1 criterion 24. The CSP string, the build condition and the shape of `takeJoinInvite` are this spec.
@@ -341,7 +343,7 @@ Each row runs under the pairing's Web Lock when it stores or changes a record. "
 | B, Waiting | a read shows `sasOkA` | — | `openSasOk`; `activateContact`; activation transaction; no delete | AddedB (text C10) |
 | A or B, Comparing or Waiting | P6 calls `enterCode(id, typed)` | A: `acceptsEntries`; B: always | `confirmSas`; store; result as [Pairing API](#pairing-api-for-p6) maps it; `mismatch`: Abort, text C8; `collision` and `expired`: Abort, text C11 | — |
 | A or B, Comparing | the own code check has passed and a contact with `fpPeer` exists and `replaceAgreed` is false | — | ask P6 for the decision (`needsReplaceDecision`); "yes" stores `replaceAgreed = true`; "no": Abort, text C11 | — |
-| A or B, any stored state | a read `gone`, a `final` refusal, a failed check of `openSasOk`, P6 calls `cancel`, or the deadline for any record except A's `invite` record (in Preparing and InviteOpen, the row "the invite ends unanswered" decides) | — | Abort; text C11 | Ended |
+| A or B, any stored state | a read `gone`, a `final` refusal, a failed check of `openSasOk`, P6 calls `cancel`, or the deadline. This row applies only where no row above matches the same state and event. The rows above therefore decide the deadline of A's `invite` record (in Preparing and InviteOpen, the row "the invite ends unanswered" decides) and each `final` refusal and read `gone` of B's `answered` record (the rows of B, Answered decide) | — | Abort; text C11 | Ended |
 
 The runner reads `sasOkA` on B's side only after `sasOkB` was accepted (ADR 0006, step 8) and reads `sasOkB` on A's side at any time after step 3 (step 7). A typed entry goes only to the pairing whose SAS screen is open (ADR 0006, step 5).
 
@@ -365,9 +367,9 @@ Limits: a contact on one side only remains possible in the two cases of ADR 0006
 - **Deadline.** The runner checks the deadline at each load and use of a record and sets one timer for the earliest deadline among the stored records. At `deadline` the pairing ends; at `deadline − 1` it stays (ADR 0006, "Deadline and lifetimes").
 - **Tabs.** Several tabs may run a runner each; the lock and the forward check keep them consistent. Each tab's mailbox calls reach the server through the leader tab (P4 spec, "One connection per installation").
 
-Origin: ADR 0006, "Writes and retries", "Stored state across tabs", "Pairing states" (reads every 5 s while the screen is visible, once at each app start) and "Deadline and lifetimes". ADR 0006, "Consequences", bullet P4, gives these reads to P4; this spec puts their timer in P2's runner, and P4 carries the requests (P4 spec, "Other documents that must follow"). The backoff numbers are this spec.
+Origin: ADR 0006, "Writes and retries", "Stored state across tabs", "Pairing states" (reads every 5 s while the screen is visible, once at each app start) and "Deadline and lifetimes". Under owner decision D8 the read "at each app start" happens at each activation of a tab, because a page load starts offline. ADR 0006, "Consequences", bullet P4, says that P2's runner issues these reads and P4 carries them. The backoff numbers are this spec.
 Rationale: the runner knows the pairing's state and deadline, so it owns the schedule; P4 knows the wire, so it owns the reading of the server's replies.
-Limits: a page that is closed reads nothing; the deadline then ends the pairing at the next app start.
+Limits: a page that is closed reads nothing, and so does a page that the user has not taken online; the deadline then ends the pairing when the runner next loads the record. On A's side the delete of that abort waits for the next connection ([Abort](#abort)).
 
 ### Forward-only rule
 
@@ -471,14 +473,14 @@ A view never carries `sasExpected`, a capability, a key, a blob or the invite se
 
 | Event | Behaviour |
 |---|---|
-| The page closes during a pairing | the stored record holds every blob; at the next start the runner writes the stored blob of the current state again and reads the mailbox once |
+| The page closes during a pairing | the stored record holds every blob; after the next page load and the user's click on "Go online", the runner writes the stored blob of the current state again and reads the mailbox once |
 | The acknowledgement of a write is lost | the next write gets `slot_taken`; the slot holds the same bytes, so the write counts as accepted (rule K2) |
 | Two tabs type into the same comparison | the lock and the forward check serialise them; the third wrong entry overall ends the pairing |
 | Two tabs of B open the same link | the second finds a stored record, stores nothing, writes no blob of its own and shows the stored pairing (ADR 0006, step 2) |
 | A stored record is damaged or comes from another version | the restore function throws; the pairing ends with C11 |
 | The identity record is damaged | `identity-damaged`; the online mode does not start; reset is offered |
 | Storage is full (`QuotaExceededError`) | the step fails before any blob is sent, because sending follows storing; the pairing view reports C11 for a pairing step, and the store reports the error for other writes |
-| The browser evicts the database | the identity and the contacts are gone; the next start finds no consent and asks for it again (ADR 0006, residual risk 7) |
+| The browser evicts the database | the identity and the contacts are gone; the next click on "Go online" finds no consent and shows layer 1 again (ADR 0006, residual risk 7) |
 | Another tab deletes the database | this tab's connection closes on `versionchange`; the store reports `deleted`; P4 shuts down |
 | The device clock jumps | deadlines and `expiresAt` follow the clock; the crypto module checks the skew of 300 s on the offer (ADR 0006, step 2) |
 
@@ -534,6 +536,9 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 | 9 | Migrations: a database of version 1 with one record in each store opens unchanged; a database of version 2 gives `too-new` and keeps every record; a connection that receives `versionchange` closes | [Migrations and versions](#migrations-and-versions) |
 | 10 | Validation: a damaged identity gives `identity-damaged`; contact records with a wrong `id`, a bundle that does not match `fp`, a 31-byte `pairSecret` or an empty name are skipped and counted, and `contacts()` returns only the valid ones | [Validation on load](#validation-on-load) |
 | 11 | `storageRisk()` returns `ios-safari-tab` for the iPhone Safari user agent without standalone mode, `persisted` and `not-persisted` from a fake `navigator.storage.persisted`, and `unknown` without `navigator.storage`; it writes nothing | ADR 0006, decided item 8; ADR 0007, rows S2 and S2b |
+| 39 | No setting or stored flag turns the online mode on. (a) Schema: after opt-in, each setter, `setContactSettings`, a pairing and withdrawal, the `meta` record `settings` holds exactly the four fields of `OnlineSettings`, `consent` exactly the five of `ConsentRecord`, and each contact exactly the eight of `ContactRecord`; seen red against a store that writes one extra field. (b) Behaviour: with a current consent and `onlineMode: true`, for each of the 8 combinations of `hideIp`, `lobbyOnly` and `relayNoticeShown` and for a contact with each value of `hidePresence` and `ipChoice`, calling `probeConsent()`, `openStore()`, every setter and `optIn()`, and broadcasting each `StoreChange` kind, records no call on spies of `WebSocket`, `RTCPeerConnection`, `fetch`, `XMLHttpRequest`, `EventSource` and `navigator.sendBeacon`, and no call of a fake `MailboxPort`. (c) A runner from `createPairing` with a stored pairing of each phase and a fake `MailboxPort` that never reports `onAvailable` makes no `write`, `read`, `deleteOnce` or `needPairing` call within 10 minutes of fake time while no watch is held. (d) Static: no file under `web/src/online/contacts/` imports `gate.ts` or names `openOnline`; seen red against a planted import | owner decision D8 of 2026-12-08 ("the consent stays a stored, versioned record, but it never switches online by itself"; "there is no 'remember my choice' for going online"); ADR 0007, "What the app never does", item 13 |
+
+Criterion 39 came with owner decision D8 on 2026-12-08. It takes the number after 38, so that the numbers that tests already cite stay valid.
 
 ### Invites, join page and sharing
 
@@ -610,6 +615,7 @@ The owner runs them on real devices; no simulator is used.
 | Reset | sends one delete per A-side pairing record, waits at most 5,000 ms |
 | Replacement | keeps `hidePresence` and `ipChoice` of the replaced contact |
 | The 5-second reads | issued by P2's runner, carried by P4 |
+| Stored online settings | the four fields of `OnlineSettings`; none of them, and no other stored value, starts a connection (owner decision D8) |
 
 Origin: ADR 0006 and ADR 0007 where the sections above cite them; the rest is this spec. Rationale: P4, P5 and P6 need these names before they are built. Limits: the values marked *(proposal)* wait for the owner.
 
@@ -627,8 +633,8 @@ The order of the work of P2 and P4 is in the [P4 spec, "Work order of P2 and P4"
 
 ## Other documents that must follow
 
-- **P1 spec:** "Public API" gains the three restore functions; "Done looks like" refers to criteria 34 to 37 of this spec.
-- **ADR 0006, "Consequences", bullet P2:** the join page, the paste field, the share text, the limit of 96 and the storage of pending pairings are here; the 5-second reads are issued by P2's runner (P4 spec, "Other documents that must follow").
+- **P1 spec:** done on 2026-12-08: "Package API" lists the three restore functions and refers to criteria 34 to 37 of this spec.
+- **ADR 0006, "Consequences", bullet P2:** the join page, the paste field, the share text, the limit of 96 and the storage of pending pairings are here. The bullet P4 says since 2026-12-08 that P2's runner issues the 5-second reads.
 - **ADR 0007, row D14:** the online data on the device live in IndexedDB only; this module writes no `localStorage` key.
 - **`docs/supply-chain.md`:** no table change is needed for two dev dependencies in `web/`; the build report records them.
 - **P5 spec (not yet written):** online games go into this database, in an object store that P5 adds with a migration step.

@@ -1,16 +1,16 @@
 # Spec: online transport (`web/src/online/transport/`, phase P4)
 
-**TL;DR:** `web/src/online/transport/` is the network layer of the opt-in online mode. It holds one WebSocket per installation to the signalling Worker of the [P3 spec](2026-12-06-signal-worker.spec.md), speaks its wire protocol version 2, paces its frames below the service's limits and reconnects with a bounded backoff. It shows a contact as online only after an encrypted ping and pong. It relays sealed blobs and serves the mailbox requests of the pairing flow of the [P2 spec](2026-12-08-online-contacts.spec.md). It sets up one `RTCPeerConnection` per game: direct first, and the relay only after 8 s or a failure, or from the start while "Hide my IP address" is on. It runs the handshake of [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) on the DataChannel and gives the game layer (P5) an opaque, encrypted message channel. Without a current consent record, no network constructor runs, and the module loads only through one dynamic `import()`. It logs nothing. Section [Interface contract between P2 and P4](#interface-contract-between-p2-and-p4) is the contract that both specs share. Section [Work order of P2 and P4](#work-order-of-p2-and-p4) gives the order of the work for both phases.
+**TL;DR:** `web/src/online/transport/` is the network layer of the opt-in online mode. It holds one WebSocket per installation to the signalling Worker of the [P3 spec](2026-12-06-signal-worker.spec.md), speaks its wire protocol version 2, paces its frames below the service's limits and reconnects with a bounded backoff. It shows a contact as online only after an encrypted ping and pong. It relays sealed blobs and serves the mailbox requests of the pairing flow of the [P2 spec](2026-12-08-online-contacts.spec.md). It sets up one `RTCPeerConnection` per game: direct first, and the relay only after 8 s or a failure, or from the start while "Hide my IP address" is on. It runs the handshake of [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) on the DataChannel and gives the game layer (P5) an opaque, encrypted message channel. Every page load and every new tab starts offline. Only the user's click on "Go online" activates the online mode, at every load again. A stored consent never does (owner decision D8, [Activation per page load and per tab](#activation-per-page-load-and-per-tab)). Before that click, and without a current consent record, no network constructor runs, and the module loads only through one dynamic `import()`. It logs nothing. Section [Interface contract between P2 and P4](#interface-contract-between-p2-and-p4) is the contract that both specs share. Section [Work order of P2 and P4](#work-order-of-p2-and-p4) gives the order of the work for both phases.
 
 ## Status
 
-Status on 2026-12-08: no code exists under `web/src/online/transport/`. Three preconditions come from other phases:
+Status on 2026-12-08, after commit `50c5316` (P2 and P4 part A). `web/src/online/transport/` holds the signalling client, presence, the acceptance rules, the peer session with direct-first ICE and the relay fallback, and integration tests against the local Worker; `web/src/online/gate.ts`, `consent.ts` and `contract.ts` exist. Not built yet: the production `MailboxPort` (`OnlineCore` in `web/src/online/transport/index.ts` has no `mailbox`), leader and follower tabs and `takeOver()` (no file under `web/src/online/transport/` uses `navigator.locks` or `BroadcastChannel`), the measurement of the bundle budget, and the relay path, which needs a manual test on devices. The activation of owner decision D8 ([Activation per page load and per tab](#activation-per-page-load-and-per-tab)) is not built either: `gate.ts` exports the functions `isValidSignalUrl` and `openOnline` and no activation state, and no code outside the tests calls `openOnline`. The signalling client leaves `unreachable` against the rule of [Close codes and reconnect](#close-codes-and-reconnect), which allows only `retryNow()` (criterion 50). Its `acquire` in `web/src/online/transport/signalling-client.ts` starts new attempts when any need other than `presence` starts. The preconditions from other phases:
 
-| # | Precondition | Owner | Needed before |
+| # | Precondition | Owner | State on 2026-12-08 |
 |---|---|---|---|
-| Pre-1 | `web/src/online/crypto/index.ts` exports `newSessionId()` and `newProbe()`, as the [P1 spec](2026-12-06-online-crypto.spec.md), "Package API", requires. On 2026-12-08 neither function exists in the module (`grep -rn newSessionId web/src/online/crypto` finds nothing) | P1 builder | step 3 of the [work order](#work-order-of-p2-and-p4) |
-| Pre-2 | The crypto module has the restore functions of the P2 spec, section "Restoring stored pairing state" | P2 builder (a change inside `web/src/online/crypto/`) | step 2 |
-| Pre-3 | The Worker in `signal/` follows the P3 spec as revised on 2026-12-08 (P3 spec, "Code that must still follow"): dropped connections, the idle timeout, the delete with `capA` only, the empty committed `ALLOWED_ORIGINS` | whoever next changes `signal/` | step 4, the integration test against the local service |
+| Pre-1 | `web/src/online/crypto/index.ts` exports `newSessionId()` and `newProbe()`, as the [P1 spec](2026-12-06-online-crypto.spec.md), "Session and probe values", defines them | P1 builder | open: neither function exists in the crypto module. `web/src/online/transport/ids.ts` draws the probe with `crypto.getRandomValues` as a stopgap, against [Constraints](#constraints), row "Every random value"; it goes when Pre-1 lands |
+| Pre-2 | The crypto module has the restore functions of the P2 spec, section "Restoring stored pairing state" | P2 builder (a change inside `web/src/online/crypto/`) | done: `index.ts` exports `restoreInviterState`, `restorePendingPairing` and `restoreComparison` |
+| Pre-3 | The Worker in `signal/` follows the P3 spec as revised on 2026-12-08 (P3 spec, "Code that must still follow"): dropped connections, the idle timeout, the delete with `capA` only, the empty committed `ALLOWED_ORIGINS` | whoever next changes `signal/` | done in commit `2e83a27`: close code 4001 after 60 s (`IDLE_TIMEOUT_MS` in `signal/src/limits.ts`), the delete checks only the stored `va`, and `ALLOWED_ORIGINS` is `""` in `signal/wrangler.jsonc`; `npx vitest run` in `signal/` passed 632 of 632 tests on 2026-12-08. The P3 spec, section "Code that must still follow", and `signal/README.md`, section "Facts", still describe the code before that commit |
 
 ## Terms
 
@@ -18,10 +18,11 @@ Status on 2026-12-08: no code exists under `web/src/online/transport/`. Three pr
 - **Abbreviations:** architecture decision record (ADR); Internet Protocol (IP); Interactive Connectivity Establishment (ICE); network address translation (NAT); Session Traversal Utilities for NAT (STUN); Traversal Using Relays around NAT (TURN); Datagram Transport Layer Security (DTLS); Session Description Protocol (SDP); User Datagram Protocol (UDP); Coordinated Universal Time (UTC); Quick Response code (QR); short authentication string (SAS); Content Security Policy (CSP); Domain Name System (DNS), and multicast DNS (mDNS); World Wide Web Consortium (W3C); Web Hypertext Application Technology Working Group (WHATWG); Request for Comments (RFC), a numbered IETF standard; Open Source Vulnerabilities database (OSV); 1,000 bytes (KB). IDs that start with W-, such as W-RELAY-BUSY, and the rows S1 to S12 name texts and rows of ADR 0007. "Rule C1" to "rule C4" of the P3 spec are its client rules ([Constraints](#constraints)); they are not the SAS screen texts C1 to C11 of ADR 0006.
 - **P1 spec, P2 spec, P3 spec:** [online crypto module](2026-12-06-online-crypto.spec.md), [online contacts](2026-12-08-online-contacts.spec.md), [signalling Worker](2026-12-06-signal-worker.spec.md). "P3 criterion n" names criterion n of the P3 spec; the same holds for P1 and P2.
 - **Phases:** P5 is the game integration (remote seat, challenge, `sync`), P6 the user interface with its texts, P7 the provisioning on Cloudflare (ADR 0006, "Terms").
-- **Owner's decisions of 2026-12-08:** the owner's answers D1 to D7 to the questions of the security argument ([`docs/online-signalling-security-argument.md`](../online-signalling-security-argument.md)); the P3 spec, section "Changes of 2026-12-08", records them. D7 gives the client rules C1 and C2 of the P3 spec, section "Rules for the client".
-- **Online instance:** the object that `createOnline` returns in one browser tab ([Public API](#public-api)).
-- **Leader tab, follower tab:** the leader tab holds the Web Lock `marble-lantern-online` and is the only tab that opens a WebSocket (ADR 0006, "Presence confirmation", "One connection per installation"). Every other tab of the installation is a follower tab.
-- **Need:** a reason to hold the signalling connection. The kinds are `presence` (online mode on and "Show me online only in the lobby" off), `lobby`, `game`, `pairing` and `mailbox` ([Needs](#needs-when-the-client-holds-a-connection)).
+- **Owner's decisions of 2026-12-08:** the owner's answers D1 to D7 to the questions of the security argument ([`docs/online-signalling-security-argument.md`](../online-signalling-security-argument.md)); the P3 spec, section "Changes of 2026-12-08", records them. D7 gives the client rules C1 and C2 of the P3 spec, section "Rules for the client". D8, of the same day, is the owner's decision on activation: "Offline is the default, and only an explicit extra click enables online at every app start." The consent stays a stored, versioned record but never switches the online mode on by itself; there is no "remember my choice" for going online. [ADR 0007](../adr/0007-online-consent-and-privacy-notice.md), "Owner decisions this ADR builds on", row 7, records it.
+- **Activation of a tab:** the user's click that takes one tab online after one page load, and the states of [Activation per page load and per tab](#activation-per-page-load-and-per-tab). A tab is *activated* while its activation state is `online`. This spec says "activation" alone only for a tab; the activation of a contact in ADR 0006's sense is always called "the activation of a contact".
+- **Online instance:** the object that `createOnline` returns in one browser tab ([Public API](#public-api)). It exists only while its tab is activated.
+- **Leader tab, follower tab:** the leader tab holds the Web Lock `marble-lantern-online` and is the only tab that opens a WebSocket (ADR 0006, "Presence confirmation", "One connection per installation"). A follower tab is an activated tab that does not hold the lock. A tab that is not activated is neither: it holds no lock request and listens on no channel of P4.
+- **Need:** a reason to hold the signalling connection. The kinds are `presence` (tab activated and "Show me online only in the lobby" off), `lobby`, `game`, `pairing` and `mailbox` ([Needs](#needs-when-the-client-holds-a-connection)).
 - **Billed frame:** as the P3 spec, "Terms", defines it: every client frame except the exact string `{"t":"ping"}`.
 - **Session:** one signalling session of ADR 0006 with its `sessionId`, its `RTCPeerConnection`, its DataChannel, its handshake and its record channel.
 - **Path:** `direct` when neither candidate of the selected ICE candidate pair has the type `relay`; otherwise `relay`.
@@ -35,11 +36,11 @@ Status on 2026-12-08: no code exists under `web/src/online/transport/`. Three pr
 
 ## Intent
 
-The crypto module (P1) holds every key and byte layout but does no I/O. The signalling Worker (P3) relays opaque frames and cannot check what clients do. P4 connects the two. It must turn the protocol of ADR 0006 into network traffic without adding a leak. It sends no request before consent and logs no IP address. It takes no direct path while the player hides the IP address, and its traffic stays within the service's limits. It must also stay usable on phones that lose the network, suspend tabs and change addresses. Every bound and every failure therefore has a number and a defined state, so that P6 can show it and a test can check it.
+The crypto module (P1) holds every key and byte layout but does no I/O. The signalling Worker (P3) relays opaque frames and cannot check what clients do. P4 connects the two. It must turn the protocol of ADR 0006 into network traffic without adding a leak. It sends no request before consent, none in a tab that the user has not taken online since its page load, and logs no IP address. It takes no direct path while the player hides the IP address, and its traffic stays within the service's limits. It must also stay usable on phones that lose the network, suspend tabs and change addresses. Every bound and every failure therefore has a number and a defined state, so that P6 can show it and a test can check it.
 
 ## Goals
 
-1. A consent gate: without a current consent record, the factory refuses and no network constructor runs; the transport code loads only through one dynamic `import()`.
+1. A consent gate with an activation per page load and per tab: each tab starts offline, and only the user's click takes it online; without a current consent record, the factory refuses and no network constructor runs; the transport code loads only through one dynamic `import()`.
 2. A signalling client for wire protocol version 2 of the P3 spec: claim, subscriptions with padding, presence, relay, serialised mailbox requests, TURN credentials, pacing, reconnect with a bounded backoff, every close code and error reply, ping.
 3. One connection per installation across tabs, with mailbox requests of follower tabs forwarded to the leader tab.
 4. Presence confirmed by an encrypted ping and pong.
@@ -65,9 +66,10 @@ The crypto module (P1) holds every key and byte layout but does no I/O. The sign
 
 | Rule | Source |
 |---|---|
-| No network request of any kind (WebSocket, peer connection, STUN, TURN, `fetch`) before current consent and after the user turns the online mode off | ADR 0007, "What the app never does", item 1; "Controls", row "Online mode" |
+| No network request of any kind (WebSocket, peer connection, STUN, TURN, `fetch`) before current consent, in a tab before the user's activation click of its current page load, after the user leaves the online mode, and after the user turns the online mode off | ADR 0007, "What the app never does", items 1 and 13; "Controls", rows "Online mode" and "Go online, Go offline"; owner decision D8 |
+| Nothing stored records that a tab was online or should go online: no flag, timestamp or "remember my choice" in IndexedDB, `localStorage`, `sessionStorage`, a cookie, the URL or the history state | owner decision D8 |
 | The online chunks load only through a dynamic `import()`; a build without a signal URL contains no online code | review plan of 2026-12-07, "Key code changes"; ADR 0006, "Key storage", Limits ("a build served from `<account>.github.io` MUST NOT contain the online mode") |
-| Every random value of the protocol comes from the crypto module; P4 calls `crypto.getRandomValues` itself only for the reconnect jitter and the tab ID | ADR 0006, "Randomness" (D14), which covers protocol values; the jitter and the tab ID are no protocol values |
+| Every random value of the protocol comes from the crypto module, the probe from `newProbe()` included; P4 calls `crypto.getRandomValues` itself only for the reconnect jitter and the tab ID | ADR 0006, "Randomness" (D14), which covers protocol values; the jitter and the tab ID are no protocol values |
 | At most one signalling connection per installation | ADR 0006, D13 |
 | The client rules C1 to C4 of the P3 spec | P3 spec, "Rules for the client"; owner's decision of 2026-12-08, D7 |
 | No log of any kind: no `console` call, no telemetry, no error report | ADR 0007, "What the app never does", item 10; P3 spec, "Privacy constraints" |
@@ -84,7 +86,7 @@ This section is the one contract that the P2 spec and this spec share. Both spec
 |---|---|---|
 | `web/src/online/contract.ts` | the types and constants below, and nothing that runs: no I/O, no import except type imports from `crypto/index.ts` | the first builder of step 1 of the [work order](#work-order-of-p2-and-p4) |
 | `web/src/online/consent.ts` | `CONSENT_VERSION` (1), `TEXT_REVISION` (0), `isCurrentConsent()` and `class ConsentRequiredError extends Error` (constant message, no cause). P6 adds the hash of the consent texts and the dates that ADR 0007, "Consent record and versioning", names | step 1; P6 extends it |
-| `web/src/online/gate.ts` | `openOnline()`, the only place that imports `transport/` ([Consent gate](#consent-gate)) | P4 |
+| `web/src/online/gate.ts` | the activation state of the tab, `openOnline()` and `leaveOnline()`; the only place that imports `transport/` ([Consent gate](#consent-gate), [Activation](#activation-per-page-load-and-per-tab)) | P4 |
 
 ### Consent rule
 
@@ -96,6 +98,8 @@ export function isCurrentConsent(record: ConsentRecord | null, settings: OnlineS
 ```
 
 `isCurrentConsent` returns `true` exactly when `settings.onlineMode` is `true`, `record` exists, `record.withdrawnAt` is `null`, and `record.consentVersion === CONSENT_VERSION`. When `settings.onlineMode` is `true` and the record is missing or holds a higher consent version, P2's store sets `onlineMode` to `false` (ADR 0007, "Consent record and versioning").
+
+A current consent is a precondition of activation, never its cause: `settings.onlineMode` says that the user consented and has not withdrawn, not that the app should connect (owner decision D8). No code reads `isCurrentConsent`, `onlineMode` or any other stored value as a reason to call `openOnline()`.
 
 ### Types
 
@@ -113,7 +117,7 @@ export interface ConsentRecord {
   withdrawnAt: number | null;    // Unix ms when the user turned the online mode off
 }
 export interface OnlineSettings {
-  onlineMode: boolean;           // ADR 0007, control "Online mode"
+  onlineMode: boolean;           // ADR 0007, control "Online mode": consent given and not withdrawn; never starts a connection (D8)
   hideIp: boolean;               // "Hide my IP address from other players (all games)"
   lobbyOnly: boolean;            // "Show me online only in the lobby"
   relayNoticeShown: boolean;     // ADR 0007, row S9
@@ -193,7 +197,7 @@ export const MAX_ACTIVE_PAIRINGS_AND_CONTACTS = 96;              // ADR 0006, "C
 | K7 | A follower tab's `MailboxPort` forwards each call to the leader tab and returns the leader's outcome ([One connection per installation](#one-connection-per-installation)) |
 | K8 | P2 broadcasts every committed store change on `STORE_CHANNEL`; P4 recomputes its subscription set and re-checks consent on each `StoreChange` |
 
-Origin: the task of wave 2 (computed task of 2026-12-08), which asks for one shared contract; ADR 0006, "Writes and retries", "Abort", "Stored state across tabs", "Presence confirmation"; the P1 spec, "Non-goals" (the split of work between P2 and P4); ADR 0007, "Consent record and versioning". The type names and the rules K1 to K8 are this spec.
+Origin: the task of wave 2 (computed task of 2026-12-08), which asks for one shared contract; ADR 0006, "Writes and retries", "Abort", "Stored state across tabs", "Presence confirmation"; the P1 spec, "Non-goals" (the split of work between P2 and P4); ADR 0007, "Consent record and versioning"; owner decision D8 (a current consent is a precondition of activation, never its cause). The type names and the rules K1 to K8 are this spec.
 Rationale: the pairing flow must survive closed pages and lost replies, and it must be testable without a network. An outcome type that already says "final" or "retry" keeps the reading of P3's error codes in one place, P4, which also speaks the wire protocol. One type file gives both phases the same names before either is built.
 Limits: TypeScript checks the shapes, not the rules K1 to K8; the criteria of both specs check them. A change of the P3 error codes changes K2 and K3.
 
@@ -252,9 +256,9 @@ export interface Online {
   allowReconnect(contactId: string, allowed: boolean): void;      // a game with this contact runs
   connect(contactId: string, sessionId: Bytes, opts?: { directOnce?: boolean }): Promise<PeerSession>; // I
   onIncomingSession(listener: (s: PeerSession) => void): () => void;                                  // R
-  retryNow(): void;            // user action after "unreachable"
-  takeOver(): Promise<void>;   // makes this tab the leader tab
-  shutdown(): void;            // synchronous: closes every socket and peer connection of this tab
+  retryNow(): void;            // user action after "unreachable"; only from a click handler
+  takeOver(): Promise<void>;   // makes this tab the leader tab; only from a click handler in this tab (D8)
+  shutdown(): void;            // synchronous: closes every socket and peer connection of this tab; leaveOnline() calls it
 }
 export interface PeerSession {
   readonly contactId: string; readonly role: 'initiator' | 'responder'; readonly sessionId: Bytes;
@@ -272,13 +276,21 @@ export type SendOutcome = 'sent' | 'offline' | 'hidden' | 'not-connected';
 
 ```ts
 // web/src/online/gate.ts
-export async function openOnline(): Promise<
+export type Activation =
+  | { kind: 'offline-default'; leaderGone: boolean }   // after every page load; leaderGone: see "One connection per installation"
+  | { kind: 'activating' } | { kind: 'online' } | { kind: 'leaving' };
+export function activation(): Activation;                               // in memory only
+export function onActivation(listener: (a: Activation) => void): () => void;
+export async function openOnline(): Promise<                            // the activation; called only from a click handler
   { kind: 'not-configured' } | { kind: 'consent-required' } | { kind: 'ready'; online: Online; store: ContactsStore }>;
+export function leaveOnline(): void;                                    // "Go offline": synchronous
 ```
 
 P6 then creates P2's pairing API with `createPairing({ store, mailbox: online.mailbox })` (P2 spec, "Pairing API for P6"), so neither directory imports the other's runtime code.
 
 The app shell imports `gate.ts` dynamically, and only inside a branch `if (import.meta.env.VITE_ML_SIGNAL_URL)`. At build time, Vite replaces that expression with the value of the variable. When the variable is not set, Vite replaces it with `undefined` (Vite guide 8.3.5, "Env Variables and Modes", read on 2026-12-08). In a build without a signal URL, or with an empty one, the bundler therefore removes the branch and emits no chunk for `gate.ts`. Code outside `web/src/online/` imports a module of that directory, `consent.ts` included, only inside such a branch. A type-only import does not count, because TypeScript erases it. Criterion 4 checks the result. So the `not-configured` result of step 1 covers a build whose signal URL is set but not valid.
+
+`openOnline` runs these steps, in this order, only when P6 calls it from the handler of the user's activation click ([Activation per page load and per tab](#activation-per-page-load-and-per-tab)):
 
 1. `openOnline` reads the signal URL from `import.meta.env.VITE_ML_SIGNAL_URL`. If the value is not a valid signal URL, `openOnline` returns `not-configured` and imports nothing. A valid signal URL meets three conditions:
    - `new URL()` parses it.
@@ -297,15 +309,52 @@ The app shell imports `gate.ts` dynamically, and only inside a branch `if (impor
 3. It calls `destroy()` on every handshake and record channel, which overwrites their keys.
 4. It makes every later call fail with `ConsentRequiredError`, without a network call.
 
-The leader tab also releases the Web Lock.
+The leader tab also releases the Web Lock, and a follower tab withdraws its waiting lock request. Every call of `shutdown()`, for whatever reason, moves the tab's activation through `leaving` to `offline-default` ([Activation per page load and per tab](#activation-per-page-load-and-per-tab)).
 
 Origin: ADR 0007, "What the app never does", item 1, and "Controls", row "Online mode" ("off: the app closes every connection at once and sends no further request"); review plan of 2026-12-07, "Key code changes" (`openOnlineMode` and the dynamic import); ADR 0006, "Key storage", Limits (no online mode in a build at `<account>.github.io`). The build-time branch in the app shell, the second consent check inside `createOnline`, the URL rule and the shape of `openOnline` are this spec.
 Rationale: the dynamic import keeps the network code out of every page that has no consent, and the second check stops a caller that skips the gate. A build without a signal URL then cannot ship online code by mistake.
 Limits: the gate cannot stop code of the same origin that calls `WebSocket` itself; ADR 0006 trusts the code that `<app origin>` serves. The URL rule allows `ws:` on the loopback host for the tests; a production build passes `wss:`.
 
+## Activation per page load and per tab
+
+Every tab starts offline after each page load, a reload and a newly opened tab included. It goes online only when the user clicks in that tab. The click is "Go online" in the lobby or on the "Online privacy" page, or the consent button of layer 1 (ADR 0007, rows S1, S3, S3b and S13). It activates this tab for this page load only.
+
+```mermaid
+stateDiagram-v2
+  [*] --> OfflineDefault: page load, reload or new tab
+  OfflineDefault --> Activating: the user's click; P6 calls openOnline()
+  Activating --> OfflineDefault: not-configured or consent-required
+  Activating --> Online: openOnline() returns ready
+  Online --> Online: a dropped connection reconnects with the backoff
+  Online --> Leaving: Go offline, consent ended, store deleted, or the leader of a follower tab ended
+  Leaving --> OfflineDefault: shutdown() has returned
+```
+
+| State (`Activation.kind`) | Entered when | Network | Left when |
+|---|---|---|---|
+| `offline-default` | every page load; the end of `leaving` | none: no network constructor, no request to the service, no lock request, no listener on `TRANSPORT_CHANNEL`. A tab that has not been activated since its page load has loaded no module under `transport/` | the user's click, whose handler calls `openOnline()` |
+| `activating` | `openOnline()` runs | none before `createOnline` has re-read a current consent | `openOnline()` returns: `ready` gives `online`; `not-configured` and `consent-required` give `offline-default`, with nothing constructed |
+| `online` | `openOnline()` returned `ready` | as [Signalling client](#signalling-client) and [Peer session](#peer-session) say. After a drop, the client reconnects by itself with the backoff of [Close codes and reconnect](#close-codes-and-reconnect), without a click | `leaveOnline()`; a `StoreChange` after which the consent is not current, or `deleted`; in a follower tab, the end of the leader tab ([One connection per installation](#one-connection-per-installation)) |
+| `leaving` | `shutdown()` of the instance runs | nothing opens; every socket closes with code 1000, and every peer connection closes | `shutdown()` returns, in the same task |
+
+1. Only the handler of a user's click calls `openOnline()`, `retryNow()` and `takeOver()`; P6 owns these handlers. No other code calls them. In particular, none of these calls them: the loading of a module, the start of the app, a `load`, `pageshow`, `visibilitychange`, `focus` or `online` event, a timer, a `StoreChange`, a BroadcastChannel message, a granted Web Lock, a message of the service worker.
+2. The activation state lives in the memory of its tab. Nothing that a later page load could read records it ([Constraints](#constraints), second row). `settings.onlineMode` and the consent record are preconditions that `openOnline()` checks ([Consent rule](#consent-rule)), never a reason to call it.
+3. A tab in `offline-default` takes no part in P4. The activation, opt-in or connection state of another tab changes nothing in it, and its own activation activates no other tab.
+4. Inside `online`, the instance reconnects after a drop by itself, within the bounds of [Close codes and reconnect](#close-codes-and-reconnect). After 10 attempts without `hello` it stops in `unreachable` until `retryNow()`, and after close 4000 it stays `replaced` until `takeOver()`. After `leaving`, and after any page load, only a new click connects.
+5. If the consent is not current when the user clicks "Go online", `openOnline()` returns `consent-required`, and P6 shows layer 1 or W-CHANGE (ADR 0007, rows S1 and S4). The tap on "Turn on online mode" or "Keep online mode on" is then the activation click of this page load: its handler calls `optIn` and then `openOnline()`.
+6. The join page is a page load like any other. It starts in `offline-default` and reaches the network only after the user's click there, as rule 5 says.
+
+`leaveOnline()` is the "Go offline" action. In `online` it calls `shutdown()` of the instance and returns when `shutdown()` has returned. In `activating` it makes the running `openOnline()` end in `offline-default`; an instance that `createOnline` returns after that shuts down at once. In `offline-default` it does nothing. `onActivation` listeners receive each state change.
+
+Origin: owner decision D8 of 2026-12-08: "offline is the default, and only an explicit extra click enables online at every app start"; at every page load and in every new tab the app starts offline; "within one running session a dropped connection may reconnect by itself (bounded backoff)"; leaving the online mode or reloading returns to offline; there is no "remember my choice". The four states, the names `activation`, `onActivation` and `leaveOnline`, and rules 1 to 6 are this spec.
+Rationale: going online sends the player's IP address to Cloudflare (ADR 0007, row D2), so the user decides it again at each page load; the stored consent records only what the user agreed to. State in memory makes a reload or a new tab fall back to offline; a stored flag would bring back the start without a click that D8 removes.
+Limits: the rules bind the code of this origin; a script of the same origin can still call `openOnline()` (ADR 0006 trusts the code that `<app origin>` serves). A browser that discards a background tab and reloads it, as phones do, starts that tab offline, so a running game needs a click to continue (inference; not measured). An open tab in `online` keeps reconnecting after network changes until the user leaves the online mode or closes the tab.
+
 ## Signalling client
 
 ### Lifecycle
+
+This machine runs in the leader tab, and only while that tab's activation state is `online` ([Activation per page load and per tab](#activation-per-page-load-and-per-tab)). Its start is the creation of the instance at activation; `Off` is reached through `shutdown()`, which every state allows and which the diagram shows for three of them.
 
 ```mermaid
 stateDiagram-v2
@@ -323,8 +372,8 @@ stateDiagram-v2
   Dormant --> Idle: the last need ends
   Waiting --> Connecting: backoff timer runs out
   Waiting --> Unreachable: 10 attempts in a row without hello
-  Replaced --> Connecting: takeOver() or the next app start
-  Unreachable --> Connecting: retryNow() or the next app start
+  Replaced --> Connecting: takeOver(), on the user's click
+  Unreachable --> Connecting: retryNow(), on the user's click
   Online --> Off: shutdown()
   Waiting --> Off: shutdown()
   Dormant --> Off: shutdown()
@@ -342,7 +391,7 @@ stateDiagram-v2
 
 | Need | Raised by | Tokens subscribed |
 |---|---|---|
-| `presence` | the instance, while the online mode is on and "Show me online only in the lobby" is off | the full set |
+| `presence` | the instance, from the activation of its tab until `leaving`, while "Show me online only in the lobby" is off | the full set |
 | `lobby` | P6, while the lobby is open | the full set |
 | `game` | P5, while a game with a contact runs | the full set |
 | `pairing` | P2's runner through `MailboxPort.needPairing()`, while an invite screen or an SAS screen is visible | none, unless another need asks for them |
@@ -407,12 +456,12 @@ The column gives the `relayLine` of a failed `turn` request. A `turn` request th
 | 1003 | the client sent a binary frame | reconnect, first delay at least 60 s | `protocol` |
 | 1008 | more than 100 `rate_limited` replies | reconnect, first delay at least 60 s | `rate-limited` |
 | 1009 | the client sent a frame above 32,768 bytes | reconnect, first delay at least 60 s | `protocol` |
-| 4000 | a newer connection claimed the same connection ID | no reconnect on its own (P3 rule C3); state `replaced` until `takeOver()` or the next app start | `replaced` |
+| 4000 | a newer connection claimed the same connection ID | no reconnect on its own (P3 rule C3); state `replaced` until the user's click calls `takeOver()`, or until the user leaves the online mode | `replaced` |
 | 4001 | idle timeout: no token, no frame for 60 s | state Dormant, reported as `idle`, also while a need is held; reconnect only when a token is to be subscribed or a mailbox request is to be sent (P3 rule C4) | none |
 
-**Backoff.** The delays before attempts 1, 2, 3 and so on are 1, 2, 4, 8, 16, 32 and then 60 s for every further attempt, each multiplied by a factor drawn uniformly from 0.8 to 1.2 *(proposal)*. The count starts again at 1 after a connection that reached `hello` and stayed open for at least 60 s. After 10 attempts in a row that end before `hello`, the client stops in the state `unreachable`. It tries again only on `retryNow()`, at the next app start, or for a new need that a user action raised. A browser `online` event or a page that becomes visible shortens a running wait to 1 s without resetting the count, at most once per 10 s, so that a tab that the user switches to and fro cannot exceed the limit of criterion 14.
+**Backoff.** The delays before attempts 1, 2, 3 and so on are 1, 2, 4, 8, 16, 32 and then 60 s for every further attempt, each multiplied by a factor drawn uniformly from 0.8 to 1.2 *(proposal)*. The count starts again at 1 after a connection that reached `hello` and stayed open for at least 60 s. After 10 attempts in a row that end before `hello`, the client stops in the state `unreachable`. It tries again only on `retryNow()`, which only a click handler calls (rule 1 of [Activation per page load and per tab](#activation-per-page-load-and-per-tab)). A need that starts while the client is `unreachable`, for example `lobby` when the lobby opens, starts no attempt. The reason: needs also start without a click, when a screen becomes visible, when P5 starts a game, or when a mailbox request waits. After a page load the tab is offline, and only a new activation click connects ([Activation per page load and per tab](#activation-per-page-load-and-per-tab)). Inside the activation state `online`, a browser `online` event or a page that becomes visible shortens a running backoff wait to 1 s without resetting the count, at most once per 10 s, so that a tab that the user switches to and fro cannot exceed the limit of criterion 14. After close 1003, 1008 or 1009, the first wait still ends no earlier than 60 s after the close, as the table above demands. These events never start a connection in a tab that is not activated.
 
-Origin: P3 spec, "Close codes" and rules C3 and C4; HTTP refusals before the upgrade: P3 spec, "HTTP responses before the upgrade"; that a browser shows no HTTP status for a failed WebSocket upgrade: W3C/WHATWG WebSockets standard, which reports only `error` and `close` (general knowledge, not re-read for this spec). The delays, the jitter, the limit of 10 and the 60 s after 1003, 1008 and 1009 are this spec.
+Origin: owner decision D8 (reconnect by itself only inside one running session, with a bounded backoff); P3 spec, "Close codes" and rules C3 and C4; HTTP refusals before the upgrade: P3 spec, "HTTP responses before the upgrade"; that a browser shows no HTTP status for a failed WebSocket upgrade: W3C/WHATWG WebSockets standard, which reports only `error` and `close` (general knowledge, not re-read for this spec). The delays, the jitter, the limit of 10 and the 60 s after 1003, 1008 and 1009 are this spec.
 Rationale: the sum of the first six delays is at least 50 s, so an installation makes at most 7 upgrades in its first 60 s, below `RL_CONNECT` (20 per 60 s per IP pseudonym, P3 spec, "Rate limits"). The jitter spreads the reconnects after a restart of the Durable Object, which closes every socket at once (P3 spec, "Failure modes"). The stop after 10 attempts bounds the refused upgrades of a misconfigured deployment, which the Worker cannot limit (P3 spec, "Security goals", table (a), row "Worker requests").
 Limits: the client cannot tell a refused origin from a network failure. Several installations behind one address share `RL_CONNECT`.
 
@@ -426,15 +475,18 @@ Limits: the P3 quota arithmetic counts the exact ping as free; [check P7-2](2026
 
 ### One connection per installation
 
-- At start, each tab requests the Web Lock `marble-lantern-online` with `navigator.locks.request(CONNECTION_LOCK, …)`. The tab that holds it is the leader tab. Only the leader opens a WebSocket, holds the needs of all tabs, runs presence and runs every session.
+- At activation, and only then, a tab requests the Web Lock `marble-lantern-online` with `navigator.locks.request(CONNECTION_LOCK, …)`. If it gets the lock at once, it is the leader tab. Otherwise its request waits, and the tab is a follower tab. Only the leader opens a WebSocket, holds the needs of all activated tabs, runs presence and runs every session. A tab in `offline-default` requests no lock.
 - A follower tab opens no WebSocket. It sends each `MailboxPort` call, its needs and its `probe` calls to the leader as messages on the BroadcastChannel `marble-lantern-online`, and gets the outcome back on the same channel. Each message carries the sender's tab ID (16 random bytes from `crypto.getRandomValues`, hex) and a request number. A forwarded call without an answer within 20 s resolves with `retry` (`unknown` for a delete).
 - The leader sends its `OnlineState` on the channel after each change, so follower tabs can show it.
-- When the leader tab closes, the lock passes to a waiting tab, which becomes the leader and connects if a need exists.
-- `takeOver()` requests the lock with `{ steal: true }`. The former leader sees its lock request rejected, closes its WebSocket and its peer connections with code 1000 in the same task, and becomes a follower. The new leader's claim also replaces a socket of the old leader that is still open on the server (code 4000).
+- When the leader tab closes or leaves the online mode, a follower tab does not go online by itself. Its waiting lock request is granted; the follower releases the lock in the same task without opening a socket, shuts its instance down through `leaving`, and ends in `{ kind: 'offline-default', leaderGone: true }`. P6 then asks the user whether to go online in this tab (ADR 0007, row S15). Only that click calls `openOnline()` again, and the tab becomes the leader if the lock is free, otherwise a follower. A follower that has released the lock does not request it again before that click, so each waiting follower gets the grant once and the lock comes to rest.
+- `takeOver()` runs only on the user's click in the tab that is to hold the connection; no event, timer or message calls it. Its effect depends on whether this tab holds the lock:
+  - In a follower tab (ADR 0007, row S16), it requests the lock with `{ steal: true }`. The former leader sees its lock request rejected, closes its WebSocket and its peer connections with code 1000 in the same task, and becomes a follower; it stays activated, because its user activated it. The new leader's claim also replaces a socket of the old leader that is still open on the server (code 4000).
+  - In the leader tab in the state `replaced`, it requests no lock, because this tab already holds it. Only a second device or a copied profile with the same connection ID closes a leader tab with 4000 ([Failure modes](#failure-modes)). The lock keeps every other tab of this browser profile from opening a socket. The client leaves `replaced` and opens a socket with attempt 1 of the backoff (Lifecycle: `Replaced --> Connecting`). Its claim replaces the connection of the other device or profile, which receives close 4000 in turn.
+  - In the leader tab in any other state, it does nothing.
 
-Origin: ADR 0006, D13 and "Presence confirmation", paragraph "One connection per installation"; the lock name is ADR 0006's. The forwarding format, the 20 s, the broadcast of the state and `takeOver()` with `steal` are this spec.
-Rationale: one connection per installation keeps two tabs from answering the same challenge and from starting record counters twice (ADR 0006, "Presence confirmation", Rationale). The take-over lets a player move the online mode to the tab in front of them.
-Limits: the Web Locks API sets the oldest supported browsers: Chrome 69, Edge 79, Firefox 96, Safari 15.4 (ADR 0006, "Browser and Worker support"). Whether every one of these versions supports `steal` was not checked for this spec. Sessions run only in the leader tab; a game in a follower tab needs `takeOver()` first, which ends the leader's sessions.
+Origin: ADR 0006, D13 and "Presence confirmation", paragraph "One connection per installation"; the lock name is ADR 0006's. Owner decision D8: a tab goes online only on the user's click, so a follower asks before it connects, and `takeOver()` is a user action. The forwarding format, the 20 s, the broadcast of the state, the release of the granted lock, `takeOver()` with `steal` in a follower tab and without a lock request in the state `replaced` are this spec.
+Rationale: one connection per installation keeps two tabs from answering the same challenge and from starting record counters twice (ADR 0006, "Presence confirmation", Rationale). The take-over lets a player move the online mode to the tab in front of them. Releasing a lock that was granted without a click lets every waiting follower learn that the leader has gone, without any of them connecting.
+Limits: when the leader closes during a game, the game stops until the user clicks in another tab; P5 then starts a new session. The Web Locks API sets the oldest supported browsers: Chrome 69, Edge 79, Firefox 96, Safari 15.4 (ADR 0006, "Browser and Worker support"). Whether every one of these versions supports `steal` was not checked for this spec. Sessions run only in the leader tab; a game in a follower tab needs `takeOver()` first, which ends the leader's sessions.
 
 ## Presence
 
@@ -530,7 +582,7 @@ sequenceDiagram
 - **Fallback failed.** In the direct-first mode, two events fail the session with the cause `no-path`. First, the `turn` request of the fallback fails. The session then fails at once, and the direct attempt stops. `relayLine` names the line of the error code, A to D as in relay-only mode. Second, the path is not `connected` 15,000 ms after the TURN credentials arrived; `relayLine` is then D. W-RELAY-BUSY is the text of relay-only mode (ADR 0007, row S10). In the direct-first mode, `relayLine` is a detail that P6 may use.
 - **Which side relays.** In the fallback only I fetches credentials, so one relay pass serves the session. A session in which R hides its IP address uses R's credentials, and I adds its own only for its fallback.
 
-Origin: ADR 0006, "ICE restart" (the plan's fallback "after a timeout (about 8 s) or a failure"), "Relay-only mode"; ADR 0007, "Design rules", rule 7, "Controls", rows S9 and S10, and W-RELAY-BUSY; ADR 0007, "Terms", "Relay fallback" ("Phase P4 decides which side asks"). That only I asks, the candidate filter and the 15 s of the fallback are this spec; the 15 s of relay-only mode are ADR 0007's.
+Origin: ADR 0006, "ICE restart" (the plan's fallback "after a timeout (about 8 s) or a failure"), "Relay-only mode"; ADR 0007, "Design rules", rule 7, "Controls", rows S9 and S10, and W-RELAY-BUSY; ADR 0007, "Terms", "Relay fallback", which left to P4 which side asks; since 2026-12-08 it names the initiator, as this section decides (decided by delegation 2026-12-08, revisit after the first tests). That only I asks, the candidate filter and the 15 s of the fallback are this spec; the 15 s of relay-only mode are ADR 0007's.
 Rationale: every relay pass costs one credential of the daily budget of 200 (P3 spec, "TURN credentials"), so one side asking keeps a fallback at one pass. The candidate filter keeps a hidden address out of the blob even if a browser reported a host candidate despite the policy.
 Limits: if R's network lets no UDP out except to the relay, a fallback that only I relays can fail; the manual test M1 checks it. Two players behind one address get `no_peer` from `turn` (P3 spec, "TURN credentials", Limits); they usually reach each other directly.
 
@@ -674,13 +726,15 @@ Limits: the browser's own `about:webrtc` and `chrome://webrtc-internals` pages s
 | The network drops | the socket closes; `waiting`, backoff; sessions go `interrupted` and restart or end as [Interruptions](#interruptions-and-ice-restarts) says |
 | The Durable Object restarts | every socket closes; reconnect with the backoff and jitter, claim, resubscribe (P3 spec, "Failure modes") |
 | A second device or a copied profile claims the same connection ID | close 4000, `replaced`, no reconnect loop (P3 rule C3) |
-| The tab goes to the background on a phone and the socket dies | on `visibilitychange` to visible, a wait shortens to 1 s; a socket without pong is closed after 10 s |
+| The tab goes to the background on a phone and the socket dies | while the tab is activated: on `visibilitychange` to visible, a wait shortens to 1 s; a socket without pong is closed after 10 s. If the browser discarded the tab, the tab reloads and starts offline |
 | The origin is not in `ALLOWED_ORIGINS`, or the Worker is down | closes before `hello`; `unreachable` after 10 attempts |
 | The server sends malformed or unknown frames | malformed: close, `waiting` with `protocol`; unknown `t`: ignored |
 | A contact's token is held by 4 other connections | `token_full`; the contact shows `unavailable`, the others stay subscribed |
 | The daily TURN budget is used up | `turn_unavailable`; a relay-only session fails with `relay-unavailable`, line A; a direct-first session that needs the fallback fails with `no-path`, line A; a direct-first session whose direct path connects asks for no credentials and goes on |
 | The user turns the online mode off in any tab | the store change reaches every tab; each instance calls `shutdown()` |
-| The leader tab closes during a game | the game's session ends with the reason `lost`; the new leader reconnects; P5 starts a new session |
+| The leader tab closes during a game | the game's session ends with the reason `lost`; no tab reconnects by itself; each follower tab ends in `offline-default` with `leaderGone: true`; after the user's click in one of them, that tab becomes the leader and P5 starts a new session |
+| The user leaves the online mode in the leader tab | the leader shuts down; its follower tabs end as after a closed leader tab |
+| The page reloads, or the user opens a new tab | that tab starts in `offline-default`, constructs nothing and connects only after the user's click; an open game in a reloaded tab ends with `lost` on the peer's side |
 | The device clock is wrong by more than 300 s | every blob of the peer fails the skew check; the contact never comes online; the states show `offline` |
 
 ## Budgets
@@ -727,7 +781,7 @@ The local service has no TURN secrets, so `turn` answers `turn_unavailable` (P3 
 | M2 | "Hide my IP address" on an iPhone: a full game | the status shows the relay from the start; the peer's `chrome://webrtc-internals` or `about:webrtc` shows no host or server-reflexive candidate of the iPhone |
 | M3 | A relayed game of more than 20 minutes | the game goes on past 600 s and 1,200 s; record whether the path changed at the renewals |
 | M4 | Wi-Fi to mobile data during a game on an iPhone | the session returns to `open` through an ICE restart, or ends with `lost` and P5's new session resumes the game |
-| M5 | An iPhone tab in the background for 2 minutes, then in front again | the signalling connection is `online` again within 10 s |
+| M5 | An activated iPhone tab in the background for 2 minutes, then in front again | the signalling connection is `online` again within 10 s without a tap; if iOS reloaded the tab, the app shows offline and connects only after "Go online" (record which case occurred) |
 | M6 | A QR code from a desktop, scanned with the iPhone camera | the join page opens at `<app origin>`; this is manual test M1 of the P2 spec |
 
 Origin: the task of wave 2 (unit tests with fakes from the spec, an integration test against the real local service, two Playwright contexts, the relay as a manual test); the skill `testing`; ADR 0006, "Browser and Worker support" (Node has no `RTCPeerConnection`; P4 tests with a double). The commands of `wrangler dev`: Cloudflare docs, `wrangler dev` (`--var`, `--persist-to`), <https://developers.cloudflare.com/workers/wrangler/commands/> and <https://developers.cloudflare.com/workers/local-development/local-data/>, read on 2026-12-08 through the Context7 index of the current docs, not for wrangler 4.166.0 itself. The rest is this spec.
@@ -744,10 +798,26 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 |---|---|---|
 | 1 | `createOnline` throws `ConsentRequiredError` and calls no factory and no global network constructor (spies on `WebSocket`, `RTCPeerConnection`, `fetch`, `XMLHttpRequest`, `EventSource`, `navigator.sendBeacon`) for each of: no record; `onlineMode` false; `withdrawnAt` set; `consentVersion` one lower and one higher than `CONSENT_VERSION`; settings missing | ADR 0007, "What the app never does", item 1; "Consent record and versioning" |
 | 2 | After `shutdown()`, every socket and peer connection of the instance is closed in the same task, timers fire later without any frame or constructor call, and each later call rejects with `ConsentRequiredError`; a `StoreChange` `consent` that makes the consent not current has the same effect in a second instance that shares the store channel | ADR 0007, "Controls", row "Online mode" |
-| 3 | Static dependency check: no module that `src/main.tsx` or the join entry reaches through static imports lies under `src/online/transport/`, `src/online/contacts/` or `src/online/crypto/`; the only import of `transport/` is a dynamic `import()` in `src/online/gate.ts`; no file under `src/online/contacts/` imports `transport/`; `WebSocket` and `RTCPeerConnection` appear only in `transport/index.ts`; no file under `src/online/` names `fetch`, `XMLHttpRequest`, `EventSource` or `sendBeacon`, or calls `console`. Each part is seen red against a planted violation | review plan of 2026-12-07, "Key code changes"; contract rule K1; [Logging](#logging) |
+| 3 | Static dependency check: no module that `src/main.tsx` or the join entry reaches through static imports lies under `src/online/transport/`, `src/online/contacts/` or `src/online/crypto/`; the only import of `transport/` is a dynamic `import()` in `src/online/gate.ts`; no file under `src/online/contacts/` imports `transport/`; `WebSocket` and `RTCPeerConnection` appear only in `transport/index.ts`; no file under `src/online/` names `fetch`, `XMLHttpRequest`, `EventSource` or `sendBeacon`, or calls `console`; under `src/online/transport/`, `getRandomValues` appears only for the reconnect jitter and the tab ID, so the probe comes from `newProbe()` of the crypto module. Each part is seen red against a planted violation | review plan of 2026-12-07, "Key code changes"; contract rule K1; [Logging](#logging); [Constraints](#constraints), row "Every random value"; P1 spec, "Session and probe values" |
 | 4 | Measurement build with `VITE_ML_SIGNAL_URL=ws://127.0.0.1:8787/v2/ws`: the source maps of the eager chunks list no source of criterion 3's three directories and no `@noble/` source; the gzip size of the online chunks without the crypto chunk goes into the build report. A build without `VITE_ML_SIGNAL_URL` emits no chunk with a source under `src/online/` | ADR 0006, "Key storage", Limits; P1 criterion 46 (method); [Budgets](#budgets) |
 | 5 | `openOnline` returns `not-configured` for an empty URL, `http:`, `ws://example.test/`, and `wss:` with credentials in the URL; it accepts `wss://` and `ws://127.0.0.1` | [Consent gate](#consent-gate) |
 | 6 | P3 26: `web/` type-checks an import of `signal/src/protocol.ts`; the client uses its `SLOTS`, `LIMITS` and base64url helpers instead of copies | P3 spec, criterion 26 |
+
+### Activation per page load and per tab
+
+The criteria of this block get the numbers after 46, so that the numbers that tests already cite stay valid. "Network spies" means spies on `WebSocket`, `RTCPeerConnection`, `fetch`, `XMLHttpRequest`, `EventSource`, `navigator.sendBeacon`, the two factories of `createOnline` and `navigator.locks.request`.
+
+| # | Criterion | Source |
+|---|---|---|
+| 47 | A stored consent does not activate: with a fake store that holds a current consent record and `onlineMode: true`, for each of the 8 combinations of `hideIp`, `lobbyOnly` and `relayNoticeShown`, loading `gate.ts`, reading `activation()` and then emitting each `StoreChange` kind on the store channel leaves `activation()` at `{ kind: 'offline-default', leaderGone: false }`, and the network spies record no call. Seen red against a mutation that calls `openOnline()` when `gate.ts` loads with a current consent, and against one that calls it on a `StoreChange` `consent` | owner decision D8; ADR 0007, rows S3 and S3b |
+| 48 | The states: with a current consent, `openOnline()` makes `onActivation` report `activating`, then `online`, in this order; with no consent, `activating`, then `offline-default`, with no network spy call; `leaveOnline()` in `online` reports `leaving`, then `offline-default`, and closes every socket with code 1000 and every peer connection before it returns; `leaveOnline()` during `activating` ends in `offline-default`, and an instance created after it has no open socket | [Activation per page load and per tab](#activation-per-page-load-and-per-tab); owner decision D8 |
+| 49 | After leaving, only a click connects: after `leaveOnline()`, over 10 minutes of fake time in which the fake server accepts every socket, the network spies record no call, also when the test fires `visibilitychange` to visible, `focus`, `online` and each `StoreChange` kind; a new `openOnline()` then opens one socket | owner decision D8 ("leaving the online mode or reloading returns to offline") |
+| 50 | Inside one running session, a drop reconnects without a click: in `online`, after close 1006 the client opens a new socket with the delays of criterion 14 and no call of `openOnline()`, `retryNow()` or `takeOver()`; after the 10th attempt without `hello`, no socket opens within 10 minutes until `retryNow()`, also when a `lobby`, `game` or `pairing` need starts in these 10 minutes. Seen red against a mutation that stops reconnecting after the first drop, and against the code of commit `50c5316`, which starts new attempts from `unreachable` when such a need starts | owner decision D8 ("a dropped connection may reconnect by itself (bounded backoff)"); [Close codes and reconnect](#close-codes-and-reconnect) |
+| 51 | Tabs, unit, with Node's `navigator.locks` and `BroadcastChannel`: leader L and follower F, both activated, and tab T in `offline-default`. When L calls `leaveOnline()`, and in a second run when L's lock is released without a shutdown (a closed tab), F opens no socket within 10 minutes of fake time and ends in `{ kind: 'offline-default', leaderGone: true }`; after that, F holds no lock and no waiting lock request. After `openOnline()` in F, F holds the lock and opens one socket. T makes no lock request, opens no socket and posts nothing on `TRANSPORT_CHANNEL` at any point. Seen red against a mutation that connects on the lock grant | owner decision D8 ("the follower tab does not go online by itself"); ADR 0006, D13 |
+| 52 | `takeOver()` is a user action: in the setup of criterion 51, `visibilitychange` to visible, `focus` and `online` in F, a state broadcast of L, and the close of L each lead to no lock request with `steal: true` (spy); only a call of `takeOver()` in F steals the lock, after which L is a follower and still activated | owner decision D8 ("takeOver is an explicit user action in the new tab") |
+| 53 | Nothing stored records an activation: in the setup of criterion 38, after opt-in and a first `leaveOnline()`, the test takes snapshot A of the `meta` object store, `localStorage`, `sessionStorage`, `document.cookie`, the URL and `history.state`. It then runs `openOnline()`, a pairing, presence and `leaveOnline()` without changing a setting, and takes snapshot B. B equals A in every part; IndexedDB differs only in the object stores `contacts`, `pairings`, `seen` and `offerCounts` of the P2 spec, "Database and object stores". The `settings` record in B holds exactly the four fields of `OnlineSettings` | owner decision D8 ("there is no 'remember my choice' for going online"); [Constraints](#constraints) |
+| 54 | Browser, harness page with a "Go online" and a "Go offline" button, Chromium and Firefox, one context whose consent was given in an earlier page load: (a) after the page load, for 30 s, and after the test fires `visibilitychange`, `focus` and `online`, the init-script wrappers count no `WebSocket` and no `RTCPeerConnection`, and Playwright's request log has no request to the service's origin; (b) a click on "Go online" opens one WebSocket; (c) after `page.reload()`, (a) holds again; (d) a second page of the same context, opened while the first is online, holds (a) and shows `offline-default`; (e) after a click on "Go offline", the request log has no request to the service for 30 s, and only a new click connects | owner decision D8; ADR 0007, "What the app never does", items 1 and 13 |
+| 55 | Browser, two pages of one context, both activated, the first one the leader: after the first page closes, the second constructs no WebSocket for 30 s and shows `leaderGone`; after a click on its "Go online" it connects within 5 s | owner decision D8; ADR 0006, "One connection per installation" |
 
 ### Signalling client (unit, fake server)
 
@@ -758,9 +828,9 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 | 9 | A contact with `hidePresence` has no token in the set; with `lobbyOnly` and only a `pairing` need, no `subscribe` is sent; with a `lobby` or `game` need, the full set is sent | ADR 0007, "Controls"; ADR 0006, "Subscription" |
 | 10 | P3 50, C1: with a fake server that answers mailbox requests after 0 to 2,000 ms, during 200 random mailbox calls from the leader and two follower tabs, no two mailbox requests are without reply on one connection; every request carries an `id` | P3 spec, rule C1 and criterion 50 |
 | 11 | P3 50, C2: when 96 contacts come online at once, in every interval of t seconds of the recorded send times the client sends at most 10 + t billed frames, and a fake server with the P3 buckets (connection: 20, refill 5 per s; pseudonym: 40, refill 2 per s) sends no `rate_limited`. After `rate_limited` with `retryAfter` 3, no billed frame leaves within 2,999 ms and one may leave at 3,000 ms | P3 spec, rule C2, "Rate limits" and criterion 50 |
-| 12 | P3 50, C3: after close 4000 no socket opens within 10 minutes of fake time, the state is `replaced`, and `takeOver()` opens one | P3 spec, rule C3 |
+| 12 | P3 50, C3: after close 4000 no socket opens within 10 minutes of fake time, the state is `replaced`, and `takeOver()` opens one without a lock request (spy on `navigator.locks.request`) | P3 spec, rule C3 |
 | 13 | P3 50, C4: with a `presence` need held and no contact, after close 4001 no socket opens within 10 minutes and the state is `idle`; a mailbox call under the held need opens one, and so does the activation of a first contact, which gives the full set a token | P3 spec, rule C4 |
-| 14 | Backoff: after 1006 the delays lie within 0.8 and 1.2 times 1, 2, 4, 8, 16, 32, 60, 60 s; after a connection that stayed open 60 s the next delay is within 0.8 to 1.2 s, and after one that stayed 59 s it is not reset; after the 10th attempt without `hello` no 11th follows until `retryNow()`; in no window of 60 s are there more than 20 attempts; after 1003, 1008 and 1009 the first delay is at least 60 s | [Close codes and reconnect](#close-codes-and-reconnect); P3 spec, `RL_CONNECT` |
+| 14 | Backoff: after 1006 the delays lie within 0.8 and 1.2 times 1, 2, 4, 8, 16, 32, 60, 60 s; after a connection that stayed open 60 s the next delay is within 0.8 to 1.2 s, and after one that stayed 59 s it is not reset; after the 10th attempt without `hello` no 11th follows until `retryNow()`; in no window of 60 s are there more than 20 attempts; after 1003, 1008 and 1009 the first delay is at least 60 s, also when an `online` event arrives 1 s after the close; during a backoff wait of more than 10 s after 1006, an `online` event starts the next attempt within 1 s, and a second event 5 s later shortens nothing | [Close codes and reconnect](#close-codes-and-reconnect); P3 spec, `RL_CONNECT` |
 | 15 | Each error code of the P3 spec, "Error codes", leads to the action of [Error replies](#error-replies), for each request kind that can receive it | P3 spec, "Error codes" |
 | 16 | Ping: the exact string `{"t":"ping"}` leaves every 25 s and takes no token of the bucket; without a pong for 10,000 ms the socket closes; a pong at 9,999 ms keeps it | [Ping](#ping) |
 | 17 | Server frames: a `presence` without `off`, a `mailbox` with four slots and a `turn` without `ttl` each close the socket with cause `protocol`; a frame with `t: "news"` and a known frame with an extra field are handled without a close; a frame of 131,073 code units closes it | P3 spec, "Server to client"; [Lifecycle](#lifecycle) |
@@ -774,7 +844,7 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 |---|---|---|
 | 21 | Classification (rule K2, K3): `ok` gives `accepted`; `slot_taken` and a read with the same bytes gives `accepted`; with other bytes, `final taken`; with a read that answers `mailbox_gone`, `final gone`; `mailbox_gone` gives `final gone`; `bad_capability` gives `final bad-capability`; `rate_limited` with `retryAfter` 7 gives `retry` with `notBefore = now + 7,000`; every other code, no reply within 15 s, and a closed socket give `retry`. `deleteOnce` sends exactly one `mailbox.delete` in each case | ADR 0006, "Writes and retries", "Abort"; P3 spec, "Error codes" |
 | 22 | Rule K4: a call without a connection and without a need resolves at once with `retry` and opens no socket; with `needPairing()` held, it waits for the connection and resolves within 20 s | contract rule K4 |
-| 23 | Tabs: with one leader and one follower, the follower opens no socket; its mailbox calls reach the fake server through the leader and their outcomes come back; when the leader's instance shuts down and releases the lock, the follower becomes the leader within 5 s and connects if a need exists. `takeOver()` in the follower closes the leader's socket and sessions in the same task | ADR 0006, "One connection per installation"; ADR 0006, "Negative tests", "Presence", last item |
+| 23 | Tabs: with one leader and one follower, the follower opens no socket; its mailbox calls reach the fake server through the leader and their outcomes come back; when the leader's instance shuts down and releases the lock, the follower opens no socket and ends in `offline-default` with `leaderGone: true` (criterion 51). `takeOver()` in the follower closes the leader's socket and sessions in the same task | ADR 0006, "One connection per installation"; ADR 0006, "Negative tests", "Presence", last item |
 
 ### Presence and acceptance
 
@@ -805,13 +875,13 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 | # | Criterion | Source |
 |---|---|---|
 | 38 | Browser, two contexts, local service: A invites, B joins, both type the other's code, both show the contact; both show each other online; A connects; the session opens on the direct path; 20 app messages travel each way in order; `close('normal')` ends both sides with `normal`. The test reports the billed frames of each side from `connect` until the DataChannel opened (budget: 10). Gate in Chromium and Firefox | ADR 0006; P3 rule C2, Limits; review plan, "How we will know it works" |
-| 39 | Browser: a second tab of A opens no WebSocket (constructor count through the init script), its mailbox read succeeds through the leader, and after the leader tab closes the second tab connects within 5 s | ADR 0006, "One connection per installation" |
+| 39 | Browser: a second tab of A, activated by its own click, opens no WebSocket (constructor count through the init script), and its mailbox read succeeds through the leader; the behaviour after the leader tab closes is criterion 55 | ADR 0006, "One connection per installation"; owner decision D8 |
 | 40 | Browser: a page without consent constructs no WebSocket and no `RTCPeerConnection` and sends no request to the service's origin; after the user turns the online mode off in one tab, every tab of that context has closed its sockets and peer connections within 1 s, and no request to the service follows for 30 s | ADR 0007, "What the app never does", item 1; "Controls" |
 | 41 | Browser, relay only on A's side: the local service has no TURN secrets, so the session fails with `relay-unavailable`, line A; every `RTCPeerConnection` that A's page constructed has `iceTransportPolicy: 'relay'`; B's page received no candidate from A | ADR 0007, rule 7 and row S10; P3 spec, "Failure modes" |
 | 42 | Integration, local service: the contract cases of criteria 7, 10, 15, 21 and 23 pass against `wrangler dev --local` as against the fake; a replacement by a third client that claims the same connection ID closes the first with 4000 and the first does not reconnect; `turn` answers `turn_unavailable` | P3 spec; [Testing strategy](#testing-strategy) |
 | 43 | Integration, local service, through P2's runner on two `fake-indexeddb` stores: a full pairing with the five slots; the delete with `capA` after a mismatch; the lost acknowledgement of `sasOkA` (the test drops the `ok` of A's `sasOkA` write) ends with a contact on both sides (P1 60); stored blobs and a reload at each of the five writes (P1 59, with the P2 spec) | ADR 0006, "Writes and retries", step 8; P1 criteria 59 and 60 |
 | 44 | Privacy of states: over the run of criterion 38, every `OnlineState` that was emitted, every BroadcastChannel message other than a forwarded `MailboxPort` call and its reply, and every error message contain none of: the base64url form of any token, connection ID or mailbox ID; the hex or base64url form of any capability or pair secret; the strings `a=fingerprint`, `candidate:` and `127.0.0.1` | [Logging](#logging) |
-| 45 | P1 62 (P4 part): while an SAS screen is watched, the runner's reads reach the server every 5 s; at app start, one read per open invite and pending pairing reaches the server; with `lobbyOnly` on, those reads wait until the next connection | ADR 0006, "Pairing states"; P1 criterion 62 |
+| 45 | P1 62 (P4 part): while an SAS screen is watched, the runner's reads reach the server every 5 s; at each activation of the tab, one read per open invite and pending pairing reaches the server, and none before the activation; with `lobbyOnly` on, those reads wait until the next connection | ADR 0006, "Pairing states", with "at each app start" read as "at each activation" under owner decision D8; P1 criterion 62 |
 | 46 | Manual tests M1 to M5 are done by the owner on real devices; the results go into this spec's build report with the device models and dates | [Testing strategy](#testing-strategy) |
 
 ## Decided
@@ -827,6 +897,7 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 | Fallback | only I fetches TURN credentials; relay-only sides fetch their own before `0x01` or `0x02` |
 | Keep-alive of the peer path | the browser's ICE consent checks; no keep-alive record |
 | Logging | none |
+| Activation | per page load and per tab, in memory only; only a click activates; no "remember my choice"; a follower asks before it connects (owner decision D8) |
 | No new runtime dependency | P4 adds no npm package to `dependencies`; its test needs (`fake-indexeddb`) are those of the P2 spec |
 
 Origin: ADR 0006, ADR 0007 and the P3 spec where the rows cite them; the rest is this spec. Rationale: P5, P6 and P7 need these names before they are built. Limits: the values marked *(proposal)* in [Timeouts and bounds](#timeouts-and-bounds) wait for the owner.
@@ -852,7 +923,7 @@ flowchart TD
   S3 --> S4["4. P4: MailboxPort, tabs, integration against wrangler dev"]
   PRE3["Pre-3: Worker follows the P3 revision of 2026-12-08"] --> S4
   S2b --> S4
-  S4 --> S5["5. Gate, static dependency check, measurement build"]
+  S4 --> S5["5. Gate with the activation, static dependency check, measurement build"]
   S5 --> S6["6. Browser tests with two contexts"]
   S6 --> S7["7. Build reports; manual tests M1 to M6 wait for P7"]
 ```
@@ -861,7 +932,7 @@ flowchart TD
 2. **P2, without network.** The store, the restore functions inside the crypto module (P2 spec, "Restoring stored pairing state"), invites, the paste field, the join page, the QR encoder, sharing; then (2b) the pairing machine and its runner against a fake `MailboxPort`.
 3. **P4, without network.** In parallel with step 2: the signalling client against the fake server, pacing, backoff, presence, the acceptance rules, the peer session against the fake peer connection. It needs Pre-1.
 4. **Joining both.** The `MailboxPort`, the leader and follower tabs, and the integration suite against `wrangler dev --local`, which runs P2's runner over the real service. It needs Pre-3 and step 2b.
-5. **Boundaries.** The gate, the static dependency check and the measurement build.
+5. **Boundaries.** The gate with the activation of [Activation per page load and per tab](#activation-per-page-load-and-per-tab) and criteria 47 to 53, the static dependency check and the measurement build. Criteria 54 and 55 belong to step 6.
 6. **Browsers.** The Playwright suite with two contexts.
 7. **Reports.** Each phase writes its build report (P2: `docs/plans/2026-12-08-online-contacts.report.md`; P4: `docs/plans/2026-12-08-online-transport.report.md`) with the test counts per suite, the sizes, the skipped suites with their messages, and the open manual tests.
 
@@ -871,8 +942,10 @@ Limits: step 4 cannot start before the Worker follows the P3 revision of 2026-12
 
 ## Other documents that must follow
 
-- **P1 spec:** its "Public API" gains the restore functions of the P2 spec; its "Status" notes that `newSessionId` and `newProbe` are missing in the code of 2026-12-08 (Pre-1).
-- **P3 spec:** criterion 26 and criterion 50 name P4 as the phase that checks them; this spec's criteria 6, 10 to 13 do. No change of the P3 spec is needed.
-- **ADR 0006, "Consequences", bullet P4:** it gives the 5-second reads to P4. The pairing runner that issues them lives in P2 (P2 spec, "Pairing runner"), and P4 carries them; the bullet should say so when the ADR is next revised.
-- **ADR 0007, Terms, "Relay fallback":** "Phase P4 decides which side asks"; this spec decides: the initiator.
+- **P1 spec:** done on 2026-12-08: "Package API" lists the restore functions, and section "Session and probe values" defines `newSessionId()` and `newProbe()` (Pre-1).
+- **P3 spec:** criterion 26 and criterion 50 name P4 as the phase that checks them; this spec's criteria 6, 10 to 13 do. Its section "Code that must still follow" still lists the changes that commit `2e83a27` made (Pre-3); whoever next revises the P3 spec updates that section.
+- **ADR 0006, "Consequences", bullet P4:** done on 2026-12-08: the 5-second reads are issued by P2's runner and carried by P4, and the read "at each app start" is a read at each activation.
+- **ADR 0006, "Pairing states" and "Deadline and lifetimes":** both still say "at each app start" or "at app start" for the mailbox reads. Under owner decision D8 the reads happen at each activation of a tab; the deadline check at app start reads only local state and stays. The ADR changes when it is next revised.
+- **ADR 0007:** done on 2026-12-08: owner decision D8 is in its rows S3, S3b and S13 to S16, its "Controls", "What the app never does" and the draft texts, among them W-TAB; its Terms, "Relay fallback", name the initiator as the side that asks.
+- **P6:** it builds the buttons "Go online" and "Go offline", the prompt of `leaderGone` and the control of `takeOver()` with the texts of ADR 0007, and repeats criterion 54 on the real app shell once its screens exist.
 - **`docs/supply-chain.md`:** the dev dependencies that the P2 spec adds.
