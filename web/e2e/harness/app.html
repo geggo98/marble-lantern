@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Online activation harness</title>
+  </head>
+  <body>
+    <!-- Test page of e2e/online-activation.spec.ts: no build input, never shipped. It stands in for the app shell of phase P6 with the three buttons
+         that the owner decision D8 asks for. The handlers are in app.ts. -->
+    <p>Harness for the activation of the online mode. The page loads offline; only a click on "Go online" connects.</p>
+    <p>
+      <button id="go-online" type="button">Go online</button>
+      <button id="go-offline" type="button">Go offline</button>
+      <button id="take-over" type="button">Take over</button>
+    </p>
+    <p>Activation: <output id="activation"></output> Connection: <output id="connection"></output></p>
+    <script type="module" src="./app.ts"></script>
+  </body>
+</html>

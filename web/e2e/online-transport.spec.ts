@@ -6,47 +6,15 @@
 // `open` on the `direct` path, `closed` with reason `normal` or `lost`, billed-frame budget of 10) and the P3 spec; the typed SAS codes are read from
 // the other page, never computed here. The page counts what it sends through `WebSocket.prototype.send` (init script); the test reads that count.
 // The local service sends an empty STUN list, so no test contacts a server outside the machine.
+// B's page reaches the service through the forwarder of online-ip-proxy.ts (another IP pseudonym, as in production), because a `turn` request needs a peer of another pseudonym;
+// without it criterion 41 would see `no_peer` (relay line C) instead of `turn_unavailable` (line A).
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Harness } from './harness/online.ts';
-import { SIGNAL_URL } from './online-ports.ts';
+import { PROXY_URL, SIGNAL_URL } from './online-ports.ts';
+import { instrument } from './online-instrument.ts';
 
 const HARNESS = '/e2e/harness/online.html';
-
-/** Runs in every page before its own scripts: counts constructors, remembers peer connections, logs the frames that the page sends. */
-function instrument(): void {
-  const w = window as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  w.__sent = [];
-  w.__pcs = [];
-  w.__wsCount = 0;
-  w.__pcCount = 0;
-  w.__pcConfigs = [];
-  const send = WebSocket.prototype.send;
-  WebSocket.prototype.send = function (this: WebSocket, d: string | ArrayBuffer | Blob | ArrayBufferView<ArrayBuffer>) {
-    let t = 'binary';
-    if (typeof d === 'string') {
-      try {
-        t = d === '{"t":"ping"}' ? 'ping' : String(JSON.parse(d).t);
-      } catch {
-        t = 'other';
-      }
-    }
-    w.__sent.push({ at: performance.now(), t });
-    return send.call(this, d);
-  };
-  const WS = WebSocket;
-  w.WebSocket = new Proxy(WS, { construct(target, args, nt) { w.__wsCount++; return Reflect.construct(target, args, nt); } });
-  const PC = RTCPeerConnection;
-  w.RTCPeerConnection = new Proxy(PC, {
-    construct(target, args, nt) {
-      w.__pcCount++;
-      w.__pcConfigs.push(JSON.stringify(args[0] ?? {}));
-      const pc = Reflect.construct(target, args, nt);
-      w.__pcs.push(pc);
-      return pc;
-    },
-  });
-}
 
 type Fn<K extends keyof Harness> = Harness[K] extends (...a: infer P) => infer R ? (...a: P) => Promise<Awaited<R>> : never;
 type Remote = { [K in keyof Harness]: Fn<K> };
@@ -84,7 +52,7 @@ test.describe('online transport, direct path, two contexts', () => {
   });
 
   test('pairing through the mailbox: A invites, B joins, both type the other\'s code, both show the contact', async () => {
-    const [fpA, fpB] = await Promise.all([a.boot(SIGNAL_URL), b.boot(SIGNAL_URL)]);
+    const [fpA, fpB] = await Promise.all([a.boot(SIGNAL_URL), b.boot(PROXY_URL)]);
     expect(fpA.fp).not.toBe(fpB.fp);
     const { id, link } = await a.createInvite('Bea');
     expect(link).toContain('#'); // the invite travels in the fragment (ADR 0006, "The invite page")
@@ -92,6 +60,18 @@ test.describe('online transport, direct path, two contexts', () => {
     await expect.poll(async () => (await a.view(id))?.phase, { timeout: 90_000 }).toBe('comparing');
     await expect.poll(async () => (await b.view(id))?.phase, { timeout: 90_000 }).toBe('comparing');
     await expect.poll(async () => (await a.view(id))?.acceptsEntries, { timeout: 90_000 }).toBe(true);
+    // criterion 45 (browser part): while the SAS screen is watched, the runner's reads reach the server every 5 s (ADR 0006, "Pairing states")
+    const readsFrom = await a.now();
+    await pa.waitForTimeout(17_000);
+    const reads = await a.sentSince(readsFrom, 'mailbox.get');
+    const gaps = reads.slice(1).map((t, k) => t - reads[k]!);
+    test.info().annotations.push({ type: 'SAS watch: mailbox reads of A in 17 s, gaps in ms', description: JSON.stringify({ n: reads.length, gaps: gaps.map(Math.round) }) });
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    expect(reads.length).toBeLessThanOrEqual(4);
+    for (const g of gaps) {
+      expect(g).toBeGreaterThanOrEqual(4_900);
+      expect(g).toBeLessThanOrEqual(7_000);
+    }
     const codeA = (await a.view(id))!.code!;
     const codeB = (await b.view(id))!.code!;
     expect(codeA).toMatch(/^[0-9]{6}$/);
@@ -198,15 +178,91 @@ test.describe('online transport, direct path, two contexts', () => {
     await expect.poll(async () => (await a.sessions())[ia2]!.state, { timeout: 30_000 }).toEqual({ kind: 'closed', reason: 'normal' });
   });
 
-  test('criterion 44 (partial): no emitted state contains a candidate line, a DTLS fingerprint line or the loopback address', async () => {
-    for (const r of [a, b]) {
+  test('criterion 44: no state, no channel message and no error text holds a token, an ID, a capability, a pair secret, a fingerprint line, a candidate line or the loopback address', async () => {
+    // the forbidden values are what the pages put on the wire (tokens, connection IDs, mailbox IDs, capabilities, verifiers) plus the stored pair secrets
+    for (const [page, r] of [[pa, a], [pb, b]] as const) {
+      const wire = await page.evaluate(() => (window as unknown as { __wire: string[] }).__wire);
+      expect(new Set(wire).size).toBeGreaterThan(5); // the run did send tokens, connection IDs and mailbox IDs: the scan has something to find
+      const secrets = await r.secrets();
+      expect(secrets.length).toBe(2); // one contact: hex and base64url of its pair secret
+      const forbidden = [...new Set([...wire, ...secrets, 'a=fingerprint', 'candidate:', '127.0.0.1'])];
+      const sessions = (await r.sessions()).flatMap((s) => s.log);
+      const channel = (await page.evaluate(() => (window as unknown as { __bc: { name: string; json: string }[] }).__bc))
+        .filter((m) => m.name === 'marble-lantern-online')
+        .filter((m) => !['req', 'res'].includes((JSON.parse(m.json) as { t: string }).t))
+        .map((m) => m.json);
+      const errors = await page.evaluate(() => (window as unknown as { __errors: string[] }).__errors);
       const states = await r.emitted();
       expect(states.length).toBeGreaterThan(3);
-      for (const s of states) {
-        expect(s).not.toContain('a=fingerprint');
-        expect(s).not.toContain('candidate:');
-        expect(s).not.toContain('127.0.0.1');
-      }
+      expect(channel.length).toBeGreaterThan(0);
+      const texts = [...states, ...sessions, ...channel, ...errors];
+      expect(leaks(texts, forbidden)).toEqual([]);
+      // the scan is not blind: a text that holds one wire value, one pair secret, or each fixed string is caught
+      expect(leaks([`x ${wire[0]} y`], forbidden)).toEqual([wire[0]]);
+      expect(leaks([`x ${secrets[1]} y`], forbidden)).toEqual([secrets[1]]);
+      expect(leaks(['a=fingerprint:sha-256 AA', 'candidate:1 1 udp', 'host 127.0.0.1'], forbidden).sort()).toEqual(['127.0.0.1', 'a=fingerprint', 'candidate:']);
     }
   });
+
+  test('criterion 41: relay only on A\'s side and no TURN secrets in the local service: the session fails with relay-unavailable (line A), every connection of A is relay only, B received no candidate of A', async () => {
+    await pa.waitForTimeout(2100); // the spacing rule of two offers
+    await a.setHideIp(true);
+    await pa.waitForTimeout(500); // the instance reads the changed setting
+    const pcsA = await pa.evaluate(() => (window as unknown as { __pcCount: number }).__pcCount);
+    const candidatesB = await pb.evaluate(() => (window as unknown as { __candidates: string[] }).__candidates.length);
+    const sid = hex16();
+    await b.expectOffer(contactOfA, sid);
+    const ia = await a.connect(contactOfB, sid);
+    await expect.poll(async () => (await a.sessions())[ia]!.state, { timeout: 60_000 }).toEqual({ kind: 'failed', cause: 'relay-unavailable', relayLine: 'A' });
+    const configs = await pa.evaluate((from) => (window as unknown as { __pcConfigs: string[] }).__pcConfigs.slice(from), pcsA);
+    test.info().annotations.push({ type: 'peer connections that A constructed for the relay-only session', description: String(configs.length) });
+    for (const c of configs) expect((JSON.parse(c) as { iceTransportPolicy?: string }).iceTransportPolicy).toBe('relay');
+    expect(await pb.evaluate(() => (window as unknown as { __candidates: string[] }).__candidates.length)).toBe(candidatesB);
+    await a.setHideIp(false);
+    await pa.waitForTimeout(500);
+  });
+
+  test('criterion 40: turning the online mode off closes the sockets and peer connections of the page within 1 s, and no request to the service follows for 30 s', async () => {
+    await pa.waitForTimeout(2100);
+    const sid = hex16();
+    await b.expectOffer(contactOfA, sid);
+    const ia = await a.connect(contactOfB, sid);
+    await expect.poll(async () => (await a.sessions())[ia]!.state, { timeout: 60_000 }).toEqual({ kind: 'open', path: 'direct' });
+    const open = await pa.evaluate(() => ({
+      ws: (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((s) => s.readyState === 1).length,
+      pc: (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.filter((p) => p.connectionState !== 'closed').length,
+    }));
+    expect(open.ws).toBeGreaterThanOrEqual(1);
+    expect(open.pc).toBeGreaterThanOrEqual(1);
+    const wsBefore = await pa.evaluate(() => (window as unknown as { __wsCount: number }).__wsCount);
+    await a.withdraw();
+    const t0 = Date.now();
+    let closedAfter = -1;
+    while (Date.now() - t0 < 3_000) {
+      const left = await pa.evaluate(() => ({
+        ws: (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((s) => s.readyState !== 3).length,
+        pc: (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.filter((p) => p.connectionState !== 'closed').length,
+      }));
+      if (left.ws === 0 && left.pc === 0) {
+        closedAfter = Date.now() - t0;
+        break;
+      }
+      await pa.waitForTimeout(25);
+    }
+    test.info().annotations.push({ type: 'ms from the end of the withdrawal until every socket and peer connection of the page was closed', description: String(closedAfter) });
+    expect(closedAfter).toBeGreaterThanOrEqual(0);
+    expect(closedAfter).toBeLessThanOrEqual(1_000);
+    const sentAfterClose = await pa.evaluate(() => (window as unknown as { __sent: unknown[] }).__sent.length); // frames of the shutdown itself are before this point
+    await pa.waitForTimeout(30_000);
+    expect(await pa.evaluate(() => (window as unknown as { __wsCount: number }).__wsCount)).toBe(wsBefore);
+    const late = await pa.evaluate((n) => (window as unknown as { __sent: { t: string; rs: number }[] }).__sent.slice(n), sentAfterClose);
+    test.info().annotations.push({ type: 'frames handed to send() after the shutdown (type, readyState)', description: JSON.stringify(late) });
+    expect(late.filter((f) => f.rs === 1)).toEqual([]); // nothing can reach the service: no frame on an open socket
+    expect(late).toEqual([]); // and the closed instance hands nothing to a closed socket either
+  });
 });
+
+/** The forbidden values that occur in any of the texts. */
+function leaks(texts: string[], forbidden: string[]): string[] {
+  return forbidden.filter((f) => texts.some((t) => t.includes(f)));
+}
