@@ -1,0 +1,878 @@
+# Spec: online transport (`web/src/online/transport/`, phase P4)
+
+**TL;DR:** `web/src/online/transport/` is the network layer of the opt-in online mode. It holds one WebSocket per installation to the signalling Worker of the [P3 spec](2026-12-06-signal-worker.spec.md), speaks its wire protocol version 2, paces its frames below the service's limits and reconnects with a bounded backoff. It shows a contact as online only after an encrypted ping and pong. It relays sealed blobs and serves the mailbox requests of the pairing flow of the [P2 spec](2026-12-08-online-contacts.spec.md). It sets up one `RTCPeerConnection` per game: direct first, and the relay only after 8 s or a failure, or from the start while "Hide my IP address" is on. It runs the handshake of [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) on the DataChannel and gives the game layer (P5) an opaque, encrypted message channel. Without a current consent record, no network constructor runs, and the module loads only through one dynamic `import()`. It logs nothing. Section [Interface contract between P2 and P4](#interface-contract-between-p2-and-p4) is the contract that both specs share. Section [Work order of P2 and P4](#work-order-of-p2-and-p4) gives the order of the work for both phases.
+
+## Status
+
+Status on 2026-12-08: no code exists under `web/src/online/transport/`. Three preconditions come from other phases:
+
+| # | Precondition | Owner | Needed before |
+|---|---|---|---|
+| Pre-1 | `web/src/online/crypto/index.ts` exports `newSessionId()` and `newProbe()`, as the [P1 spec](2026-12-06-online-crypto.spec.md), "Package API", requires. On 2026-12-08 neither function exists in the module (`grep -rn newSessionId web/src/online/crypto` finds nothing) | P1 builder | step 3 of the [work order](#work-order-of-p2-and-p4) |
+| Pre-2 | The crypto module has the restore functions of the P2 spec, section "Restoring stored pairing state" | P2 builder (a change inside `web/src/online/crypto/`) | step 2 |
+| Pre-3 | The Worker in `signal/` follows the P3 spec as revised on 2026-12-08 (P3 spec, "Code that must still follow"): dropped connections, the idle timeout, the delete with `capA` only, the empty committed `ALLOWED_ORIGINS` | whoever next changes `signal/` | step 4, the integration test against the local service |
+
+## Terms
+
+- **ADR 0006, ADR 0007:** [ADR 0006](../adr/0006-online-crypto-suite-and-threat-model.md) (crypto suite, protocols, threat model) and [ADR 0007](../adr/0007-online-consent-and-privacy-notice.md) (consent, privacy notice, user controls). This spec uses the terms of ADR 0006, section "Terms", without repeating them: A, B, I, R, contact, pending pairing, activation, mailbox, slot, capability, presence token, padding token, connection ID, probe, seen-set, glare, ICE restart, DataChannel.
+- **Abbreviations:** architecture decision record (ADR); Internet Protocol (IP); Interactive Connectivity Establishment (ICE); network address translation (NAT); Session Traversal Utilities for NAT (STUN); Traversal Using Relays around NAT (TURN); Datagram Transport Layer Security (DTLS); Session Description Protocol (SDP); User Datagram Protocol (UDP); Coordinated Universal Time (UTC); Quick Response code (QR); short authentication string (SAS); Content Security Policy (CSP); Domain Name System (DNS), and multicast DNS (mDNS); World Wide Web Consortium (W3C); Web Hypertext Application Technology Working Group (WHATWG); Request for Comments (RFC), a numbered IETF standard; Open Source Vulnerabilities database (OSV); 1,000 bytes (KB). IDs that start with W-, such as W-RELAY-BUSY, and the rows S1 to S12 name texts and rows of ADR 0007. "Rule C1" to "rule C4" of the P3 spec are its client rules ([Constraints](#constraints)); they are not the SAS screen texts C1 to C11 of ADR 0006.
+- **P1 spec, P2 spec, P3 spec:** [online crypto module](2026-12-06-online-crypto.spec.md), [online contacts](2026-12-08-online-contacts.spec.md), [signalling Worker](2026-12-06-signal-worker.spec.md). "P3 criterion n" names criterion n of the P3 spec; the same holds for P1 and P2.
+- **Phases:** P5 is the game integration (remote seat, challenge, `sync`), P6 the user interface with its texts, P7 the provisioning on Cloudflare (ADR 0006, "Terms").
+- **Owner's decisions of 2026-12-08:** the owner's answers D1 to D7 to the questions of the security argument ([`docs/online-signalling-security-argument.md`](../online-signalling-security-argument.md)); the P3 spec, section "Changes of 2026-12-08", records them. D7 gives the client rules C1 and C2 of the P3 spec, section "Rules for the client".
+- **Online instance:** the object that `createOnline` returns in one browser tab ([Public API](#public-api)).
+- **Leader tab, follower tab:** the leader tab holds the Web Lock `marble-lantern-online` and is the only tab that opens a WebSocket (ADR 0006, "Presence confirmation", "One connection per installation"). Every other tab of the installation is a follower tab.
+- **Need:** a reason to hold the signalling connection. The kinds are `presence` (online mode on and "Show me online only in the lobby" off), `lobby`, `game`, `pairing` and `mailbox` ([Needs](#needs-when-the-client-holds-a-connection)).
+- **Billed frame:** as the P3 spec, "Terms", defines it: every client frame except the exact string `{"t":"ping"}`.
+- **Session:** one signalling session of ADR 0006 with its `sessionId`, its `RTCPeerConnection`, its DataChannel, its handshake and its record channel.
+- **Path:** `direct` when neither candidate of the selected ICE candidate pair has the type `relay`; otherwise `relay`.
+- **Relay-only mode:** the mode of a session while "Hide my IP address" applies to it, globally or for this contact (ADR 0007, "Controls"). The peer connection then uses `iceTransportPolicy: 'relay'`.
+- **Signal URL:** the WebSocket URL of the Worker, `wss://<signal host>/v2/ws`. The build reads it from the variable `VITE_ML_SIGNAL_URL` at build time. P7 sets it; this repository holds no value ([Decided](#decided), row "Signal URL").
+- **Current consent:** defined in [Consent rule](#consent-rule).
+- **Fake:** a test double written from this spec, from the P3 spec or from the W3C semantics of a browser API, never from the code under test.
+- **Seen red:** a test is seen red when it fails against a copy of the code in which the check it covers is removed or inverted, in a scratch worktree (skill `testing`).
+- **Proposal:** a value that this spec derived and the owner has not confirmed, marked *(proposal)*. Tests treat it like any other value.
+- **Measurement build:** a `vite build` with `--sourcemap --manifest` into a scratch directory, as P1 criterion 46 describes; eager chunks are the entry chunk of each HTML entry and every chunk that `.vite/manifest.json` lists under its `imports`, transitively.
+
+## Intent
+
+The crypto module (P1) holds every key and byte layout but does no I/O. The signalling Worker (P3) relays opaque frames and cannot check what clients do. P4 connects the two. It must turn the protocol of ADR 0006 into network traffic without adding a leak. It sends no request before consent and logs no IP address. It takes no direct path while the player hides the IP address, and its traffic stays within the service's limits. It must also stay usable on phones that lose the network, suspend tabs and change addresses. Every bound and every failure therefore has a number and a defined state, so that P6 can show it and a test can check it.
+
+## Goals
+
+1. A consent gate: without a current consent record, the factory refuses and no network constructor runs; the transport code loads only through one dynamic `import()`.
+2. A signalling client for wire protocol version 2 of the P3 spec: claim, subscriptions with padding, presence, relay, serialised mailbox requests, TURN credentials, pacing, reconnect with a bounded backoff, every close code and error reply, ping.
+3. One connection per installation across tabs, with mailbox requests of follower tabs forwarded to the leader tab.
+4. Presence confirmed by an encrypted ping and pong.
+5. The stateful acceptance rules of signalling blobs that the P1 spec leaves to P4.
+6. A peer session per game: direct path first, relay fallback after 8 s or on failure, relay-only mode, the handshake with the DTLS fingerprints bound, encrypted records, ICE restarts, close, and a new session after a drop.
+7. An opaque message channel for P5 (`innerType 0x01`) and the signalling app messages `0x10` to `0x1F`.
+8. Observable states and causes for P6.
+9. A bound for every wait, queue and retry, and no log line.
+10. The implementation of the `MailboxPort` of the shared contract, which the pairing flow of P2 uses.
+
+## Non-goals
+
+- The game protocol: the content of app messages, the challenge and its acceptance, `sync`, move validation and resignation. That is P5. P4 carries bytes and strings that P5 defines.
+- User interface and texts: screens, dialogs, the wording of W-RELAY, W-RELAY-BUSY and every other text. That is P6. P4 reports states and causes.
+- The three-player mode (`pskMode 0x02`, co-players who are not contacts). v1 has two players (ADR 0006, "When to revisit").
+- The pairing state machine, the IndexedDB store, invites and QR codes. That is P2. P4 provides the mailbox transport that P2's runner uses.
+- Cryptography: P4 calls only the package API of `web/src/online/crypto/index.ts`.
+- The server, its limits and its deployment (P3, P7).
+- WebRTC media (audio, video) and file transfer.
+- A fallback to plain DTLS, to another protocol version or to an unencrypted mode (ADR 0006, "Errors").
+
+## Constraints
+
+| Rule | Source |
+|---|---|
+| No network request of any kind (WebSocket, peer connection, STUN, TURN, `fetch`) before current consent and after the user turns the online mode off | ADR 0007, "What the app never does", item 1; "Controls", row "Online mode" |
+| The online chunks load only through a dynamic `import()`; a build without a signal URL contains no online code | review plan of 2026-12-07, "Key code changes"; ADR 0006, "Key storage", Limits ("a build served from `<account>.github.io` MUST NOT contain the online mode") |
+| Every random value of the protocol comes from the crypto module; P4 calls `crypto.getRandomValues` itself only for the reconnect jitter and the tab ID | ADR 0006, "Randomness" (D14), which covers protocol values; the jitter and the tab ID are no protocol values |
+| At most one signalling connection per installation | ADR 0006, D13 |
+| The client rules C1 to C4 of the P3 spec | P3 spec, "Rules for the client"; owner's decision of 2026-12-08, D7 |
+| No log of any kind: no `console` call, no telemetry, no error report | ADR 0007, "What the app never does", item 10; P3 spec, "Privacy constraints" |
+| New npm packages only under `docs/supply-chain.md`: exact pins, lock file, 14 days of age | `docs/supply-chain.md` |
+| Tests follow the skill `testing`: seen red, expected values from a source, never from the code under test, no hook for tests in production code | the owner's standing rule; ADR 0006, "Test plan" |
+
+## Interface contract between P2 and P4
+
+This section is the one contract that the P2 spec and this spec share. Both specs refer here. A change to it is a change to both specs.
+
+### Files
+
+| File | Holds | Created by |
+|---|---|---|
+| `web/src/online/contract.ts` | the types and constants below, and nothing that runs: no I/O, no import except type imports from `crypto/index.ts` | the first builder of step 1 of the [work order](#work-order-of-p2-and-p4) |
+| `web/src/online/consent.ts` | `CONSENT_VERSION` (1), `TEXT_REVISION` (0), `isCurrentConsent()` and `class ConsentRequiredError extends Error` (constant message, no cause). P6 adds the hash of the consent texts and the dates that ADR 0007, "Consent record and versioning", names | step 1; P6 extends it |
+| `web/src/online/gate.ts` | `openOnline()`, the only place that imports `transport/` ([Consent gate](#consent-gate)) | P4 |
+
+### Consent rule
+
+```ts
+// web/src/online/consent.ts
+export const CONSENT_VERSION = 1;   // whole number; raised by a material change (ADR 0007)
+export const TEXT_REVISION = 0;     // whole number per consent version
+export function isCurrentConsent(record: ConsentRecord | null, settings: OnlineSettings | null): boolean;
+```
+
+`isCurrentConsent` returns `true` exactly when `settings.onlineMode` is `true`, `record` exists, `record.withdrawnAt` is `null`, and `record.consentVersion === CONSENT_VERSION`. When `settings.onlineMode` is `true` and the record is missing or holds a higher consent version, P2's store sets `onlineMode` to `false` (ADR 0007, "Consent record and versioning").
+
+### Types
+
+```ts
+// web/src/online/contract.ts (types and constants only)
+import type { Identity } from './crypto/index.ts';
+export type Bytes = Uint8Array;
+export type Slot = 'offer' | 'answer' | 'confirm' | 'sasOkB' | 'sasOkA'; // equals SLOTS of signal/src/protocol.ts
+
+export interface ConsentRecord {
+  consentVersion: number;        // whole number >= 1
+  textRevision: number;          // whole number >= 0
+  language: 'en' | 'de';
+  acceptedAt: number;            // Unix ms (UTC)
+  withdrawnAt: number | null;    // Unix ms when the user turned the online mode off
+}
+export interface OnlineSettings {
+  onlineMode: boolean;           // ADR 0007, control "Online mode"
+  hideIp: boolean;               // "Hide my IP address from other players (all games)"
+  lobbyOnly: boolean;            // "Show me online only in the lobby"
+  relayNoticeShown: boolean;     // ADR 0007, row S9
+}
+export interface ContactRecord {
+  id: string;                    // base64url(fp), 43 characters
+  fp: Bytes;                     // 32
+  bundle: Bytes;                 // 2,651
+  pairSecret: Bytes;             // 32
+  name: string;                  // typed by the user, not empty
+  createdAt: number;             // Unix ms of the activation
+  hidePresence: boolean;         // "Hide my presence from this contact"
+  ipChoice: 'direct' | 'hidden' | null; // ADR 0007, row S7; null: no choice stored
+}
+export type StoreChange = 'consent' | 'settings' | 'identity' | 'contacts' | 'pairings' | 'deleted';
+export type OfferDecision = 'accepted' | 'replay' | 'limit';
+
+/** P2 provides it (P2 spec, "Store API"); P4 uses it. */
+export interface StorePort {
+  consent(): Promise<{ record: ConsentRecord | null; settings: OnlineSettings | null }>;
+  identity(): Promise<Identity>;              // loadIdentity of the stored bytes
+  contacts(): Promise<ContactRecord[]>;
+  settings(): Promise<OnlineSettings>;
+  /** One transaction: drops seen entries older than 15 min, then accepts the offer only if
+   *  the session ID is not seen and fewer than 50 offers of this contact count for `day`. */
+  acceptOffer(sessionId: Bytes, contactId: string, day: number, now: number): Promise<OfferDecision>;
+  setRelayNoticeShown(): Promise<void>;
+  /** Fires for changes in this tab and, through P2's store channel, in other tabs. */
+  onChange(listener: (what: StoreChange) => void): () => void;
+}
+
+export type WriteAuth = { verifier: Bytes } | { cap: Bytes };
+export type WriteOutcome =
+  | { kind: 'accepted' }                                         // ok, or the slot holds these bytes
+  | { kind: 'final'; reason: 'taken' | 'gone' | 'bad-capability' }
+  | { kind: 'retry'; notBefore: number };                        // every other refusal or no reply
+export type ReadOutcome =
+  | { kind: 'slots'; slots: Record<Slot, Bytes | null> }
+  | { kind: 'gone' }
+  | { kind: 'retry'; notBefore: number };
+export type DeleteOutcome = { kind: 'deleted' } | { kind: 'gone' } | { kind: 'refused' } | { kind: 'unknown' };
+
+/** P4 provides it; P2's pairing runner uses it (P2 spec, "Pairing runner"). */
+export interface MailboxPort {
+  write(mailboxId: Bytes, slot: Slot, blob: Bytes, auth: WriteAuth): Promise<WriteOutcome>;
+  read(mailboxId: Bytes): Promise<ReadOutcome>;
+  /** Sends at most one mailbox.delete and never retries it (ADR 0006, "Abort", item 1). */
+  deleteOnce(mailboxId: Bytes, capA: Bytes): Promise<DeleteOutcome>;
+  /** Holds a connection while a pairing screen is visible; returns the release function. */
+  needPairing(): () => void;
+  /** Fires when a signalling connection has been claimed and can carry mailbox requests. */
+  onAvailable(listener: () => void): () => void;
+}
+
+export interface Clock {
+  now(): number;                                   // Unix ms
+  setTimer(ms: number, run: () => void): () => void; // returns the cancel function
+}
+
+export const CONNECTION_LOCK = 'marble-lantern-online';          // ADR 0006, "Presence confirmation"
+export const PAIRING_LOCK_PREFIX = 'marble-lantern-pairing-';    // + base64url(mailboxId); ADR 0006, "Stored state across tabs"
+export const TRANSPORT_CHANNEL = 'marble-lantern-online';        // BroadcastChannel of P4
+export const STORE_CHANNEL = 'marble-lantern-online-store';      // BroadcastChannel of P2
+export const MAX_ACTIVE_PAIRINGS_AND_CONTACTS = 96;              // ADR 0006, "Contact limit"
+```
+
+### Rules of the contract
+
+| # | Rule |
+|---|---|
+| K1 | P2's code imports nothing from `web/src/online/transport/`, and P4's code imports nothing from `contacts/` except types. The online instance exposes its `MailboxPort` as `online.mailbox`, and P6 passes it to P2's runner. P2 runs without any network, with a fake `MailboxPort` in its tests |
+| K2 | `MailboxPort.write` returns `accepted` also when the server answers `slot_taken` and a following read shows the same bytes in that slot. It returns `final` only in the three cases of ADR 0006, "Writes and retries": the slot holds other bytes (`taken`), the mailbox is gone (`gone`), the capability does not match (`bad-capability`). Every other refusal, a missing reply and a closed connection give `retry` |
+| K3 | `retry.notBefore` is the earliest time at which the server allows a new attempt: `now + retryAfter × 1,000` after `rate_limited`, otherwise `now`. The caller chooses its own backoff on top |
+| K4 | A `MailboxPort` call while no connection is open and no need is held resolves at once with `retry` (`notBefore = now`), or `unknown` for `deleteOnce`; it opens no connection. `onAvailable` tells the caller when to try again. While a need is held, the call waits for the connection, at most 20 s |
+| K5 | `StorePort.acceptOffer` stores the session ID only when it returns `accepted`, so a dropped offer changes no stored state (ADR 0006, "Signalling blobs": "A dropped blob never changes state") |
+| K6 | Every function of both ports resolves or rejects within 30 s; a timeout gives `retry` or `unknown`. No port function throws a value that contains key bytes, a capability, a token, an invite or SDP text |
+| K7 | A follower tab's `MailboxPort` forwards each call to the leader tab and returns the leader's outcome ([One connection per installation](#one-connection-per-installation)) |
+| K8 | P2 broadcasts every committed store change on `STORE_CHANNEL`; P4 recomputes its subscription set and re-checks consent on each `StoreChange` |
+
+Origin: the task of wave 2 (computed task of 2026-12-08), which asks for one shared contract; ADR 0006, "Writes and retries", "Abort", "Stored state across tabs", "Presence confirmation"; the P1 spec, "Non-goals" (the split of work between P2 and P4); ADR 0007, "Consent record and versioning". The type names and the rules K1 to K8 are this spec.
+Rationale: the pairing flow must survive closed pages and lost replies, and it must be testable without a network. An outcome type that already says "final" or "retry" keeps the reading of P3's error codes in one place, P4, which also speaks the wire protocol. One type file gives both phases the same names before either is built.
+Limits: TypeScript checks the shapes, not the rules K1 to K8; the criteria of both specs check them. A change of the P3 error codes changes K2 and K3.
+
+## Module layout
+
+```mermaid
+flowchart LR
+  app["app shell (eager)"] -.->|"dynamic import, only in a build with a signal URL"| gate["online/gate.ts"]
+  gate -->|"dynamic import"| tidx["transport/index.ts"]
+  gate -->|"dynamic import"| store["contacts/store.ts (P2)"]
+  tidx --> sig["signalling-client.ts"]
+  tidx --> lead["leader.ts (Web Lock, BroadcastChannel)"]
+  tidx --> pres["presence.ts"]
+  tidx --> acc["acceptance.ts"]
+  tidx --> sess["session.ts (RTCPeerConnection)"]
+  tidx --> mbx["mailbox-port.ts"]
+  sig --> proto["signal/src/protocol.ts (types, b64url, limits)"]
+  sess --> crypto["crypto/index.ts (P1)"]
+  pres --> crypto
+  acc --> crypto
+  runner["contacts/pairing-runner.ts (P2)"] -.->|"MailboxPort, passed in by P6"| mbx
+```
+
+| File | Role | May reference |
+|---|---|---|
+| `transport/index.ts` | `createOnline`, wiring of the parts, the production ports | `WebSocket` and `RTCPeerConnection` only to build the default factories |
+| `transport/signalling-client.ts` | one WebSocket: frames, requests and replies, pacing, close codes, backoff, ping | the `WebSocketLike` port |
+| `transport/leader.ts` | the Web Lock, the BroadcastChannel, forwarding of mailbox requests, take-over | `navigator.locks`, `BroadcastChannel` |
+| `transport/mailbox-port.ts` | `MailboxPort` over the signalling client | — |
+| `transport/presence.ts` | token table, subscriptions, probes | — |
+| `transport/acceptance.ts` | the stateful rules of [Signalling acceptance](#signalling-acceptance) | — |
+| `transport/session.ts` | peer connection, DataChannel, handshake, records, restarts | the `PeerConnectionLike` port |
+| `transport/states.ts` | the state types of [States and causes](#states-and-causes-for-p6) | — |
+
+Names inside the directory may change; the roles, the public API and the rule of the last column may not. No file outside `transport/index.ts` constructs a `WebSocket` or an `RTCPeerConnection`. No file under `web/src/online/` calls `fetch`, `XMLHttpRequest`, `EventSource` or `navigator.sendBeacon`.
+
+### Public API
+
+```ts
+// web/src/online/transport/index.ts
+export { ConsentRequiredError } from '../consent.ts';   // defined in the shared file
+export function createOnline(deps: {
+  store: StorePort; signalUrl: string; clock?: Clock;
+  sockets?: (url: string) => WebSocketLike;                      // default: new WebSocket(url)
+  peers?: (config: RTCConfiguration) => PeerConnectionLike;      // default: new RTCPeerConnection(config)
+}): Promise<Online>;
+
+export interface Online {
+  readonly mailbox: MailboxPort;                                  // for P2's pairing runner
+  state(): OnlineState;  subscribe(listener: (s: OnlineState) => void): () => void;
+  need(kind: 'lobby' | 'game'): () => void;                       // returns the release
+  probe(contactId: string): Promise<'online' | 'offline'>;        // P5 calls it before a challenge
+  sendAppSignal(contactId: string, type: number /*0x10..0x1F*/, sessionId: Bytes, payload: string): Promise<SendOutcome>;
+  onAppSignal(listener: (contactId: string, m: { type: number; sessionId: Bytes; sentAt: number; payload: string }) => void): () => void;
+  expectOffer(contactId: string, sessionId: Bytes, acceptedAt: number, opts?: { directOnce?: boolean }): void; // R's player accepted a challenge
+  allowReconnect(contactId: string, allowed: boolean): void;      // a game with this contact runs
+  connect(contactId: string, sessionId: Bytes, opts?: { directOnce?: boolean }): Promise<PeerSession>; // I
+  onIncomingSession(listener: (s: PeerSession) => void): () => void;                                  // R
+  retryNow(): void;            // user action after "unreachable"
+  takeOver(): Promise<void>;   // makes this tab the leader tab
+  shutdown(): void;            // synchronous: closes every socket and peer connection of this tab
+}
+export interface PeerSession {
+  readonly contactId: string; readonly role: 'initiator' | 'responder'; readonly sessionId: Bytes;
+  state(): SessionState;  onState(listener: (s: SessionState) => void): () => void;
+  send(body: Uint8Array): Promise<void>;             // one app message, innerType 0x01, 0 to 16,365 bytes
+  onMessage(listener: (body: Uint8Array) => void): () => void;
+  close(reason: 'normal' | 'player-left'): Promise<void>;
+}
+export type SendOutcome = 'sent' | 'offline' | 'hidden' | 'not-connected';
+```
+
+`WebSocketLike` and `PeerConnectionLike` are the subsets of the W3C interfaces that P4 uses. The factories are constructor parameters that production fills with the browser classes; they are seams for fakes, not switches that only tests use (skill `testable-architecture`).
+
+## Consent gate
+
+```ts
+// web/src/online/gate.ts
+export async function openOnline(): Promise<
+  { kind: 'not-configured' } | { kind: 'consent-required' } | { kind: 'ready'; online: Online; store: ContactsStore }>;
+```
+
+P6 then creates P2's pairing API with `createPairing({ store, mailbox: online.mailbox })` (P2 spec, "Pairing API for P6"), so neither directory imports the other's runtime code.
+
+The app shell imports `gate.ts` dynamically, and only inside a branch `if (import.meta.env.VITE_ML_SIGNAL_URL)`. At build time, Vite replaces that expression with the value of the variable. When the variable is not set, Vite replaces it with `undefined` (Vite guide 8.3.5, "Env Variables and Modes", read on 2026-12-08). In a build without a signal URL, or with an empty one, the bundler therefore removes the branch and emits no chunk for `gate.ts`. Code outside `web/src/online/` imports a module of that directory, `consent.ts` included, only inside such a branch. A type-only import does not count, because TypeScript erases it. Criterion 4 checks the result. So the `not-configured` result of step 1 covers a build whose signal URL is set but not valid.
+
+1. `openOnline` reads the signal URL from `import.meta.env.VITE_ML_SIGNAL_URL`. If the value is not a valid signal URL, `openOnline` returns `not-configured` and imports nothing. A valid signal URL meets three conditions:
+   - `new URL()` parses it.
+   - It holds no user name and no password.
+   - Its scheme is `wss:`, or its scheme is `ws:` and its host is `localhost` or `127.0.0.1`.
+
+   Every other value is not valid. Examples: an empty string, an `http:` URL, a `ws:` URL with another host, a URL with a user name or a password.
+2. It imports `contacts/store.ts` dynamically and reads the consent through the store's probe, which creates no database when none exists (P2 spec, "Before consent").
+3. If `isCurrentConsent` is `false`, it returns `consent-required`. It has imported nothing under `transport/`.
+4. Otherwise it imports `transport/index.ts` dynamically and calls `createOnline`.
+
+`createOnline` reads the consent again through `StorePort.consent()`. If the consent is not current, it throws `ConsentRequiredError` before it calls any factory. Each later step that opens a connection re-reads the consent; on each `StoreChange` `consent`, `settings` or `deleted`, the instance re-reads it and calls `shutdown()` when it is no longer current. `shutdown()` does four things in the same task:
+
+1. It closes every WebSocket with code 1000 and every peer connection.
+2. It cancels every timer and every queued request.
+3. It calls `destroy()` on every handshake and record channel, which overwrites their keys.
+4. It makes every later call fail with `ConsentRequiredError`, without a network call.
+
+The leader tab also releases the Web Lock.
+
+Origin: ADR 0007, "What the app never does", item 1, and "Controls", row "Online mode" ("off: the app closes every connection at once and sends no further request"); review plan of 2026-12-07, "Key code changes" (`openOnlineMode` and the dynamic import); ADR 0006, "Key storage", Limits (no online mode in a build at `<account>.github.io`). The build-time branch in the app shell, the second consent check inside `createOnline`, the URL rule and the shape of `openOnline` are this spec.
+Rationale: the dynamic import keeps the network code out of every page that has no consent, and the second check stops a caller that skips the gate. A build without a signal URL then cannot ship online code by mistake.
+Limits: the gate cannot stop code of the same origin that calls `WebSocket` itself; ADR 0006 trusts the code that `<app origin>` serves. The URL rule allows `ws:` on the loopback host for the tests; a production build passes `wss:`.
+
+## Signalling client
+
+### Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Connecting: a need exists and consent is current
+  Connecting --> Claiming: hello v2 within 10 s
+  Connecting --> Waiting: closed or no hello within 10 s
+  Claiming --> Online: ok to claim within 15 s
+  Claiming --> Waiting: error or no reply
+  Online --> Waiting: socket closed (1000, 1001, 1006, 1011, other), pong missing, reply missing
+  Online --> Replaced: close 4000
+  Online --> Idle: no need for 30 s and no token held
+  Online --> Dormant: close 4001
+  Dormant --> Connecting: a token to subscribe or a mailbox request waits
+  Dormant --> Idle: the last need ends
+  Waiting --> Connecting: backoff timer runs out
+  Waiting --> Unreachable: 10 attempts in a row without hello
+  Replaced --> Connecting: takeOver() or the next app start
+  Unreachable --> Connecting: retryNow() or the next app start
+  Online --> Off: shutdown()
+  Waiting --> Off: shutdown()
+  Dormant --> Off: shutdown()
+  Off --> [*]
+```
+
+- **Open.** The leader tab opens `new WebSocket(signalUrl)`. The browser sends the page origin in the `Origin` header; the Worker accepts it only if it equals an entry of `ALLOWED_ORIGINS` (P3 spec, "Origin policy").
+- **Hello.** The first frame must be `hello` with `v: 2`, a `stun` list of `RTCIceServer` and `limits`. Another `v`, a malformed `hello` or another first frame closes the socket with code 1000 and gives the cause `protocol`. The client keeps the `stun` list for the session of this connection.
+- **Claim.** The first request is `claim {id, connId}`, with `connId = base64url(connectionId(installSecret, utcDay(now)))`. The client sends no other request before the `ok` of the claim. A connection keeps its claim across 00:00 UTC; a reconnect after midnight claims the ID of the new day (ADR 0006, "Presence confirmation").
+- **Requests.** Every request carries an `id` from 0 to 2,147,483,647, counted per connection. A request without a reply within 15 s *(proposal)* closes the socket with code 1000; its outcome is `retry` (mailbox) or a failure of its operation.
+- **Frames.** Every client frame is a text frame of at most 32,768 UTF-8 bytes. A larger frame is a programming error: the client throws `RangeError` and does not send it. The largest frame that the protocol needs is a `relay` with a blob of 16,384 bytes, about 22,000 bytes (P3 spec, "Field formats": at most 21,846 base64url characters).
+- **Server frames.** The client parses each server frame as a JSON object with a string `t`. A frame with an unknown `t` is ignored; unknown fields are ignored (P3 spec, "Transport", row "Unknown fields"). A frame of a known `t` whose fields break the P3 spec, "Server to client", or a frame of more than 131,072 UTF-16 code units, closes the socket with code 1000 and gives the cause `protocol`. The bound covers the largest server frame, a `mailbox` reply of about 110,000 bytes (P3 spec, "Transport", row "Frame size").
+
+### Needs: when the client holds a connection
+
+| Need | Raised by | Tokens subscribed |
+|---|---|---|
+| `presence` | the instance, while the online mode is on and "Show me online only in the lobby" is off | the full set |
+| `lobby` | P6, while the lobby is open | the full set |
+| `game` | P5, while a game with a contact runs | the full set |
+| `pairing` | P2's runner through `MailboxPort.needPairing()`, while an invite screen or an SAS screen is visible | none, unless another need asks for them |
+| `mailbox` | the client itself, while a mailbox request waits that a held need issued | none, unless another need asks for them |
+
+The full set is the result of `subscriptionSet(identity, contacts, now, false)` of the crypto module, where `contacts` are the activated contacts whose `hidePresence` is `false`, each with its `pairSecret` and `pairContext(ownFp, contact.fp)`. When no need holds and the connection holds no token, the client closes the socket with code 1000 30 s *(proposal)* after the last need ended, before the server's idle timeout of 60 s (P3 spec, "Connections"). A need whose full set is empty still opens a connection, for example `presence` before the first contact. P2's runner then reads its stored pairings at `onAvailable` (P2 spec, "Pairing runner", item "Reads"). After 60 s without a frame, the server closes such a connection with 4001. The client then enters the state Dormant of the [Lifecycle](#lifecycle) and reports `idle`. From Dormant it connects only when a token is to be subscribed or a mailbox request waits (P3 rule C4). It returns to Idle when the last need ends. A `game` need subscribes the full set, not only the opponent's token, so the server does not learn whom the player plays.
+
+Origin: ADR 0007, "Controls", rows "Online mode" and "Show me online only in the lobby" (a pairing screen needs the connection for the mailbox); ADR 0006, "Pair keys and presence tokens"; P3 spec, rule C4. The `game` row and the 30 s are this spec.
+Rationale: a need per screen or game ties the connection to what the player does, so "Show me online only in the lobby" holds and a pairing goes on only while its screen is open.
+Limits: the leader tab holds the needs of every tab; a follower tab sends its needs to the leader. A game that runs in a follower tab is not possible: sessions run in the leader tab ([One connection per installation](#one-connection-per-installation)).
+
+### Subscriptions
+
+- The client computes the full set whenever a need that subscribes starts, the contacts or their `hidePresence` change, and at 23:50:00.000 and 00:10:00.000 UTC (ADR 0006, "Subscription").
+- To replace a held set by a new one, it first sends `unsubscribe` with the tokens to drop, then `subscribe` with the tokens to add, so it never holds more than 200 tokens. An empty difference sends nothing. Each message carries 1 to 200 tokens.
+- After `token_full`, the client splits the tokens of that `subscribe` in halves and subscribes each half, recursively, at most 16 `subscribe` frames for one change. A token that stays full is left out, and its contact shows the presence state `unavailable`. The server already applies nothing of a refused `subscribe` (P3 spec, "Presence, relay and the 200-token limit").
+- After `too_many_tokens` the client stops subscribing on this connection and reports the cause `protocol`: the contact limit of 96 makes it impossible (ADR 0006, "Contact limit").
+
+### Mailbox requests
+
+- A mailbox request is a `mailbox.write`, `mailbox.get` or `mailbox.delete`. The leader tab keeps one queue of them for the connection and sends the next request only after the reply to the previous one (`ok`, `mailbox` or `error` with that `id`) or after the socket has closed (P3 spec, rule C1).
+- `write` sends `verifier` for the slots `offer` and `answer` and `cap` for the other slots. On `slot_taken` it sends one `mailbox.get` and compares the slot with the written bytes, byte for byte. The outcome follows rule K2.
+- `deleteOnce` sends one `mailbox.delete` with `cap` and returns `deleted` on `ok`, `gone` on `mailbox_gone`, `refused` on `bad_capability`, and `unknown` on any other reply, no reply or no connection. It never sends the delete a second time.
+- A request that the queue holds when the socket closes resolves with `retry` (`unknown` for a delete). The client does not resend it on the next connection; the caller decides.
+- Every write and delete counts against `RL_MAILBOX`, 10 per 60 s per IP pseudonym (P3 spec, "Rate limits"). The client does not track it; it reads `rate_limited` and `retryAfter`.
+
+### Pacing
+
+- The client sends billed frames through a token bucket of capacity 10 that refills 1 token per second *(proposal; the numbers are those of P3 rule C2)*. Over any interval of t seconds it sends at most 10 + t billed frames on a connection.
+- Frames wait in two queues. The first holds `claim`, `subscribe`, `unsubscribe`, mailbox requests, `turn` and every relay of a live session. The second holds presence pings and pongs. The first queue goes first. The second queue holds at most one ping per contact and at most one pong per contact; a newer entry replaces an older one of the same contact and kind.
+- After `error` with `rate_limited`, the client sends no billed frame on that connection until `retryAfter` seconds have passed (P3 rule C2).
+- The exact string `{"t":"ping"}` takes no token ([Ping](#ping)).
+
+Origin: P3 spec, rules C1 and C2 (owner's decision of 2026-12-08, D7); the two queues are this spec.
+Rationale: the service bills and limits frames per connection and per IP pseudonym; a client that paces itself never meets the abuse close (1008) and leaves half of the shared bucket to a second installation behind the same address (P3 spec, "Rules for the client", Rationale). Session setup goes first, so a burst of probes cannot delay a game.
+Limits: three or more installations behind one address can still meet `rate_limited` together; they then wait. Whether the setup of a game fits into the burst of 10 is measured by criterion 38; if not, the owner changes the numbers of C2.
+
+### Error replies
+
+| Code | For | Client action |
+|---|---|---|
+| `bad_request`, `unknown_type`, `too_large` | any request | a programming error; mailbox: `retry` (K2); other requests: the operation fails with the cause `protocol` |
+| `not_claimed` | any request | a programming error; close with code 1000 and reconnect with the backoff |
+| `too_many_tokens` | `subscribe` | stop subscribing on this connection, cause `protocol` |
+| `token_full` | `subscribe` | split as [Subscriptions](#subscriptions) says |
+| `not_subscribed` | `relay`, `turn` | `relay`: the contact is `offline` for this send (`SendOutcome` `offline`); `turn`: line D |
+| `no_peer` | `relay`, `turn` | `relay`: the contact is `offline`; `turn`: line C |
+| `mailbox_full`, `out_of_order`, `server_error` | mailbox | `retry` |
+| `mailbox_gone` | mailbox | `final` `gone` (`gone` for a read and a delete) |
+| `slot_taken` | `mailbox.write` | read and compare (K2) |
+| `bad_capability` | `mailbox.write`, `mailbox.delete` | `final` `bad-capability`; `refused` for a delete |
+| `rate_limited` | any | pause billed frames until `retryAfter` (C2); mailbox: `retry` with `notBefore`; `turn`: line B |
+| `turn_unavailable` | `turn` | line A |
+
+The column gives the `relayLine` of a failed `turn` request. A `turn` request that a session sends to set up its relayed path fails the session when it fails ([Path](#path-direct-first-relay-fallback-relay-only)). The cause is `relay-unavailable` in relay-only mode and `no-path` in the fallback of the direct-first mode. A failed renewal of credentials does not end the session ([TURN credentials](#turn-credentials)). The lines A to D are the first lines of W-RELAY-BUSY (ADR 0007, "W-RELAY and W-RELAY-BUSY"). Source of the codes: P3 spec, "Error codes".
+
+### Close codes and reconnect
+
+| Close | Meaning (P3 spec, "Close codes") | Client action | Cause |
+|---|---|---|---|
+| 1000, 1001, 1006, 1011, any other code, or a socket that closed before `hello` | normal close, server going away, network loss, server error; a refused upgrade (403, 404, 426, 429, 500) also appears to a browser as a close before `hello`, because a browser shows no status code | reconnect with the backoff while a need exists | `network` (before `hello`: `unreachable` after 10 attempts) |
+| 1003 | the client sent a binary frame | reconnect, first delay at least 60 s | `protocol` |
+| 1008 | more than 100 `rate_limited` replies | reconnect, first delay at least 60 s | `rate-limited` |
+| 1009 | the client sent a frame above 32,768 bytes | reconnect, first delay at least 60 s | `protocol` |
+| 4000 | a newer connection claimed the same connection ID | no reconnect on its own (P3 rule C3); state `replaced` until `takeOver()` or the next app start | `replaced` |
+| 4001 | idle timeout: no token, no frame for 60 s | state Dormant, reported as `idle`, also while a need is held; reconnect only when a token is to be subscribed or a mailbox request is to be sent (P3 rule C4) | none |
+
+**Backoff.** The delays before attempts 1, 2, 3 and so on are 1, 2, 4, 8, 16, 32 and then 60 s for every further attempt, each multiplied by a factor drawn uniformly from 0.8 to 1.2 *(proposal)*. The count starts again at 1 after a connection that reached `hello` and stayed open for at least 60 s. After 10 attempts in a row that end before `hello`, the client stops in the state `unreachable`. It tries again only on `retryNow()`, at the next app start, or for a new need that a user action raised. A browser `online` event or a page that becomes visible shortens a running wait to 1 s without resetting the count, at most once per 10 s, so that a tab that the user switches to and fro cannot exceed the limit of criterion 14.
+
+Origin: P3 spec, "Close codes" and rules C3 and C4; HTTP refusals before the upgrade: P3 spec, "HTTP responses before the upgrade"; that a browser shows no HTTP status for a failed WebSocket upgrade: W3C/WHATWG WebSockets standard, which reports only `error` and `close` (general knowledge, not re-read for this spec). The delays, the jitter, the limit of 10 and the 60 s after 1003, 1008 and 1009 are this spec.
+Rationale: the sum of the first six delays is at least 50 s, so an installation makes at most 7 upgrades in its first 60 s, below `RL_CONNECT` (20 per 60 s per IP pseudonym, P3 spec, "Rate limits"). The jitter spreads the reconnects after a restart of the Durable Object, which closes every socket at once (P3 spec, "Failure modes"). The stop after 10 attempts bounds the refused upgrades of a misconfigured deployment, which the Worker cannot limit (P3 spec, "Security goals", table (a), row "Worker requests").
+Limits: the client cannot tell a refused origin from a network failure. Several installations behind one address share `RL_CONNECT`.
+
+### Ping
+
+While a connection is open, the leader tab sends the exact string `{"t":"ping"}` every 25 s *(proposal)*. If no `{"t":"pong"}` arrives within 10 s *(proposal)*, it closes the socket with code 1000 and reconnects with the backoff. The ping takes no token of the pacing bucket.
+
+Origin: P3 spec, "Decided", row "Ping" (the platform answers the exact string without waking the Durable Object). The interval and the timeout are this spec.
+Rationale: the server sends no keep-alive, so only the client can find a half-open socket. The claim of the next connection then replaces the old one on the server (P3 spec, "Connection ID").
+Limits: the P3 quota arithmetic counts the exact ping as free; [check P7-2](2026-12-06-signal-worker.spec.md#checks-for-phase-p7) confirms or refutes that. If the platform bills it, one installation sends 3,456 pings a day, billed as about 173 Durable Object requests. A ping does not reset the server's idle timer, because it never reaches the Durable Object.
+
+### One connection per installation
+
+- At start, each tab requests the Web Lock `marble-lantern-online` with `navigator.locks.request(CONNECTION_LOCK, …)`. The tab that holds it is the leader tab. Only the leader opens a WebSocket, holds the needs of all tabs, runs presence and runs every session.
+- A follower tab opens no WebSocket. It sends each `MailboxPort` call, its needs and its `probe` calls to the leader as messages on the BroadcastChannel `marble-lantern-online`, and gets the outcome back on the same channel. Each message carries the sender's tab ID (16 random bytes from `crypto.getRandomValues`, hex) and a request number. A forwarded call without an answer within 20 s resolves with `retry` (`unknown` for a delete).
+- The leader sends its `OnlineState` on the channel after each change, so follower tabs can show it.
+- When the leader tab closes, the lock passes to a waiting tab, which becomes the leader and connects if a need exists.
+- `takeOver()` requests the lock with `{ steal: true }`. The former leader sees its lock request rejected, closes its WebSocket and its peer connections with code 1000 in the same task, and becomes a follower. The new leader's claim also replaces a socket of the old leader that is still open on the server (code 4000).
+
+Origin: ADR 0006, D13 and "Presence confirmation", paragraph "One connection per installation"; the lock name is ADR 0006's. The forwarding format, the 20 s, the broadcast of the state and `takeOver()` with `steal` are this spec.
+Rationale: one connection per installation keeps two tabs from answering the same challenge and from starting record counters twice (ADR 0006, "Presence confirmation", Rationale). The take-over lets a player move the online mode to the tab in front of them.
+Limits: the Web Locks API sets the oldest supported browsers: Chrome 69, Edge 79, Firefox 96, Safari 15.4 (ADR 0006, "Browser and Worker support"). Whether every one of these versions supports `steal` was not checked for this spec. Sessions run only in the leader tab; a game in a follower tab needs `takeOver()` first, which ends the leader's sessions.
+
+## Presence
+
+```mermaid
+stateDiagram-v2
+  [*] --> Offline
+  Offline --> Probing: presence on for the contact's token, or an accepted ping from the contact
+  Probing --> Online: a valid pong within 30 s
+  Probing --> Offline: no valid pong within 30 s
+  Online --> Probing: P5 calls probe() before a challenge
+  Online --> Offline: presence off for the contact's token
+  Offline --> Unavailable: the contact's token stays full
+```
+
+- **Token table.** For incoming frames, the client maps a token to a contact through a table of `token(d − 1)`, `token(d)` and `token(d + 1)` of every activated contact, d being the current UTC day of the device clock (ADR 0006, "Incoming blobs"). It rebuilds the table on each contact change and at 00:00:00.000 UTC. A token that maps to no contact, padding tokens included, is ignored.
+- **Probe.** To probe contact C, the client draws a probe with `newProbe()` (Pre-1). It seals a type `0x09` with the probe in the `sessionId` field and `seq` 0, and relays it on `token(d)` of C. It accepts a type `0x0A` from C only if its 16 bytes equal a probe sent to C at most 30,000 ms ago that no earlier pong answered. A pong at 30,001 ms is dropped. At most one probe per contact is outstanding; `probe()` during an outstanding probe waits for it.
+- **Answer.** On an accepted ping from C, the client queues a pong with the same 16 bytes. If C is not shown online, it also probes C (ADR 0006, "Presence confirmation", step 1).
+- **Offline.** C counts as offline when the server reports `off` for every token of C that the client holds, when a probe gets no valid pong within 30 s, or when a `relay` to C gets `no_peer`.
+- **Sending to a contact.** The client sends every blob to C on `token(d)`, d being its own current UTC day.
+
+Origin: ADR 0006, "Presence confirmation" (D13) and "Pair keys and presence tokens". The state `unavailable`, the one outstanding probe and `no_peer` as a sign of offline are this spec.
+Rationale: co-presence on a token proves nothing; only a holder of the pair secret can answer a probe under the peer's direction key (ADR 0006, D13).
+Limits: if the two devices' clocks differ by more than 10 minutes, the contacts lose each other around midnight for up to that difference, because each holds a neighbouring day's token only within 10 minutes of midnight. While a stale connection holds C's token, the server sends no `off` when C leaves; C then stays online until the next probe fails (ADR 0006, "Presence confirmation", step 4).
+
+## Signalling acceptance
+
+The crypto module's `openSignal` runs the stateless checks: decryption under the peer's direction key, the skew of `sentAt` (at most 300,000 ms), the known types, the payload rules and `seq` 0 for types `0x09` and `0x0A` (P1 spec, "Signalling"). P4 adds the rules that need state. A blob that fails any rule is dropped: no reply, no state change, no log (ADR 0006, "Signalling blobs").
+
+| Type | Accepted only if, in addition | Source |
+|---|---|---|
+| all except `0x09`, `0x0A` | `seq` is greater than the last accepted `seq` of this sender and `sessionId`. The client keeps that number in memory for 15 minutes after the last accepted blob of the session | ADR 0006, "Signalling blobs"; the 15 minutes: this spec |
+| `0x01` | the `sessionId` belongs to no live session; the contact's `hidePresence` is `false`; P5 called `expectOffer(contact, sessionId, t)` with `now − t ≤ 60,000`, or `allowReconnect(contact, true)` holds and no session with this contact is open; the previous accepted `0x01` of this contact is at least 2,000 ms old; then `StorePort.acceptOffer(sessionId, contact, utcDay(now), now)` returns `accepted` (it returns `replay` for a session ID seen within 15 minutes and `limit` for the 51st offer of the UTC day) | ADR 0006, "Signalling blobs", type table and "Seen-set"; "Session handshake", Checks (2 s) |
+| `0x01` while this side has its own `0x01` to the same contact without a `0x02` (glare) | The side with the smaller fingerprint stays initiator and drops the peer's `0x01`. The other side yields: it checks the peer's `0x01` by the rules of the row above with two exceptions. Its own pending `0x01` replaces the condition on `expectOffer` or `allowReconnect`. Its own attempt does not count against [Sessions at a time](#sessions-at-a-time). If `acceptOffer` returns `accepted`, the side ends its own attempt: it closes that peer connection, sends no `0x05` and stores nothing for it. It then answers as R under the peer's `sessionId`. Its `connect` promise resolves, or has already resolved, with the session of its own attempt. That session ends with the reason `glare`. The new session reaches P5 through `onIncomingSession`. If a rule drops the peer's `0x01`, the own attempt goes on unchanged; without an answer it ends 30,000 ms after its `0x01` went out | ADR 0006, "Roles and glare"; the exceptions, the order and the reason `glare`: this spec |
+| `0x02` | this side sent the `0x01` of this session and has no answer yet | ADR 0006 |
+| `0x03`, `0x04`, `0x05` | the session is live | ADR 0006 |
+| `0x06` | the session is live, this side is R in it, no restart is pending, and `dtlsFingerprintSet` of its SDP equals `dtls_I` (a different set ends the session) | ADR 0006, "ICE restart", "DTLS fingerprints" |
+| `0x07` | the session is live, this side sent a `0x06` without an answer, and its SDP gives `dtls_R` (a different set ends the session) | ADR 0006 |
+| `0x08` | the session is live and this side is I in it | ADR 0006 |
+| `0x09` | no further condition | ADR 0006 |
+| `0x0A` | the rules of [Presence](#presence) | ADR 0006, "Presence confirmation", step 3 |
+| `0x10` to `0x1F` | the general rules above; then the client passes `type`, `sessionId`, `sentAt` and `payload` to P5's listener | ADR 0006, type table (defined by P5) |
+
+A session is live for a side from the `0x01` that it sends or accepts until a hang-up, a close, a failure, or 30 s without an answer to its `0x01` (ADR 0006).
+
+Origin: ADR 0006, "Signalling blobs"; the P1 spec, "Non-goals", which leaves these rules to P4. The check order and the 15 minutes of the `seq` table are this spec.
+Rationale: every check that costs no storage comes first; `acceptOffer` stores the session ID only for an offer that it accepts (rule K5), so a dropped `0x01` changes no stored state.
+Limits: the `seq` table lives in memory, so after a reload a replayed app message of types `0x10` to `0x1F` with a `sentAt` within 300 s passes again; P5 must tolerate a repeated challenge. A replayed `0x01` stays dropped, because the seen-set is stored.
+
+## Peer session
+
+### Setup
+
+```mermaid
+sequenceDiagram
+  participant P5I as P5 (I)
+  participant I as P4 (I)
+  participant S as Worker (relay)
+  participant R as P4 (R)
+  participant P5R as P5 (R)
+  P5R->>R: expectOffer(contact, sessionId, acceptedAt)
+  P5I->>I: connect(contact, sessionId)
+  Note over I: relay-only: turn request first
+  I->>I: new RTCPeerConnection, DataChannel id 0, createOffer
+  I->>S: relay 0x01 (SDP offer)
+  S->>R: relay 0x01
+  Note over R: acceptance rules, acceptOffer; relay-only: turn request first
+  R->>R: new RTCPeerConnection, setRemoteDescription, createAnswer
+  R->>S: relay 0x02 (SDP answer), then 0x03 candidates, 0x04
+  S->>I: relay 0x02, 0x03, 0x04
+  Note over I: start the 8 s timer of the direct attempt
+  I->>R: 0x03 candidates, 0x04 (through the Worker)
+  Note over I,R: DataChannel opens
+  I->>R: HELLO_I
+  R->>I: HELLO_R, not before 300 ms after HELLO_I arrived
+  I->>R: FINISH_I, not before 300 ms after HELLO_R arrived
+  Note over I,R: records in both directions
+```
+
+- **Peer connection.** Each side creates one `RTCPeerConnection` per session with `bundlePolicy: 'max-bundle'` and one DataChannel with `negotiated: true`, `id: 0`, `ordered: true` and no `maxRetransmits` or `maxPacketLifeTime` (ADR 0006, "Session handshake": reliable and ordered). The `iceServers` follow [Path](#path-direct-first-relay-fallback-relay-only).
+- **SDP.** I sends the SDP text of `createOffer` in the `0x01` and passes the same text to `setLocalDescription`; R does the same with `createAnswer` and the `0x02`. Each side passes the received text unchanged to `setRemoteDescription`, so the browser checks the peer's DTLS certificate against the same `a=fingerprint` lines that the handshake binds (ADR 0006, "DTLS fingerprints").
+- **Candidates.** Each side sends each local candidate as a `0x03` with the payload `JSON.stringify(candidate.toJSON())` and sends a `0x04` when gathering ends. The receiver parses the payload as a JSON object with a string `candidate` of at most 1,024 characters and passes it to `addIceCandidate`; any other payload drops the blob.
+- **Hang-up.** When the local player or P5 cancels a session before the handshake has finished, the side sends one `0x05` and closes its peer connection. A failure sends no `0x05` and nothing else (ADR 0006, "Errors", item 3).
+
+### Path: direct first, relay fallback, relay only
+
+| Mode | `iceServers` at creation | `iceTransportPolicy` | TURN credentials | Fallback |
+|---|---|---|---|---|
+| Direct first (neither side hides its IP address for this session) | the `stun` list of `hello`, no TURN | `all` | I asks for them only for the fallback; R never asks | If I's path has not reached `connected` 8,000 ms after I accepted the `0x02`, or its ICE state becomes `failed` earlier, I sends one `turn {token}`, adds the returned `iceServers` with `setConfiguration`, calls `restartIce()` and sends the new offer as a `0x06` |
+| Relay only (this side hides its IP address) | the `iceServers` of `turn` | `relay` | this side asks before it sends its `0x01` (I) or `0x02` (R) | none: a restart keeps the policy, and no peer connection of this session uses the policy `all` |
+
+- In relay-only mode, the side sends no `0x03` whose candidate type is not `relay`, also if the browser reports one.
+- **Relay unavailable.** In relay-only mode, two events fail the session with the cause `relay-unavailable`: the `turn` request fails, or the relayed path is not `connected` 15,000 ms after the credentials arrived. The state names the line of W-RELAY-BUSY that matches: A `turn_unavailable`, B `rate_limited`, C `no_peer`, D any other `turn` error or the failed relayed connection (ADR 0007, row S10). The client then starts nothing else. When the player chooses "Play directly this time" (ADR 0007, "W-RELAY-BUSY"), P5 starts a new session in the direct-first mode: on I's side with `connect(contact, sessionId, { directOnce: true })`, on R's side with `expectOffer(contact, sessionId, acceptedAt, { directOnce: true })`. The option applies to that one session and leaves the stored settings unchanged.
+- **Fallback failed.** In the direct-first mode, two events fail the session with the cause `no-path`. First, the `turn` request of the fallback fails. The session then fails at once, and the direct attempt stops. `relayLine` names the line of the error code, A to D as in relay-only mode. Second, the path is not `connected` 15,000 ms after the TURN credentials arrived; `relayLine` is then D. W-RELAY-BUSY is the text of relay-only mode (ADR 0007, row S10). In the direct-first mode, `relayLine` is a detail that P6 may use.
+- **Which side relays.** In the fallback only I fetches credentials, so one relay pass serves the session. A session in which R hides its IP address uses R's credentials, and I adds its own only for its fallback.
+
+Origin: ADR 0006, "ICE restart" (the plan's fallback "after a timeout (about 8 s) or a failure"), "Relay-only mode"; ADR 0007, "Design rules", rule 7, "Controls", rows S9 and S10, and W-RELAY-BUSY; ADR 0007, "Terms", "Relay fallback" ("Phase P4 decides which side asks"). That only I asks, the candidate filter and the 15 s of the fallback are this spec; the 15 s of relay-only mode are ADR 0007's.
+Rationale: every relay pass costs one credential of the daily budget of 200 (P3 spec, "TURN credentials"), so one side asking keeps a fallback at one pass. The candidate filter keeps a hidden address out of the blob even if a browser reported a host candidate despite the policy.
+Limits: if R's network lets no UDP out except to the relay, a fallback that only I relays can fail; the manual test M1 checks it. Two players behind one address get `no_peer` from `turn` (P3 spec, "TURN credentials", Limits); they usually reach each other directly.
+
+### TURN credentials
+
+- The client sends `turn {id, token}` with `token(d)` of the session's contact. The reply holds `iceServers` and `ttl: 600`. The client never caches credentials across sessions.
+- While the selected candidate pair of a session uses a relay candidate of this side, the client requests new credentials 540 s *(proposal)* after the current ones arrived, adds them with `setConfiguration` and triggers an ICE restart: I sends a `0x06`, R sends a `0x08`. If the request fails, the session goes on until its path fails.
+
+Origin: P3 spec, "TURN credentials" ("The client asks again before it expires (client side, phase P4)"); ADR 0005, "TURN traffic and its cost", assumption 5 (4 credentials for a 30-minute game). The 540 s and the restart are this spec.
+Rationale: a TURN allocation is refreshed with its credentials, so credentials that expire end the relayed path.
+Limits: whether a browser uses new credentials of `setConfiguration` without an ICE restart, and whether a Cloudflare allocation outlives its credentials, was not checked; the manual test M3 shows whether a relayed game outlasts 20 minutes.
+
+### Handshake
+
+- I starts `InitiatorHandshake.start(params)` when its DataChannel opens and sends HELLO_I. R creates `ResponderHandshake.create(params)` when its DataChannel opens. `params.openedAt` is the time of the DataChannel's `open` event; `dtlsI` and `dtlsR` come from `dtlsFingerprintSet` of the `0x01` and `0x02` texts; `peerBundle` and `pairSecret` come from the stored contact.
+- Each side passes the arrival time of each handshake message as `now` and waits until `sendNotBefore` before it sends the reply (P1 spec, "Session handshake"; ADR 0006, "Minimum reply delay").
+- If the handshake has not finished 15,000 ms after the DataChannel opened, the session fails (ADR 0006, `HANDSHAKE_TIMEOUT_MS`).
+- Before the handshake has finished, a DataChannel message that is not the next handshake message, or one above 16,384 bytes, fails the session.
+- I may send records right after FINISH_I; R sends records only after `onFinishI` succeeded (ADR 0006, "Checks").
+
+### Records and the message channel for P5
+
+- `PeerSession.send(body)` seals one record with `innerType 0x01` and sends it as one DataChannel message. Bodies of 0 to 16,365 bytes are allowed; a larger body is a `RangeError` (ADR 0006, "Records, limits and close"). Calls send in call order.
+- Each received record is opened in arrival order; an app body goes to `onMessage` listeners, the empty body included.
+- **Backpressure.** While the DataChannel's `bufferedAmount` exceeds 1,048,576 bytes *(proposal)*, `send` waits for the `bufferedamountlow` event at a threshold of 262,144 bytes.
+- **Record limit.** When `dataRecordsLeft` reaches 0, the side sends `sealClose(1)` and the session ends with the reason `record-limit`.
+- **Lifetime.** 86,400,000 ms after the DataChannel opened, the side sends `sealClose(2)` and the session ends with the reason `lifetime`. When both apply, the record limit goes first (P1 spec, "Record channel").
+- **Close.** `close('normal')` sends `sealClose(0)`, `close('player-left')` sends `sealClose(3)`. After sending a close record, the side sends nothing more and closes the peer connection within 1,000 ms. After receiving one, it destroys the channel and closes the peer connection; the reason goes to `onState`.
+- **Lost.** A DataChannel or peer connection that closes without a close record ends the session with the reason `lost`, never `player-left` (ADR 0006, "Close").
+- **New session.** After any end, a new session needs a new `sessionId`, a new peer connection and a new handshake; P4 never reuses a key, nonce or counter. P5 starts it with `connect`, and R accepts it through `expectOffer` or `allowReconnect` (ADR 0006, "Reconnect").
+- **Failures.** Any failure of the handshake or a record destroys the handshake or channel, closes the DataChannel and the peer connection, sends nothing more, and ends the session with the cause `failed` (ADR 0006, "Errors").
+
+### Interruptions and ICE restarts
+
+- If a session's ICE connection state stays `disconnected` for 5,000 ms *(proposal)* or becomes `failed`, I starts an ICE restart (a `0x06`, with TURN credentials if the session already uses or needs the relay), and R sends a `0x08`. The session state is `interrupted` meanwhile.
+- An unanswered `0x06` ends the session after 30,000 ms (ADR 0006). After 3 restarts in a row that do not reach `connected` *(proposal)*, the session ends with the reason `lost`.
+- A restart keeps the peer connection, the DTLS association, the DataChannel, the handshake keys and the record counters (ADR 0006, "ICE restart"). Restarts do not count toward the 50 offers a day.
+- The browser's ICE consent checks (RFC 7675) are the keep-alive of the peer path. P4 sends no keep-alive record, because a record of `innerType 0x01` belongs to P5's format.
+
+Origin: ADR 0006, "ICE restart", "Records, limits and close", "Errors"; RFC 7675 (consent freshness of ICE, general knowledge, not re-read for this spec). The 5 s, the 3 restarts and the backpressure numbers are this spec.
+Rationale: a phone that changes from Wi-Fi to mobile data loses its path; a restart finds a new one without a new handshake. A bound on restarts ends a session that cannot recover, so P5 can start a new one.
+Limits: a side whose path broke while its peer's state still reads `connected` waits until the peer's browser declares `disconnected`; how long a browser takes was not measured.
+
+### Sessions at a time
+
+At most one session per contact is live or open, and at most 3 sessions in total *(proposal)*. A `connect` beyond that rejects with `RangeError`; a `0x01` beyond it is dropped before `acceptOffer` runs, so it changes no stored state. In glare, the yielding side does not count its own attempt, because an accepted `0x01` of the peer replaces it ([Signalling acceptance](#signalling-acceptance)).
+
+## States and causes for P6
+
+```ts
+export type ConnectionState =
+  | { kind: 'not-configured' }                 // no signal URL in this build
+  | { kind: 'off' }                            // no current consent, or shutdown()
+  | { kind: 'idle' }                           // consent, but no need holds, or Dormant after close 4001
+  | { kind: 'follower' }                       // another tab is the leader; its state is mirrored
+  | { kind: 'connecting'; attempt: number }
+  | { kind: 'online' }
+  | { kind: 'waiting'; cause: 'network' | 'protocol' | 'rate-limited'; retryAt: number }
+  | { kind: 'replaced' }                       // close 4000
+  | { kind: 'unreachable' };                   // 10 attempts without hello
+export type PresenceState = 'offline' | 'probing' | 'online' | 'unavailable' | 'hidden';
+export type SessionState =
+  | { kind: 'signalling' }                     // 0x01 or 0x02 sent, no DataChannel yet
+  | { kind: 'connecting'; path: 'direct' | 'relay' }
+  | { kind: 'handshake' }
+  | { kind: 'open'; path: 'direct' | 'relay' }
+  | { kind: 'interrupted' }
+  | { kind: 'closed'; reason: 'normal' | 'player-left' | 'record-limit' | 'lifetime' | 'lost' | 'glare' }
+  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden';
+      relayLine?: 'A' | 'B' | 'C' | 'D' };
+export interface OnlineState {
+  connection: ConnectionState;
+  contacts: Record<string, PresenceState>;     // by contact id
+  sessions: { contactId: string; role: 'initiator' | 'responder'; state: SessionState }[];
+}
+```
+
+The path of an `open` session is `relay` when the local or the remote candidate of the selected pair (`RTCPeerConnection.getStats()`, type `candidate-pair`, `state: 'succeeded'`, `nominated`) has the type `relay`. P6 uses it for the relay indicator and W-RELAY (ADR 0007, row S9). A state never carries a token, a connection ID, a mailbox ID, a capability, SDP text, a candidate, an IP address or key bytes.
+
+Origin: ADR 0006, "Errors" (one generic message for every session failure); ADR 0007, rows S9 and S10 and W-RELAY-BUSY. The state names are this spec.
+Rationale: P6 can map each state to one text, and no state carries data that a screen or a screenshot must not show.
+Limits: `failed` deliberately hides which check failed (ADR 0006, "Errors").
+
+## Timeouts and bounds
+
+| Item | Value | Source |
+|---|---|---|
+| `hello` after the socket opens | 10 s | this spec *(proposal)* |
+| Reply to a request | 15 s, then close and reconnect | this spec *(proposal)* |
+| Backoff | 1, 2, 4, 8, 16, 32, then 60 s, × 0.8 to 1.2; `unreachable` after 10 attempts | this spec *(proposal)* |
+| First delay after 1003, 1008, 1009 | at least 60 s | this spec |
+| Ping interval, pong timeout | 25 s, 10 s | this spec *(proposal)* |
+| Close of a connection without need and token | 30 s after the last need ended | this spec *(proposal)*; P3 idle timeout 60 s |
+| Pacing | bucket of 10, refill 1 per s | P3 rule C2 *(proposal there)* |
+| Forwarded call of a follower tab | 20 s | this spec |
+| Port call (`StorePort`, `MailboxPort`) | 30 s | rule K6 |
+| `subscribe` frames for one change after `token_full` | at most 16 | this spec |
+| Presence probe | 30,000 ms | ADR 0006 |
+| Challenge window for a `0x01` | 60,000 ms | ADR 0006 |
+| Spacing of accepted `0x01` per contact | 2,000 ms | ADR 0006 |
+| Offers per contact and UTC day | 50 | ADR 0006 |
+| Seen-set | 15 minutes | ADR 0006 |
+| `seq` table in memory | 15 minutes after a session's last blob | this spec |
+| Unanswered `0x01`, unanswered `0x06` | 30,000 ms | ADR 0006 |
+| Direct attempt before the fallback | 8,000 ms after I accepted the `0x02` | ADR 0006 |
+| Relayed path after the credentials arrived | 15,000 ms | ADR 0007, row S10 (relay only); this spec (fallback) |
+| Handshake | 15,000 ms after the DataChannel opened | ADR 0006 |
+| Minimum reply delay | `REPLY_DELAY_MS` (300 ms) | ADR 0006; P1 spec |
+| `disconnected` before a restart | 5,000 ms | this spec *(proposal)* |
+| Restarts in a row without `connected` | 3 | this spec *(proposal)* |
+| TURN renewal | 540 s after the credentials arrived | this spec *(proposal)* |
+| Close after a sent close record | at most 1,000 ms | ADR 0006 |
+| Session lifetime | 86,400,000 ms | ADR 0006 |
+| Records per direction | 2^24, the last one a close | ADR 0006 |
+| DataChannel message | at most 16,384 bytes | ADR 0006 |
+| `bufferedAmount` | wait above 1,048,576 bytes until 262,144 | this spec *(proposal)* |
+| Client frame | at most 32,768 UTF-8 bytes | P3 spec |
+| Server frame | at most 131,072 UTF-16 code units | this spec |
+| Candidate payload | at most 1,024 characters of `candidate` | this spec |
+| Sessions | 1 per contact, 3 in total | this spec *(proposal)* |
+| Queue of the pacing bucket | 1 ping and 1 pong per contact; mailbox requests at most 1 in flight plus 1 per pending pairing operation | this spec |
+
+## Logging
+
+No file under `web/src/online/` calls `console`, and no code of P4 sends a log, a metric or an error report anywhere. Errors reach callers as states and as error objects with constant messages. No state, error message or BroadcastChannel message contains any of these:
+
+- a token, a connection ID, a mailbox ID, a capability or a verifier;
+- an invite string, SDP text, a candidate or an IP address;
+- key bytes.
+
+The one exception is a forwarded `MailboxPort` call and its reply on the BroadcastChannel (rule K7). The call carries its arguments: the mailbox ID, the slot, the blob bytes, and the verifier or capability of `write` or the capability `capA` of `deleteOnce`. The reply of a `read` carries the slot bytes. The leader cannot send the request without these values, and the channel delivers them only to pages of the same origin.
+
+Origin: ADR 0007, "What the app never does", item 10 (no analytics or tracking); P3 spec, "Privacy constraints" (no log of an IP address); ADR 0006, "Errors" (no reason to the peer); the task of wave 2 ("nothing with secrets or addresses"). The scope "no `console` at all" is this spec.
+Rationale: a log in the browser ends up in screenshots, bug reports and remote debugging sessions. SDP and candidates carry IP addresses (ADR 0006, residual risk 2).
+Limits: the browser's own `about:webrtc` and `chrome://webrtc-internals` pages show candidates and SDP; P4 cannot hide them.
+
+## Failure modes
+
+| Event | Behaviour |
+|---|---|
+| The network drops | the socket closes; `waiting`, backoff; sessions go `interrupted` and restart or end as [Interruptions](#interruptions-and-ice-restarts) says |
+| The Durable Object restarts | every socket closes; reconnect with the backoff and jitter, claim, resubscribe (P3 spec, "Failure modes") |
+| A second device or a copied profile claims the same connection ID | close 4000, `replaced`, no reconnect loop (P3 rule C3) |
+| The tab goes to the background on a phone and the socket dies | on `visibilitychange` to visible, a wait shortens to 1 s; a socket without pong is closed after 10 s |
+| The origin is not in `ALLOWED_ORIGINS`, or the Worker is down | closes before `hello`; `unreachable` after 10 attempts |
+| The server sends malformed or unknown frames | malformed: close, `waiting` with `protocol`; unknown `t`: ignored |
+| A contact's token is held by 4 other connections | `token_full`; the contact shows `unavailable`, the others stay subscribed |
+| The daily TURN budget is used up | `turn_unavailable`; a relay-only session fails with `relay-unavailable`, line A; a direct-first session that needs the fallback fails with `no-path`, line A; a direct-first session whose direct path connects asks for no credentials and goes on |
+| The user turns the online mode off in any tab | the store change reaches every tab; each instance calls `shutdown()` |
+| The leader tab closes during a game | the game's session ends with the reason `lost`; the new leader reconnects; P5 starts a new session |
+| The device clock is wrong by more than 300 s | every blob of the peer fails the skew check; the contact never comes online; the states show `offline` |
+
+## Budgets
+
+| Budget | Value | How it is checked | Source |
+|---|---|---|---|
+| Code of P2 and P4 together in the lazy online chunks, without the crypto module and `@noble` | at most 30 KB gzip *(proposal)* | the measurement build of criterion 4; the size goes into the build report | this spec |
+| Crypto chunk | at most 150 KB gzip | P1 criterion 46 | P1 spec, "Budgets" |
+| Eager chunks | no source under `src/online/transport/`, `src/online/contacts/`, `src/online/crypto/` or `@noble/` | criterion 4 | review plan, "Key code changes" |
+| Billed frames of one side from `connect` or the accepted `0x01` until the DataChannel opens, direct path | at most 10 | counted in criterion 38 and reported; not a gate | P3 rule C2, Limits ("P4 measures whether the setup of a game fits into the burst of 10") |
+| Time from `need('lobby')` to `online` against the local service | measured and reported, not a gate | criterion 35 | this spec |
+| Handshake CPU | as the P1 spec measures; P4 adds no cryptography | — | P1 spec |
+
+Origin: as in the column "Source". Rationale: the sizes protect the start time of the offline app, which never loads the online code. Limits: 30 KB is a ceiling chosen before any measurement; if the build exceeds it, the builder records the number in the build report and the owner decides.
+
+## Testing strategy
+
+| Level | What | Where | Runs |
+|---|---|---|---|
+| Unit | every rule of this spec, with fakes: a fake signalling server written from the P3 spec's tables (frames, error codes, close codes, buckets, the mailbox table), a fake peer connection pair written from the W3C WebRTC states, a fake clock, `fake-indexeddb` for P2's store (P2 spec, "Supply chain"), Node's own `navigator.locks` and `BroadcastChannel` | `web/src/online/transport/*.test.ts` | `npm test` in `web/`, Node 24, no network |
+| Integration with the real local service | the signalling client, the `MailboxPort` and P2's runner against `wrangler dev --local` from `signal/` | `web/src/online/transport/*.integration.test.ts` | its own Vitest command; skipped with a clear message when the service cannot start |
+| Browser, two contexts | pairing, presence and a direct session between two Playwright browser contexts, against the local service | `web/e2e/online-*.spec.ts`, with a harness page under `web/e2e/harness/` | Playwright: Chromium and Firefox are gates, WebKit informative, as in `web/playwright.config.ts` |
+| Manual, real devices | the relay path, which needs a TURN server | the owner, on iPhones and a second device | before the online mode goes public |
+
+**The fake server is checked against the real one.** The integration suite runs the same contract cases as the unit suite: one set of cases, two servers. A case that passes on the fake and fails on the local service shows a wrong fake, and the builder corrects the fake from the P3 spec.
+
+**Integration suite.** It runs from `web/` and starts the service itself:
+
+1. If `signal/node_modules/.bin/wrangler` does not exist, the suite is skipped with the message "local signalling service not available: run `devenv shell -- npm ci --ignore-scripts` in signal/".
+2. It starts `wrangler dev --local --ip 127.0.0.1 --port <free port> --persist-to <new temporary directory> --var ALLOWED_ORIGINS:http://127.0.0.1:5173 --var RL_PEPPER:<64 random hex digits> --var STUN_URLS:` in `signal/`, with `WRANGLER_SEND_METRICS=false` in the environment. `--var` sets the values that the committed `signal/wrangler.jsonc` leaves empty (P3 spec, "Decided", row "Committed defaults"); no file with a secret is written.
+3. It waits at most 60 s until `GET /v2/ws` without an upgrade answers `426`. If the process exits or the time runs out, the suite is skipped with the message "local signalling service did not start" and the last 20 lines of its stderr.
+4. The clients use Node's built-in `WebSocket` with the option `headers: { Origin: 'http://127.0.0.1:5173' }`. Node 24.21.0 sends that header (measured on 2026-12-08 with a local `node:http` server, which printed `origin header: "http://127.0.0.1:5173"` for that value).
+5. `afterAll` stops the process group and deletes the temporary directory.
+
+The local service has no TURN secrets, so `turn` answers `turn_unavailable` (P3 spec, "Failure modes"). Its rate limits are real; the suite keeps each test file below 20 upgrades per 60 s or starts a fresh service.
+
+**Browser suite.** It has a Playwright configuration of its own (for example `web/playwright.online.config.ts`), because the existing `web/playwright.config.ts` serves only the offline build through `vite preview`. That configuration starts the local service as the integration suite does, the Vite development server for the harness, and `vite preview` of a build with `VITE_ML_SIGNAL_URL` for the join page tests of the P2 spec. The harness page `web/e2e/harness/online.html` loads the online modules from the Vite development server; it is no build input and never ships. Each browser context is one installation with its own storage. The test drives both pages through `page.evaluate`, plays both people of the SAS comparison by reading the shown code in one page and typing it in the other, and records constructor calls through `page.addInitScript` wrappers of `WebSocket` and `RTCPeerConnection`. Chromium hides host candidates behind mDNS names (multicast DNS). If two contexts on one machine cannot connect for that reason, the test turns the hiding off: Chromium with the feature `WebRtcHideLocalIpsWithMdns` disabled, Firefox with the preference `media.peerconnection.ice.obfuscate_host_addresses` set to `false`. Both names come from general knowledge and were not checked for this spec; the builder records which one it needed. The `hello` of the local service sends an empty STUN list, so no test contacts a server outside the machine.
+
+**Manual tests on real devices.** The owner runs them on the deployment of P7 before the online mode goes public; the owner tests iPhones on real devices, never in a simulator.
+
+| # | Test | Pass |
+|---|---|---|
+| M1 | Relay fallback: one device on a network that blocks the direct path (for example a mobile network with a symmetric NAT, or a firewall rule that blocks UDP between the two devices), neither hides its IP address | the game starts after the 8 s attempt; the status shows the relay |
+| M2 | "Hide my IP address" on an iPhone: a full game | the status shows the relay from the start; the peer's `chrome://webrtc-internals` or `about:webrtc` shows no host or server-reflexive candidate of the iPhone |
+| M3 | A relayed game of more than 20 minutes | the game goes on past 600 s and 1,200 s; record whether the path changed at the renewals |
+| M4 | Wi-Fi to mobile data during a game on an iPhone | the session returns to `open` through an ICE restart, or ends with `lost` and P5's new session resumes the game |
+| M5 | An iPhone tab in the background for 2 minutes, then in front again | the signalling connection is `online` again within 10 s |
+| M6 | A QR code from a desktop, scanned with the iPhone camera | the join page opens at `<app origin>`; this is manual test M1 of the P2 spec |
+
+Origin: the task of wave 2 (unit tests with fakes from the spec, an integration test against the real local service, two Playwright contexts, the relay as a manual test); the skill `testing`; ADR 0006, "Browser and Worker support" (Node has no `RTCPeerConnection`; P4 tests with a double). The commands of `wrangler dev`: Cloudflare docs, `wrangler dev` (`--var`, `--persist-to`), <https://developers.cloudflare.com/workers/wrangler/commands/> and <https://developers.cloudflare.com/workers/local-development/local-data/>, read on 2026-12-08 through the Context7 index of the current docs, not for wrangler 4.166.0 itself. The rest is this spec.
+Rationale: only the local service shows that the client and the Worker agree; only a browser has a real `RTCPeerConnection`; only a TURN server shows the relay path.
+Limits: the local service runs in workerd, not on the Cloudflare edge (P3 spec, "Checks for phase P7"). Two contexts on one machine use a loopback path, so NAT, mobile networks and the relay stay manual. WebKit in Playwright is not Safari.
+
+## Done looks like
+
+Each criterion is a test in `web/` unless it says otherwise. Expected values come from the named source, never from the output of the code under test. Every negative test is seen red. Boundary tests check both sides. "P1 n" and "P3 n" name criteria of those specs that this phase owns.
+
+### Consent gate, build and boundaries
+
+| # | Criterion | Source |
+|---|---|---|
+| 1 | `createOnline` throws `ConsentRequiredError` and calls no factory and no global network constructor (spies on `WebSocket`, `RTCPeerConnection`, `fetch`, `XMLHttpRequest`, `EventSource`, `navigator.sendBeacon`) for each of: no record; `onlineMode` false; `withdrawnAt` set; `consentVersion` one lower and one higher than `CONSENT_VERSION`; settings missing | ADR 0007, "What the app never does", item 1; "Consent record and versioning" |
+| 2 | After `shutdown()`, every socket and peer connection of the instance is closed in the same task, timers fire later without any frame or constructor call, and each later call rejects with `ConsentRequiredError`; a `StoreChange` `consent` that makes the consent not current has the same effect in a second instance that shares the store channel | ADR 0007, "Controls", row "Online mode" |
+| 3 | Static dependency check: no module that `src/main.tsx` or the join entry reaches through static imports lies under `src/online/transport/`, `src/online/contacts/` or `src/online/crypto/`; the only import of `transport/` is a dynamic `import()` in `src/online/gate.ts`; no file under `src/online/contacts/` imports `transport/`; `WebSocket` and `RTCPeerConnection` appear only in `transport/index.ts`; no file under `src/online/` names `fetch`, `XMLHttpRequest`, `EventSource` or `sendBeacon`, or calls `console`. Each part is seen red against a planted violation | review plan of 2026-12-07, "Key code changes"; contract rule K1; [Logging](#logging) |
+| 4 | Measurement build with `VITE_ML_SIGNAL_URL=ws://127.0.0.1:8787/v2/ws`: the source maps of the eager chunks list no source of criterion 3's three directories and no `@noble/` source; the gzip size of the online chunks without the crypto chunk goes into the build report. A build without `VITE_ML_SIGNAL_URL` emits no chunk with a source under `src/online/` | ADR 0006, "Key storage", Limits; P1 criterion 46 (method); [Budgets](#budgets) |
+| 5 | `openOnline` returns `not-configured` for an empty URL, `http:`, `ws://example.test/`, and `wss:` with credentials in the URL; it accepts `wss://` and `ws://127.0.0.1` | [Consent gate](#consent-gate) |
+| 6 | P3 26: `web/` type-checks an import of `signal/src/protocol.ts`; the client uses its `SLOTS`, `LIMITS` and base64url helpers instead of copies | P3 spec, criterion 26 |
+
+### Signalling client (unit, fake server)
+
+| # | Criterion | Source |
+|---|---|---|
+| 7 | The client sends nothing before `hello`; `claim` is its first request, with `connId` equal to `connectionId(installSecret, d)` of the two days of the layer C vector file `web/src/online/crypto/vectors/protocol-v1.json`; no other request goes out before the claim's `ok`. A `hello` with `v: 3` closes the socket and sends no claim | P3 spec, "Transport", rows "Version" and "Claim"; layer C vectors |
+| 8 | Subscriptions: with the synthetic contacts and `installSecret` of the vector file's case n = 8, the client holds exactly the vector's sorted set at each of the six instants; the change at 23:50:00.000 subscribes and the change at 00:10:00.000 unsubscribes; nothing is sent at 00:00:00.000; no frame holds more than 200 tokens, and the held set never exceeds 200 | ADR 0006, "Pair keys and presence tokens"; layer C vectors |
+| 9 | A contact with `hidePresence` has no token in the set; with `lobbyOnly` and only a `pairing` need, no `subscribe` is sent; with a `lobby` or `game` need, the full set is sent | ADR 0007, "Controls"; ADR 0006, "Subscription" |
+| 10 | P3 50, C1: with a fake server that answers mailbox requests after 0 to 2,000 ms, during 200 random mailbox calls from the leader and two follower tabs, no two mailbox requests are without reply on one connection; every request carries an `id` | P3 spec, rule C1 and criterion 50 |
+| 11 | P3 50, C2: when 96 contacts come online at once, in every interval of t seconds of the recorded send times the client sends at most 10 + t billed frames, and a fake server with the P3 buckets (connection: 20, refill 5 per s; pseudonym: 40, refill 2 per s) sends no `rate_limited`. After `rate_limited` with `retryAfter` 3, no billed frame leaves within 2,999 ms and one may leave at 3,000 ms | P3 spec, rule C2, "Rate limits" and criterion 50 |
+| 12 | P3 50, C3: after close 4000 no socket opens within 10 minutes of fake time, the state is `replaced`, and `takeOver()` opens one | P3 spec, rule C3 |
+| 13 | P3 50, C4: with a `presence` need held and no contact, after close 4001 no socket opens within 10 minutes and the state is `idle`; a mailbox call under the held need opens one, and so does the activation of a first contact, which gives the full set a token | P3 spec, rule C4 |
+| 14 | Backoff: after 1006 the delays lie within 0.8 and 1.2 times 1, 2, 4, 8, 16, 32, 60, 60 s; after a connection that stayed open 60 s the next delay is within 0.8 to 1.2 s, and after one that stayed 59 s it is not reset; after the 10th attempt without `hello` no 11th follows until `retryNow()`; in no window of 60 s are there more than 20 attempts; after 1003, 1008 and 1009 the first delay is at least 60 s | [Close codes and reconnect](#close-codes-and-reconnect); P3 spec, `RL_CONNECT` |
+| 15 | Each error code of the P3 spec, "Error codes", leads to the action of [Error replies](#error-replies), for each request kind that can receive it | P3 spec, "Error codes" |
+| 16 | Ping: the exact string `{"t":"ping"}` leaves every 25 s and takes no token of the bucket; without a pong for 10,000 ms the socket closes; a pong at 9,999 ms keeps it | [Ping](#ping) |
+| 17 | Server frames: a `presence` without `off`, a `mailbox` with four slots and a `turn` without `ttl` each close the socket with cause `protocol`; a frame with `t: "news"` and a known frame with an extra field are handled without a close; a frame of 131,073 code units closes it | P3 spec, "Server to client"; [Lifecycle](#lifecycle) |
+| 18 | No client frame exceeds 32,768 UTF-8 bytes, and no frame is binary; a forced oversize call throws `RangeError` and sends nothing | P3 spec, "Transport", row "Frame size" |
+| 19 | Idle: with no need and no token, the client closes its socket 30,000 ms after the last need ended and not at 29,999 ms | [Needs](#needs-when-the-client-holds-a-connection) |
+| 20 | `token_full` for one token of 16: the client isolates it with at most 16 `subscribe` frames, holds the other 15, and shows that contact `unavailable` | [Subscriptions](#subscriptions) |
+
+### Mailbox port and tabs
+
+| # | Criterion | Source |
+|---|---|---|
+| 21 | Classification (rule K2, K3): `ok` gives `accepted`; `slot_taken` and a read with the same bytes gives `accepted`; with other bytes, `final taken`; with a read that answers `mailbox_gone`, `final gone`; `mailbox_gone` gives `final gone`; `bad_capability` gives `final bad-capability`; `rate_limited` with `retryAfter` 7 gives `retry` with `notBefore = now + 7,000`; every other code, no reply within 15 s, and a closed socket give `retry`. `deleteOnce` sends exactly one `mailbox.delete` in each case | ADR 0006, "Writes and retries", "Abort"; P3 spec, "Error codes" |
+| 22 | Rule K4: a call without a connection and without a need resolves at once with `retry` and opens no socket; with `needPairing()` held, it waits for the connection and resolves within 20 s | contract rule K4 |
+| 23 | Tabs: with one leader and one follower, the follower opens no socket; its mailbox calls reach the fake server through the leader and their outcomes come back; when the leader's instance shuts down and releases the lock, the follower becomes the leader within 5 s and connects if a need exists. `takeOver()` in the follower closes the leader's socket and sessions in the same task | ADR 0006, "One connection per installation"; ADR 0006, "Negative tests", "Presence", last item |
+
+### Presence and acceptance
+
+| # | Criterion | Source |
+|---|---|---|
+| 24 | P1 34: a contact shows online only after a valid pong; a pong with an unknown probe, a pong at 30,001 ms and a second pong for one probe are dropped, a pong at 30,000 ms is accepted; a ping from the own installation (sealed under the own direction) gets no pong and shows nobody online; while a third connection holds the token, a contact that subscribes and pings is shown online on both sides after one probe in each direction | ADR 0006, "Presence confirmation"; "Negative tests", "Presence"; P1 criterion 34 |
+| 25 | `off` for a contact's token, a failed probe and `no_peer` on a relay each show the contact offline | ADR 0006, "Presence confirmation", step 4 |
+| 26 | P1 31: `seq` not increasing is dropped; a replayed `0x01` within 15 minutes is dropped, also after a simulated reload (a new instance on the same store); the challenge window accepts at 60,000 ms and drops at 60,001 ms; the 50th `0x01` of a contact on one UTC day is accepted and the 51st dropped, also after a reload; a `0x01` 1,999 ms after the previous accepted one is dropped and one at 2,000 ms accepted; each ICE restart case of ADR 0006, "Negative tests", "Signalling", is dropped, and the positive restart case is accepted with `T0` unchanged | ADR 0006, "Signalling blobs", "Negative tests"; P1 criterion 31 |
+| 27 | A dropped blob of each rule changes no stored state (the store's contents before and after are equal), sends no frame, and changes no state that `subscribe` reports | ADR 0006, "Signalling blobs"; contract rule K5 |
+| 28 | Glare: both sides send a `0x01` at the same time; the side with the smaller fingerprint stays initiator, the other closes its own peer connection, its own session ends with the reason `glare`, the peer's session reaches its `onIncomingSession` listener, and one session opens | ADR 0006, "Roles and glare" |
+| 29 | P1 57 (P4 part): with a pending pairing stored and no contact, the subscription set holds no token of that pair, and a `0x01` sealed under the pending pair secret is dropped | ADR 0006, D15; P1 criterion 57 |
+
+### Peer session (unit, fake peer connection)
+
+| # | Criterion | Source |
+|---|---|---|
+| 30 | Direct first: the first configuration holds the `stun` list of `hello` and no TURN URL, with `iceTransportPolicy: 'all'`; at 7,999 ms after I accepted the `0x02` without `connected` nothing happens, at 8,000 ms I sends one `turn`, calls `setConfiguration` with the returned servers and `restartIce()`, and sends a `0x06`; on `failed` before 8,000 ms the same happens at once; R sends no `turn`; when that `turn` gets `turn_unavailable`, the session fails at once with `no-path` and `relayLine` A and sends no `0x06` | ADR 0006, "ICE restart" |
+| 31 | Relay only, for `hideIp` and for `ipChoice: 'hidden'`: every configuration of the session has `iceTransportPolicy: 'relay'`; the `turn` request precedes the `0x01` (I) and the `0x02` (R); a fake that reports a host candidate leads to no `0x03` with it; each `turn` error gives the cause `relay-unavailable` with lines A, B, C, D as [Path](#path-direct-first-relay-fallback-relay-only) maps them; a relayed path that is not `connected` at 15,000 ms gives line D, and none of these sessions creates a peer connection with the policy `all`. `connect(…, { directOnce: true })` uses `all` for that session, and the stored settings are unchanged afterwards | ADR 0006, "Relay-only mode"; ADR 0007, rule 7, row S10, W-RELAY-BUSY |
+| 32 | DTLS: `dtlsI` and `dtlsR` come from the texts of the `0x01` and `0x02`; `setRemoteDescription` receives exactly the received text; a `0x06` and a `0x07` whose fingerprint set differs end the session | ADR 0006, "DTLS fingerprints" |
+| 33 | P1 36: with a fake clock, no HELLO_R at `REPLY_DELAY_MS − 1` ms after HELLO_I arrived and HELLO_R at `REPLY_DELAY_MS`; the same for FINISH_I after HELLO_R; no FINISH_I within 15,000 ms after the DataChannel opened ends the session | P1 criterion 36 |
+| 34 | P1 39: after each handshake and record failure (a flipped byte in each handshake message, a replayed record, a skipped record), a spy on the DataChannel shows nothing more sent, the session ends with `failed`, and the peer connection is closed | ADR 0006, "Errors"; P1 criterion 39 |
+| 35 | Records: 100 bodies in each direction arrive in order and byte-identical, the empty body included; a body of 16,365 bytes is sent and one of 16,366 throws `RangeError`. In a unit test of `session.ts` with a fake record channel written from the P1 spec, section "Record channel", whose `dataRecordsLeft` starts at 1, the side sends one app record and then `sealClose(1)`; after 86,400,000 ms it sends `sealClose(2)`. A received close gives `closed` with its reason; a transport close without close record gives `lost`. (The crypto module's factory `recordChannelAt` is not available here: P1 criterion 40 forbids its use outside `web/src/online/crypto/`.) | ADR 0006, "Records, limits and close"; P1 criterion 40 |
+| 36 | A new session after `lost`: new `sessionId`, new peer connection, a new call of `InitiatorHandshake.start`, and a record of the old session fails on the new channel | ADR 0006, "Reconnect" |
+| 37 | Interruptions: `disconnected` for 4,999 ms starts nothing, for 5,000 ms I sends a `0x06` and R a `0x08`; an unanswered `0x06` ends the session at 30,000 ms; 3 restarts without `connected` end it with `lost`. On a relayed path, at 540 s after the credentials arrived, one `turn` and one restart follow | [Interruptions](#interruptions-and-ice-restarts); [TURN credentials](#turn-credentials) |
+
+### Integration and browser
+
+| # | Criterion | Source |
+|---|---|---|
+| 38 | Browser, two contexts, local service: A invites, B joins, both type the other's code, both show the contact; both show each other online; A connects; the session opens on the direct path; 20 app messages travel each way in order; `close('normal')` ends both sides with `normal`. The test reports the billed frames of each side from `connect` until the DataChannel opened (budget: 10). Gate in Chromium and Firefox | ADR 0006; P3 rule C2, Limits; review plan, "How we will know it works" |
+| 39 | Browser: a second tab of A opens no WebSocket (constructor count through the init script), its mailbox read succeeds through the leader, and after the leader tab closes the second tab connects within 5 s | ADR 0006, "One connection per installation" |
+| 40 | Browser: a page without consent constructs no WebSocket and no `RTCPeerConnection` and sends no request to the service's origin; after the user turns the online mode off in one tab, every tab of that context has closed its sockets and peer connections within 1 s, and no request to the service follows for 30 s | ADR 0007, "What the app never does", item 1; "Controls" |
+| 41 | Browser, relay only on A's side: the local service has no TURN secrets, so the session fails with `relay-unavailable`, line A; every `RTCPeerConnection` that A's page constructed has `iceTransportPolicy: 'relay'`; B's page received no candidate from A | ADR 0007, rule 7 and row S10; P3 spec, "Failure modes" |
+| 42 | Integration, local service: the contract cases of criteria 7, 10, 15, 21 and 23 pass against `wrangler dev --local` as against the fake; a replacement by a third client that claims the same connection ID closes the first with 4000 and the first does not reconnect; `turn` answers `turn_unavailable` | P3 spec; [Testing strategy](#testing-strategy) |
+| 43 | Integration, local service, through P2's runner on two `fake-indexeddb` stores: a full pairing with the five slots; the delete with `capA` after a mismatch; the lost acknowledgement of `sasOkA` (the test drops the `ok` of A's `sasOkA` write) ends with a contact on both sides (P1 60); stored blobs and a reload at each of the five writes (P1 59, with the P2 spec) | ADR 0006, "Writes and retries", step 8; P1 criteria 59 and 60 |
+| 44 | Privacy of states: over the run of criterion 38, every `OnlineState` that was emitted, every BroadcastChannel message other than a forwarded `MailboxPort` call and its reply, and every error message contain none of: the base64url form of any token, connection ID or mailbox ID; the hex or base64url form of any capability or pair secret; the strings `a=fingerprint`, `candidate:` and `127.0.0.1` | [Logging](#logging) |
+| 45 | P1 62 (P4 part): while an SAS screen is watched, the runner's reads reach the server every 5 s; at app start, one read per open invite and pending pairing reaches the server; with `lobbyOnly` on, those reads wait until the next connection | ADR 0006, "Pairing states"; P1 criterion 62 |
+| 46 | Manual tests M1 to M5 are done by the owner on real devices; the results go into this spec's build report with the device models and dates | [Testing strategy](#testing-strategy) |
+
+## Decided
+
+| Item | Value |
+|---|---|
+| Location | `web/src/online/transport/`; tests next to the code; integration tests as `*.integration.test.ts`; browser tests in `web/e2e/online-*.spec.ts` and the harness in `web/e2e/harness/` |
+| Shared contract | [Interface contract between P2 and P4](#interface-contract-between-p2-and-p4); files `web/src/online/contract.ts`, `consent.ts`, `gate.ts` |
+| Signal URL | the build variable `VITE_ML_SIGNAL_URL`; empty means no online code in the build. P7 sets it in its build; the repository holds no value |
+| Wire protocol | version 2 of the P3 spec, `/v2/ws`; types and helpers from `signal/src/protocol.ts` |
+| Lock and channel names | `marble-lantern-online` (lock and P4 channel), `marble-lantern-pairing-<mailboxId>` (P2), `marble-lantern-online-store` (P2 channel) |
+| DataChannel | one, `negotiated: true`, `id: 0`, ordered and reliable |
+| Fallback | only I fetches TURN credentials; relay-only sides fetch their own before `0x01` or `0x02` |
+| Keep-alive of the peer path | the browser's ICE consent checks; no keep-alive record |
+| Logging | none |
+| No new runtime dependency | P4 adds no npm package to `dependencies`; its test needs (`fake-indexeddb`) are those of the P2 spec |
+
+Origin: ADR 0006, ADR 0007 and the P3 spec where the rows cite them; the rest is this spec. Rationale: P5, P6 and P7 need these names before they are built. Limits: the values marked *(proposal)* in [Timeouts and bounds](#timeouts-and-bounds) wait for the owner.
+
+## Left to the builder
+
+- File names inside `web/src/online/transport/` and internal helpers, within [Module layout](#module-layout).
+- Whether the state machines are classes, closures or reducers, as long as the public API and the criteria hold.
+- The tab ID format and the message shapes on the BroadcastChannel, within the rules of [One connection per installation](#one-connection-per-installation).
+- How the fake server and the fake peer connection are built, as long as each is written from the P3 spec or the W3C semantics and the integration suite runs the same cases against the local service.
+- The exact Playwright launch options for WebRTC between two contexts, recorded in the build report.
+
+## Work order of P2 and P4
+
+This section is the work order for both phases; the P2 spec refers here.
+
+```mermaid
+flowchart TD
+  S1["1. contract.ts and consent.ts (shared)"] --> S2["2. P2: store, restore functions in crypto, invite, QR, share, join page"]
+  S1 --> S3["3. P4: signalling client and fake server, presence, acceptance, peer session with fakes"]
+  PRE1["Pre-1: newSessionId, newProbe in crypto (P1)"] --> S3
+  S2 --> S2b["2b. P2: pairing machine and runner with a fake MailboxPort"]
+  S3 --> S4["4. P4: MailboxPort, tabs, integration against wrangler dev"]
+  PRE3["Pre-3: Worker follows the P3 revision of 2026-12-08"] --> S4
+  S2b --> S4
+  S4 --> S5["5. Gate, static dependency check, measurement build"]
+  S5 --> S6["6. Browser tests with two contexts"]
+  S6 --> S7["7. Build reports; manual tests M1 to M6 wait for P7"]
+```
+
+1. **Shared files.** One builder creates `web/src/online/contract.ts` and `web/src/online/consent.ts` exactly as [Interface contract](#interface-contract-between-p2-and-p4) defines them, and nothing else.
+2. **P2, without network.** The store, the restore functions inside the crypto module (P2 spec, "Restoring stored pairing state"), invites, the paste field, the join page, the QR encoder, sharing; then (2b) the pairing machine and its runner against a fake `MailboxPort`.
+3. **P4, without network.** In parallel with step 2: the signalling client against the fake server, pacing, backoff, presence, the acceptance rules, the peer session against the fake peer connection. It needs Pre-1.
+4. **Joining both.** The `MailboxPort`, the leader and follower tabs, and the integration suite against `wrangler dev --local`, which runs P2's runner over the real service. It needs Pre-3 and step 2b.
+5. **Boundaries.** The gate, the static dependency check and the measurement build.
+6. **Browsers.** The Playwright suite with two contexts.
+7. **Reports.** Each phase writes its build report (P2: `docs/plans/2026-12-08-online-contacts.report.md`; P4: `docs/plans/2026-12-08-online-transport.report.md`) with the test counts per suite, the sizes, the skipped suites with their messages, and the open manual tests.
+
+Origin: the task of wave 2 asks for the ordering of P2 and P4 work; the review plan of 2026-12-07, "How it gets built" (wave 2: contacts and connection). The steps are this spec.
+Rationale: the contract file first lets both phases build in parallel without a network; the real service and the browsers come last, because they need both halves.
+Limits: step 4 cannot start before the Worker follows the P3 revision of 2026-12-08; until then the integration suite is blocked, not failed.
+
+## Other documents that must follow
+
+- **P1 spec:** its "Public API" gains the restore functions of the P2 spec; its "Status" notes that `newSessionId` and `newProbe` are missing in the code of 2026-12-08 (Pre-1).
+- **P3 spec:** criterion 26 and criterion 50 name P4 as the phase that checks them; this spec's criteria 6, 10 to 13 do. No change of the P3 spec is needed.
+- **ADR 0006, "Consequences", bullet P4:** it gives the 5-second reads to P4. The pairing runner that issues them lives in P2 (P2 spec, "Pairing runner"), and P4 carries them; the bullet should say so when the ADR is next revised.
+- **ADR 0007, Terms, "Relay fallback":** "Phase P4 decides which side asks"; this spec decides: the initiator.
+- **`docs/supply-chain.md`:** the dev dependencies that the P2 spec adds.
