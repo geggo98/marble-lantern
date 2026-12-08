@@ -6,14 +6,23 @@
   "description": "Signalling Worker for the opt-in online mode (presence, relay, invite mailbox, TURN credentials)",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
+    "test:coverage": "vitest run --coverage --coverage.provider=istanbul --coverage.include=src/**/*.ts --coverage.reporter=text --coverage.reporter=json --coverage.reportsDirectory=/tmp/signal-cov",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "fuzz:build": "fuzz/build.sh",
+    "fuzz": "fuzz/run.sh"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.9.0",
     "@cloudflare/workers-types": "5.20261121.1",
+    "@jazzer.js/core": "4.0.0",
     "@types/node": "22.15.17",
+    "@vitest/coverage-istanbul": "5.0.5",
+    "fast-check": "4.11.0",
     "typescript": "6.0.3",
     "vitest": "5.0.5",
     "wrangler": "4.166.0"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

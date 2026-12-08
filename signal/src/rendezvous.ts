@@ -5,18 +5,22 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   TURN_TTL_SECONDS,
+  b64urlDecode,
+  b64urlEncode,
   encodeServerMessage,
   frameByteLength,
   parseClientMessage,
   type ClientMessage,
   type ErrorCode,
   type IceServer,
+  type MailboxWrite,
   type ServerMessage,
+  type Slot,
 } from "./protocol";
 import {
+  MAILBOX_CLEANUP_RETRY_MS,
   MAILBOX_CLEANUP_SLACK_MS,
-  MAILBOX_PER_INVITE,
-  MAILBOX_TOTAL,
+  MAILBOX_MAX_LIVE,
   MAILBOX_TTL_MS,
   MAX_CONNECTIONS,
   MAX_CONNECTIONS_PER_PSEUDONYM,
@@ -60,24 +64,34 @@ export async function checkLimit(limiter: Limiter | undefined, key: string): Pro
   }
 }
 
-/** All connections meet in this one object (spec, "Left to the builder": one shard). */
+/** All connections meet in this one object (spec, "Decided", row "Sharding": exactly one instance, named after the wire protocol version). */
 export function rendezvousStub(env: Pick<Env, "RENDEZVOUS">): DurableObjectStub<Rendezvous> {
-  return env.RENDEZVOUS.get(env.RENDEZVOUS.idFromName("v1"));
+  return env.RENDEZVOUS.get(env.RENDEZVOUS.idFromName("v2"));
 }
 
-/** What survives hibernation, per connection: the IP pseudonym and the held tokens. At most 16,384 bytes. */
+/** What survives hibernation, per connection: the IP pseudonym, the held tokens and the claimed connection ID. At most 16,384 bytes. */
 interface Attachment {
   p: string;
   tokens: string[];
+  /** The connection ID that this connection claimed; absent before the claim. */
+  c?: string;
+  /** Set when the server dropped the connection: after a wake-up it counts for nothing, even if the platform still lists it. */
+  d?: true;
+  /** Number of rate_limited replies sent on this connection; the abuse counter must survive hibernation (spec, "Rate limits", row Abuse; criterion 19). */
+  r?: number;
 }
 
 interface Conn {
   held: Set<string>;
   pseudonym: string;
+  /** The claimed connection ID; undefined until the claim. */
+  connId?: string;
   bucket?: TokenBucket;
   rateLimitedReplies: number;
   /** True while this connection counts against the connection caps. */
   counted: boolean;
+  /** True once the server dropped the connection: later frames of it are ignored. */
+  dropped?: boolean;
 }
 
 /** What all connections of one IP pseudonym share. Lives only while the pseudonym has an open connection. */
@@ -86,39 +100,70 @@ interface PseudonymState {
   bucket: TokenBucket;
 }
 
+/** Close code for a connection that a newer connection of the same installation replaced (RFC 6455, section 7.4.2: 4000 to 4999 are private). */
+const CLOSE_REPLACED = 4000;
+
 const PING = '{"t":"ping"}';
 const PONG = '{"t":"pong"}';
+
+const REARM_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 export class Rendezvous extends DurableObject<Env> {
   /** token -> connections that hold it. Rebuilt from the attachments after a wake-up. */
   private readonly holders = new Map<string, Set<WebSocket>>();
   private readonly conns = new WeakMap<WebSocket, Conn>();
   private readonly pseudonyms = new Map<string, PseudonymState>();
+  /** claimed connection ID -> the connection that holds it. Rebuilt from the attachments after a wake-up. */
+  private readonly claimed = new Map<string, WebSocket>();
   private totalConnections = 0;
-  /** Cap on open connections in total. A field so that a test can lower it. */
-  maxConnections = MAX_CONNECTIONS;
+  private schemaReady = false;
+  /** `now()` of the last re-arm check of any traffic; limits the check to one read per interval. */
+  private lastRearmCheck = -Infinity;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const sql = ctx.storage.sql;
-    sql.exec("CREATE TABLE IF NOT EXISTS mailbox (seq INTEGER PRIMARY KEY, invite_id TEXT NOT NULL, blob TEXT NOT NULL, expiry INTEGER NOT NULL)");
-    sql.exec("CREATE INDEX IF NOT EXISTS mailbox_invite ON mailbox (invite_id)");
-    // Without this index every put and every clean-up scans the whole table (finding "free-plan row reads").
-    sql.exec("CREATE INDEX IF NOT EXISTS mailbox_expiry ON mailbox (expiry)");
-    // Numbers only: 'mailbox' = rows in `mailbox` (expired ones included until the clean-up), 'daily/turn/<UTC day>' = credentials issued that day.
-    sql.exec("CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL)");
-    if (sql.exec("SELECT 1 FROM counters WHERE k = 'mailbox'").toArray().length === 0) {
-      sql.exec("INSERT INTO counters (k, n) SELECT 'mailbox', COUNT(*) FROM mailbox");
+    // A storage call can throw (after a used-up daily quota of rows, spec "Failure modes"). That must not stop the wake-up:
+    // presence, relay and claims use no storage. Every storage user calls `ensureSchema` again inside its own try.
+    try {
+      this.ensureSchema();
+    } catch {
+      // schemaReady stays false; the next storage user retries
     }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     for (const ws of ctx.getWebSockets()) {
       const c = this.conn(ws);
+      // The platform may still list a socket that was closed or dropped (docs: "getWebSockets may still return WebSockets even after ws.close has been called"): it holds no token, no claim and no slot.
+      if (c.dropped || ws.readyState !== WebSocket.OPEN) continue;
       this.count(c);
       for (const t of c.held) this.addHolder(t, ws);
+      if (c.connId !== undefined) this.claimed.set(c.connId, ws);
     }
   }
 
-  /** The clock. Tests replace it on the live instance; nothing else reads time. */
+  /** Creates the tables on first use. Idempotent; throws while storage fails, and `schemaReady` then stays false. */
+  private ensureSchema(): void {
+    if (this.schemaReady) return;
+    const sql = this.ctx.storage.sql;
+    // One row per mailbox, keyed by the invite ID (spec, "Invite mailbox": cost bound). WITHOUT ROWID keeps the row and
+    // its key in one b-tree, so that an insert writes the row and the index on the expiry and nothing more.
+    // `va` and `vb` are the verifiers SHA-256(capA) and SHA-256(capB), raw 32 bytes (the slots are the decoded blob bytes too, so a full mailbox stores 5 x 16,384 + 64 bytes); `vb` stays NULL until the answer.
+    sql.exec(
+      `CREATE TABLE IF NOT EXISTS mailbox (
+         invite_id TEXT PRIMARY KEY, expiry INTEGER NOT NULL, va BLOB NOT NULL, vb BLOB,
+         offer BLOB NOT NULL, answer BLOB, confirm BLOB, sas_ok_b BLOB, sas_ok_a BLOB
+       ) WITHOUT ROWID`,
+    );
+    // Without this index every offer at the cap and every clean-up scans the whole table.
+    sql.exec("CREATE INDEX IF NOT EXISTS mailbox_expiry ON mailbox (expiry)");
+    // Numbers only: 'mailbox' = rows in `mailbox` (expired ones included until the clean-up), 'daily/turn/<UTC day>' = credentials issued that day.
+    sql.exec("CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID");
+    if (sql.exec("SELECT 1 FROM counters WHERE k = 'mailbox'").toArray().length === 0) {
+      sql.exec("INSERT INTO counters (k, n) SELECT 'mailbox', COUNT(*) FROM mailbox");
+    }
+    this.schemaReady = true;
+  }
+
+  /** The clock. Tests replace it on the live instance to hold time still or move it; nothing else reads time. */
   now(): number {
     return Date.now();
   }
@@ -129,13 +174,20 @@ export class Rendezvous extends DurableObject<Env> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
     const pseudonym = request.headers.get("X-Ip-Pseudonym") ?? "";
     // Connection caps (spec, "Connections"): the memory of this one shard is shared by all users.
-    if (this.totalConnections >= this.maxConnections || (this.pseudonyms.get(pseudonym)?.conns ?? 0) >= MAX_CONNECTIONS_PER_PSEUDONYM) {
+    if (this.totalConnections >= MAX_CONNECTIONS || (this.pseudonyms.get(pseudonym)?.conns ?? 0) >= MAX_CONNECTIONS_PER_PSEUDONYM) {
       return new Response(null, { status: 429, headers: { "Retry-After": String(RATE_LIMIT_PERIOD_SECONDS) } });
     }
+    // Re-arm a lost clean-up alarm here, off the frame path (G3-3, F-A3): a frame must not make a storage call. Best effort, throttled.
+    await this.rearmOnTraffic();
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    this.ctx.acceptWebSocket(server);
+    try {
+      this.ctx.acceptWebSocket(server);
+    } catch {
+      // The platform holds its maximum of 32,768 sockets on this object (sockets of dropped connections that never answered the close count): refuse like a cap.
+      return new Response(null, { status: 429, headers: { "Retry-After": String(RATE_LIMIT_PERIOD_SECONDS) } });
+    }
     const attachment: Attachment = { p: pseudonym, tokens: [] };
     server.serializeAttachment(attachment);
     this.count(this.conn(server));
@@ -155,7 +207,7 @@ export class Rendezvous extends DurableObject<Env> {
       } catch {
         a = null;
       }
-      c = { held: new Set(a?.tokens ?? []), pseudonym: a?.p ?? "", rateLimitedReplies: 0, counted: false };
+      c = { held: new Set(a?.tokens ?? []), pseudonym: a?.p ?? "", connId: a?.c, rateLimitedReplies: a?.r ?? 0, counted: false, dropped: a?.d === true ? true : undefined };
       this.conns.set(ws, c);
     }
     return c;
@@ -188,7 +240,14 @@ export class Rendezvous extends DurableObject<Env> {
   }
 
   private saveAttachment(ws: WebSocket, c: Conn): void {
+    // A dropped connection keeps its dropped mark: a reply that completes after the drop must not bring its tokens and claim back after a wake-up.
+    if (c.dropped) {
+      ws.serializeAttachment({ p: c.pseudonym, tokens: [], d: true } satisfies Attachment);
+      return;
+    }
     const a: Attachment = { p: c.pseudonym, tokens: [...c.held] };
+    if (c.connId !== undefined) a.c = c.connId;
+    if (c.rateLimitedReplies > 0) a.r = c.rateLimitedReplies;
     ws.serializeAttachment(a);
   }
 
@@ -223,6 +282,7 @@ export class Rendezvous extends DurableObject<Env> {
     if (code === "rate_limited") {
       const c = this.conn(ws);
       c.rateLimitedReplies += 1;
+      if (c.rateLimitedReplies <= MAX_RATE_LIMITED_REPLIES) this.saveAttachment(ws, c);
       if (c.rateLimitedReplies > MAX_RATE_LIMITED_REPLIES) this.drop(ws, 1008, "rate limit abuse");
     }
   }
@@ -231,10 +291,24 @@ export class Rendezvous extends DurableObject<Env> {
     this.send(ws, id === undefined ? { t: "ok" } : { t: "ok", id });
   }
 
+  /** Removes a closed or dropped connection from every table: its tokens, its place under the caps and its claim. Safe to call twice. */
+  private forget(ws: WebSocket): void {
+    const c = this.conn(ws);
+    this.release(ws, [...c.held]);
+    this.uncount(c);
+    // Only the current holder of a connection ID gives it up: after a replacement the map names the newer connection.
+    if (c.connId !== undefined && this.claimed.get(c.connId) === ws) this.claimed.delete(c.connId);
+  }
+
   /** Closes the connection and releases its tokens at once (the close event may come later). */
   private drop(ws: WebSocket, code: number, reason: string): void {
-    this.release(ws, [...this.conn(ws).held]);
-    this.uncount(this.conn(ws));
+    this.conn(ws).dropped = true;
+    this.forget(ws);
+    try {
+      ws.serializeAttachment({ p: this.conn(ws).pseudonym, tokens: [], d: true } satisfies Attachment); // survives a wake-up
+    } catch {
+      // already closed
+    }
     try {
       ws.close(code, reason);
     } catch {
@@ -251,7 +325,9 @@ export class Rendezvous extends DurableObject<Env> {
     for (const t of tokens) {
       c.held.delete(t);
       const set = this.holders.get(t);
-      if (!set || !set.delete(ws)) continue;
+      // Not `set.delete(ws)` as the condition: after a wake-up the platform no longer lists a closing socket (docs: "Disconnected WebSockets are not returned"), so the rebuilt holders lack it while its attachment still names the token.
+      if (!set) continue;
+      set.delete(ws);
       if (set.size === 0) this.holders.delete(t);
       else if (set.size === 1) {
         const lone = set.values().next().value as WebSocket;
@@ -301,50 +377,231 @@ export class Rendezvous extends DurableObject<Env> {
     this.ok(ws, m.id);
   }
 
-  // ---- mailbox ----
+  // ---- connection ID ----
 
-  private async mailboxPut(ws: WebSocket, m: Extract<ClientMessage, { t: "mailbox.put" }>): Promise<void> {
-    if (!(await checkLimit(this.env.RL_MAILBOX, this.conn(ws).pseudonym))) {
-      return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
-    }
-    const sql = this.ctx.storage.sql;
-    const now = this.now();
-    // The counter holds the rows including expired ones, so it is an upper bound of the unexpired ones.
-    // Only when it reaches the cap do expired rows get purged, so that the cap check never scans the table.
-    let rows = this.mailboxRows();
-    if (rows >= MAILBOX_TOTAL) {
-      this.purgeExpired(now);
-      rows = this.mailboxRows();
-    }
-    const mine = sql.exec("SELECT COUNT(*) AS n FROM mailbox WHERE invite_id = ? AND expiry > ?", m.inviteId, now).one().n as number;
-    if (rows >= MAILBOX_TOTAL || mine >= MAILBOX_PER_INVITE) return this.error(ws, m.id, "mailbox_full");
-    const expiry = now + MAILBOX_TTL_MS;
-    sql.exec("INSERT INTO mailbox (invite_id, blob, expiry) VALUES (?, ?, ?)", m.inviteId, m.blob, expiry);
-    sql.exec("UPDATE counters SET n = n + 1 WHERE k = 'mailbox'");
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm(Math.max(expiry + MAILBOX_CLEANUP_SLACK_MS, Date.now() + 1000));
-    }
+  private claim(ws: WebSocket, m: Extract<ClientMessage, { t: "claim" }>): void {
+    const c = this.conn(ws);
+    // A second claim changes nothing, whatever its connection ID.
+    if (c.connId !== undefined) return this.error(ws, m.id, "bad_request");
+    const older = this.claimed.get(m.connId);
+    // The older connection goes first: it leaves its tokens and frees its place under the caps before the reply.
+    if (older !== undefined && older !== ws) this.drop(older, CLOSE_REPLACED, "replaced by a newer connection");
+    c.connId = m.connId;
+    this.claimed.set(m.connId, ws);
+    this.saveAttachment(ws, c);
     this.ok(ws, m.id);
   }
 
-  private mailboxGet(ws: WebSocket, m: Extract<ClientMessage, { t: "mailbox.get" }>): void {
-    const rows = this.ctx.storage.sql.exec("SELECT blob FROM mailbox WHERE invite_id = ? AND expiry > ? ORDER BY seq", m.inviteId, this.now());
-    const blobs = [...rows].map((r) => r.blob as string);
-    const reply: ServerMessage = { t: "mailbox", inviteId: m.inviteId, blobs };
-    if (m.id !== undefined) reply.id = m.id;
-    this.send(ws, reply);
+  // ---- mailbox ----
+
+  /** Base64url SHA-256 of the 32 bytes of a presented capability, to compare with a stored verifier. */
+  private async verifierOf(cap: string): Promise<string> {
+    const bytes = b64urlDecode(cap);
+    if (bytes === null) throw new Error("capability is not canonical"); // the parser has checked it: cannot happen
+    return b64urlEncode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
   }
 
-  private mailboxRows(): number {
+  private mailboxCounter(): number {
     return this.ctx.storage.sql.exec("SELECT n FROM counters WHERE k = 'mailbox'").one().n as number;
   }
 
-  /** Deletes the expired rows (the index on `expiry` makes this read only them) and keeps the counter true. */
-  private purgeExpired(now: number): void {
+  private setMailboxCounter(n: number): void {
+    this.ctx.storage.sql.exec("UPDATE counters SET n = ? WHERE k = 'mailbox'", Math.max(n, 0));
+  }
+
+  /**
+   * Deletes the expired rows (the index on `expiry` makes this read only them, each once) and keeps the counter true.
+   * Returns the number deleted. No `RETURNING`: measured in workerd, it makes the statement read each row three times.
+   */
+  private purgeExpired(now: number): number {
     const sql = this.ctx.storage.sql;
-    let deleted = 0;
-    for (const _row of sql.exec("DELETE FROM mailbox WHERE expiry <= ? RETURNING seq", now)) deleted += 1;
-    if (deleted > 0) sql.exec("UPDATE counters SET n = MAX(n - ?, 0) WHERE k = 'mailbox'", deleted);
+    // One transaction: if the counter update throws, the DELETE is rolled back, so rows and counter never drift apart.
+    return this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM mailbox WHERE expiry <= ?", now).toArray();
+      const deleted = sql.exec("SELECT changes() AS n").one().n as number;
+      if (deleted > 0) this.setMailboxCounter(this.mailboxCounter() - deleted);
+      return deleted;
+    });
+  }
+
+  /** Makes sure that a clean-up alarm is set; the first offer of a window sets it to its expiry plus the slack. */
+  private async ensureCleanupAlarm(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) {
+      // An older row can be stored without an alarm (after failed runs): the alarm covers the earliest expiry, not only the new one.
+      const older = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
+      const earliest = Math.min(older ?? Infinity, this.now() + MAILBOX_TTL_MS);
+      // Never schedule in the past of the real clock: that would loop when `now()` is replaced in tests.
+      await this.ctx.storage.setAlarm(Math.max(earliest + MAILBOX_CLEANUP_SLACK_MS, Date.now() + 1000));
+    }
+  }
+
+  /**
+   * Best effort: arms the clean-up alarm if none is set and a row is stored. Every mailbox request calls it, so that a run
+   * that failed and could not even re-arm (the platform stops its retries after 6) is picked up by the next request.
+   */
+  private async rearmCleanup(): Promise<void> {
+    try {
+      this.ensureSchema();
+      if (this.ctx.storage.sql.exec("SELECT 1 FROM mailbox LIMIT 1").toArray().length > 0) await this.ensureCleanupAlarm();
+    } catch {
+      // storage still down: the request itself reports its own error
+    }
+  }
+
+  /**
+   * Any new connection re-arms a lost clean-up alarm (G3-3), not only a mailbox request: after the platform gave up on a failed
+   * alarm, an instance that sees no mailbox request would keep the expired row stored. The check runs at most once every
+   * 5 minutes, which keeps the extra row reads small and the 1 hour bound intact.
+   */
+  private async rearmOnTraffic(): Promise<void> {
+    const t = this.now();
+    const since = t - this.lastRearmCheck;
+    if (since >= 0 && since < REARM_CHECK_INTERVAL_MS) return; // a clock that went back checks again
+    this.lastRearmCheck = t;
+    // An alarm that is set needs no row read (cost bound: a new connection must not add a row read to an offer).
+    try {
+      if ((await this.ctx.storage.getAlarm()) !== null) return;
+    } catch {
+      return; // storage down: nothing to re-arm now, the next check retries
+    }
+    await this.rearmCleanup();
+  }
+
+  private async mailboxWrite(ws: WebSocket, m: MailboxWrite): Promise<void> {
+    if (!(await checkLimit(this.env.RL_MAILBOX, this.conn(ws).pseudonym))) {
+      return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
+    }
+    try {
+      // Everything that awaits comes first. From `applyWrite` on there is no await, so that no other request can
+      // run between the checks of a slot and its write.
+      await this.rearmCleanup();
+      this.ensureSchema();
+      const presented = "cap" in m ? await this.verifierOf(m.cap) : null;
+      if (m.slot === "offer") await this.ensureCleanupAlarm();
+      // One transaction for the row statements and the counter update: a throw rolls all of them back (spec, "Failure modes").
+      const refused = this.ctx.storage.transactionSync(() => this.applyWrite(m, presented));
+      if (refused !== null) return this.error(ws, m.id, refused);
+      this.ok(ws, m.id);
+    } catch {
+      this.error(ws, m.id, "server_error");
+    }
+  }
+
+  /** The table of checks of spec section "Invite mailbox". Returns the error code of the first check that fails, or null after the write. */
+  /** The decoded bytes of a canonical base64url string (the parser has checked it), stored as a BLOB: 3 bytes instead of 4 characters (spec, "Capacity"). */
+  private pack(s: string): Uint8Array {
+    const bytes = b64urlDecode(s);
+    if (bytes === null) throw new Error("value is not canonical"); // the parser has checked it: cannot happen
+    return bytes;
+  }
+
+  private unpack(v: unknown): string | null {
+    return v === null || v === undefined ? null : b64urlEncode(new Uint8Array(v as ArrayBuffer));
+  }
+
+  private applyWrite(m: MailboxWrite, presented: string | null): ErrorCode | null {
+    const sql = this.ctx.storage.sql;
+    const now = this.now();
+    const row = sql
+      .exec(
+        `SELECT expiry, va, vb, answer IS NOT NULL AS has_answer, confirm IS NOT NULL AS has_confirm,
+                sas_ok_b IS NOT NULL AS has_sas_ok_b, sas_ok_a IS NOT NULL AS has_sas_ok_a
+           FROM mailbox WHERE invite_id = ?`,
+        m.inviteId,
+      )
+      .toArray()[0];
+    const live = row !== undefined && now < (row.expiry as number);
+
+    if (m.slot === "offer") {
+      if (live) return "slot_taken";
+      let stored = this.mailboxCounter();
+      let replaced = row !== undefined; // an expired mailbox of this invite ID that the clean-up has not deleted yet
+      if (stored >= MAILBOX_MAX_LIVE) {
+        // The counter includes expired mailboxes: delete them, then check the cap against live ones.
+        stored -= this.purgeExpired(now);
+        if (replaced) replaced = false; // it was expired, so the purge deleted it
+      }
+      if (stored >= MAILBOX_MAX_LIVE) return "mailbox_full";
+      if (replaced) {
+        sql.exec("DELETE FROM mailbox WHERE invite_id = ?", m.inviteId);
+        stored -= 1;
+      }
+      sql.exec("INSERT INTO mailbox (invite_id, expiry, va, offer) VALUES (?, ?, ?, ?)", m.inviteId, now + MAILBOX_TTL_MS, this.pack((m as { verifier: string }).verifier), this.pack(m.blob));
+      this.setMailboxCounter(stored + 1);
+      return null;
+    }
+
+    if (!live) return "mailbox_gone";
+    const va = this.unpack(row.va);
+    const vb = this.unpack(row.vb);
+    switch (m.slot) {
+      case "answer":
+        if (row.has_answer === 1) return "slot_taken";
+        sql.exec("UPDATE mailbox SET answer = ?, vb = ? WHERE invite_id = ?", this.pack(m.blob), this.pack((m as { verifier: string }).verifier), m.inviteId);
+        return null;
+      case "confirm":
+        if (presented !== va) return "bad_capability";
+        if (row.has_confirm === 1) return "slot_taken";
+        if (row.has_answer !== 1) return "out_of_order";
+        sql.exec("UPDATE mailbox SET confirm = ? WHERE invite_id = ?", this.pack(m.blob), m.inviteId);
+        return null;
+      case "sasOkB":
+        if (vb === null || presented !== vb) return "bad_capability";
+        if (row.has_sas_ok_b === 1) return "slot_taken";
+        if (row.has_confirm !== 1) return "out_of_order";
+        sql.exec("UPDATE mailbox SET sas_ok_b = ? WHERE invite_id = ?", this.pack(m.blob), m.inviteId);
+        return null;
+      case "sasOkA":
+        if (presented !== va) return "bad_capability";
+        if (row.has_sas_ok_a === 1) return "slot_taken";
+        if (row.has_sas_ok_b !== 1) return "out_of_order";
+        sql.exec("UPDATE mailbox SET sas_ok_a = ? WHERE invite_id = ?", this.pack(m.blob), m.inviteId);
+        return null;
+    }
+  }
+
+  private async mailboxGet(ws: WebSocket, m: Extract<ClientMessage, { t: "mailbox.get" }>): Promise<void> {
+    await this.rearmCleanup();
+    try {
+      this.ensureSchema();
+      const row = this.ctx.storage.sql
+        .exec("SELECT expiry, offer, answer, confirm, sas_ok_b, sas_ok_a FROM mailbox WHERE invite_id = ?", m.inviteId)
+        .toArray()[0];
+      if (row === undefined || this.now() >= (row.expiry as number)) return this.error(ws, m.id, "mailbox_gone");
+      const slots: Record<Slot, string | null> = {
+        offer: this.unpack(row.offer) as string,
+        answer: this.unpack(row.answer),
+        confirm: this.unpack(row.confirm),
+        sasOkB: this.unpack(row.sas_ok_b),
+        sasOkA: this.unpack(row.sas_ok_a),
+      };
+      this.send(ws, m.id === undefined ? { t: "mailbox", inviteId: m.inviteId, slots } : { t: "mailbox", id: m.id, inviteId: m.inviteId, slots });
+    } catch {
+      this.error(ws, m.id, "server_error");
+    }
+  }
+
+  private async mailboxDelete(ws: WebSocket, m: Extract<ClientMessage, { t: "mailbox.delete" }>): Promise<void> {
+    if (!(await checkLimit(this.env.RL_MAILBOX, this.conn(ws).pseudonym))) {
+      return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
+    }
+    try {
+      await this.rearmCleanup();
+      this.ensureSchema();
+      const presented = await this.verifierOf(m.cap);
+      const sql = this.ctx.storage.sql;
+      const row = sql.exec("SELECT expiry, va, vb FROM mailbox WHERE invite_id = ?", m.inviteId).toArray()[0];
+      if (row === undefined || this.now() >= (row.expiry as number)) return this.error(ws, m.id, "mailbox_gone");
+      if (presented !== this.unpack(row.va) && presented !== this.unpack(row.vb)) return this.error(ws, m.id, "bad_capability");
+      this.ctx.storage.transactionSync(() => {
+        const stored = this.mailboxCounter();
+        sql.exec("DELETE FROM mailbox WHERE invite_id = ?", m.inviteId);
+        this.setMailboxCounter(stored - 1);
+      });
+      this.ok(ws, m.id);
+    } catch {
+      this.error(ws, m.id, "server_error");
+    }
   }
 
   /**
@@ -352,23 +609,40 @@ export class Rendezvous extends DurableObject<Env> {
    * the slack: rows that expire within the slack go in the same run, so there are at most 48 runs a day.
    */
   override async alarm(): Promise<void> {
-    this.purgeExpired(this.now());
-    const next = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
-    // Never schedule in the past of the real clock: that would loop when `now()` is replaced in tests.
-    if (next !== null) await this.ctx.storage.setAlarm(Math.max(next + MAILBOX_CLEANUP_SLACK_MS, Date.now() + 1000));
+    try {
+      this.ensureSchema();
+      this.purgeExpired(this.now());
+      const next = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
+      // Never schedule in the past of the real clock: that would loop when `now()` is replaced in tests.
+      if (next !== null) await this.ctx.storage.setAlarm(Math.max(next + MAILBOX_CLEANUP_SLACK_MS, Date.now() + 1000));
+    } catch {
+      // The platform retries a throwing alarm at most 6 times and then not again until the next setAlarm, so a failed
+      // run (storage down, quota used up) must not throw: it sets its own retry, still inside the 1 hour bound.
+      // If this fails too, the exception escapes and the platform retries; after its last retry the next mailbox request re-arms (`rearmCleanup`).
+      await this.ctx.storage.setAlarm(Date.now() + MAILBOX_CLEANUP_RETRY_MS);
+    }
   }
 
   // ---- TURN ----
 
-  /** Counts one credential against today's budget. Returns the counter key, or null when the budget is used up. */
-  private takeTurnCredential(): string | null {
-    const sql = this.ctx.storage.sql;
+  /** Credentials requested from the provider and not yet counted. In memory only: it just stops concurrent requests from passing the budget together. */
+  private turnInFlight = 0;
+
+  /** Reads today's budget use without writing. Returns the counter key and the credentials counted so far. */
+  private turnBudget(): { key: string; used: number } {
+    this.ensureSchema();
     const key = `daily/turn/${new Date(this.now()).toISOString().slice(0, 10)}`;
-    sql.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%' AND k != ?", key); // earlier days
-    const used = (sql.exec("SELECT n FROM counters WHERE k = ?", key).toArray()[0]?.n as number | undefined) ?? 0;
-    if (used >= TURN_DAILY_BUDGET) return null;
+    const used = (this.ctx.storage.sql.exec("SELECT n FROM counters WHERE k = ?", key).toArray()[0]?.n as number | undefined) ?? 0;
+    return { key, used };
+  }
+
+  /** Counts one issued credential: the only write of a turn request, made after the provider answered. */
+  private countTurnCredential(): void {
+    const sql = this.ctx.storage.sql;
+    // The key is taken now, not before the provider call: a credential handed out after 00:00 UTC counts for the new day.
+    const key = `daily/turn/${new Date(this.now()).toISOString().slice(0, 10)}`;
+    sql.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%' AND k < ?", key); // earlier days only; ISO dates sort in day order
     sql.exec("INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1", key);
-    return key;
   }
 
   private async turn(ws: WebSocket, m: Extract<ClientMessage, { t: "turn" }>): Promise<void> {
@@ -380,14 +654,28 @@ export class Rendezvous extends DurableObject<Env> {
     if (!(await checkLimit(this.env.RL_TURN, me.pseudonym))) {
       return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
     }
-    // The daily budget is the real cost control (spec, "TURN credentials"). Take it before the await, give it back on failure.
-    const day = this.takeTurnCredential();
-    if (day === null) return this.error(ws, m.id, "turn_unavailable");
+    // The daily budget is the real cost control (spec, "TURN credentials"). A request that gets no credential writes no row
+    // (spec, goal a: kill switch and provider failure must not cost rows), so the budget is read first and counted after the answer.
+    let budget: { key: string; used: number };
+    try {
+      budget = this.turnBudget();
+    } catch {
+      return this.error(ws, m.id, "turn_unavailable"); // storage failed: no credential, no provider call
+    }
+    if (budget.used + this.turnInFlight >= TURN_DAILY_BUDGET) return this.error(ws, m.id, "turn_unavailable");
     const doFetch: FetchLike = (url, init) => fetch(url, init);
-    const servers: IceServer[] | null = await requestIceServers(this.env, TURN_TTL_SECONDS, TURN_TIMEOUT_MS, doFetch);
-    if (servers === null) {
-      this.ctx.storage.sql.exec("UPDATE counters SET n = MAX(n - 1, 0) WHERE k = ?", day);
-      return this.error(ws, m.id, "turn_unavailable");
+    this.turnInFlight++;
+    let servers: IceServer[] | null;
+    try {
+      servers = await requestIceServers(this.env, TURN_TTL_SECONDS, TURN_TIMEOUT_MS, doFetch);
+    } finally {
+      this.turnInFlight--;
+    }
+    if (servers === null) return this.error(ws, m.id, "turn_unavailable");
+    try {
+      this.countTurnCredential();
+    } catch {
+      return this.error(ws, m.id, "turn_unavailable"); // not counted: the credential is not handed out
     }
     const reply: ServerMessage = { t: "turn", iceServers: servers, ttl: TURN_TTL_SECONDS };
     if (m.id !== undefined) reply.id = m.id;
@@ -397,6 +685,11 @@ export class Rendezvous extends DurableObject<Env> {
   // ---- WebSocket Hibernation API handlers ----
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    // A connection the server dropped takes no action: the peer may keep sending until it answers the close
+    // (platform: "the WebSocket is technically not disconnected"). The `dropped` flag survives a wake-up after eviction.
+    // A frame that arrived before the client's Close frame (readyState CLOSING) still takes effect: relay, mailbox write
+    // and mailbox delete are not lost (spec, goal e; RFC 6455, 5.5.1). Replies to a closing socket fail inside `send`.
+    if (this.conn(ws).dropped) return; // conn() restores the flag from the attachment
     if (typeof message !== "string") return this.drop(ws, 1003, "text frames only");
     if (frameByteLength(message) > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
 
@@ -404,6 +697,8 @@ export class Rendezvous extends DurableObject<Env> {
     // other frame, a ping in another form included, is billed, so it takes a token from both buckets.
     const parsed = parseClientMessage(message);
     const c = this.conn(ws);
+    // A socket the constructor skipped (readyState CLOSING at the wake-up) is not counted yet. Count it before the shared bucket is looked up, so that its close frees the pseudonym entry (spec "Rate limits", Limits).
+    this.count(c);
     const now = this.now();
     c.bucket ??= new TokenBucket(now);
     const shared = this.pseudonymState(c.pseudonym).bucket;
@@ -412,6 +707,19 @@ export class Rendezvous extends DurableObject<Env> {
     if (!parsed.ok) return this.error(ws, parsed.id, parsed.code);
 
     const m = parsed.msg;
+    try {
+      await this.dispatch(ws, m);
+    } catch {
+      // No exception leaves the handler (spec, goal c, C5): the client gets one error frame and the connection stays open.
+      this.error(ws, (m as { id?: number }).id, "server_error");
+    }
+  }
+
+  private async dispatch(ws: WebSocket, m: ClientMessage): Promise<void> {
+    if (m.t === "ping") return this.send(ws, { t: "pong" });
+    if (m.t === "claim") return this.claim(ws, m);
+    if (this.conn(ws).connId === undefined) return this.error(ws, m.id, "not_claimed");
+    // No storage call here: claim, subscribe, unsubscribe, relay, turn and ping use none (spec criterion 39, goal e). Mailbox requests re-arm on their own (`rearmCleanup`); other traffic re-arms on the upgrade request (`fetch`).
     switch (m.t) {
       case "subscribe":
         return this.subscribe(ws, m);
@@ -419,20 +727,19 @@ export class Rendezvous extends DurableObject<Env> {
         return this.unsubscribe(ws, m);
       case "relay":
         return this.relay(ws, m);
-      case "mailbox.put":
-        return this.mailboxPut(ws, m);
+      case "mailbox.write":
+        return this.mailboxWrite(ws, m);
       case "mailbox.get":
         return this.mailboxGet(ws, m);
+      case "mailbox.delete":
+        return this.mailboxDelete(ws, m);
       case "turn":
         return this.turn(ws, m);
-      case "ping":
-        return this.send(ws, { t: "pong" });
     }
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    this.release(ws, [...this.conn(ws).held]);
-    this.uncount(this.conn(ws));
+    this.forget(ws);
     try {
       ws.close(code === 1005 || code === 1006 || code === 1015 ? 1000 : code);
     } catch {
@@ -441,7 +748,6 @@ export class Rendezvous extends DurableObject<Env> {
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
-    this.release(ws, [...this.conn(ws).held]);
-    this.uncount(this.conn(ws));
+    this.forget(ws);
   }
 }

@@ -6,6 +6,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": false },
+  // A deploy from signal/ publishes no workers.dev hostname and no preview URL (spec, section Decided, row Public routes).
+  "workers_dev": false,
+  "preview_urls": false,
   "durable_objects": {
     "bindings": [{ "name": "RENDEZVOUS", "class_name": "Rendezvous" }]
   },

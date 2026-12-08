@@ -3,6 +3,14 @@ import {
   BUCKET_CAPACITY,
   BUCKET_REFILL_PER_SECOND,
   MAILBOX_CLEANUP_SLACK_MS,
+  MAILBOX_MAX_LIVE,
+  MAILBOX_TTL_MS,
+  MAX_CONNECTIONS,
+  MAX_CONNECTIONS_PER_PSEUDONYM,
+  MAX_HOLDERS_PER_TOKEN,
+  MAX_RATE_LIMITED_REPLIES,
+  TURN_DAILY_BUDGET,
+  TURN_TIMEOUT_MS,
   PSEUDONYM_BUCKET_CAPACITY,
   PSEUDONYM_BUCKET_REFILL_PER_SECOND,
   TokenBucket,
@@ -78,5 +86,26 @@ describe("clean-up slack", () => {
   it("is positive and at most 1 hour", () => {
     expect(MAILBOX_CLEANUP_SLACK_MS).toBeGreaterThan(0);
     expect(MAILBOX_CLEANUP_SLACK_MS).toBeLessThanOrEqual(3_600_000);
+  });
+});
+
+// Source: spec, section "Invite mailbox" ("Lifetime, one rule": 172,800,000 ms; "Capacity": 2,000 live
+// mailboxes; clean-up alarm at the earliest remaining expiry plus 30 minutes), section "TURN credentials"
+// (200 a day, owner's decision of 2026-12-07), section "Connections" (8 per pseudonym, 1,000 in total),
+// section "Presence, relay and the 200-token limit" (4 holders per token), section "Failure modes" (5 s).
+describe("constants that the spec states as numbers", () => {
+  it("mailbox lifetime is 48 hours in milliseconds, the cap 2,000 live mailboxes, the clean-up slack 30 minutes", () => {
+    expect(MAILBOX_TTL_MS).toBe(172_800_000);
+    expect(MAILBOX_TTL_MS).toBe(48 * 3_600_000);
+    expect(MAILBOX_MAX_LIVE).toBe(2000);
+    expect(MAILBOX_CLEANUP_SLACK_MS).toBe(1_800_000);
+    // expiry + slack is at most 1 hour after the expiry (spec: deleted from storage at the latest 1 hour after)
+    expect(MAILBOX_CLEANUP_SLACK_MS).toBeLessThanOrEqual(3_600_000);
+  });
+  it("the daily TURN budget is 200", () => {
+    expect(TURN_DAILY_BUDGET).toBe(200);
+  });
+  it("caps: 4 holders per token, 8 connections per pseudonym, 1,000 in total, 100 rate_limited replies, 5 s TURN timeout", () => {
+    expect([MAX_HOLDERS_PER_TOKEN, MAX_CONNECTIONS_PER_PSEUDONYM, MAX_CONNECTIONS, MAX_RATE_LIMITED_REPLIES, TURN_TIMEOUT_MS]).toEqual([4, 8, 1000, 100, 5000]);
   });
 });

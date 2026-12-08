@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env, Rendezvous } from "../../src/rendezvous";
-import { closeAll, connect, freshB32, setClock, stub, type Client } from "../support/client";
+import { CAP_A, closeAll, connect, freshB16, freshB32, rowCountsSince, setClock, startRowCounts, stub, VER_A, type Client } from "../support/client";
 
 const API_TOKEN = "test-api-token-123"; // value of TURN_KEY_API_TOKEN in vitest.config.ts
 const KEY_ID = "test-key-id";
@@ -35,7 +35,7 @@ async function patchEnv(patch: Partial<Record<keyof Env, unknown>>): Promise<voi
 
 async function pair(): Promise<{ A: Client; B: Client; T: string }> {
   const [A, B] = [await connect(), await connect()] as [Client, Client];
-  const T = freshB32();
+  const T = freshB16();
   await A.request({ t: "subscribe", tokens: [T] });
   await B.request({ t: "subscribe", tokens: [T] });
   return { A, B, T };
@@ -44,14 +44,14 @@ async function pair(): Promise<{ A: Client; B: Client; T: string }> {
 describe("criterion 12: no peer, no provider call (plan)", () => {
   it("a lone holder gets no_peer and nothing is requested", async () => {
     const A = await connect();
-    const T = freshB32();
+    const T = freshB16();
     await A.request({ t: "subscribe", tokens: [T] });
     expect(await A.request({ t: "turn", token: T })).toMatchObject({ t: "error", code: "no_peer" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
   it("a token not held gives not_subscribed and nothing is requested", async () => {
     const { A } = await pair();
-    expect(await A.request({ t: "turn", token: freshB32() })).toMatchObject({ code: "not_subscribed" });
+    expect(await A.request({ t: "turn", token: freshB16() })).toMatchObject({ code: "not_subscribed" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
   it("after the peer left, the request gives no_peer again", async () => {
@@ -73,6 +73,10 @@ describe("criterion 13: credentials with a present peer (plan; ADR 0005)", () =>
     expect(url).toBe(`https://rtc.live.cloudflare.com/v1/turn/keys/${KEY_ID}/credentials/generate-ice-servers`);
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${API_TOKEN}`);
     expect(JSON.parse(init.body as string)).toEqual({ ttl: 600 });
+    // goal c, C4: no client value enters the request: the provider gets the key ID, the API token and the lifetime, nothing else
+    expect(Object.keys(init.headers as Record<string, string>).sort()).toEqual(["Authorization", "Content-Type"]);
+    const sent = JSON.stringify([url, init.headers, init.body]);
+    for (const clientValue of [T, A.connId!, B.connId!, "198.51.100", "2001:db8"]) expect(sent, clientValue).not.toContain(clientValue);
     await B.sync();
     for (const c of [A, B]) {
       const wire = JSON.stringify(c.frames);
@@ -91,6 +95,22 @@ describe("criterion 14: provider failure (spec)", () => {
     expect(JSON.stringify(A.frames)).not.toContain("UPSTREAM-BODY");
     expect(JSON.stringify(A.frames)).not.toContain(API_TOKEN);
     expect(fetchSpy).toHaveBeenCalledTimes(1); // no retry
+  });
+  // G2-7; expected value from signal-worker.spec.md (Privacy constraints: no outbound request except to the TURN provider; Failure modes: TURN API error); closes the branch "provider answers with a redirect".
+  it("a redirect answer counts as a provider failure and no request goes to another host", async () => {
+    const hosts: string[] = [];
+    // behaves like fetch: follows a redirect unless the caller asks for "manual" (Cloudflare fetch docs: default follow)
+    fetchSpy.mockImplementation(async (url: unknown, init?: RequestInit) => {
+      hosts.push(new URL(String(url)).host);
+      if (hosts.length > 1) return ok();
+      const redirect = new Response(null, { status: 307, headers: { Location: "https://stun.cloudflare.com/steal" } });
+      if (init?.redirect === "manual") return redirect;
+      hosts.push("stun.cloudflare.com");
+      return ok();
+    });
+    const { A, T } = await pair();
+    expect(await A.request({ t: "turn", token: T })).toMatchObject({ t: "error", code: "turn_unavailable" });
+    expect(hosts).toEqual(["rtc.live.cloudflare.com"]);
   });
   it("a thrown network error gives turn_unavailable", async () => {
     fetchSpy.mockImplementation(async () => { throw new Error("NET-DOWN"); });
@@ -117,7 +137,7 @@ describe("criterion 16: TURN limit 5 per 60 s per IP (plan)", () => {
     const ip = "198.51.100.251";
     const A = await connect(ip);
     const B = await connect();
-    const T = freshB32();
+    const T = freshB16();
     await A.request({ t: "subscribe", tokens: [T] });
     await B.request({ t: "subscribe", tokens: [T] });
     await setClock(Date.now());
@@ -128,12 +148,13 @@ describe("criterion 16: TURN limit 5 per 60 s per IP (plan)", () => {
 });
 
 describe("criterion 22: a failing limiter refuses (spec)", () => {
-  it("a limiter that throws gives rate_limited on turn and on mailbox.put; a missing one too", async () => {
+  it("a limiter that throws gives rate_limited on turn, mailbox.write and mailbox.delete; a missing one too", async () => {
     const { A, T } = await pair();
     for (const broken of [{ limit: async () => { throw new Error("down"); } }, undefined]) {
       await patchEnv({ RL_TURN: broken, RL_MAILBOX: broken });
       expect(await A.request({ t: "turn", token: T })).toMatchObject({ t: "error", code: "rate_limited" });
-      expect(await A.request({ t: "mailbox.put", inviteId: freshB32(), blob: "AA" })).toMatchObject({ t: "error", code: "rate_limited" });
+      expect(await A.request({ t: "mailbox.write", inviteId: freshB32(), slot: "offer", blob: "AA", verifier: VER_A })).toMatchObject({ t: "error", code: "rate_limited" });
+      expect(await A.request({ t: "mailbox.delete", inviteId: freshB32(), cap: CAP_A })).toMatchObject({ t: "error", code: "rate_limited" });
     }
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -147,5 +168,21 @@ describe("criterion 23: missing TURN secrets (spec)", () => {
       expect(await A.request({ t: "turn", token: T })).toMatchObject({ code: "turn_unavailable" });
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("goal a: a turn request without a credential costs no SQLite row (spec)", () => {
+  // G3-4; expected value from signal-worker.spec.md 'Security goals' (a) row 'SQLite rows written' (only mailbox writes and deletes count, at most 72,000) and ADR 0005 'Requirements for P7' condition 2 (kill switch); closes no coverage gap, guards the write count of the failure path.
+  it.each([
+    ["provider answers 500", async () => { fetchSpy.mockImplementation(async () => new Response("x", { status: 500 })); }, 5],
+    ["kill switch: API token removed", async () => { await patchEnv({ TURN_KEY_API_TOKEN: undefined }); }, 0],
+  ] as const)("%s: 5 requests give turn_unavailable and write 0 rows", async (_name, arrange, providerCalls) => {
+    const { A, T } = await pair();
+    await arrange();
+    await startRowCounts();
+    for (let i = 0; i < 5; i++) expect(await A.request({ t: "turn", token: T })).toMatchObject({ t: "error", code: "turn_unavailable" });
+    const counts = await rowCountsSince();
+    expect(fetchSpy).toHaveBeenCalledTimes(providerCalls);
+    expect(counts.written).toBe(0);
   });
 });

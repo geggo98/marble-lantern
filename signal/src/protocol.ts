@@ -1,9 +1,9 @@
-// Wire protocol, version 1, of the signalling Worker.
-// Spec: docs/plans/2026-12-06-signal-worker.spec.md, section "Wire protocol, version 1".
+// Wire protocol, version 2, of the signalling Worker (path /v2/ws).
+// Spec: docs/plans/2026-12-06-signal-worker.spec.md, section "Wire protocol, version 2".
 // This module is pure: no imports and no Cloudflare APIs, so that the web client (phase P4)
 // can import it.
 
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 /** Limits that the server announces in `hello`. */
 export const LIMITS = { tokens: 200, blob: 16384, frame: 32768 } as const;
@@ -13,17 +13,27 @@ export const MAX_ID = 2147483647;
 
 export const TURN_TTL_SECONDS = 600;
 
+/** The five mailbox slots, in the order in which they are written (ADR 0006, "Pairing over the mailbox"). */
+export const SLOTS = ["offer", "answer", "confirm", "sasOkB", "sasOkA"] as const;
+export type Slot = (typeof SLOTS)[number];
+
 export type ErrorCode =
   | "bad_request"
   | "unknown_type"
+  | "not_claimed"
   | "too_many_tokens"
   | "token_full"
   | "too_large"
   | "not_subscribed"
   | "no_peer"
   | "mailbox_full"
+  | "mailbox_gone"
+  | "slot_taken"
+  | "bad_capability"
+  | "out_of_order"
   | "rate_limited"
-  | "turn_unavailable";
+  | "turn_unavailable"
+  | "server_error";
 
 /** The WebRTC `RTCIceServer` dictionary (W3C WebRTC), without a DOM dependency. */
 export interface IceServer {
@@ -82,7 +92,12 @@ export function b64urlDecode(s: string): Uint8Array | null {
   return out;
 }
 
-/** `B32`: exactly 32 bytes, canonical base64url, 43 characters. */
+/** `B16`: exactly 16 bytes, canonical base64url, 22 characters. Presence tokens and connection IDs. */
+export function isB16(s: unknown): s is string {
+  return typeof s === "string" && s.length === 22 && b64urlByteLength(s) === 16;
+}
+
+/** `B32`: exactly 32 bytes, canonical base64url, 43 characters. Invite IDs, capabilities and verifiers. */
 export function isB32(s: unknown): s is string {
   return typeof s === "string" && s.length === 43 && b64urlByteLength(s) === 32;
 }
@@ -96,12 +111,19 @@ export function frameByteLength(s: string): number {
 
 // ---- client to server ----
 
+/** `offer` and `answer` carry the verifier SHA-256(cap); the later slots carry the capability itself. */
+export type MailboxWrite =
+  | { t: "mailbox.write"; id?: number; inviteId: string; slot: "offer" | "answer"; blob: string; verifier: string }
+  | { t: "mailbox.write"; id?: number; inviteId: string; slot: "confirm" | "sasOkB" | "sasOkA"; blob: string; cap: string };
+
 export type ClientMessage =
+  | { t: "claim"; id?: number; connId: string }
   | { t: "subscribe"; id?: number; tokens: string[] }
   | { t: "unsubscribe"; id?: number; tokens: string[] }
   | { t: "relay"; id?: number; token: string; blob: string }
-  | { t: "mailbox.put"; id?: number; inviteId: string; blob: string }
+  | MailboxWrite
   | { t: "mailbox.get"; id?: number; inviteId: string }
+  | { t: "mailbox.delete"; id?: number; inviteId: string; cap: string }
   | { t: "turn"; id?: number; token: string }
   | { t: "ping" };
 
@@ -132,6 +154,9 @@ export function parseClientMessage(text: string): ParseResult {
   const o = raw as Record<string, unknown>;
   if (typeof o.t !== "string") return fail("bad_request", undefined);
 
+  // A ping has no id field (spec, row ping): extra fields are ignored, so a bad id must not fail it, and it is dropped so that no error frame can echo it.
+  if (o.t === "ping") return { ok: true, msg: { t: "ping" } };
+
   let id: number | undefined;
   if (o.id !== undefined) {
     if (typeof o.id !== "number" || !Number.isInteger(o.id) || o.id < 0 || o.id > MAX_ID) return fail("bad_request", undefined);
@@ -140,33 +165,44 @@ export function parseClientMessage(text: string): ParseResult {
   const good = (m: object): ParseResult => ({ ok: true, msg: (id === undefined ? m : { ...m, id }) as ClientMessage });
 
   switch (o.t) {
-    case "ping":
-      return { ok: true, msg: { ...o, t: "ping" } as ClientMessage };
+    case "claim":
+      if (!isB16(o.connId)) return fail("bad_request", id);
+      return good({ t: "claim", connId: o.connId });
     case "subscribe":
     case "unsubscribe": {
       const toks = o.tokens;
       if (!Array.isArray(toks) || toks.length === 0) return fail("bad_request", id);
       if (toks.length > LIMITS.tokens) return fail(o.t === "subscribe" ? "too_many_tokens" : "bad_request", id);
-      if (!toks.every(isB32)) return fail("bad_request", id);
+      if (!toks.every(isB16)) return fail("bad_request", id);
       return good({ t: o.t, tokens: toks as string[] });
     }
     case "relay": {
-      if (!isB32(o.token)) return fail("bad_request", id);
+      if (!isB16(o.token)) return fail("bad_request", id);
       const e = blobError(o.blob);
       if (e !== null) return fail(e, id);
       return good({ t: "relay", token: o.token, blob: o.blob as string });
     }
-    case "mailbox.put": {
+    case "mailbox.write": {
       if (!isB32(o.inviteId)) return fail("bad_request", id);
+      const slot = SLOTS.find((s) => s === o.slot);
+      if (slot === undefined) return fail("bad_request", id);
+      // offer and answer carry `verifier`, the other slots `cap`; the other field, or both, is bad_request.
+      const takesVerifier = slot === "offer" || slot === "answer";
+      const [needed, forbidden] = takesVerifier ? [o.verifier, o.cap] : [o.cap, o.verifier];
+      if (!isB32(needed) || forbidden !== undefined) return fail("bad_request", id);
       const e = blobError(o.blob);
       if (e !== null) return fail(e, id);
-      return good({ t: "mailbox.put", inviteId: o.inviteId, blob: o.blob as string });
+      const base = { t: "mailbox.write", inviteId: o.inviteId, slot, blob: o.blob as string };
+      return good(takesVerifier ? { ...base, verifier: needed } : { ...base, cap: needed });
     }
     case "mailbox.get":
       if (!isB32(o.inviteId)) return fail("bad_request", id);
       return good({ t: "mailbox.get", inviteId: o.inviteId });
+    case "mailbox.delete":
+      if (!isB32(o.inviteId) || !isB32(o.cap)) return fail("bad_request", id);
+      return good({ t: "mailbox.delete", inviteId: o.inviteId, cap: o.cap });
     case "turn":
-      if (!isB32(o.token)) return fail("bad_request", id);
+      if (!isB16(o.token)) return fail("bad_request", id);
       return good({ t: "turn", token: o.token });
     default:
       return fail("unknown_type", id);
@@ -180,7 +216,7 @@ export type ServerMessage =
   | { t: "ok"; id?: number }
   | { t: "presence"; on: string[]; off: string[] }
   | { t: "relay"; token: string; blob: string }
-  | { t: "mailbox"; id?: number; inviteId: string; blobs: string[] }
+  | { t: "mailbox"; id?: number; inviteId: string; slots: Record<Slot, string | null> }
   | { t: "turn"; id?: number; iceServers: IceServer[]; ttl: typeof TURN_TTL_SECONDS }
   | { t: "pong" }
   | { t: "error"; id?: number; code: ErrorCode; retryAfter?: number };

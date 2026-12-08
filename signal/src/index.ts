@@ -10,7 +10,7 @@ export { Rendezvous } from "./rendezvous";
 export type { Env } from "./rendezvous";
 
 /** Header that carries the IP pseudonym from the Worker to the Durable Object. */
-export const PSEUDONYM_HEADER = "X-Ip-Pseudonym";
+const PSEUDONYM_HEADER = "X-Ip-Pseudonym";
 
 const encoder = new TextEncoder();
 
@@ -33,7 +33,7 @@ const status = (code: number, headers?: Record<string, string>) => new Response(
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname !== "/v1/ws" || request.method !== "GET") return status(404);
+    if (url.pathname !== "/v2/ws" || request.method !== "GET") return status(404);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return status(426);
 
     const origin = request.headers.get("Origin");
@@ -57,6 +57,6 @@ export default {
       if (name === "upgrade" || name === "connection" || name.startsWith("sec-websocket-")) forward.set(name, value);
     }
     forward.set(PSEUDONYM_HEADER, pseudonym);
-    return rendezvousStub(env).fetch(new Request(`${url.origin}/v1/ws`, { method: "GET", headers: forward }));
+    return rendezvousStub(env).fetch(new Request(`${url.origin}/v2/ws`, { method: "GET", headers: forward }));
   },
 };

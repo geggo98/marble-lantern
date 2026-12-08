@@ -11,6 +11,8 @@ export interface FetchInit {
   method: string;
   headers: Record<string, string>;
   body: string;
+  /** "manual": a redirect answer is a failure; the Worker never follows it to another host. */
+  redirect: "manual";
   signal: AbortSignal;
 }
 
@@ -64,6 +66,7 @@ export async function requestIceServers(env: TurnEnv, ttl: number, timeoutMs: nu
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ttl }),
+        redirect: "manual",
         signal: controller.signal,
       });
       if (!res.ok) return null;

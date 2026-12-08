@@ -1,4 +1,4 @@
-// Server-side limits (spec: sections "Presence", "Invite mailbox", "Rate limits"). Pure code.
+// Server-side limits (spec: sections "Presence, relay and the 200-token limit", "Invite mailbox", "Rate limits"). Pure code.
 
 export const BUCKET_CAPACITY = 20;
 export const BUCKET_REFILL_PER_SECOND = 5;
@@ -6,14 +6,17 @@ export const BUCKET_REFILL_PER_SECOND = 5;
 /** At most this many connections hold one token. */
 export const MAX_HOLDERS_PER_TOKEN = 4;
 
-export const MAILBOX_PER_INVITE = 4;
-export const MAILBOX_TOTAL = 10_000;
-export const MAILBOX_TTL_MS = 86_400_000;
+/** At most this many live mailboxes (one row each); while they are stored, every offer write fails with `mailbox_full`. */
+export const MAILBOX_MAX_LIVE = 2_000;
+/** A mailbox lives 48 hours from its offer; all five slots share this expiry. */
+export const MAILBOX_TTL_MS = 172_800_000;
 /** The clean-up alarm runs this long after the earliest expiry, so that rows expiring in between go in one run. At most 1 hour (spec). */
 export const MAILBOX_CLEANUP_SLACK_MS = 1_800_000;
+/** A clean-up run that failed sets its retry this far ahead; at most the slack, so that the 1 hour bound holds. */
+export const MAILBOX_CLEANUP_RETRY_MS = 300_000;
 
 /** TURN credentials issued per UTC day, all users together; above it `turn` fails closed. */
-export const TURN_DAILY_BUDGET = 1000;
+export const TURN_DAILY_BUDGET = 200;
 
 /** Open connections per IP pseudonym and in total (one DO shard, 128 MB). */
 export const MAX_CONNECTIONS_PER_PSEUDONYM = 8;
