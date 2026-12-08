@@ -13,7 +13,7 @@ import { OnlineCryptoError, fail, guarded } from './errors.ts';
 import { BUNDLE_LENGTH, IDENTITY_LENGTH, encodeBundle, fingerprint, generateIdentity, generateIdentityDerand, loadIdentity, parseBundle, pinBundle, serialiseIdentity } from './identity.ts';
 import { capVerifier, encodeInvite, inviteLink, mailboxId, parseInvite } from './invite.ts';
 import { PREFIX, info, kdf, sha256 } from './primitives.ts';
-import { sasFromMac } from './pairing.ts';
+import { sasCodes } from './pairing.ts';
 import { utcDay } from './presence.ts';
 import { expectOpaque, filled, flipBit, hex, pattern, same, testIdentity, toHex } from './testkit.ts';
 import * as pkg from './index.ts';
@@ -46,18 +46,24 @@ describe('criterion 12: Info worked example', () => {
   });
 });
 
-describe('criterion 13: SAS worked example', () => {
-  it('a MAC whose first 8 bytes are FF gives 551615', () => {
-    // be64(FF..FF) = 18,446,744,073,709,551,615; mod 1,000,000 = 551,615 (derived by hand in the ADR)
-    expect(sasFromMac(concat(filled(8, 0xff), new Uint8Array(56)))).toBe('551615');
+describe('criterion 13: SAS worked example (both slices of the MAC)', () => {
+  const zeros = (n: number) => new Uint8Array(n);
+  it('a MAC whose bytes 0 to 7 are FF gives sas_A = 551615; a MAC whose bytes 8 to 15 are FF gives sas_B = 551615', () => {
+    // be64(FF..FF) = 18,446,744,073,709,551,615; mod 1,000,000 = 551,615 (derived by hand in the ADR, "SAS")
+    expect(sasCodes(concat(filled(8, 0xff), zeros(56))).sasA).toBe('551615');
+    expect(sasCodes(concat(zeros(8), filled(8, 0xff), zeros(48))).sasB).toBe('551615');
   });
-  it('leading zeros are kept: 8 zero bytes give 000000, a value of 5 gives 000005', () => {
-    expect(sasFromMac(new Uint8Array(64))).toBe('000000');
-    expect(sasFromMac(concat(u64(5), new Uint8Array(56)))).toBe('000005');
+  it('the two slices are independent: FF in one slice leaves the other code 000000', () => {
+    expect(sasCodes(concat(filled(8, 0xff), zeros(56))).sasB).toBe('000000');
+    expect(sasCodes(concat(zeros(8), filled(8, 0xff), zeros(48))).sasA).toBe('000000');
   });
-  it('a value above 2^53 is computed without loss: 2^53 + 1 mod 1,000,000 = 740,993', () => {
+  it('leading zeros are kept: 8 zero bytes give 000000, a value of 5 gives 000005, in both slices', () => {
+    expect(sasCodes(zeros(64))).toEqual({ sasA: '000000', sasB: '000000' });
+    expect(sasCodes(concat(u64(5), u64(7), zeros(48)))).toEqual({ sasA: '000005', sasB: '000007' });
+  });
+  it('a value above 2^53 is computed without loss in both slices: 2^53 + 1 mod 1,000,000 = 740,993', () => {
     // 2^53 = 9,007,199,254,740,992; plus 1 = ...740,993. A Number would round 2^53 + 1 down to 2^53 and give 740,992.
-    expect(sasFromMac(concat(u64(2n ** 53n + 1n), new Uint8Array(56)))).toBe('740993');
+    expect(sasCodes(concat(u64(2n ** 53n + 1n), u64(2n ** 53n + 1n), zeros(48)))).toEqual({ sasA: '740993', sasB: '740993' });
   });
 });
 
@@ -313,7 +319,7 @@ describe('package API surface (spec "Module boundaries", row "Package API")', ()
     expect(names).toEqual(
       expect.arrayContaining([
         'OnlineCryptoError', 'generateIdentity', 'serialiseIdentity', 'loadIdentity', 'encodeBundle', 'parseBundle', 'fingerprint', 'pinBundle',
-        'encodeInvite', 'inviteLink', 'parseInvite', 'mailboxId', 'capVerifier', 'createInvite', 'answerOffer', 'confirmAnswer', 'finishPairing',
+        'encodeInvite', 'inviteLink', 'parseInvite', 'mailboxId', 'capVerifier', 'createInvite', 'answerOffer', 'confirmAnswer', 'finishPairing', 'confirmSas', 'sealSasOk', 'openSasOk', 'activateContact',
         'utcDay', 'pairContext', 'presenceToken', 'connectionId', 'subscriptionSet', 'sealSignal', 'openSignal', 'dtlsFingerprintSet',
         'InitiatorHandshake', 'ResponderHandshake', 'REPLY_DELAY_MS', 'HANDSHAKE_TIMEOUT_MS', 'MAX_SKEW_MS', 'SESSION_LIFETIME_MS', 'MAX_MESSAGE_BYTES',
       ]),

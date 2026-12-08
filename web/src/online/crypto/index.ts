@@ -14,7 +14,10 @@ import type { Bytes } from './bytes.ts';
 export { OnlineCryptoError } from './errors.ts';
 export { generateIdentity, serialiseIdentity, loadIdentity, encodeBundle, parseBundle, fingerprint, pinBundle, type Identity, type Bundle } from './identity.ts';
 export { encodeInvite, inviteLink, parseInvite, mailboxId, capVerifier, type ParsedInvite } from './invite.ts';
-export { createInvite, answerOffer, confirmAnswer, finishPairing, type NewContact, type InviterState, type PendingPairing } from './pairing.ts';
+export {
+  createInvite, answerOffer, confirmAnswer, finishPairing, confirmSas, sealSasOk, openSasOk, activateContact,
+  type NewContact, type InviterState, type PendingPairing, type SasComparison, type SasResult,
+} from './pairing.ts';
 export { utcDay, pairContext, presenceToken, connectionId, subscriptionSet } from './presence.ts';
 export { sealSignal, openSignal, dtlsFingerprintSet, type PairKeys, type SignalMessage } from './signalling.ts';
 export type { SessionParams } from './handshake.ts';

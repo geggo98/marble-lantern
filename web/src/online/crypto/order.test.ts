@@ -48,48 +48,48 @@ beforeEach(() => {
 
 describe('pairing: the cheap checks come first', () => {
   it('answerOffer: an AEAD failure runs no signature check, no encapsulation and no signing', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
     vi.mocked(compSignDerand).mockClear();
-    await expectOpaque(() => answerOfferDerand(idB, parseInvite(inv.invite), flipBit(inv.offer, 100), T0, rndB));
+    await expectOpaque(() => answerOfferDerand(idB, parseInvite(inv.invite), flipBit(inv.offer, 100), T0, 'Bert', rndB));
     expect(compVerify).not.toHaveBeenCalled();
     expect(compEncapsDerand).not.toHaveBeenCalled();
     expect(compSignDerand).not.toHaveBeenCalled();
   });
   it('answerOffer: a fingerprint that differs from the link, the own invite and an expired offer all fail before sig_A is verified', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    await expectOpaque(() => answerOfferDerand(idB, parseInvite(encodeInvite(flipBit(idA.fp, 0), rndA.inviteSecret)), inv.offer, T0, rndB));
-    await expectOpaque(() => answerOfferDerand(idA, parseInvite(inv.invite), inv.offer, T0, rndB));
-    await expectOpaque(() => answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0 + 3 * 86_400_000, rndB));
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    await expectOpaque(() => answerOfferDerand(idB, parseInvite(encodeInvite(flipBit(idA.fp, 0), rndA.inviteSecret)), inv.offer, T0, 'Bert', rndB));
+    await expectOpaque(() => answerOfferDerand(idA, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB));
+    await expectOpaque(() => answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0 + 3 * 86_400_000, 'Bert', rndB));
     expect(compVerify).not.toHaveBeenCalled();
     expect(compEncapsDerand).not.toHaveBeenCalled();
   });
   it('answerOffer: control: a good offer verifies sig_A once, then encapsulates once and signs once', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
     vi.mocked(compSignDerand).mockClear();
-    await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
+    await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
     expect(compVerify).toHaveBeenCalledTimes(1);
     expect(compEncapsDerand).toHaveBeenCalledTimes(1);
     expect(compSignDerand).toHaveBeenCalledTimes(1);
   });
   it('confirmAnswer: an outer AEAD failure and a wrong length run no Decaps; an outer AEAD failure runs no Decaps and no signature check; a genuine answer runs each once', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
     vi.mocked(compVerify).mockClear();
-    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, flipBit(ans.answer, 500), { salt: pattern(32, 1) }));
+    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, flipBit(ans.answer, 500), T0 + 2000, { salt: pattern(32, 1) }));
     expect(compDecaps).not.toHaveBeenCalled();
     expect(compVerify).not.toHaveBeenCalled();
     // inner-layer failure: ct_B changed, the outer layer is re-sealed correctly by the test in pairing.test.ts; here a wrong-state nA
     // does not matter for the order. Control: the genuine answer decapsulates once and verifies sig_B once.
-    await confirmAnswerDerand(idA, inv.state, ans.answer, { salt: pattern(32, 1) });
+    await confirmAnswerDerand(idA, inv.state, ans.answer, T0 + 2000, { salt: pattern(32, 1) });
     expect(compDecaps).toHaveBeenCalledTimes(1);
     expect(compVerify).toHaveBeenCalledTimes(1);
   });
   it('finishPairing never touches the signature primitives', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
-    const conf = await confirmAnswerDerand(idA, inv.state, ans.answer, { salt: pattern(32, 1) });
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
+    const conf = await confirmAnswerDerand(idA, inv.state, ans.answer, T0 + 2000, { salt: pattern(32, 1) });
     vi.mocked(compVerify).mockClear();
-    await finishPairing(ans.pending, conf.confirm);
+    await finishPairing(ans.pending, conf.confirm, T0 + 3000);
     expect(compVerify).not.toHaveBeenCalled();
     expect(compDecaps).toHaveBeenCalledTimes(1); // only the one from confirmAnswer above
   });
@@ -151,40 +151,40 @@ describe('handshake: length, header and session checks come before any KEM or si
 describe('pairing: the order of the checks in steps 3 and 4', () => {
   const ZERO12 = new Uint8Array(12);
   it('confirmAnswer: a garbage inner layer (valid outer layer and AEAD, no valid bundle_B) runs Decaps but no signature check', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
     const ctB = (await openSealed(rndA.inviteSecret, 'answer key', inv.mailboxId, inv.mailboxId, ans.answer)).body.slice(0, 1624);
     const kBody = await kdf(ans.pending.ss, rndA.inviteSecret, 'answer body', concat(inv.mailboxId, H(ctB)), 32);
     const inner = await aeadSeal(kBody, ZERO12, pattern(7392, 9), new Uint8Array(0));
     const crafted = await sealDerand(rndA.inviteSecret, 'answer key', inv.mailboxId, Uint8Array.of(1, 0x42), inv.mailboxId, concat(ctB, inner), pattern(32, 5));
     vi.mocked(compDecaps).mockClear();
     vi.mocked(compVerify).mockClear();
-    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, crafted, { salt: pattern(32, 1) }));
+    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, crafted, T0 + 2000, { salt: pattern(32, 1) }));
     expect(compDecaps).toHaveBeenCalledTimes(1);
     expect(compVerify).not.toHaveBeenCalled();
   });
   it('confirmAnswer: an answer that carries the own bundle fails before any signature is verified', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
     const opened = await openSealed(rndA.inviteSecret, 'answer key', inv.mailboxId, inv.mailboxId, ans.answer);
     const ctB = opened.body.slice(0, 1624);
     const kBody = await kdf(ans.pending.ss, rndA.inviteSecret, 'answer body', concat(inv.mailboxId, H(ctB)), 32);
     const inner = await aeadSeal(kBody, ZERO12, concat(idA.bundle, pattern(4741, 1)), new Uint8Array(0));
     const crafted = await sealDerand(rndA.inviteSecret, 'answer key', inv.mailboxId, Uint8Array.of(1, 0x42), inv.mailboxId, concat(ctB, inner), pattern(32, 5));
     vi.mocked(compVerify).mockClear();
-    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, crafted, { salt: pattern(32, 1) }));
+    await expectOpaque(() => confirmAnswerDerand(idA, inv.state, crafted, T0 + 2000, { salt: pattern(32, 1) }));
     expect(compVerify).not.toHaveBeenCalled();
   });
   it('finishPairing: a wrong MAC fails before the SAS commitment is computed; control: a good confirmation computes it once', async () => {
-    const inv = await createInviteDerand(idA, T0, rndA);
-    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, rndB);
+    const inv = await createInviteDerand(idA, T0, 'Anna', rndA);
+    const ans = await answerOfferDerand(idB, parseInvite(inv.invite), inv.offer, T0, 'Bert', rndB);
     const p = ans.pending;
     const craft = (tag: Uint8Array) => sealDerand(p.ss, 'confirm key', concat(p.mailboxId, p.tp), Uint8Array.of(1, 0x43), p.mailboxId, concat(rndA.nA, tag), pattern(32, 1));
     const goodTag = await mac(p.confirmKey, concat(p.tp, rndA.nA));
     vi.mocked(H).mockClear();
-    await expectOpaque(async () => finishPairing(p, await craft(flipBit(goodTag, 0))));
+    await expectOpaque(async () => finishPairing(p, await craft(flipBit(goodTag, 0)), T0 + 3000));
     expect(H).not.toHaveBeenCalled();
-    await finishPairing(p, await craft(goodTag));
+    await finishPairing(p, await craft(goodTag), T0 + 3000);
     expect(H).toHaveBeenCalledTimes(1);
   });
 });
