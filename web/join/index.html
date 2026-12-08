@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The invite page of the online mode (ADR 0006, "The invite page"; docs/plans/2026-12-08-online-contacts.spec.md, "Join page").
+         The order of the next two elements and the script is a rule: charset, then the Content Security Policy, then the inline script that takes
+         the fragment out of the address bar before any other script runs. The build writes the SHA-256 of the inline script into the policy. -->
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-__JOIN_INLINE_SHA256__'; object-src 'none'; base-uri 'none'" />
+    <script>
+      (function () {
+        var fragment = location.hash;
+        history.replaceState(null, '', location.pathname);
+        globalThis.__mlJoinFragment = fragment;
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Marble Lantern</title>
+  </head>
+  <body>
+    <div id="join-root"></div>
+    <script type="module" src="/src/join-main.ts"></script>
+  </body>
+</html>

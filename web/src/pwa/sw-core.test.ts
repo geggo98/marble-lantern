@@ -94,6 +94,13 @@ describe('routeRequest', () => {
     expect(route(`${SCOPE}bench/index.html`, 'GET', 'navigate')).toEqual({ kind: 'network' });
   });
 
+  it('sends a navigation to the join page of the online mode to the network, with the shell in the precache (P2 criterion 13, P1 criterion 24)', () => {
+    // ADR 0006, "The invite page": an older service worker must not serve a shell that ignores the fragment of an invite link
+    for (const u of [`${SCOPE}join/`, `${SCOPE}join/index.html`, `${SCOPE}join/#i=v1.abc`]) {
+      expect(route(u, 'GET', 'navigate'), u).toEqual({ kind: 'network' });
+    }
+  });
+
   it('routes known files to their cache and everything else to the network', () => {
     expect(route(url('assets/index-abc.js'))).toMatchObject({ kind: 'precache', url: url('assets/index-abc.js') });
     expect(route(url('engines/cpp/engine-cpp.wasm'))).toMatchObject({ kind: 'runtime', revision: rev(FILES['engines/cpp/engine-cpp.wasm']!) });

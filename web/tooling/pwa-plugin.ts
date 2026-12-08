@@ -43,6 +43,7 @@ export function engineFiles(enginesJson: string, ids: readonly string[]): Set<st
 export function classify(path: string, precachedEngineFiles: ReadonlySet<string>): 'precache' | 'runtime' | 'skip' {
   const name = path.split('/').pop() ?? path;
   if (path === SW_FILE || name.startsWith('.') || path.endsWith('.map')) return 'skip';
+  if (path === 'join/index.html') return 'skip'; // the invite page of the online mode comes from the network (docs/plans/2026-12-08-online-contacts.spec.md, "Join page")
   if (path === 'engines/engines.json' || precachedEngineFiles.has(path)) return 'precache';
   if (path.startsWith('tables/rows2.')) return 'precache';
   if (path.startsWith('engines/') || path.startsWith('models/') || path.startsWith('tables/')) return 'runtime';

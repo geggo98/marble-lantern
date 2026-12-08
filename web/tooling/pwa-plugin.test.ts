@@ -35,6 +35,13 @@ describe('classify', () => {
   });
 });
 
+describe('classify, join page', () => {
+  it('keeps the join page of the online mode out of the precache (P2 spec, "Join page")', () => {
+    expect(classify('join/index.html', DEFAULT)).toBe('skip');
+    expect(classify('assets/join-x.js', DEFAULT)).toBe('precache'); // the entry's code is an ordinary asset
+  });
+});
+
 describe('buildSwManifest', () => {
   it('gives the same version for the same files in any order, and another one when one byte changes', () => {
     const a = buildSwManifest(DIST, DEFAULT);
