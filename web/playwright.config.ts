@@ -9,6 +9,7 @@ const LIVE = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: 'e2e',
+  testIgnore: /online-transport\.spec\.ts/, // needs the local signalling service: playwright.online.config.ts
   outputDir: 'test-results/e2e',
   // A search of 20,000 nodes in the slowest engine (Java as JavaScript) takes under a second on a normal machine;
   // the budget covers a loaded CI runner and the download of the table.
