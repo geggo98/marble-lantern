@@ -18,6 +18,7 @@ import {
   type Slot,
 } from "./protocol";
 import {
+  IDLE_TIMEOUT_MS,
   MAILBOX_CLEANUP_RETRY_MS,
   MAILBOX_CLEANUP_SLACK_MS,
   MAILBOX_MAX_LIVE,
@@ -79,6 +80,8 @@ interface Attachment {
   d?: true;
   /** Number of rate_limited replies sent on this connection; the abuse counter must survive hibernation (spec, "Rate limits", row Abuse; criterion 19). */
   r?: number;
+  /** Time (ms) of the connection's last frame, or of its accept; the idle timeout counts from it and it survives a wake-up (spec, "Connections"). */
+  f?: number;
 }
 
 interface Conn {
@@ -90,8 +93,12 @@ interface Conn {
   rateLimitedReplies: number;
   /** True while this connection counts against the connection caps. */
   counted: boolean;
-  /** True once the server dropped the connection: later frames of it are ignored. */
+  /** True once the server dropped the connection: later frames of it are ignored. The connection still counts against the caps until it has ended. */
   dropped?: boolean;
+  /** True once the platform reported the end of the connection (close or error event): it never counts again. */
+  ended?: boolean;
+  /** Time (ms) of the last frame that reached the DO, or of the accept. */
+  lastFrame: number;
 }
 
 /** What all connections of one IP pseudonym share. Lives only while the pseudonym has an open connection. */
@@ -102,6 +109,8 @@ interface PseudonymState {
 
 /** Close code for a connection that a newer connection of the same installation replaced (RFC 6455, section 7.4.2: 4000 to 4999 are private). */
 const CLOSE_REPLACED = 4000;
+/** Close code for a connection that held no token and sent no frame for the idle time (RFC 6455, section 7.4.2). */
+const CLOSE_IDLE = 4001;
 
 const PING = '{"t":"ping"}';
 const PONG = '{"t":"pong"}';
@@ -132,8 +141,14 @@ export class Rendezvous extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     for (const ws of ctx.getWebSockets()) {
       const c = this.conn(ws);
-      // The platform may still list a socket that was closed or dropped (docs: "getWebSockets may still return WebSockets even after ws.close has been called"): it holds no token, no claim and no slot.
-      if (c.dropped || ws.readyState !== WebSocket.OPEN) continue;
+      // A dropped socket keeps its place under the caps until the platform ends it (spec, "Connections"), but it holds no token and no claim.
+      if (c.dropped) {
+        this.count(c);
+        continue;
+      }
+      // Keep this branch BEFORE the readyState check: workerd lists a dropped socket as CLOSING at a wake-up, and it must still count (criterion 44).
+      // The platform may still list a socket that was closed (docs: "getWebSockets may still return WebSockets even after ws.close has been called"): it holds no token, no claim and no slot.
+      if (ws.readyState !== WebSocket.OPEN) continue;
       this.count(c);
       for (const t of c.held) this.addHolder(t, ws);
       if (c.connId !== undefined) this.claimed.set(c.connId, ws);
@@ -173,6 +188,8 @@ export class Rendezvous extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
     const pseudonym = request.headers.get("X-Ip-Pseudonym") ?? "";
+    // Idle connections go first, so that the caps below see the connections that really hold a place (spec, "Connections", idle timeout). A closed one still counts until it has ended.
+    this.dropIdle();
     // Connection caps (spec, "Connections"): the memory of this one shard is shared by all users.
     if (this.totalConnections >= MAX_CONNECTIONS || (this.pseudonyms.get(pseudonym)?.conns ?? 0) >= MAX_CONNECTIONS_PER_PSEUDONYM) {
       return new Response(null, { status: 429, headers: { "Retry-After": String(RATE_LIMIT_PERIOD_SECONDS) } });
@@ -188,7 +205,7 @@ export class Rendezvous extends DurableObject<Env> {
       // The platform holds its maximum of 32,768 sockets on this object (sockets of dropped connections that never answered the close count): refuse like a cap.
       return new Response(null, { status: 429, headers: { "Retry-After": String(RATE_LIMIT_PERIOD_SECONDS) } });
     }
-    const attachment: Attachment = { p: pseudonym, tokens: [] };
+    const attachment: Attachment = { p: pseudonym, tokens: [], f: this.now() };
     server.serializeAttachment(attachment);
     this.count(this.conn(server));
     const stun = (this.env.STUN_URLS ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0);
@@ -207,7 +224,7 @@ export class Rendezvous extends DurableObject<Env> {
       } catch {
         a = null;
       }
-      c = { held: new Set(a?.tokens ?? []), pseudonym: a?.p ?? "", connId: a?.c, rateLimitedReplies: a?.r ?? 0, counted: false, dropped: a?.d === true ? true : undefined };
+      c = { held: new Set(a?.tokens ?? []), pseudonym: a?.p ?? "", connId: a?.c, rateLimitedReplies: a?.r ?? 0, counted: false, dropped: a?.d === true ? true : undefined, lastFrame: a?.f ?? this.now() };
       this.conns.set(ws, c);
     }
     return c;
@@ -245,7 +262,7 @@ export class Rendezvous extends DurableObject<Env> {
       ws.serializeAttachment({ p: c.pseudonym, tokens: [], d: true } satisfies Attachment);
       return;
     }
-    const a: Attachment = { p: c.pseudonym, tokens: [...c.held] };
+    const a: Attachment = { p: c.pseudonym, tokens: [...c.held], f: c.lastFrame };
     if (c.connId !== undefined) a.c = c.connId;
     if (c.rateLimitedReplies > 0) a.r = c.rateLimitedReplies;
     ws.serializeAttachment(a);
@@ -282,7 +299,8 @@ export class Rendezvous extends DurableObject<Env> {
     if (code === "rate_limited") {
       const c = this.conn(ws);
       c.rateLimitedReplies += 1;
-      if (c.rateLimitedReplies <= MAX_RATE_LIMITED_REPLIES) this.saveAttachment(ws, c);
+      // A failing attachment must not leave the handler (spec, "Failure modes", goal c, C5); the counter then lives in memory only until the next successful save.
+      if (c.rateLimitedReplies <= MAX_RATE_LIMITED_REPLIES) this.trySaveAttachment(ws, c);
       if (c.rateLimitedReplies > MAX_RATE_LIMITED_REPLIES) this.drop(ws, 1008, "rate limit abuse");
     }
   }
@@ -291,19 +309,38 @@ export class Rendezvous extends DurableObject<Env> {
     this.send(ws, id === undefined ? { t: "ok" } : { t: "ok", id });
   }
 
-  /** Removes a closed or dropped connection from every table: its tokens, its place under the caps and its claim. Safe to call twice. */
-  private forget(ws: WebSocket): void {
+  /** Saves the attachment and swallows a failure of the platform. */
+  private trySaveAttachment(ws: WebSocket, c: Conn): void {
+    try {
+      this.saveAttachment(ws, c);
+    } catch {
+      // the connection goes on with its state in memory
+    }
+  }
+
+  /** Takes the connection's tokens and its claim away, so that others see it gone. It keeps its place under the caps. Safe to call twice. */
+  private releaseAll(ws: WebSocket): void {
     const c = this.conn(ws);
     this.release(ws, [...c.held]);
-    this.uncount(c);
     // Only the current holder of a connection ID gives it up: after a replacement the map names the newer connection.
     if (c.connId !== undefined && this.claimed.get(c.connId) === ws) this.claimed.delete(c.connId);
   }
 
-  /** Closes the connection and releases its tokens at once (the close event may come later). */
+  /** The platform reported the end of the connection (close or error event): it leaves every table, its place under the caps included, and never counts again. Safe to call twice. */
+  private forget(ws: WebSocket): void {
+    const c = this.conn(ws);
+    this.releaseAll(ws);
+    this.uncount(c);
+    c.ended = true;
+  }
+
+  /**
+   * Stops the connection at once: it is marked dropped, in memory and in the attachment; it leaves its tokens and its claim; the Close frame goes out.
+   * It keeps its place under the caps until the platform ends it (spec, "Connections", Drop).
+   */
   private drop(ws: WebSocket, code: number, reason: string): void {
     this.conn(ws).dropped = true;
-    this.forget(ws);
+    this.releaseAll(ws);
     try {
       ws.serializeAttachment({ p: this.conn(ws).pseudonym, tokens: [], d: true } satisfies Attachment); // survives a wake-up
     } catch {
@@ -378,6 +415,16 @@ export class Rendezvous extends DurableObject<Env> {
   }
 
   // ---- connection ID ----
+
+  /** Closes every connection that holds no token and has sent no frame for the idle time (spec, "Connections"). Runs at each upgrade, before the caps are checked. */
+  private dropIdle(): void {
+    const now = this.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const c = this.conn(ws);
+      if (c.dropped || c.ended || c.held.size > 0 || ws.readyState !== WebSocket.OPEN) continue;
+      if (now - c.lastFrame >= IDLE_TIMEOUT_MS) this.drop(ws, CLOSE_IDLE, "idle");
+    }
+  }
 
   private claim(ws: WebSocket, m: Extract<ClientMessage, { t: "claim" }>): void {
     const c = this.conn(ws);
@@ -590,9 +637,9 @@ export class Rendezvous extends DurableObject<Env> {
       this.ensureSchema();
       const presented = await this.verifierOf(m.cap);
       const sql = this.ctx.storage.sql;
-      const row = sql.exec("SELECT expiry, va, vb FROM mailbox WHERE invite_id = ?", m.inviteId).toArray()[0];
+      const row = sql.exec("SELECT expiry, va FROM mailbox WHERE invite_id = ?", m.inviteId).toArray()[0];
       if (row === undefined || this.now() >= (row.expiry as number)) return this.error(ws, m.id, "mailbox_gone");
-      if (presented !== this.unpack(row.va) && presented !== this.unpack(row.vb)) return this.error(ws, m.id, "bad_capability");
+      if (presented !== this.unpack(row.va)) return this.error(ws, m.id, "bad_capability");
       this.ctx.storage.transactionSync(() => {
         const stored = this.mailboxCounter();
         sql.exec("DELETE FROM mailbox WHERE invite_id = ?", m.inviteId);
@@ -685,21 +732,33 @@ export class Rendezvous extends DurableObject<Env> {
   // ---- WebSocket Hibernation API handlers ----
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    // A connection the server dropped takes no action: the peer may keep sending until it answers the close
-    // (platform: "the WebSocket is technically not disconnected"). The `dropped` flag survives a wake-up after eviction.
+    try {
+      await this.handleMessage(ws, message);
+    } catch {
+      // No exception leaves the handler (spec, goal c, C5): a failure outside the dispatch has no client to answer, and the others stay untouched.
+    }
+  }
+
+  private async handleMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const c = this.conn(ws);
+    // A connection that has ended never counts again, and one the server dropped takes no action: the peer may keep sending until it answers the close
+    // (platform: "the WebSocket is technically not disconnected"). The frame is not parsed, takes no token and gets no reply. The `dropped` flag survives a wake-up (attachment).
+    if (c.ended || c.dropped) return;
     // A frame that arrived before the client's Close frame (readyState CLOSING) still takes effect: relay, mailbox write
     // and mailbox delete are not lost (spec, goal e; RFC 6455, 5.5.1). Replies to a closing socket fail inside `send`.
-    if (this.conn(ws).dropped) return; // conn() restores the flag from the attachment
+    const now = this.now();
+    c.lastFrame = now; // idle timeout: counts from the last frame, refused ones included
     if (typeof message !== "string") return this.drop(ws, 1003, "text frames only");
-    if (frameByteLength(message) > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
+    // The cheap length check comes first: a string of more than 32,768 code units has more than 32,768 bytes, and nothing has encoded it (spec, "Transport", row "Frame size").
+    if (message.length > LIMITS.frame || frameByteLength(message) > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
 
     // Only the exact PING string is free: the platform answers it without waking this object. Every
     // other frame, a ping in another form included, is billed, so it takes a token from both buckets.
     const parsed = parseClientMessage(message);
-    const c = this.conn(ws);
     // A socket the constructor skipped (readyState CLOSING at the wake-up) is not counted yet. Count it before the shared bucket is looked up, so that its close frees the pseudonym entry (spec "Rate limits", Limits).
     this.count(c);
-    const now = this.now();
+    // A connection without a token saves its time of last frame, so that the idle timeout survives a wake-up (a connection with tokens is never idle; its next save carries the time).
+    if (c.held.size === 0) this.trySaveAttachment(ws, c);
     c.bucket ??= new TokenBucket(now);
     const shared = this.pseudonymState(c.pseudonym).bucket;
     const refused = !c.bucket.take(now) ? c.bucket : !shared.take(now) ? shared : null;
@@ -710,7 +769,7 @@ export class Rendezvous extends DurableObject<Env> {
     try {
       await this.dispatch(ws, m);
     } catch {
-      // No exception leaves the handler (spec, goal c, C5): the client gets one error frame and the connection stays open.
+      // The client gets one error frame and the connection stays open.
       this.error(ws, (m as { id?: number }).id, "server_error");
     }
   }

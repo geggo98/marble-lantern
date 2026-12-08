@@ -402,7 +402,9 @@ describe("criterion 11: at most 2,000 live mailboxes (spec, 'Capacity' and 'Cap 
     await setClock(t0 + EXPIRY);
     expect((await new Box().offer()).t).toBe("ok"); // 1,999 expired are purged, 1 live remains
     expect(await counter()).toBe(2);
-    expect((await live.get()).t).toBe("mailbox");
+    // the upgrade of the new connection closed the idle connection of `live` (spec "Connections", idle timeout, 48 h without a frame): read through a new one
+    const reader = await connect();
+    expect((await reader.request({ t: "mailbox.get", inviteId: live.inviteId })).t).toBe("mailbox");
   }, 60000);
 });
 
@@ -664,12 +666,28 @@ describe("criterion 35: delete (ADR 0006, 'Pairing over the mailbox'; spec, tabl
     expect((await keep.get()).t).toBe("mailbox"); // the other mailbox is untouched
   });
 
-  it("in a second mailbox a delete with capB after the answer succeeds", async () => {
+  it("in a second mailbox, after the answer, a delete with capB gives bad_capability and changes nothing; a delete with capA then succeeds", async () => {
+    // Oracle: spec, table of checks, row `mailbox.delete`: "SHA-256(cap) != vA: bad_capability, also when SHA-256(cap) equals the stored vB"; owner's decision of 2026-12-08, D2 (ADR 0006: a holder of a leaked invite link cannot delete).
+    // Contribution: the `presented !== va` branch of mailboxDelete without the vB alternative (kills the mutant that also accepts vB).
     const box = new Box();
     await box.upTo("answer");
-    expect((await box.del(CAP_B)).t).toBe("ok");
+    const before = await box.get();
+    expect(await box.del(CAP_B)).toEqual(code("bad_capability"));
+    expect((await box.get()).slots).toEqual(before.slots);
+    expect(await rowsOf(box.inviteId)).toBe(1);
+    expect((await box.del(CAP_A)).t).toBe("ok");
     expect(await box.get()).toEqual(code("mailbox_gone"));
     expect(await rowsOf(box.inviteId)).toBe(0);
+  });
+
+  it("a holder of a leaked invite link that answered first with a verifier of its own cannot delete with the capability of that verifier; only capA deletes", async () => {
+    // Oracle: spec "Invite mailbox", Rationale: "A delete with capB would therefore let such a holder delete the mailbox; only capA deletes."
+    const box = new Box();
+    await box.offer();
+    expect((await box.answer(undefined, VER_WRONG)).t).toBe("ok");
+    expect(await box.del(CAP_WRONG)).toEqual(code("bad_capability"));
+    expect(await rowsOf(box.inviteId)).toBe(1);
+    expect((await box.del(CAP_A)).t).toBe("ok");
   });
 
   it("a delete with a wrong capability gives bad_capability and changes nothing; capB before the answer has no verifier to match; the verifier is no capability", async () => {

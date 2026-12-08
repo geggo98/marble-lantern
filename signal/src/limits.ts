@@ -34,6 +34,9 @@ export const RATE_LIMIT_PERIOD_SECONDS = 60;
 
 export const TURN_TIMEOUT_MS = 5_000;
 
+/** A connection that holds no token and sent no frame for this long is closed with 4001 by the next upgrade (spec, "Connections", idle timeout; proposal). */
+export const IDLE_TIMEOUT_MS = 60_000;
+
 const MILLI = 1000;
 
 /**

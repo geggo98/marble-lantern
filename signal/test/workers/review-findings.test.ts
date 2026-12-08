@@ -1,6 +1,5 @@
-// Tests derived from the spec and the goals that are RED against the current src/ (skill `testing`, "Gate" item 4: a test derived from the
-// specification that is red against code that was not to be changed is a red finding; it stays red and is reported, never bent to the code).
-// Each test names its oracle and the finding. When src/ is fixed, the test turns green and stays as the regression test.
+// Regression tests of the review findings F-B1, F-B2 and F-B3 (security argument of 2026-12-08). They were red against the code of commit 588b248
+// (skill `testing`, "Gate" item 4) and turned green with the revision of 2026-12-08 (owner's decision D1). Each test names its oracle and the finding.
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Rendezvous } from "../../src/rendezvous";
@@ -20,11 +19,23 @@ const serverSocketOf = (state: DurableObjectState, c: Client): WebSocket => {
   return ws;
 };
 
-describe("RED FINDING F-B1 (goal b): 32 MiB frame (spec 'Close codes': 1009 above 32,768 bytes; goal a, 'no second copy of the frame')", () => {
+describe("FINDING F-B1 (goal b): 32 MiB frame (spec 'Close codes': 1009 above 32,768 bytes; goal a, 'no second copy of the frame')", () => {
   // Oracle: goal (b) and goal (a) obligations of the review of 2026-12-08: "a text frame of 32 MiB closes with 1009 without the handler allocating a second copy
   // of the frame (the size check rejects on string length before any encoding)"; a string longer than 32,768 characters has more than 32,768 bytes.
-  // Today: webSocketMessage calls frameByteLength(message), which runs TextEncoder.encode over the whole message (src/protocol.ts frameByteLength).
-  // Contribution: none to coverage; pins the bug (the branch `frameByteLength(message) > LIMITS.frame` is covered by test/workers/frames.test.ts).
+  // Before 2026-12-08: webSocketMessage called frameByteLength(message), which ran TextEncoder.encode over the whole message. Spec "Transport", row "Frame size", now compares the length first.
+  // Contribution: the new branch `message.length > LIMITS.frame` (criterion 46).
+  it("a frame of 16,385 two-byte characters (16,385 code units, 32,770 bytes) closes with 1009; a frame of exactly 32,768 ASCII characters is handled (criterion 46)", async () => {
+    // Oracle: spec "Transport", row "Frame size", and criterion 46: both limits count bytes; the cheap length check must not refuse a valid frame of 32,768 ASCII characters.
+    const A = await connect();
+    const pad = " ".repeat(32768 - JSON.stringify({ t: "unsubscribe", tokens: [freshB16()], id: 7 }).length);
+    const ok = JSON.stringify({ t: "unsubscribe", tokens: [freshB16()], id: 7 }).slice(0, -1) + pad + "}";
+    expect(ok.length).toBe(32768);
+    expect(await (async () => { A.send(ok); return A.waitFor((f) => f.id === 7); })()).toEqual({ t: "ok", id: 7 });
+    const B = await connect();
+    B.send("é".repeat(16385));
+    expect((await B.waitClosed()).code).toBe(1009);
+  });
+
   it("closes with 1009 and TextEncoder.encode is not called on a string longer than 32,768 characters", async () => {
     await setClock(Date.now());
     const c = await connect();
@@ -41,10 +52,10 @@ describe("RED FINDING F-B1 (goal b): 32 MiB frame (spec 'Close codes': 1009 abov
   }, 30000);
 });
 
-describe("RED FINDING F-B2 (goal b): a message handled after the close event re-creates a counted connection", () => {
+describe("FINDING F-B2 (goal b): a message handled after the close event re-creates a counted connection", () => {
   // Oracle: goal (b) obligation: "A message event handled for a socket after its close or error event does not create a counted connection or a pseudonym entry
   // (today it does: totalConnections 1 with 0 platform sockets)"; spec "Connections": the caps count open connections.
-  // Today: webSocketMessage calls this.count(c) for a socket whose forget() already freed its slot.
+  // Before 2026-12-08: webSocketMessage called this.count(c) for a socket whose forget() already freed its slot. Spec "Connections" now ends a connection for good (criterion 45).
   it("webSocketClose, then webSocketMessage of the same socket: totalConnections and the pseudonym table stay where the close left them", async () => {
     const A = await connect();
     await A.sync();
@@ -61,7 +72,7 @@ describe("RED FINDING F-B2 (goal b): a message handled after the close event re-
   });
 });
 
-describe("RED FINDING F-B3 (goal b): serializeAttachment that throws inside error() for a rate_limited reply leaves the handler", () => {
+describe("FINDING F-B3 (goal b): serializeAttachment that throws inside error() for a rate_limited reply leaves the handler", () => {
   // Oracle: goal (b) obligation "serializeAttachment that throws inside error() for a rate_limited reply does not leave the handler (wrap or assert)"; spec goal (c), C5:
   // "no exception leaves the handler". The rate-limit refusal path (`return this.error(...)`) is outside the try block of webSocketMessage.
   it("a refused frame whose attachment cannot be saved does not reject webSocketMessage", async () => {
@@ -74,7 +85,11 @@ describe("RED FINDING F-B3 (goal b): serializeAttachment that throws inside erro
       (ws as unknown as { serializeAttachment: () => void }).serializeAttachment = () => {
         throw new Error("attachment failed");
       };
+      const sent: string[] = [];
+      (ws as unknown as { send: (s: string) => void }).send = (s) => { sent.push(s); };
       await expect(inst.webSocketMessage(ws, frame)).resolves.toBeUndefined();
+      expect(sent.map((s) => JSON.parse(s).code), "the reply that was already sent").toEqual(["rate_limited"]); // criterion 47
+      expect(ws.readyState, "the connection stays open").toBe(WebSocket.OPEN);
     });
   });
 });
@@ -117,6 +132,22 @@ describe("goal b: an exception inside a handler leaves every other connection op
     expect(C.closed).toBeNull();
     expect((await B.request({ t: "relay", token: T, blob: "AA" })).t).toBe("ok");
     expect((await C.waitFor((f) => f.t === "relay")).token).toBe(T);
+  });
+
+  it("a handler that throws in the connection bookkeeping does not reject webSocketMessage (spec, goal c, C5: no exception leaves the message handler)", async () => {
+    const A = await connect();
+    await runInDurableObject(stub(), async (inst: Rendezvous, state) => {
+      const ws = state.getWebSockets().find((w) => (w.deserializeAttachment() as { c?: string } | null)?.c === A.connId)!;
+      const original = (inst as unknown as { count: unknown }).count;
+      (inst as unknown as { count: () => void }).count = () => {
+        throw new Error("boom");
+      };
+      try {
+        await expect(inst.webSocketMessage(ws, JSON.stringify({ t: "unsubscribe", tokens: [freshB16()] }))).resolves.toBeUndefined();
+      } finally {
+        (inst as unknown as { count: unknown }).count = original;
+      }
+    });
   });
 
   it("a webSocketClose that throws leaves the other connections open", async () => {

@@ -12,6 +12,11 @@
 // the rows are exactly the mailboxes that the model stored (live and not yet cleaned up), and the TURN counter row
 // equals the credentials issued on the latest UTC day.
 //
+// Idle timeout (spec "Connections", D1): an upgrade closes, with 4001, every connection that holds no token and has sent no frame for 60 s. The model
+// records the simulated time at the end of each client command as that client's last frame. The DO reads the clock a few times per frame, so the true
+// last frame lies a few seconds earlier; a command whose upgrade would meet a tokenless client between 30 s and 90 s of idleness is not run (precondition),
+// so that the model never guesses the boundary. The boundary itself is tested in closed-and-idle.test.ts (criterion 48).
+//
 // Determinism: fixed fast-check seed (logged), simulated clock that advances 1,000 ms per read plus explicit jumps.
 // The model keeps mailbox boundaries >= 15 minutes away from every instant it checks, because the drift per frame is a few seconds.
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
@@ -64,6 +69,8 @@ const simNow = (s: Sim) => s.base + s.jump + s.drift;
 interface MClient {
   connId: string;
   ip: string;
+  /** Simulated time at the end of this client's last command (an upper bound of the time of its last frame). */
+  lastAt: number;
   held: Set<string>;
   /** Push frames (no id) that this client must have received, in order. */
   expected: Frame[];
@@ -86,6 +93,8 @@ class Model {
   /** Limiter budgets are per IP pseudonym (spec "Rate limits"): RL_MAILBOX 10 and RL_TURN 5 a minute. Counted per address; the model stays below both. */
   mbOps = new Map<string, number>();
   turnOps = new Map<string, number>();
+  /** The simulated clock of the Durable Object; set by the test before the first command. */
+  sim: Sim | null = null;
   constructor(readonly baseMs: number, readonly tokens: string[], readonly invites: string[], readonly ips: string[]) {
     this.t = baseMs;
   }
@@ -113,6 +122,18 @@ class Model {
     this.clients[slot] = null;
     this.notifyOff(tokens);
     return c;
+  }
+  /** No tokenless client is near the 60 s of the idle timeout, so that an upgrade closes exactly the ones that the model says. */
+  upgradeUnambiguous(): boolean {
+    if (this.sim === null) return true;
+    const now = simNow(this.sim);
+    return this.clients.every((c) => c === null || c.held.size > 0 || now - c.lastAt < 30_000 || now - c.lastAt > 90_000);
+  }
+  /** Spec "Connections", idle timeout: the slots whose connection an upgrade now closes with 4001. */
+  idleSlots(): number[] {
+    if (this.sim === null) return [];
+    const now = simNow(this.sim);
+    return this.clients.flatMap((c, i) => (c !== null && c.held.size === 0 && now - c.lastAt >= 60_000 ? [i] : []));
   }
   // Time must stay >= 10 minutes away from every expiry the model will compare against.
   safeJump(j: number): boolean {
@@ -159,15 +180,31 @@ function connected(m: Model, s: number): boolean {
   return m.clients[s] !== null;
 }
 
+/** The upgrade of a new connection closes the idle ones (spec "Connections", idle timeout): the model removes them, and the real clients must see 4001. */
+function applyIdleSweep(m: Model, r: Real): () => Promise<void> {
+  const closed = m.idleSlots().map((i) => ({ i, old: m.remove(i), c: r.clients[i]! }));
+  for (const { i } of closed) r.clients[i] = null;
+  // Call after the upgrade: the close comes with it.
+  return async () => {
+    for (const { i, old, c } of closed) {
+      expect((await c.waitClosed()).code, `idle slot ${i}`).toBe(4001);
+      tally.set("IdleClose", (tally.get("IdleClose") ?? 0) + 1);
+      expect(pushFrames(c)).toEqual(old.expected.map(norm));
+    }
+  };
+}
+
 class Connect implements Cmd {
   constructor(readonly s: number, readonly ipIdx: number = 0) {}
-  check = (m: Model) => !connected(m, this.s);
+  check = (m: Model) => !connected(m, this.s) && m.upgradeUnambiguous();
   async run(m: Model, r: Real) {
     const connId = freshB16();
     const ip = m.ips[this.ipIdx]!;
+    const verifySweep = applyIdleSweep(m, r);
     const c = await connect(ip, undefined, connId);
+    await verifySweep();
     r.clients[this.s] = c;
-    m.clients[this.s] = { connId, ip, held: new Set(), expected: [] };
+    m.clients[this.s] = { connId, ip, lastAt: simNow(r.sim), held: new Set(), expected: [] };
   }
   toString = () => `connect(${this.s}, ip ${this.ipIdx})`;
 }
@@ -190,17 +227,22 @@ class Close implements Cmd {
 /** Spec "Connection ID": a newer connection that claims an ID closes the older one with 4000 (whatever the IP pseudonyms); the older leaves its tokens. */
 class Replace implements Cmd {
   constructor(readonly s: number, readonly ipIdx: number) {}
-  check = (m: Model) => connected(m, this.s);
+  // The replaced connection must not be idle: an idle one is closed by the upgrade with 4001 before the claim, and nothing is left to replace.
+  check = (m: Model) => connected(m, this.s) && m.upgradeUnambiguous() && !m.idleSlots().includes(this.s);
   async run(m: Model, r: Real) {
     const old = m.clients[this.s]!;
     const oldC = r.clients[this.s]!;
     m.remove(this.s);
+    r.clients[this.s] = null;
+    const verifySweep = applyIdleSweep(m, r);
+    r.clients[this.s] = oldC;
     const ip = m.ips[this.ipIdx]!;
     const c = await connect(ip, undefined, old.connId);
+    await verifySweep();
     expect((await oldC.waitClosed()).code).toBe(4000);
     expect(pushFrames(oldC)).toEqual(old.expected.map(norm));
     r.clients[this.s] = c;
-    m.clients[this.s] = { connId: old.connId, ip, held: new Set(), expected: [] };
+    m.clients[this.s] = { connId: old.connId, ip, lastAt: simNow(r.sim), held: new Set(), expected: [] };
     await settle(m, r);
   }
   toString = () => `replace(${this.s}, ip ${this.ipIdx})`;
@@ -449,7 +491,7 @@ class MbDelete implements Cmd {
       return;
     }
     if (!box) expect(reply).toMatchObject({ t: "error", code: "mailbox_gone" });
-    else if (h !== box.va && h !== box.vb) expect(reply).toMatchObject({ t: "error", code: "bad_capability" });
+    else if (h !== box.va) expect(reply).toMatchObject({ t: "error", code: "bad_capability" });
     else {
       expect(reply.t).toBe("ok");
       m.boxes.delete(inviteId);
@@ -496,6 +538,10 @@ class Checked implements Cmd {
   async run(m: Model, r: Real) {
     tally.set(this.inner.constructor.name, (tally.get(this.inner.constructor.name) ?? 0) + 1);
     await this.inner.run(m, r);
+    // Every command with a slot `s` sent frames from that slot's connection; SubscribeAll sent them from all. Advance, RunAlarm and Evict sent none.
+    const s = (this.inner as { s?: number }).s;
+    const touched = this.inner instanceof SubscribeAll ? m.clients : typeof s === "number" ? [m.clients[s]] : [];
+    for (const c of touched) if (c) c.lastAt = simNow(r.sim);
     await checkInvariantsLater(m);
   }
   toString = () => this.inner.toString();
@@ -545,6 +591,7 @@ describe("stateful model of the Durable Object (spec: presence, relay, claim, ma
         const sim: Sim = { base, jump: 0, drift: 0 };
         await installClock(sim);
         const model = new Model(base, [freshB16(), freshB16()], [freshB32(), freshB32()], [freshIp(), freshIp(), freshIp()]);
+        model.sim = sim;
         const real: Real = { clients: Array(SLOTS_N).fill(null), sim, fetchSpy };
         // Start with all 5 connections open, so that most generated commands have their precondition.
         for (let s = 0; s < SLOTS_N; s++) await new Connect(s, s % IPS_N).run(model, real);
@@ -563,6 +610,6 @@ describe("stateful model of the Durable Object (spec: presence, relay, claim, ma
     );
     // The generator must have driven the operations that carry the spec rules (filter validation: count before trusting a pass).
     console.info("[model] commands run:", JSON.stringify(Object.fromEntries(tally)));
-    for (const name of ["Connect", "Subscribe", "Relay", "MbWrite", "MbGet", "MbDelete", "Evict", "Advance", "RunAlarm", "Turn", "Replace"]) expect(tally.get(name) ?? 0, name).toBeGreaterThan(0);
+    for (const name of ["Connect", "Subscribe", "Relay", "MbWrite", "MbGet", "MbDelete", "Evict", "Advance", "RunAlarm", "Turn", "Replace", "IdleClose"]) expect(tally.get(name) ?? 0, name).toBeGreaterThan(0);
   }, 120_000);
 });

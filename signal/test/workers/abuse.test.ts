@@ -110,15 +110,17 @@ describe("connection caps (spec, section 'Connections')", () => {
       wrap(res.webSocket!).close();
     });
   });
-  it("a connection dropped by the server frees its slot, too", async () => {
+  it("a connection dropped by the server frees its slot only when the platform ends it: after the close event, not at the drop (criterion 29, 44)", async () => {
+    // Oracle: spec "Connections", bullet "Caps" and criterion 29: "a server-dropped or a replaced connection frees its place only then too" (when the DO has handled its close event).
+    // Replaces the test "frees its slot, too" of 2026-12-07, which expected the opposite. Deterministic variant in closed-and-idle.test.ts (criterion 44); this one uses the real client, which answers the Close frame.
     const ip = "198.51.100.121";
     const cs: Client[] = [];
     for (let i = 0; i < 8; i++) cs.push(await connect(ip));
     cs[0]!.ws.send(new Uint8Array([1])); // binary frame: the server closes with 1003
-    await cs[0]!.waitClosed();
+    expect((await cs[0]!.waitClosed()).code).toBe(1003);
     await vi.waitFor(async () => {
       const res = await open({ Origin: ORIGIN, "CF-Connecting-IP": ip });
-      expect(res.status).toBe(101);
+      expect(res.status).toBe(101); // the client answered the Close frame, so the platform has ended the socket
       wrap(res.webSocket!).close();
     });
   });

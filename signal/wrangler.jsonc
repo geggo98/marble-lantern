@@ -1,7 +1,9 @@
 {
-  // Placeholders only. Phase P7 (owner's infrastructure repository) sets the real
-  // route, secrets and rate-limit namespace IDs. Secrets (not stored here):
-  // TURN_KEY_ID, TURN_KEY_API_TOKEN, RL_PEPPER.
+  // Committed defaults refuse every upgrade (spec, "Decided", row "Committed defaults"):
+  // ALLOWED_ORIGINS is empty. The placeholder namespace_id values 1001, 1002 and 1003 must be
+  // replaced with IDs that no other ratelimit binding of the account uses.
+  // Phase P7 (owner's infrastructure repository) sets the real origin, route, secrets and
+  // namespace IDs. Secrets (not stored here): TURN_KEY_ID, TURN_KEY_API_TOKEN, RL_PEPPER.
   "name": "marble-lantern-signal",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -19,7 +21,7 @@
     { "name": "RL_MAILBOX", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } }
   ],
   "vars": {
-    "ALLOWED_ORIGINS": "http://localhost:5173",
+    "ALLOWED_ORIGINS": "",
     "STUN_URLS": "stun:stun.cloudflare.com:3478"
   }
 }
