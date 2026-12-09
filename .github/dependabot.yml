@@ -46,3 +46,19 @@ updates:
       npm-dependencies:
         patterns:
           - "*"
+
+  # npm dependencies of the signalling Worker (signal/). Same rules as web/. signal/spike-teavm/ gets no entry:
+  # its pinned versions are evidence of ADR 0004 and it is never deployed.
+  - package-ecosystem: npm
+    directory: "/signal"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: deps
+      prefix-development: deps
+    groups:
+      npm-dependencies:
+        patterns:
+          - "*"

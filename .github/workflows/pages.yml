@@ -76,15 +76,14 @@ jobs:
         run: devenv shell -- scripts/ci/fetch-rows2.zsh
 
       - name: Restore the Gradle dependency cache
-        # Caches only downloaded dependencies and the wrapper distribution, never build outputs or the configuration
-        # cache. A restored file is not trusted by position: dependency verification (gradle/verification-metadata.xml)
+        # Caches only downloaded dependencies, never the wrapper distribution (Gradle verifies its checksum only on download),
+        # build outputs or the configuration cache. A restored file is not trusted by position: dependency verification (gradle/verification-metadata.xml)
         # checks every artifact against its checksum, cached or not. Caches are scoped to this repository, and a pull
         # request writes only to its own ref scope. The key changes with every file that decides which artifacts are needed.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
-            ~/.gradle/wrapper/dists
           key: gradle-deps-${{ runner.os }}-${{ hashFiles('gradle/verification-metadata.xml', 'gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-deps-${{ runner.os }}-
