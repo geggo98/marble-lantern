@@ -114,6 +114,17 @@ test.describe('criterion 13: the join page removes the fragment and stores nothi
     expect(await page.evaluate(() => location.href)).not.toContain('#');
   });
 
+  // G-5; expected value: ADR 0006 "The invite page" and the P2 spec "Join page" (no invite stays in the address bar or the history); contribution: the hashchange branch in a real browser.
+  test('a second invite reached on an open join page is removed from the address bar and read by the page', async ({ page }) => {
+    await page.goto('join/');
+    await expect(page.locator('#join-root')).toHaveAttribute('data-join', 'none');
+    await page.evaluate((hash) => { location.hash = hash; }, `#i=${invite}`);
+    await expect(page.locator('#join-root')).toHaveAttribute('data-join', 'invite');
+    const state = await page.evaluate(() => ({ href: location.href, hash: location.hash }));
+    expect(state.hash).toBe('');
+    expect(state.href).not.toContain('#');
+  });
+
   test('an empty fragment gives none', async ({ page }) => {
     await page.goto('join/');
     await expect(page.locator('#join-root')).toHaveAttribute('data-join', 'none');

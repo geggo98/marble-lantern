@@ -11,6 +11,14 @@
         var fragment = location.hash;
         history.replaceState(null, '', location.pathname);
         globalThis.__mlJoinFragment = fragment;
+        // A same-document navigation to another invite fires hashchange and adds a history entry: take the new fragment out of the address bar the same way and announce it.
+        addEventListener('hashchange', function () {
+          var next = location.hash;
+          if (next === '') return;
+          history.replaceState(null, '', location.pathname);
+          globalThis.__mlJoinFragment = next;
+          dispatchEvent(new Event('ml-join-fragment'));
+        });
       })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

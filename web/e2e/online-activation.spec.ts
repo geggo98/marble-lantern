@@ -9,6 +9,7 @@
 // Expected values: the spec criteria named in each test and ADR 0007 ("What the app never does", items 1 and 13); nothing is computed from the code under test.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { ActivationHarness } from './harness/app.ts';
+import { CspGuard, expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 
@@ -59,6 +60,7 @@ const wakeUp = (p: Page): Promise<void> =>
 async function newContext(browser: import('@playwright/test').Browser): Promise<{ ctx: BrowserContext; net: NetLog }> {
   const ctx = await browser.newContext();
   await ctx.addInitScript(instrument);
+  guard(ctx); // the harness pages carry the online policy (e2e/harness/vite.config.ts): a violation fails the test in afterEach
   return { ctx, net: new NetLog(ctx) };
 }
 /** The consent of an earlier page load: the first page gives it, then the page is loaded again, as a user would on the next visit. */
@@ -83,6 +85,39 @@ async function expectOfflineFor(pages: Page[], net: NetLog, ms: number, mark: nu
   }
   expect(net.total).toBe(mark);
 }
+
+test.afterEach(() => expectNoRegisteredViolations());
+
+// Negative control of the guard in the online suite (task of 2026-12-09). Expected values: the policy of the online build lets connect-src name the configured service
+// only (ADR 0005, "Switching the backend"); CSP3: a script without a matching hash is not run. The guard is made here, not by `guard`, because it is meant to fire.
+test('negative control (CSP): the harness page carries the online policy; another service and an inline script are blocked', async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const g = new CspGuard(ctx);
+  const p = await ctx.newPage();
+  await p.goto(APP);
+  const connect = await p.evaluate(() =>
+    (document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '').split(';').map((d) => d.trim()).find((d) => d.startsWith('connect-src')),
+  );
+  expect(connect).toContain(`ws://127.0.0.1:${SIGNAL_PORT}`);
+  expect(connect).not.toContain('example.invalid');
+  await p.evaluate(() => {
+    try {
+      new WebSocket('wss://other-service.example.invalid/v2/ws');
+    } catch {
+      // blocked sockets may throw or fire an error event
+    }
+    const s = document.createElement('script');
+    s.textContent = 'window.__injected = 1';
+    document.head.appendChild(s);
+  });
+  await expect.poll(() => g.violations.filter((v) => v.source === 'event').map((v) => `${v.directive} ${v.blocked}`).sort()).toEqual([
+    'connect-src wss://other-service.example.invalid/v2/ws',
+    'script-src-elem inline',
+  ]);
+  expect(await p.evaluate(() => (window as unknown as { __injected?: number }).__injected)).toBeUndefined();
+  expect(() => g.expectNone()).toThrow(/Content Security Policy violations/);
+  await ctx.close();
+});
 
 test.describe('activation of the online mode, one browser context', () => {
   test('criterion 40, first part: a page without consent constructs no socket and no peer connection and sends no request; a click on "Go online" ends with consent-required', async ({ browser }) => {

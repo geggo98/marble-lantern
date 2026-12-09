@@ -2,6 +2,7 @@
 // run in both languages.
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
+import { CspGuard } from './csp-guard';
 
 export type EngineId = 'cpp-wasm' | 'java-wasmgc' | 'java-js' | 'net-wasm' | 'net-webgpu';
 
@@ -87,11 +88,17 @@ export async function hasWasmGc(page: Page): Promise<boolean> {
   });
 }
 
-/** Collects uncaught page errors; call `.expectNone()` at the end of a test. */
+/** Collects uncaught page errors and Content Security Policy violations (e2e/csp-guard.ts); call `.expectNone()` at the end of a test. */
 export function watchPageErrors(page: Page): { expectNone(): void } {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  return { expectNone: () => expect(errors, 'uncaught page errors').toEqual([]) };
+  const csp = new CspGuard(page);
+  return {
+    expectNone: () => {
+      expect(errors, 'uncaught page errors').toEqual([]);
+      csp.expectNone();
+    },
+  };
 }
 
 export const plyOf = async (page: Page): Promise<number> => {

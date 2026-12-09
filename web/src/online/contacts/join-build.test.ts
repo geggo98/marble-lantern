@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import vm from 'node:vm';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -68,6 +69,31 @@ describe('criterion 14: the built join page', () => {
     expect(script.indexOf('history.replaceState(null, \'\', location.pathname)')).toBeGreaterThan(script.indexOf('location.hash'));
     expect(script.indexOf('__mlJoinFragment')).toBeGreaterThan(script.indexOf('replaceState'));
   });
+  // G-5; expected value: ADR 0006 "The invite page" and the P2 spec "Join page" (the fragment leaves the address bar and the session history); contribution: the hashchange branch of the inline script.
+  it('a second invite reached by a same-document fragment navigation is removed from the address bar, handed over, and announced', () => {
+    const html = readFileSync(join(online, 'join', 'index.html'), 'utf8');
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const listeners: Record<string, (() => void)[]> = {};
+    const replaced: string[] = [];
+    const announced: string[] = [];
+    const location = { hash: '', pathname: '/marble-lantern/join/' };
+    const sandbox: Record<string, unknown> = {
+      location,
+      history: { replaceState: (_s: unknown, _t: string, url: string) => { replaced.push(url); location.hash = ''; } },
+      addEventListener: (type: string, fn: () => void) => { (listeners[type] ??= []).push(fn); },
+      dispatchEvent: (e: { type: string }) => { announced.push(e.type); return true; },
+      Event: class { constructor(readonly type: string) {} },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInContext(script, vm.createContext(sandbox)); // the first load, without a fragment
+    const second = '#i=v1.' + 'BAQE'.repeat(10); // the value only has to survive the hand-over unchanged
+    location.hash = second; // a same-document navigation to a second invite
+    for (const fn of listeners['hashchange'] ?? []) fn();
+    expect(location.hash).toBe('');
+    expect(replaced).toEqual(['/marble-lantern/join/', '/marble-lantern/join/']);
+    expect(sandbox['__mlJoinFragment']).toBe(second);
+    expect(announced).toEqual(['ml-join-fragment']);
+  });
   it('a build without VITE_ML_SIGNAL_URL emits no join/index.html', () => {
     expect(existsSync(join(offline, 'join'))).toBe(false);
     expect(existsSync(join(offline, 'index.html'))).toBe(true);
@@ -85,6 +111,37 @@ describe('criterion 14: the built join page', () => {
     for (const f of eager) expect([f, readFileSync(join(online, f), 'utf8').includes(marker)]).toEqual([f, false]);
     const all = walk(join(online, 'assets')).filter((f) => f.endsWith('.js'));
     expect(all.some((f) => readFileSync(f, 'utf8').includes(marker))).toBe(true); // the online code is in a chunk of its own
+  });
+});
+
+// G-6; expected value: ADR 0005 "Switching the backend" (CSP in a <meta>, connect-src lists the signalling origin, fixed at build time); contribution: the app-page CSP of the online build.
+describe('G-6: the app page of the build', () => {
+  it('the online build carries a Content Security Policy meta whose connect-src names the signalling origin and self, before any script', () => {
+    const html = readFileSync(join(online, 'index.html'), 'utf8');
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1];
+    expect(csp).toBeDefined();
+    const connect = csp!.split(';').map((d) => d.trim()).find((d) => d.startsWith('connect-src'));
+    expect(connect).toBe("connect-src 'self' wss://signal.example.invalid");
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.search(/<script\b/));
+  });
+  // Requirement changed 2026-12-09 (owner task "a Content Security Policy for the whole app"): the offline build used to carry no policy; it now carries one without any service.
+  it('the offline build carries a policy too, with connect-src self only and no scheme or host source anywhere, before any script', () => {
+    const html = readFileSync(join(offline, 'index.html'), 'utf8');
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1];
+    expect(csp).toBeDefined();
+    expect(csp!.split(';').map((d) => d.trim()).find((d) => d.startsWith('connect-src'))).toBe("connect-src 'self'");
+    expect(csp).not.toMatch(/(?:wss?|https?):/);
+    expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.search(/<script\b/));
+  });
+  it('the policy of both builds has script hashes for exactly the inline scripts of the page (none today) and no unsafe-inline or unsafe-eval', () => {
+    for (const dir of [online, offline]) {
+      const html = readFileSync(join(dir, 'index.html'), 'utf8');
+      const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)![1]!;
+      const inline = [...html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]!).digest('base64')}'`);
+      const script = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src'))!;
+      expect(script.split(/\s+/).filter((s) => s.startsWith("'sha256-")).sort()).toEqual(inline.sort());
+      expect(csp).not.toMatch(/'unsafe-(inline|eval)'/);
+    }
   });
 });
 

@@ -15,9 +15,15 @@ export const joinState = (): JoinState => state;
 
 export async function readJoinFragment(): Promise<JoinState> {
   const { takeJoinInvite } = await import('./online/contacts/invite.ts');
-  state = takeJoinInvite();
+  // A read that finds nothing (the handoff was already taken by an earlier read waiting on the same import) must not overwrite what that read found.
+  const next = takeJoinInvite();
+  if (next.kind !== 'none') state = next;
   document.getElementById('join-root')?.setAttribute('data-join', state.kind);
   return state;
 }
 
-if (typeof document !== 'undefined') void readJoinFragment();
+if (typeof document !== 'undefined') {
+  void readJoinFragment();
+  // The inline script announces a second invite that arrives by a same-document fragment navigation; the page then acts on the invite it shows.
+  addEventListener('ml-join-fragment', () => void readJoinFragment());
+}

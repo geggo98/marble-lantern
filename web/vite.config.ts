@@ -4,6 +4,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import { loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { pwaPlugin } from './tooling/pwa-plugin.ts'; // with extension: Vite's native config loader needs it
+import { buildPolicy, inlineScriptHashes, insertPolicyMeta } from './tooling/csp.ts';
 
 /**
  * The invite page of the online mode is built only when the build has a signal URL (docs/plans/2026-12-08-online-contacts.spec.md, "Join page"; ADR 0006,
@@ -26,14 +27,34 @@ export function joinPagePlugin(): Plugin {
     };
   }
 
-  // GitHub Pages serves a project site under /<repo-name>/; the build sets BASE_PATH=/marble-lantern/.
+  /**
+ * The app page of every build carries a Content Security Policy in a <meta> element, because GitHub Pages cannot set headers (ADR 0005,
+ * "Switching the backend"). The offline build's policy names no service; the build with a signal URL adds exactly that service's origin to
+ * `connect-src`. Hashes of inline scripts are computed here. The text of the policy and what a meta element cannot do: tooling/csp.ts.
+ * The join page has a policy of its own (joinPagePlugin).
+ */
+export function appPageCspPlugin(signalUrl: string): Plugin {
+  return {
+    name: 'marble-lantern-app-page-csp',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (ctx.path.endsWith('/join/index.html')) return html;
+        return insertPolicyMeta(html, buildPolicy({ signalUrl, scriptHashes: inlineScriptHashes(html) }));
+      },
+    },
+  };
+}
+
+// GitHub Pages serves a project site under /<repo-name>/; the build sets BASE_PATH=/marble-lantern/.
   export default defineConfig(({ mode }) => {
     const signalUrl = process.env.VITE_ML_SIGNAL_URL ?? loadEnv(mode, process.cwd(), 'VITE_').VITE_ML_SIGNAL_URL ?? '';
   return {
     base: process.env.BASE_PATH ?? '/',
     // pwaPlugin runs on `vite build` only: it writes dist/sw.js with the precache manifest (docs/web-ui.md, "Installable app and offline cache").
     // java-wasmgc is the default engine (ADR 0003), so its files are precached; the other engines are cached on first use.
-    plugins: [react(), pwaPlugin({ precacheEngines: ['java-wasmgc'] }), joinPagePlugin()],
+    plugins: [react(), pwaPlugin({ precacheEngines: ['java-wasmgc'] }), joinPagePlugin(), appPageCspPlugin(signalUrl)],
     // Compile-time constant: the offline (static) build never contains the Hilla client.
     define: { __ONLINE__: 'false' },
     worker: { format: 'es' },

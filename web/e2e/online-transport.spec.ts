@@ -12,6 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Harness } from './harness/online.ts';
 import { PROXY_URL, SIGNAL_URL } from './online-ports.ts';
+import { expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 
 const HARNESS = '/e2e/harness/online.html';
@@ -41,6 +42,8 @@ test.describe('online transport, direct path, two contexts', () => {
     const ctxB = await browser.newContext();
     await ctxA.addInitScript(instrument);
     await ctxB.addInitScript(instrument);
+    guard(ctxA); // the harness pages carry the online policy (e2e/harness/vite.config.ts)
+    guard(ctxB);
     pa = await ctxA.newPage();
     pb = await ctxB.newPage();
     await Promise.all([pa.goto(HARNESS), pb.goto(HARNESS)]);
@@ -48,6 +51,7 @@ test.describe('online transport, direct path, two contexts', () => {
     b = remote(pb);
   });
   test.afterAll(async () => {
+    expectNoRegisteredViolations();
     await Promise.all([pa?.context().close(), pb?.context().close()]);
   });
 
