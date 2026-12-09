@@ -11,6 +11,7 @@ import { FakeNet, type FakePeer } from './testing/fake-peer.ts';
 import { until, settle } from './testing/fake-clock.ts';
 import { DEFAULT_SETTINGS, FakeStore, GOOD_CONSENT } from './testing/fake-store.ts';
 import { b64, tok, toHex, world } from './testing/helpers.ts';
+import { connectionId } from '../crypto/index.ts';
 import { IDENTITY_A, IDENTITY_B, PAIR_SECRET, contactOf, tokenFor } from './testing/node.ts';
 import V from '../crypto/vectors/protocol-v1.json' with { type: 'json' };
 import { compareBytesForTest } from './testing/order.ts';
@@ -456,6 +457,70 @@ describe('sessions at a time', () => {
     for (const t of [0x01, 0x09, 0x0a, 0x0f, 0x20]) await expect(a.sendAppSignal(idB, t, new Uint8Array(16), 'x'), `type ${t}`).rejects.toBeInstanceOf(RangeError);
     expect(w.server.conns[0]!.received.length).toBe(before);
     for (const t of [0x10, 0x1f]) expect(await a.sendAppSignal(idB, t, new Uint8Array(16).fill(t), 'x')).toBe('sent');
+  });
+});
+describe('reset of the online identity while the tab is online', () => {
+  const DAY = Math.floor((20793 * 86_400_000 + 12 * 3_600_000) / 86_400_000);
+  const resetTo = (w: ReturnType<typeof setup>): void => {
+    w.storeA.id = IDENTITY_B; // the new identity and installation secret
+    w.storeA.contactList = [contactOf(IDENTITY_A)];
+    w.storeA.emit('identity');
+    w.storeA.emit('contacts');
+    w.storeA.emit('pairings');
+  };
+
+  // G-1; expected value from ADR 0007 "Controls", row "Reset online identity" (new daily connection IDs cannot be linked to the old ones); contribution: the claim after a reconnect uses the new installation secret.
+  it('a reconnect after the reset claims the connection ID of the new installation secret, never the old one', async () => {
+    const w = setup({ contactsA: false });
+    const a = await w.make(w.storeA);
+    await w.clock.advance(1);
+    await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
+    resetTo(w);
+    await settle(20);
+    w.server.closeFromServer(w.server.last, 1006);
+    for (let i = 0; i < 200 && !(w.server.live.length === 1 && w.server.last.claimed !== null); i++) {
+      await w.clock.advance(1000);
+      await settle(10);
+    }
+    expect(w.server.live).toHaveLength(1);
+    const old = await Promise.all([DAY - 1, DAY, DAY + 1].map(async (d) => b64(await connectionId(IDENTITY_A.installSecret, d))));
+    const fresh = await Promise.all([DAY - 1, DAY, DAY + 1].map(async (d) => b64(await connectionId(IDENTITY_B.installSecret, d))));
+    expect(old).not.toContain(w.server.last.claimed);
+    expect(fresh).toContain(w.server.last.claimed);
+    a.shutdown();
+  });
+
+  // G-1; expected value from transport spec rule K8 (the subscription set is recomputed on each StoreChange) and ADR 0007 row "Reset online identity"; contribution: the subscription set of a contact added after the reset uses the new identity.
+  it('a contact added after the reset is subscribed with the pair token of the new identity', async () => {
+    const w = setup({ contactsA: false });
+    const a = await w.make(w.storeA);
+    await w.clock.advance(1);
+    await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
+    resetTo(w);
+    await drive(w, () => w.server.live.some((c) => c.tokens.size > 0)); // the new connection needs the fake clock to run
+    expect(w.server.live).toHaveLength(1);
+    expect(w.server.last.tokens.has(await tokenFor(IDENTITY_B, IDENTITY_A, DAY))).toBe(true);
+    expect(w.server.last.tokens.has(await tokenFor(IDENTITY_A, IDENTITY_A, DAY))).toBe(false);
+    a.shutdown();
+  });
+
+  // R2-1; expected value from ADR 0007 "Controls", row "Reset online identity" (new daily connection IDs cannot be linked to the old ones); contribution: reload() on an identity change closes the old claim and re-claims before subscribing.
+  it('the reset closes the connection that claimed the old ID; the new identity claims and subscribes on a new connection', async () => {
+    const w = setup({ contactsA: false });
+    const a = await w.make(w.storeA);
+    await w.clock.advance(1);
+    await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
+    const oldConn = w.server.last;
+    resetTo(w);
+    await drive(w, () => w.server.live.some((c) => c.tokens.size > 0));
+    const newToken = await tokenFor(IDENTITY_B, IDENTITY_A, DAY);
+    const holder = w.server.live.find((c) => c.tokens.has(newToken));
+    expect(oldConn.open).toBe(false);
+    expect(holder).toBeDefined();
+    expect(holder).not.toBe(oldConn);
+    const fresh = await Promise.all([DAY - 1, DAY, DAY + 1].map(async (d) => b64(await connectionId(IDENTITY_B.installSecret, d))));
+    expect(fresh).toContain(holder!.claimed);
+    a.shutdown();
   });
 });
 void tok;

@@ -100,12 +100,18 @@ function guarded<T>(db: IDBDatabase, stores: string[], body: (tx: IDBTransaction
   });
 }
 
-function open(onBlocked?: () => void): Promise<IDBDatabase | 'too-new'> {
+function open(onBlocked?: () => void, mustExist = false): Promise<IDBDatabase | 'too-new'> {
   return new Promise((resolve, reject) => {
     const target = MIGRATIONS.length;
     const r = indexedDB.open(DB_NAME, target);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let refused = false;
     r.onupgradeneeded = (ev) => {
+      if (mustExist && ev.oldVersion === 0) {
+        refused = true; // the database was deleted after the consent check: abort the first upgrade so nothing is created
+        r.transaction!.abort();
+        return;
+      }
       const tx = r.transaction!;
       for (let v = ev.oldVersion + 1; v <= target; v++) MIGRATIONS[v - 1]!(r.result, tx);
     };
@@ -119,7 +125,8 @@ function open(onBlocked?: () => void): Promise<IDBDatabase | 'too-new'> {
     r.onerror = (ev) => {
       if (timer !== undefined) clearTimeout(timer);
       ev.preventDefault();
-      if (r.error?.name === 'VersionError') resolve('too-new');
+      if (refused) reject(new ConsentRequiredError());
+      else if (r.error?.name === 'VersionError') resolve('too-new');
       else reject(r.error);
     };
   });
@@ -286,7 +293,7 @@ export async function openStore(clock: Clock = systemClock, options: { onBlocked
     existing.close();
   }
   if (!isCurrentConsent(meta.record, meta.settings)) throw new ConsentRequiredError();
-  const db = await open(options.onBlocked);
+  const db = await open(options.onBlocked, true);
   const store = new Store(db === 'too-new' ? null : db, clock);
   liveStores.add(store);
   return store;

@@ -2,7 +2,7 @@
  * Tests of the stateful acceptance rules (spec "Signalling acceptance", criteria 26 and 27).
  * Expected values come from ADR 0006, "Signalling blobs" and "Negative tests", and from the table of the transport spec.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SignalMessage } from '../crypto/index.ts';
 import { Acceptance, type AcceptanceQueries, type SessionView } from './acceptance.ts';
 import { FakeStore } from './testing/fake-store.ts';
@@ -215,6 +215,24 @@ describe('the 0x01 offer', () => {
     t.q.count = 2;
     expect((await t.acc.check(C, msg(0x01, 1))).kind).toBe('offer');
   });
+  // Test id: B-NF-4. Source: docs/plans/2026-12-08-online-transport.spec.md, 'Sessions at a time' and the row 'Sessions'
+  // (1 per contact, 3 in total) in 'Timeouts and bounds'. Contribution: the in-flight reservation of #offer (no new branch;
+  // it pins the limit for two checks that overlap while acceptOffer is pending).
+  it('two offers of two contacts checked at the same time pass the limit of 3 sessions only once; the dropped one stores nothing', async () => {
+    const t = setup();
+    const D = 'contact-2';
+    t.q.count = 2; // two sessions are live
+    t.acc.allowReconnect(C, true);
+    t.acc.allowReconnect(D, true);
+    const inner = t.store.acceptOffer.bind(t.store);
+    t.store.acceptOffer = async (...a: Parameters<typeof inner>) => {
+      await new Promise((r) => setTimeout(r, 0)); // IndexedDB completes in a later task
+      return inner(...a);
+    };
+    const [x, y] = await Promise.all([t.acc.check(C, msg(0x01, 1)), t.acc.check(D, msg(0x01, 2))]);
+    expect([x.kind, y.kind].sort()).toEqual(['drop', 'offer']);
+    expect(t.store.calls).toBe(1);
+  });
   it('a challenged offer is dropped while a session with that contact is live (one session per contact)', async () => {
     const t = setup();
     t.acc.expectOffer(C, sid(1), T0);
@@ -280,3 +298,27 @@ describe('the 0x01 offer', () => {
   });
 });
 void hex;
+
+describe('seq table memory', () => {
+  // G-7; expected value from transport spec :520 and :688 (seq table dropped 15 minutes after a session's last blob); closes the unbounded-growth gap of the #seq map in check().
+  it('holds no entry older than 15 minutes plus a sweep interval: 3600 fresh sessions at 2 per second leave at most 2000 entries', async () => {
+    const t = setup();
+    const tables = new Set<Map<string, unknown>>();
+    const realSet = Map.prototype.set;
+    const spy = vi.spyOn(Map.prototype, 'set').mockImplementation(function (this: Map<string, unknown>, k: string, v: unknown) {
+      if (typeof k === 'string' && k.startsWith(`${C}:`)) tables.add(this);
+      return realSet.call(this, k, v);
+    });
+    try {
+      for (let i = 0; i < 3600; i++) {
+        const m: SignalMessage = { type: 0x10, sessionId: new Uint8Array(16).fill(0).map((_, j) => (j < 2 ? (i >> (8 * j)) & 255 : 7)), sentAt: 0, seq: 0, payload: '' };
+        expect((await t.acc.check(C, m)).kind).toBe('ok');
+        t.advance(500);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tables.size).toBe(1);
+    expect([...tables][0]!.size).toBeLessThanOrEqual(2000);
+  });
+});

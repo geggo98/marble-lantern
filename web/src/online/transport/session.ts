@@ -102,8 +102,12 @@ export class PeerSessionImpl implements PeerSession {
   #gathered: string[] = []; // payloads held back until the first offer or answer has left (0x03 and 0x04 must follow it)
   #firstSent = false;
   #restartPending = false;
+  /** A renewal waits for its turn reply. */
+  #renewing = false;
   #restartsInARow = 0;
   #usedRelay = false;
+  /** When the current TURN credentials arrived; a restart reuses them while they are younger than the renewal clock. */
+  #credsAt: number | null = null;
   #fallbackStarted = false;
   #cancelAnswer: Cancel | null = null;
   #cancelDirect: Cancel | null = null;
@@ -282,9 +286,11 @@ export class PeerSessionImpl implements PeerSession {
       this.#dtlsI = dtlsFingerprintSet(offer.sdp);
       const out = await this.#send(0x01, offer.sdp);
       if (this.#ended) return;
-      if (out !== 'sent') return this.#fail(out === 'hidden' ? 'hidden' : 'peer-offline');
+      // a reply that arrives after the answer or after the data channel opened concerns a setup that is over (spec :532)
+      const late = this.#answered || this.#phase !== 'setup';
+      if (out !== 'sent') return late ? undefined : this.#fail(out === 'hidden' ? 'hidden' : 'peer-offline');
       this.#flushGathered();
-      this.#cancelAnswer = this.#timer(ANSWER_TIMEOUT_MS, () => this.#fail('timeout'));
+      if (!late) this.#cancelAnswer = this.#timer(ANSWER_TIMEOUT_MS, () => this.#fail('timeout'));
     } catch {
       this.#fail('failed');
     }
@@ -307,9 +313,15 @@ export class PeerSessionImpl implements PeerSession {
       this.#dtlsR = dtlsFingerprintSet(answer.sdp);
       const out = await this.#send(0x02, answer.sdp);
       if (this.#ended) return;
-      if (out !== 'sent') return this.#fail(out === 'hidden' ? 'hidden' : 'peer-offline');
+      // a reply that arrives after the data channel opened concerns a setup that is over (spec :532)
+      const late = this.#phase !== 'setup';
+      if (out !== 'sent') return late ? undefined : this.#fail(out === 'hidden' ? 'hidden' : 'peer-offline');
       this.#flushGathered();
-      this.#set({ kind: 'connecting', path: this.#path });
+      if (!late) {
+        this.#set({ kind: 'connecting', path: this.#path });
+        // R3-2: R waits for I; ICE stays "new" until a remote candidate arrives, so only this clock ends a session whose I vanished
+        this.#cancelAnswer = this.#timer(ANSWER_TIMEOUT_MS, () => this.#fail('timeout'));
+      }
       await this.#flushRemoteCandidates();
     } catch {
       this.#fail('failed');
@@ -318,13 +330,21 @@ export class PeerSessionImpl implements PeerSession {
 
   /** One `turn` request. On success the 15 s clock of the relayed path and the renewal clock start. */
   async #fetchCredentials(): Promise<IceServer[] | null> {
-    const r = await this.#h.turn();
+    let r: Awaited<ReturnType<SessionHost['turn']>>;
+    try {
+      r = await this.#h.turn();
+    } catch {
+      // the request could not even be made (the contact is gone): an error that reaches the caller as a state, spec "Fallback failed"
+      if (!this.#ended) this.#fail(this.#relayOnly ? 'relay-unavailable' : 'no-path', 'D');
+      return null;
+    }
     if (this.#ended) return null;
     if (r.kind === 'error') {
       this.#fail(this.#relayOnly ? 'relay-unavailable' : 'no-path', r.line);
       return null;
     }
     this.#usedRelay = true;
+    this.#credsAt = this.#h.clock.now();
     this.#path = 'relay';
     this.#cancelRelayed = this.#cancel(this.#cancelRelayed);
     this.#cancelRelayed = this.#timer(RELAYED_PATH_MS, () => {
@@ -375,7 +395,11 @@ export class PeerSessionImpl implements PeerSession {
       case 0x07:
         return this.#onRestartAnswer(m.payload);
       case 0x08:
-        if (!this.#restartPending) await this.#restart();
+        if (this.#restartPending) return;
+        // a peer that keeps asking must not cost a TURN credential each time: the bound of `#interruption` holds here too
+        if (this.#restartsInARow >= MAX_RESTARTS) return this.#end({ kind: 'closed', reason: 'lost' }, true);
+        this.#restartsInARow++;
+        await this.#restart();
         return;
       default:
         return;
@@ -455,14 +479,29 @@ export class PeerSessionImpl implements PeerSession {
     if (this.role !== 'initiator' || this.#restartPending || this.#ended) return;
     this.#restartPending = true; // set before the first await: a `0x08` that arrives meanwhile starts no second restart
     if (this.#usedRelay || this.#relayOnly) {
-      const r = await this.#h.turn();
-      if (this.#ended) return;
-      if (r.kind === 'ok') {
-        this.#usedRelay = true;
-        this.#applyCredentials(r.iceServers);
+      // a peer must not make a restart cost a credential each time: credentials younger than the renewal clock are reused
+      const young = this.#renewing || (this.#credsAt !== null && this.#h.clock.now() - this.#credsAt < TURN_RENEWAL_MS); // A-NF-2: a renewal in flight counts as young
+      let ok = young;
+      if (!young) {
+        const r = await this.#h.turn();
+        if (this.#ended) return;
+        if (r.kind === 'ok') {
+          ok = true;
+          this.#usedRelay = true;
+          this.#credsAt = this.#h.clock.now();
+          this.#applyCredentials(r.iceServers);
+          this.#cancelRenew = this.#cancel(this.#cancelRenew);
+          this.#cancelRenew = this.#timer(TURN_RENEWAL_MS, () => void this.#renew());
+        }
+      }
+      if (ok) {
         this.#cancelRelayed = this.#cancel(this.#cancelRelayed);
-        this.#cancelRenew = this.#cancel(this.#cancelRenew);
-        this.#cancelRenew = this.#timer(TURN_RENEWAL_MS, () => void this.#renew());
+        // a restart in the setup is a new relayed attempt: its path gets its own 15 s, else a session that never connects stays live
+        if (this.#phase === 'setup') {
+          this.#cancelRelayed = this.#timer(RELAYED_PATH_MS, () => {
+            if (!this.#connected()) this.#fail(this.#relayOnly ? 'relay-unavailable' : 'no-path', 'D');
+          });
+        }
       }
     }
     await this.#sendRestartOffer();
@@ -471,6 +510,7 @@ export class PeerSessionImpl implements PeerSession {
   async #onRestartOffer(sdp: string): Promise<void> {
     const set = dtlsFingerprintSet(sdp);
     if (!this.#dtlsI || !sameBytes(set, this.#dtlsI)) return this.#fail('failed');
+    this.#cancelRestart = this.#cancel(this.#cancelRestart); // I answers the 0x08 of R with this 0x06
     this.#restartPending = true;
     await this.#pc.setRemoteDescription({ type: 'offer', sdp });
     const answer = await this.#pc.createAnswer();
@@ -495,7 +535,10 @@ export class PeerSessionImpl implements PeerSession {
       this.#cancelDirect = this.#cancel(this.#cancelDirect);
       this.#cancelRelayed = this.#cancel(this.#cancelRelayed);
       this.#restartsInARow = 0;
-      if (this.role === 'responder') this.#restartPending = false;
+      if (this.role === 'responder') {
+        this.#restartPending = false;
+        this.#cancelRestart = this.#cancel(this.#cancelRestart);
+      }
       if (this.#state.kind === 'interrupted') void this.#pathOf().then((p) => !this.#ended && this.#set({ kind: 'open', path: p }));
     } else if (st === 'disconnected') {
       this.#cancelDisconnect ??= this.#timer(DISCONNECT_RESTART_MS, () => {
@@ -517,16 +560,27 @@ export class PeerSessionImpl implements PeerSession {
     if (this.#restartsInARow >= MAX_RESTARTS) return this.#end({ kind: 'closed', reason: 'lost' }, true);
     this.#restartsInARow++;
     if (this.role === 'initiator') await this.#restart();
-    else if (!this.#restartPending) await this.#send(0x08, ''); // a restart that I already started needs no request
+    else if (!this.#restartPending) {
+      // a restart that I already started needs no request; an unanswered request ends the session as an unanswered 0x06 does
+      this.#cancelRestart ??= this.#timer(ANSWER_TIMEOUT_MS, () => this.#endUnlessSetup());
+      await this.#send(0x08, '');
+    }
   }
 
   async #renew(): Promise<void> {
     this.#cancelRenew = null;
     if (this.#ended || !(await this.#localRelay())) return;
-    const r = await this.#h.turn();
+    this.#renewing = true; // a restart meanwhile reuses the current credentials, it draws no second set
+    let r: Awaited<ReturnType<SessionHost['turn']>>;
+    try {
+      r = await this.#h.turn();
+    } finally {
+      this.#renewing = false;
+    }
     if (this.#ended) return;
     this.#cancelRenew = this.#timer(TURN_RENEWAL_MS, () => void this.#renew());
     if (r.kind !== 'ok') return; // the session goes on until its path fails
+    this.#credsAt = this.#h.clock.now();
     this.#applyCredentials(r.iceServers);
     if (this.role === 'initiator') await this.#sendRestartOffer();
     else await this.#send(0x08, '');
@@ -565,6 +619,7 @@ export class PeerSessionImpl implements PeerSession {
       this.#phase = 'hs';
       this.#set({ kind: 'handshake' });
       this.#cancelDirect = this.#cancel(this.#cancelDirect);
+      this.#cancelAnswer = this.#cancel(this.#cancelAnswer);
       this.#cancelHandshake = this.#timer(HANDSHAKE_TIMEOUT_MS, () => this.#fail('timeout'));
       this.#timer(SESSION_LIFETIME_MS, () => void this.#lifetime());
       const p: SessionParams = {

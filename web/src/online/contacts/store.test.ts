@@ -237,6 +237,21 @@ describe('criterion 5: consent that changed under the store', () => {
 });
 
 describe('criterion 6: delete all online data', () => {
+  // G-4; expected value: contacts spec "Store API" (optIn is the only function that creates the database) and "Before consent", ADR 0007 R17; contribution: the create-guard branch of open() in openStore.
+  it('a deletion that lands between the consent check and the versioned open leaves no database and openStore rejects', async () => {
+    await optIn('en');
+    const realOpen = indexedDB.open.bind(indexedDB);
+    // the versioned open of openStore is the one with a version argument; the deletion is queued before it, as another tab would
+    vi.spyOn(indexedDB, 'open').mockImplementation(((name: string, version?: number) => {
+      if (version === undefined) return realOpen(name);
+      indexedDB.deleteDatabase(name);
+      return realOpen(name, version);
+    }) as typeof indexedDB.open);
+    await expect(openStore()).rejects.toBeInstanceOf(ConsentRequiredError);
+    vi.restoreAllMocks();
+    expect(await databaseNames()).toEqual([]);
+    expect(await probeConsent()).toBeNull();
+  });
   it('removes the database, tells a second store, and sends nothing to a mailbox', async () => {
     await optIn('en');
     const a = await track(openStore());

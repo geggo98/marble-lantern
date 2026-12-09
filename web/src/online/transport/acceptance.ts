@@ -8,10 +8,11 @@
  * Limits: the `seq` table lives in memory; after a reload a replayed app message with a fresh `sentAt` passes again, and a
  * replayed `0x01` stays dropped, because the seen-set is stored. The stateless checks run in the crypto module (`openSignal`).
  */
-import type { Bytes, StorePort } from '../contract.ts';
+import type { Bytes, OfferDecision, StorePort } from '../contract.ts';
 import { utcDay, type SignalMessage } from '../crypto/index.ts';
 
 export const SEQ_MEMORY_MS = 15 * 60_000;
+const SEQ_SWEEP_MS = 60_000;
 export const CHALLENGE_WINDOW_MS = 60_000;
 export const OFFER_SPACING_MS = 2_000;
 export const MAX_SESSIONS = 3;
@@ -49,6 +50,8 @@ export class Acceptance {
   readonly #expect = new Map<string, { sessionId: Bytes; acceptedAt: number }>();
   readonly #reconnect = new Set<string>();
   readonly #lastOffer = new Map<string, number>();
+  #seqSweptAt = 0;
+  #pendingAccepts = 0;
 
   constructor(q: AcceptanceQueries, store: Pick<StorePort, 'acceptOffer'>) {
     this.#q = q;
@@ -67,6 +70,7 @@ export class Acceptance {
 
   async check(contactId: string, m: SignalMessage): Promise<Decision> {
     const now = this.#q.now();
+    this.#sweepSeq(now);
     const key = `${contactId}:${hexOf(m.sessionId)}`;
     const isPresence = m.type === 0x09 || m.type === 0x0a;
     if (!isPresence) {
@@ -106,6 +110,13 @@ export class Acceptance {
     return result;
   }
 
+  /** Drops the seq entries older than SEQ_MEMORY_MS; at most once a minute, so the cost stays small. */
+  #sweepSeq(now: number): void {
+    if (now - this.#seqSweptAt < SEQ_SWEEP_MS) return;
+    this.#seqSweptAt = now;
+    for (const [k, v] of this.#seq) if (now - v.at > SEQ_MEMORY_MS) this.#seq.delete(k);
+  }
+
   async #offer(contactId: string, m: SignalMessage, now: number, view: SessionView | undefined): Promise<Decision> {
     if (view) return DROP; // the session ID belongs to a live session
     if (this.#q.hidePresence(contactId)) return DROP;
@@ -120,10 +131,17 @@ export class Acceptance {
       if (!challenged && !reconnect) return DROP;
       if (this.#q.liveWithContact(contactId)) return DROP;
     }
-    if (this.#q.sessionCount() - (glare ? 1 : 0) >= MAX_SESSIONS) return DROP; // before acceptOffer: a dropped offer stores nothing
+    if (this.#q.sessionCount() + this.#pendingAccepts - (glare ? 1 : 0) >= MAX_SESSIONS) return DROP; // before acceptOffer: a dropped offer stores nothing
     const prev = this.#lastOffer.get(contactId);
     if (prev !== undefined && now - prev < OFFER_SPACING_MS) return DROP;
-    const decision = await this.#store.acceptOffer(m.sessionId, contactId, utcDay(now), now);
+    // An offer that waits for the store already holds a slot, so a second check of another contact cannot pass the same free one.
+    this.#pendingAccepts++;
+    let decision: OfferDecision;
+    try {
+      decision = await this.#store.acceptOffer(m.sessionId, contactId, utcDay(now), now);
+    } finally {
+      this.#pendingAccepts--;
+    }
     if (decision !== 'accepted') return DROP;
     this.#lastOffer.set(contactId, now);
     this.#expect.delete(contactId);

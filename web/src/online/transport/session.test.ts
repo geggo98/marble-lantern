@@ -99,6 +99,28 @@ describe('direct first (criterion 30)', () => {
     expect(r.pcI().closed).toBe(true);
   });
 
+  // B-NF-5
+  // Source: transport spec "Fallback failed" (the turn request of the fallback fails, the session fails at once with no-path) and "Logging" (errors reach callers as states).
+  // Contribution: the rejection branch of the fallback's turn request in #fetchCredentials; before the fix it escaped as an unhandled rejection.
+  it('when the fallback turn request rejects (contact deleted during setup) the session fails at once with no-path and nothing is left unhandled', async () => {
+    const r = rig();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => void unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      r.state.turnRejects = new RangeError('unknown contact');
+      await answered(r);
+      await r.clock.advance(8_000);
+      await r.settle(20);
+      await new Promise<void>((res) => setTimeout(res, 20)); // real tick: unhandledRejection fires after the microtask queue drains
+      expect(r.state.I!.state()).toEqual({ kind: 'failed', cause: 'no-path', relayLine: 'D' });
+      expect(r.sent('I', 0x06)).toHaveLength(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('a relayed path that is not connected 15,000 ms after the credentials arrived fails with no-path, line D', async () => {
     const r = rig();
     await answered(r);
@@ -110,6 +132,26 @@ describe('direct first (criterion 30)', () => {
     await r.clock.advance(1);
     await untilState('I', () => r.state.I!.state(), 'failed');
     expect(r.state.I!.state()).toEqual({ kind: 'failed', cause: 'no-path', relayLine: 'D' });
+  });
+
+  // G-3; expected value: transport spec "Path", bullet "Fallback failed" (15,000 ms after the credentials arrived, line D) and "Interruptions and ICE restarts", Rationale; contribution: the restart branch that re-arms the relayed-path clock
+  it('a restart during the setup after the fallback re-arms the clock: 15,000 ms after the restart (it reuses the young credentials) the session fails with no-path, line D', async () => {
+    const r = rig();
+    await answered(r);
+    await r.clock.advance(8_000);
+    await until('0x06', () => r.sent('I', 0x06).length === 1, 10_000);
+    await r.settle(10);
+    await r.clock.advance(2_000);
+    const I = r.state.I!;
+    I.onSignal({ type: 0x08, sessionId: r.sid, sentAt: r.clock.now(), seq: 500, payload: '' });
+    await until('second 0x06', () => r.sent('I', 0x06).length === 2, 10_000); // R3-1: the credentials are 2 s old, the restart reuses them
+    expect(r.state.turnCalls.I).toBe(1);
+    await r.settle(40);
+    await r.clock.advance(14_999);
+    expect(I.state().kind).not.toBe('failed');
+    await r.clock.advance(1);
+    await untilState('I', () => I.state(), 'failed');
+    expect(I.state()).toEqual({ kind: 'failed', cause: 'no-path', relayLine: 'D' });
   });
 });
 
@@ -482,6 +524,40 @@ describe('a new session after lost (criterion 36)', () => {
 });
 
 describe('interruptions and ICE restarts (criterion 37)', () => {
+  // R3-2; expected value: transport spec goal 9 and rationale "a bound ends a session that cannot recover", 30 s as for an unanswered 0x06 and 0x08, MDN RTCIceTransport.state (stays new until remote candidates); contribution: the bound of R after its 0x02 in direct-first setup (#runResponder)
+  it('R in direct-first setup whose I sends nothing more ends the session at 30,000 ms after its 0x02, not at 29,999 ms', async () => {
+    const r = rig();
+    await answered(r);
+    const R = r.state.R!;
+    r.state.drop = () => true; // I vanishes: no candidate and no 0x06 reach R, its ICE state stays new
+    r.pcI().channel!.partner = null; // and the fake link does not tell R that I closed
+    r.pcR().channel!.partner = null;
+    r.state.I!.destroy();
+    await r.clock.advance(29_999);
+    expect(R.state().kind).toBe('connecting');
+    await r.clock.advance(1);
+    await untilState('R', () => R.state(), 'failed');
+    expect(R.state()).toEqual({ kind: 'failed', cause: 'timeout' });
+  });
+
+  // R2-3; expected value: transport spec "Interruptions and ICE restarts" rationale (a bound ends a session that cannot recover) and goal 9, 30 s as for an unanswered 0x06; contribution: the bound of an unanswered 0x08 in setup (#interruption, responder branch)
+  it('R in setup whose ICE fails and whose 0x08 stays unanswered ends the session at 30,000 ms, not at 29,999 ms', async () => {
+    const r = rig();
+    await answered(r);
+    const R = r.state.R!;
+    r.state.drop = () => true; // I vanishes before the DataChannel opens: no signal reaches R any more
+    r.pcI().channel!.partner = null; // and the fake link does not tell R that I closed
+    r.pcR().channel!.partner = null;
+    r.state.I!.destroy();
+    r.pcR().setIceState('failed');
+    await until('0x08', () => r.sent('R', 0x08).length === 1, 10_000);
+    await r.clock.advance(29_999);
+    expect(R.state().kind).toBe('connecting');
+    await r.clock.advance(1);
+    await untilState('R', () => R.state(), 'failed');
+    expect(R.state()).toEqual({ kind: 'failed', cause: 'timeout' });
+  });
+
   it('disconnected for 4,999 ms starts nothing; at 5,000 ms I sends a 0x06 and R a 0x08; the state is interrupted', async () => {
     for (const side of ['I', 'R'] as const) {
       const r = rig();
@@ -541,6 +617,82 @@ describe('interruptions and ICE restarts (criterion 37)', () => {
     await untilState('I', () => I.state(), 'closed');
     expect(I.state()).toEqual({ kind: 'closed', reason: 'lost' });
     expect(r.sent('I', 0x06)).toHaveLength(3);
+  });
+
+  // G-2; expected value: transport spec "Interruptions and ICE restarts" (3 restarts in a row, then lost) and "Path" (one relay pass per fallback); contribution: the 0x08 branch of the restart bound
+  it('a peer that sends a 0x08 again and again gets 3 restarts and no further turn request, then the session ends with lost', async () => {
+    const r = rig();
+    await answered(r, true);
+    await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined);
+    await r.net.establish(r.pcI(), 'relay');
+    for (let i = 0; i < 40 && r.state.I!.state().kind !== 'open'; i++) {
+      await r.clock.advance(100);
+      await r.settle(20);
+    }
+    const I = r.state.I!;
+    expect(r.state.turnCalls.I).toBe(1); // the first relay pass
+    for (let i = 0; i < 4 && I.state().kind !== 'closed'; i++) {
+      I.onSignal({ type: 0x08, sessionId: r.sid, sentAt: r.clock.now(), seq: 500 + i, payload: '' });
+      await r.settle(40);
+      await r.clock.advance(1_000);
+      await r.settle(40);
+    }
+    expect(r.sent('I', 0x06)).toHaveLength(3);
+    expect(r.state.turnCalls.I).toBe(1); // R3-1: the credentials are 3 s old, the restarts reuse them
+    expect(I.state()).toEqual({ kind: 'closed', reason: 'lost' });
+  });
+
+  // R3-1; expected value: transport spec :592 (new credentials 540 s after the current ones arrived) and :620 (a restart goes "with TURN credentials", not fresh ones), signal spec :300 (about 4 credentials per 30-minute relayed game); contribution: the restart branch of #restart that reuses young credentials
+  it('restarts that connect again between them draw no new credentials within 540 s; the first restart at 540 s after the credentials arrived draws one', async () => {
+    const r = rig();
+    await answered(r, true);
+    await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined);
+    await r.net.establish(r.pcI(), 'relay');
+    for (let i = 0; i < 40 && r.state.I!.state().kind !== 'open'; i++) {
+      await r.clock.advance(100);
+      await r.settle(20);
+    }
+    const I = r.state.I!;
+    const credsAt = r.bus.find((b) => b.type === 0x01)!.at;
+    expect(r.state.turnCalls.I).toBe(1);
+    for (let i = 0; i < 10; i++) {
+      I.onSignal({ type: 0x08, sessionId: r.sid, sentAt: r.clock.now(), seq: 600 + i, payload: '' });
+      await until(`0x06 #${i + 1}`, () => r.sent('I', 0x06).length === i + 1, 10_000);
+      await until(`0x07 #${i + 1}`, () => r.sent('R', 0x07).length === i + 1, 10_000);
+      r.pcI().setIceState('connected'); // the restart succeeded: the bound of 3 starts again
+      await r.settle(20);
+      await r.clock.advance(1_000);
+    }
+    expect(I.state().kind).toBe('open');
+    expect(r.sent('I', 0x06)).toHaveLength(10);
+    expect(r.state.turnCalls.I).toBe(1);
+    await r.clock.setTo(credsAt + 540_000);
+    await until('renewal', () => r.state.turnCalls.I === 2, 10_000);
+    expect(r.state.turnCalls.I).toBe(2);
+  });
+
+  // A-NF-2; expected value: transport spec :592 (new credentials 540 s after the current ones arrived) and :620 (a restart goes "with TURN credentials"), signal spec "TURN credentials" (4 credentials per 30-minute relayed game), R3-1; contribution: the in-flight case of the renewal branch of #restart (credentials requested but not yet arrived)
+  it('a 0x08 that arrives while the turn request of a renewal is in flight draws no second turn request', async () => {
+    const r = rig();
+    await answered(r, true);
+    await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined);
+    await r.net.establish(r.pcI(), 'relay');
+    for (let i = 0; i < 40 && r.state.I!.state().kind !== 'open'; i++) {
+      await r.clock.advance(100);
+      await r.settle(20);
+    }
+    const I = r.state.I!;
+    const credsAt = r.bus.find((b) => b.type === 0x01)!.at;
+    expect(r.state.turnCalls.I).toBe(1);
+    r.state.turnDelayMs = 200;
+    await r.clock.setTo(credsAt + 540_000);
+    await until('renewal request', () => r.state.turnCalls.I === 2, 10_000);
+    await r.clock.advance(100); // the reply is still 100 ms away
+    I.onSignal({ type: 0x08, sessionId: r.sid, sentAt: r.clock.now(), seq: 900, payload: '' });
+    await r.settle(40);
+    await r.clock.advance(1_000);
+    await r.settle(40);
+    expect(r.state.turnCalls.I).toBe(2);
   });
 
   it('on a relayed path, at 540 s after the credentials arrived, one turn request and one restart follow; not at 539.999 s', async () => {
@@ -673,5 +825,51 @@ describe('signalling of a session', () => {
     await r.settle(10);
     expect(I.view()).toEqual({ role: 'initiator', awaitingAnswer: true, restartPending: false });
     expect(TURN_OK.kind).toBe('ok');
+  });
+  // B-NF-3; expected value: transport spec :532 (a session is live until a hang-up, a close, a failure, or 30 s without an answer to its 0x01) and "Records and the message channel for P5" (:606-616); contribution: the initiator branch of the 30 s answer clock that a late send reply must not arm once the data channel has opened
+  it('a send reply that arrives late, after the session opened, does not start the 30 s answer clock of the initiator', async () => {
+    const r = rig();
+    r.state.sendReplyDelayMs.I = 10_000;
+    const I = r.startI();
+    await until('0x01', () => r.sent('I', 0x01).length === 1, 10_000);
+    await until('0x02', () => r.sent('R', 0x02).length === 1, 10_000);
+    await r.settle(10);
+    await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined, 10_000);
+    await r.net.establish(r.pcI(), 'direct');
+    for (let i = 0; i < 40 && !(I.state().kind === 'open' && r.state.R!.state().kind === 'open'); i++) {
+      await r.clock.advance(100);
+      await r.settle(20);
+    }
+    expect(I.state().kind).toBe('open');
+    await r.clock.advance(10_000); // the late reply of the 0x01 arrives
+    await r.settle(20);
+    await r.clock.advance(31_000);
+    await r.settle(20);
+    expect(I.state().kind).toBe('open');
+  });
+
+  // B-NF-3; expected value as above; contribution: the responder branch of the same clock, and the late failure outcome
+  it('a send reply to the 0x02 that arrives late, after the session opened, neither starts the 30 s clock nor fails the session', async () => {
+    for (const late of ['sent', 'not-connected'] as const) {
+      const r = rig();
+      r.state.sendReplyDelayMs.R = 10_000;
+      r.state.sendOutcomeLate = late;
+      const I = r.startI();
+      await until('0x02', () => r.sent('R', 0x02).length === 1, 10_000);
+      await r.settle(10);
+      await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined, 10_000);
+      await r.net.establish(r.pcI(), 'direct');
+      for (let i = 0; i < 40 && !(I.state().kind === 'open' && r.state.R!.state().kind === 'open'); i++) {
+        await r.clock.advance(100);
+        await r.settle(20);
+      }
+      expect(r.state.R!.state().kind).toBe('open');
+      await r.clock.advance(10_000);
+      await r.settle(20);
+      await r.clock.advance(31_000);
+      await r.settle(20);
+      expect(r.state.R!.state().kind).toBe('open');
+      expect(I.state().kind).toBe('open');
+    }
   });
 });

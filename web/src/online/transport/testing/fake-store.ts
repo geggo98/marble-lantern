@@ -19,7 +19,7 @@ export class FakeStore implements StorePort {
   readonly offers = new Map<string, number>(); // `${contactId}:${day}` -> count
   readonly #listeners = new Set<(w: StoreChange) => void>();
   calls = 0;
-  constructor(readonly id: Identity) {}
+  constructor(public id: Identity) {}
   async consent() {
     return { record: this.consentRecord, settings: this.settingsValue };
   }

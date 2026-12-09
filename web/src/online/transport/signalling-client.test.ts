@@ -66,6 +66,45 @@ describe('hello and claim (criterion 7)', () => {
     expect(s.last()).toMatchObject({ kind: 'waiting', cause: 'protocol' });
   });
 
+  // R2-2; expected values: transport spec criterion 30 + P3 spec "Bindings" row STUN_URLS (one RTCIceServer of stun: URLs, no credential); contribution: the hello check in signalling-client.ts
+  const badStun: [string, unknown][] = [
+    ['a turns: URL', [{ urls: ['turns:198.51.100.7:443?transport=tcp'] }]],
+    ['a turn: URL', [{ urls: 'turn:192.168.1.1:22?transport=tcp' }]],
+    ['a username', [{ urls: ['stun:203.0.113.1:3478'], username: 'u', credential: 'c' }]],
+    ['a non-STUN scheme', [{ urls: ['http://203.0.113.1/'] }]],
+    ['3,001 entries', Array.from({ length: 3001 }, (_, i) => ({ urls: `stun:203.0.113.1:${1000 + i}` }))],
+    ['3,000 URLs in one entry', [{ urls: Array.from({ length: 3000 }, (_, i) => `stun:203.0.113.1:${1000 + i}`) }]],
+    // B-NF-2; expected values: R2-2 title (loopback and private hosts) + P3 spec row STUN_URLS (the operator's own STUN URLs); contribution: the host check in isStunList
+    ['an IPv4 loopback host', [{ urls: ['stun:127.0.0.1:22'] }]],
+    ['a private 192.168 host', [{ urls: ['stun:192.168.0.1:80'] }]],
+    ['a private 10. host', [{ urls: ['stun:10.0.0.1:445'] }]],
+    ['a private 172.16 host', [{ urls: ['stun:172.16.0.1:80'] }]],
+    ['an IPv6 loopback host', [{ urls: ['stun:[::1]:631'] }]],
+    ['a link-local host', [{ urls: ['stun:169.254.169.254:80'] }]],
+    ['localhost', [{ urls: ['stun:localhost:3478'] }]],
+    ['an IPv6 unique-local host', [{ urls: ['stun:[fd00::1]:3478'] }]],
+  ];
+  it.each(badStun)('a hello whose stun list holds %s closes with 1000, gives the cause protocol and sends no claim', async (_n, stun) => {
+    const s = setup();
+    s.server.opts.stun = stun as never;
+    s.client.acquire('presence');
+    await s.clock.advance(1);
+    await until('closed', () => s.server.last.closedByClient !== null);
+    expect(s.server.last.closedByClient!.code).toBe(1000);
+    expect(s.server.last.received).toHaveLength(0);
+    expect(s.last()).toMatchObject({ kind: 'waiting', cause: 'protocol' });
+  });
+
+  it('a hello with the P3 form (one entry, stun: and stuns: URLs, and an empty list) is accepted', async () => {
+    for (const stun of [[{ urls: ['stun:stun.example.test:3478', 'stuns:stun.example.test:5349'] }], []]) {
+      const s = setup();
+      s.server.opts.stun = stun;
+      s.client.acquire('presence');
+      await online(s);
+      expect(s.client.stun()).toEqual(stun);
+    }
+  });
+
   it('a first frame other than hello closes with 1000 and the cause protocol', async () => {
     const s = setup();
     s.server.opts.helloDelayMs = null;
@@ -559,6 +598,20 @@ describe('pacing (criterion 11)', () => {
     await s.clock.advance(1);
     await until('second relay', () => s.server.last.frames('relay').length === 2);
     expect(s.server.last.received[s.server.last.received.length - 1]!.at - t0).toBe(3000);
+  });
+
+  // R2-4; P3 spec "Server to client" row error (retryAfter 1..60 whole seconds) and transport criterion 17; closes the missing range check on retryAfter.
+  it.each([0, 1.5, 61, 3_000_000, -1])('rate_limited with retryAfter %s closes the socket with cause protocol and arms no pause', async (retryAfter) => {
+    const s = setup();
+    s.client.acquire('presence');
+    await online(s);
+    await s.clock.advance(1_000_000);
+    void s.client.request(RELAY(1));
+    await until('relay received', () => s.server.last.frames('relay').length === 1);
+    const id = (s.server.last.frames('relay')[0] as { id: number }).id;
+    s.server.sendRaw(s.server.last, JSON.stringify({ t: 'error', id, code: 'rate_limited', retryAfter }));
+    await settle();
+    expect(s.last()).toMatchObject({ kind: 'waiting', cause: 'protocol' });
   });
 
   it('session frames go before presence frames; one ping and one pong per contact are queued, a newer replaces an older', async () => {

@@ -24,6 +24,10 @@ export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
     turnI: TURN_OK as TurnResult,
     turnR: TURN_OK as TurnResult,
     turnCalls: { I: 0, R: 0 },
+    turnDelayMs: 0, // round trip of a turn request, on the fake clock
+    turnRejects: null as Error | null, // the turn request itself rejects (the contact is gone), instead of returning a result
+    sendReplyDelayMs: { I: 0, R: 0 }, // the service delivers the frame at once but reports the outcome this long afterwards, on the fake clock
+    sendOutcomeLate: null as SendOutcome | null, // with a delay: the outcome reported late (default: the normal one)
     relayOnlyR: false,
     I: undefined as PeerSessionImpl | undefined,
     R: undefined as PeerSessionImpl | undefined,
@@ -51,11 +55,17 @@ export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
             state.R?.onSignal(m);
           } else state.I?.onSignal(m);
         });
+        if (state.sendReplyDelayMs[side] > 0) {
+          await new Promise<void>((res) => clock.setTimer(state.sendReplyDelayMs[side], res));
+          if (state.sendOutcomeLate) return state.sendOutcomeLate;
+        }
         return 'sent';
       },
       turn: async () => {
         state.turnCalls[side]++;
         events.push(`turn:${side}`);
+        if (state.turnDelayMs > 0) await new Promise<void>((res) => clock.setTimer(state.turnDelayMs, res));
+        if (state.turnRejects) throw state.turnRejects;
         return side === 'I' ? state.turnI : state.turnR;
       },
       handshakes: opts.handshakes,

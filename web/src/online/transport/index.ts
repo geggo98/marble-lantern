@@ -102,7 +102,7 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
   const sockets = deps.sockets ?? ((url: string): WebSocketLike => new WebSocket(url) as unknown as WebSocketLike);
   const peers = deps.peers ?? ((config: RTCConfiguration): PeerConnectionLike => new RTCPeerConnection(config) as unknown as PeerConnectionLike);
 
-  const identity: Identity = await deps.store.identity();
+  let identity: Identity = await deps.store.identity(); // re-read by reload(): a reset of the online identity replaces it while the tab stays online
   let contacts = new Map<string, ContactRecord>((await deps.store.contacts()).map((c) => [c.id, c]));
   let settings: OnlineSettings = await deps.store.settings();
 
@@ -161,7 +161,9 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
 
   const hub: Hub = new Hub({
     clock,
-    identity,
+    get identity() {
+      return identity;
+    },
     client,
     store: deps.store,
     queries: {
@@ -190,7 +192,9 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
 
   const hostFor = (contact: ContactRecord): SessionHost => ({
     clock,
-    identity,
+    get identity() {
+      return identity;
+    },
     contact,
     peers,
     stun: () => client.stun(),
@@ -285,8 +289,11 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
     return false;
   }
   const reload = async (): Promise<void> => {
-    const [c, st] = await Promise.all([deps.store.contacts(), deps.store.settings()]);
+    const [c, st, id] = await Promise.all([deps.store.contacts(), deps.store.settings(), deps.store.identity()]);
     if (dead) return;
+    const secretChanged = hexOf(id.installSecret) !== hexOf(identity.installSecret);
+    if (secretChanged) client.renewClaim(); // before the new token set: the old connection never carries the new identity
+    identity = id;
     contacts = new Map(c.map((x) => [x.id, x]));
     settings = st;
     await hub.setContacts(c);

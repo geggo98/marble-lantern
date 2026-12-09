@@ -98,6 +98,40 @@ function isIceServers(v: unknown): v is IceServer[] {
     return typeof u === 'string' || (Array.isArray(u) && u.every((x) => typeof x === 'string'));
   });
 }
+/** Most STUN URLs in a hello (a judgement: the P3 form is one RTCIceServer with the operator's few URLs). */
+const MAX_HELLO_STUN_URLS = 16;
+/**
+ * True when the host of a stun: or stuns: URL is no loopback, private, link-local or unspecified address and not localhost:
+ * the client must not send STUN traffic to a third party's machine or to the player's own network (R2-2).
+ */
+function isPublicStunHost(url: string): boolean {
+  // matches:  stun:203.0.113.1:3478   stuns:[2001:db8::1]:5349   stun:stun.example.test   stun:host?transport=udp
+  const m = /^stuns?:(?<host>\[[^\]]*\]|[^:/?]+)/i.exec(url);
+  const raw = m?.groups?.['host'];
+  if (raw === undefined) return false;
+  const host = raw.toLowerCase().replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  if (host.startsWith('[')) {
+    const a = host.slice(1, -1);
+    if (a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a)) return false;
+    const mapped = /^::ffff:(?<v4>\d+\.\d+\.\d+\.\d+)$/.exec(a);
+    return mapped?.groups === undefined ? true : isPublicStunHost('stun:' + mapped.groups['v4']);
+  }
+  const q = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (q === null) return !/^[\d.]+$/.test(host) && host.includes('.');
+  const [a, b] = [Number(q[1]), Number(q[2])];
+  return !(a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224);
+}
+/** The hello stun list has the P3 form: at most one RTCIceServer of stun: or stuns: URLs, without credential (P3 spec, row STUN_URLS). */
+function isStunList(v: unknown): v is IceServer[] {
+  if (!Array.isArray(v) || v.length > 1) return false;
+  return v.every((s) => {
+    if (typeof s !== 'object' || s === null || 'username' in s || 'credential' in s) return false;
+    const u = (s as { urls?: unknown }).urls;
+    const urls = typeof u === 'string' ? [u] : u;
+    return Array.isArray(urls) && urls.length <= MAX_HELLO_STUN_URLS && urls.every((x) => typeof x === 'string' && /^stuns?:/i.test(x) && isPublicStunHost(x));
+  });
+}
 const isBlob = (b: unknown): b is string => typeof b === 'string' && (b64urlByteLength(b) ?? 0) > 0 && (b64urlByteLength(b) ?? 0) <= LIMITS.blob;
 const isId = (v: unknown): v is number | undefined => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ID);
 
@@ -179,6 +213,22 @@ export class SignallingClient {
   retryNow(): void {
     if (this.#off || this.#needs.size === 0) return;
     if (this.#state.kind === 'unreachable') this.#restartSeries(); // not in 'waiting': a retry there would defeat the 60 s floor and the stop at 10 attempts
+  }
+
+  /**
+   * The installation secret changed (reset of the online identity): the connection that claimed the old connection ID is closed and the held and
+   * desired tokens are dropped, so that nothing the service sees links the new identity to the old ID. A new connection claims the new ID before the
+   * owner sets the new token set (ADR 0007, Controls, row "Reset online identity").
+   */
+  renewClaim(): void {
+    if (this.#off) return;
+    this.#desired = [];
+    if (this.#sock || this.#phase !== 'none') {
+      this.#cancelIdle?.();
+      this.#cancelIdle = null;
+      this.#goIdle();
+    }
+    this.#evaluate();
   }
 
   /** After close 4000: the user moved the online mode to this tab (`takeOver`). */
@@ -452,7 +502,7 @@ export class SignallingClient {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || typeof (raw as { t?: unknown }).t !== 'string') return this.#failOwn(gen, 'protocol');
     const m = raw as Record<string, unknown> & { t: string };
     if (this.#phase === 'hello') {
-      if (m.t !== 'hello' || m.v !== 2 || !isIceServers(m.stun) || typeof m.limits !== 'object' || m.limits === null) return this.#failOwn(gen, 'protocol');
+      if (m.t !== 'hello' || m.v !== 2 || !isStunList(m.stun) || typeof m.limits !== 'object' || m.limits === null) return this.#failOwn(gen, 'protocol');
       this.#onHello(gen, m.stun);
       return;
     }
@@ -494,6 +544,7 @@ export class SignallingClient {
         return this.#reply(m.id, { kind: 'turn', iceServers: m.iceServers });
       case 'error': {
         if (!isId(m.id) || typeof m.code !== 'string') return this.#failOwn(gen, 'protocol');
+        if (m.code === 'rate_limited' && m.retryAfter !== undefined && !(Number.isInteger(m.retryAfter) && (m.retryAfter as number) >= 1 && (m.retryAfter as number) <= 60)) return this.#failOwn(gen, 'protocol');
         const retryAfter = typeof m.retryAfter === 'number' && m.retryAfter >= 0 ? m.retryAfter : undefined;
         if (m.code === 'rate_limited') this.#pausedUntil = Math.max(this.#pausedUntil, this.#d.clock.now() + (retryAfter ?? 1) * 1000);
         this.#reply(m.id, { kind: 'error', code: m.code, ...(retryAfter === undefined ? {} : { retryAfter }) });
