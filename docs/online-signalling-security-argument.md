@@ -13,6 +13,7 @@
 **Readers:** the project owner, and maintainers who change `signal/` or deploy it in phase P7.
 **Code state:** `signal/` on branch `feat/online-mode` on 2026-12-08, with the fixes of decisions D1 to D3. Every line number in this document was checked against that state. If `signal/src/` changes, the line numbers can go stale ([Keeping this argument current](#keeping-this-argument-current)).
 **Sources:** the spec [`docs/plans/2026-12-06-signal-worker.spec.md`](plans/2026-12-06-signal-worker.spec.md) (called "the spec" below), ADRs [0004](adr/0004-signalling-worker-language.md) to [0007](adr/0007-online-consent-and-privacy-notice.md), and the review plan [`docs/plans/2026-12-07-online-mode-next-waves.review.md`](plans/2026-12-07-online-mode-next-waves.review.md). The analysis records, probe files and logs of the review are not stored in this repository; this document states their results.
+**See also:** [`online-abuse-and-client-security-argument.md`](online-abuse-and-client-security-argument.md) of 2026-12-09. It covers the web client of the online mode and traffic toward third parties, including the bytes that a TURN relay moves under an issued credential. It also covers the Content Security Policy of the app and the trust anchor of the served JavaScript.
 
 ## Contents
 
