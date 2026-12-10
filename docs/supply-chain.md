@@ -8,11 +8,13 @@ Origin: the project owner's global setup already sets `min-release-age=14` and `
 
 | Area | Rule | Where it is set |
 |---|---|---|
-| npm in `web/`, `app/` and the repository root | `min-release-age=14` (days) and `ignore-scripts=true` | `.npmrc` in each of the three directories |
-| npm versions | Every version in `package.json` is exact (no `^`, `~`, `latest`); `package-lock.json` is committed | `web/package.json`, `app/package.json` |
+| npm in `web/`, `app/`, `signal/`, `signal/spike-teavm/worker/` and the repository root | `min-release-age=14` (days) and `ignore-scripts=true` | `.npmrc` in each of the five directories |
+| npm versions | Every version in `package.json` is exact (no `^`, `~`, `latest`); `package-lock.json` is committed | `web/package.json`, `app/package.json`, `signal/package.json`, `signal/spike-teavm/worker/package.json` |
 | uv scripts | Each script with a PEP 723 header has `exclude-newer = "2026-11-01T00:00:00Z"` under `[tool.uv]` and a lock file next to it (`<script>.lock`, from `uv lock --script`) | `scripts/offline/pack-tables.py`, `scripts/cloud/spot-retry.py`, `cpp/scripts/book-nn.py`, `book-aws.py`, `bench-nn-mac.py` |
-| Dependabot | `cooldown.default-days: 14` for GitHub Actions, npm `/web` and npm `/app` | `.github/dependabot.yml` |
+| Dependabot | `cooldown.default-days: 14` for GitHub Actions, npm `/web`, npm `/app` and npm `/signal`; no entry for `signal/spike-teavm/worker/`, whose pinned versions are the evidence of ADR 0004 and which is never deployed | `.github/dependabot.yml` |
 | GitHub Actions | Pinned to a commit SHA with a `# vX.Y.Z` comment | `.github/workflows/*.yml` |
+
+The rows name `signal/` since 2026-12-09 (decided by delegation 2026-12-09, revisit after the first tests; finding R3-4 of [the abuse argument](online-abuse-and-client-security-argument.md)). The Dependabot entry for `/signal` exists since commit `a25ccd4`, and the test `web/tooling/dependabot-signal.test.ts` guards it.
 
 Limits:
 
@@ -33,6 +35,8 @@ Limits:
 A transitive dependency with a security alert is fixed with an `overrides` entry in `package.json` (exact version) and `npm install --package-lock-only --ignore-scripts`. The target version must be at least 14 days old; if the fix is younger, either wait or record an explicit exception here with the release date and the reason.
 
 Current override: `app/package.json` has `"nanoid@5.0.9": "5.1.16"`. `@vaadin/hilla-react-signals` pins nanoid 5.0.9 exactly; the key replaces only that version. Version 5.1.16 (released 2026-06-24) is the highest fixed version of the three open Dependabot alerts (fixed in 5.1.6, 5.1.11 and 5.1.16). The key is version-qualified because `postcss` uses nanoid 3.x, which is not affected and is CommonJS; a plain `"nanoid"` key would force it to 5.x too. Remove the override when Hilla ships a fixed nanoid itself.
+
+Second override: `signal/package.json` has `"ws": "8.23.0"`. `ws` comes in through miniflare, under `wrangler` and `@cloudflare/vitest-plugin`, all dev dependencies for local runs and tests; `npm audit` reported versions 8.0.0 to 8.22.2 under GHSA-37g9-w4hg-h9qr on 2026-12-06 (`signal/README.md`, section "Measured and not measured"). Whether 8.23.0 was at least 14 days old when the override was written was not recorded; check it before the next change of the override. Remove the override when miniflare ships a fixed `ws` itself.
 
 The Vaadin Gradle plugin rewrites the `overrides` block of `app/package.json` (task `vaadinBuildFrontend`). It keeps flat `"name": "version"` entries, including the `name@version` form, and drops nested objects such as `"pkg": { "nanoid": "…" }` (measured 2026-11-19). Use only flat entries there. After any change, run `./gradlew --no-build-cache :app:vaadinBuildFrontend` and check that `git diff app/package.json` still shows the override.
 
