@@ -57,6 +57,12 @@ export function humanVsRemote(humanSide: Side, variant: Variant): GameSetup {
   return { seats: humanSide === 0 ? [human, remote] : [remote, human], variant };
 }
 
+/** Two players on one device: two human seats, no engine and no network (owner decision R4 of 2026-12-10). */
+export function hotSeat(variant: Variant): GameSetup {
+  if (variant.players !== 2) throw new RangeError('hotSeat is for two players; three players use hotSeatVsEngine');
+  return { seats: [{ kind: 'human' }, { kind: 'human' }], variant };
+}
+
 /** The seat of the one remote seat of a setup; null when there is none or more than one. */
 export function remoteSeatOf(setup: GameSetup): Side | null {
   const remotes = setup.seats.flatMap((seat, i) => (seat.kind === 'remote' ? [i] : []));
@@ -151,13 +157,13 @@ export function controllerSeats(setup: GameSetup): ControllerSeat[] {
 
 /**
  * True when the controller can play this setup: the seat count fits the player count and no seat is a neural-network seat. Two players:
- * one human and one engine, or two engines. Three players: at most two humans (hot-seat has two, one engine).
+ * one human and one engine, two engines, or two humans on one device (`hotSeat`). Three players: at most two humans (hot-seat has two, one engine).
  */
 export function isSupported(setup: GameSetup): boolean {
   const variant = variantOf(setup);
   if (setup.seats.some((s) => s.kind === 'remote')) return isRemoteSetup(setup);
   if (setup.seats.length !== variant.players || setup.seats.some((s) => s.kind === 'neural-network')) return false;
-  if (variant.players === 2) return humanSideOf(setup) !== null || isDemo(setup);
+  if (variant.players === 2) return humanSideOf(setup) !== null || isDemo(setup) || humanSeatsOf(setup).length === 2;
   return humanSeatsOf(setup).length <= 2;
 }
 

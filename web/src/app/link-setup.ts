@@ -28,12 +28,17 @@ export function snapshotOf(moves: readonly number[], setup: GameSetup, humanSide
 }
 
 /**
- * What the address shows for the game on the controller, or null when the address shows nothing: an online game has no link, no
- * `#g=` and no history entry per move (docs/plans/2026-12-10-online-game.spec.md, "Interplay with the offline default", rule 2).
- * The controller decides, not the setup: the moves of an online game reach its listeners while the app's setup still names an offline game.
+ * What the address shows for the game on the controller. A game whose address says no seats (an online game with a `remote` seat, a hot-seat
+ * game of two players) shows its moves and its variant and no `humanSide`, `level` or `seats` (docs/plans/2026-12-10-online-game.spec.md,
+ * "The address of an online game", criterion 39, owner decision R4). The controller decides, not the setup: the moves of an online game
+ * reach its listeners while the app's setup still names an offline game.
  */
-export function urlSnapshotOf(state: Pick<GameState, 'history' | 'seats'>, setup: GameSetup, humanSide: Side, level: number): UrlSnapshot | null {
-  if (state.seats.includes('remote') || remoteSeatOf(setup) !== null) return null;
+export function urlSnapshotOf(state: Pick<GameState, 'history' | 'seats' | 'variant'>, setup: GameSetup, humanSide: Side, level: number): UrlSnapshot {
+  const online = state.seats.includes('remote') || remoteSeatOf(setup) !== null;
+  const hot = state.variant.players === 2 && state.seats.length === 2 && state.seats.every((s) => s === 'human');
+  if (online || hot) {
+    return { moves: state.history, seatless: online ? 'online' : 'hot-seat', ...(isDefault(state.variant) ? {} : { variant: state.variant }) };
+  }
   return snapshotOf(state.history, setup, humanSide, level);
 }
 

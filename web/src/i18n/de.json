@@ -517,5 +517,11 @@
   "explain_net_note": "Wenn du dort zum ersten Mal „Meine Partie“ wählst, lädt der Browser eventuell die Netz-Engine und ein Modell herunter, etwa 345 kB.",
   "explain_disabled_nogame": "Starte zuerst eine Partie.",
   "explain_disabled_over": "Die Partie ist zu Ende, es gibt keinen Zug mehr zu erklären.",
-  "explain_disabled_variant": "Nur für das klassische Spiel: 2 Spieler, Nachbarsprung, fremde Dreiecke gesperrt, 4 oder 5 Reihen."
+  "explain_disabled_variant": "Nur für das klassische Spiel: 2 Spieler, Nachbarsprung, fremde Dreiecke gesperrt, 4 oder 5 Reihen.",
+  "online.game.accept": "Annehmen",
+  "online.game.decline": "Ablehnen",
+  "online.game.challenging_new": "Du hast {name} zu einem neuen Spiel herausgefordert. Warte auf die Antwort. Die Herausforderung endet in {n} Sekunden.",
+  "online.game.challenging_continued": "Du hast {name} herausgefordert, ein Spiel ab Halbzug {k} fortzusetzen. Warte auf die Antwort. Die Herausforderung endet in {n} Sekunden.",
+  "online.game.incoming_new": "{name} fordert dich zu einem neuen Spiel heraus. Du spielst {side}; {first} beginnt. Die Herausforderung endet in {n} Sekunden.",
+  "online.game.incoming_continued": "{name} fordert dich heraus, ein Spiel ab Halbzug {k} fortzusetzen, wie oben gezeigt. Das ist kein neues Spiel. Du spielst {side}; {sideToMove} ist am Zug. Die Herausforderung endet in {n} Sekunden."
 }

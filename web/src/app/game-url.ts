@@ -61,47 +61,9 @@ export type ParsedHash =
   | { kind: 'broken'; reason: GameUrlReason };
 
 // ---- base64url ----
-
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const INDEX = new Map([...ALPHABET].map((c, i) => [c, i]));
-
-export function base64urlEncode(bytes: Uint8Array): string {
-  let out = '';
-  let acc = 0;
-  let bits = 0;
-  for (const byte of bytes) {
-    acc = (acc << 8) | byte;
-    bits += 8;
-    while (bits >= 6) {
-      out += ALPHABET[(acc >>> (bits - 6)) & 63];
-      bits -= 6;
-    }
-    acc &= (1 << bits) - 1;
-  }
-  if (bits > 0) out += ALPHABET[(acc << (6 - bits)) & 63];
-  return out;
-}
-
-/** The bytes, or null when the text is not canonical base64url without padding (stray characters, length 1 mod 4, non-zero spare bits). */
-export function base64urlDecode(text: string): Uint8Array | null {
-  if (text.length % 4 === 1) return null;
-  const bytes: number[] = [];
-  let acc = 0;
-  let bits = 0;
-  for (const char of text) {
-    const value = INDEX.get(char);
-    if (value === undefined) return null;
-    acc = (acc << 6) | value;
-    bits += 6;
-    if (bits >= 8) {
-      bytes.push((acc >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-    acc &= (1 << bits) - 1;
-  }
-  if (acc !== 0) return null; // spare bits must be zero, or two texts would mean the same bytes
-  return Uint8Array.from(bytes);
-}
+// The functions live in game/base64url.ts (no UI imports), so that the online store can use them; they are re-exported here.
+import { base64urlDecode, base64urlEncode } from '../game/base64url';
+export { base64urlDecode, base64urlEncode };
 
 // ---- moves ----
 
@@ -246,4 +208,16 @@ export function parseHash(hash: string): ParsedHash {
   const parts = name.split('/');
   if (parts[0] === 'about') return parseAbout(parts.slice(1));
   return { kind: 'screen', screen: name === 'bench' ? 'bench' : 'play' };
+}
+
+// ---- online games and positions without seats (docs/plans/2026-12-10-online-game.spec.md, "Game URL and continuing a position") ----
+
+/**
+ * The fragment of a game of two players whose seats the address does not say: an online game (its `remote` seat has no letter), a game of
+ * two players on one device (hot seat), and any position that is handed on to be continued. It holds the moves and the variant and nothing
+ * else: no `h`, `l`, `s`, `p` or `r`, and never an identity, a key or an address. Owner decision R4 of 2026-12-10.
+ */
+export function formatOnlineFragment(game: { moves: readonly number[]; variant: Variant }): string {
+  if (game.variant.players !== 2) throw new GameUrlError('field', 'an online game has two players');
+  return formatGameFragment({ moves: game.moves, variant: game.variant });
 }

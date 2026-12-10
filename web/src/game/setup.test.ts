@@ -22,12 +22,12 @@ describe('GameSetup', () => {
     expect(levelOf({ seats: [{ kind: 'human' }, { kind: 'human' }] }, 2)).toBe(2);
   });
 
-  it('supports human against engine and engine against engine; not two humans, not neural-network seats', () => {
+  it('supports human against engine, engine against engine and two humans on one device (R4); not neural-network seats', () => {
     expect(isSupported(humanVsEngine(0, 2))).toBe(true);
     expect(isSupported(engineVsEngine(2))).toBe(true);
     const twoHumans: GameSetup = { seats: [{ kind: 'human' }, { kind: 'human' }] };
     const neuralNetwork: GameSetup = { seats: [{ kind: 'human' }, { kind: 'neural-network', engine: 'server:net' }] };
-    expect(isSupported(twoHumans)).toBe(false);
+    expect(isSupported(twoHumans)).toBe(true);
     expect(isSupported(neuralNetwork)).toBe(false);
   });
 });

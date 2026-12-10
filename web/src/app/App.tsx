@@ -327,9 +327,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       if (state.history === seen) return; // a patch (thinking, figures), not a move
       seen = state.history;
       if (flowRef.current.kind !== 'playing' || isDemo(setupRef.current)) return;
-      // An online game writes no address (spec "Interplay with the offline default", rule 2): the controller says whether it holds one.
-      const next = urlSnapshotOf(state, setupRef.current, lastHuman.current, levelRef.current);
-      if (next) sync.observe(next);
+      // An online game and a hot-seat game write an address without seats (spec "The address of an online game"): the controller says which.
+      sync.observe(urlSnapshotOf(state, setupRef.current, lastHuman.current, levelRef.current));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

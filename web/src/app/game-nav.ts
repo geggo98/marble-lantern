@@ -63,8 +63,13 @@ export function browserNavigation(): NavigationPort {
 export interface UrlSnapshot {
   moves: readonly number[];
   /** Two players: the side of the human. Ignored for three players. */
-  humanSide: Side;
-  level: number;
+  humanSide?: Side;
+  level?: number;
+  /**
+   * Set for a game whose address says no seats (owner decision R4): 'online' (one entry for the game, each move replaces it) or
+   * 'hot-seat' (one entry per move). Then `humanSide`, `level` and `seats` are absent.
+   */
+  seatless?: 'online' | 'hot-seat';
   /** Missing means the default variant. */
   variant?: Variant;
   /** Three players: who plays each seat. */
@@ -80,6 +85,7 @@ const sameSeats = (a: readonly ControllerSeat[] | undefined, b: readonly Control
 function lastMoverIsHuman(snapshot: UrlSnapshot): boolean {
   const variant = snapshot.variant ?? DEFAULT_VARIANT;
   const mover = playState(snapshot.moves, variant).lastMover; // a seat that is out is skipped under full ranking
+  if (snapshot.seatless === 'hot-seat') return mover !== null; // both seats are human
   return mover === null ? false : variant.players === 2 ? mover === snapshot.humanSide : snapshot.seats?.[mover] === 'human';
 }
 
@@ -99,7 +105,7 @@ export class GameUrlSync {
   /** Writes the snapshot to the URL if it differs from what the URL shows. */
   observe(snapshot: UrlSnapshot): 'push' | 'replace' | null {
     const before = this.written;
-    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && before.level === snapshot.level &&
+    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && before.level === snapshot.level && before.seatless === snapshot.seatless &&
       sameVariant(before.variant ?? DEFAULT_VARIANT, snapshot.variant ?? DEFAULT_VARIANT) && sameSeats(before.seats, snapshot.seats)) {
       return null;
     }
@@ -111,7 +117,8 @@ export class GameUrlSync {
       before.moves.every((m, i) => m === snapshot.moves[i]);
     let how: 'push' | 'replace';
     const playedOn = rankingOf(snapshot.variant ?? DEFAULT_VARIANT) === 'full' && rankingOf(before?.variant ?? DEFAULT_VARIANT) !== 'full';
-    if (before === null) how = 'replace'; // first state
+    if (snapshot.seatless === 'online') how = before === null ? 'push' : 'replace'; // the load adds one entry, each move replaces it
+    else if (before === null) how = 'replace'; // first state
     else if (sameMoves(before.moves, snapshot.moves)) how = playedOn ? 'push' : 'replace'; // "Play on" is a step of its own; else side or strength only
     else if (extended) how = lastMoverIsHuman(snapshot) ? 'push' : 'replace'; // human move: new entry; engine answer: same entry
     else how = 'push'; // undo or new game
