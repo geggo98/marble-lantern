@@ -74,3 +74,6 @@ __pycache__/
 
 # vitest json reporter output
 /web/.vitest/
+
+# design screenshots are regenerated with web/design/online/_tools (about 10 MB)
+/web/design/online/screenshots/
