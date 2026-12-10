@@ -1,0 +1,181 @@
+/**
+ * The rig of the runner tests: two sides, each with the app's `GameController` on the fake engine, a `MemoryStore`, a `FakeOnline` and an
+ * instance of P5, over one fake clock. Do not import it from production code.
+ */
+import { vi } from 'vitest';
+import { WorkerEngine } from '../../../engines/client';
+import type { Engine } from '../../../engines/engine';
+import { FAKE_INFO, FakeEngineCore, FakeWorker } from '../../../engines/testing/fake-engine';
+import { GameController } from '../../../game/game';
+import type { Variant } from '../../../game/variant';
+import { encodeMessage, encodeSignal, parseMessage, parseSignal } from '../codec';
+import { createOnlineGames } from '../index';
+import type { OnlineGames } from '../index';
+import type { Ids } from '../ids';
+import type { AppSignal, GameMessage, OnlineVariant } from '../types';
+import { FakeClock, FakeOnline, MemoryStore, pairOnline, settle } from './fakes';
+import type { Link } from './fakes';
+
+export const CLOSED4: OnlineVariant = { jump: 'adjacent', rows: 4, camps: 'closed' };
+
+export async function makeController(): Promise<{ controller: GameController; engine: WorkerEngine }> {
+  const core = new FakeEngineCore(7);
+  const engine = new WorkerEngine({ info: FAKE_INFO, assets: { engine: [], manifest: '', tableGz: '' }, createWorker: () => new FakeWorker(core, {}) });
+  await engine.init();
+  return { controller: new GameController({ engine: engine as Engine, nodes: [100, 100] }), engine };
+}
+
+/** Deterministic ids: game IDs 0x10 + seed, channel IDs 0xC0 + seed, session IDs 0x50 + seed with a counter in the last byte. */
+export function seqIds(seed: number): Ids & { sessionIds: Uint8Array[]; gameIds: Uint8Array[]; channelIds: Uint8Array[] } {
+  let g = 0;
+  let c = 0;
+  let s = 0;
+  const sessionIds: Uint8Array[] = [];
+  const gameIds: Uint8Array[] = [];
+  const channelIds: Uint8Array[] = [];
+  const make = (base: number, n: number): Uint8Array => Uint8Array.from({ length: 16 }, (_, i) => (i === 15 ? n : i === 0 ? base + seed : (base + seed + i * 7) & 255));
+  return {
+    sessionIds,
+    gameIds,
+    channelIds,
+    newGameId: () => (gameIds[gameIds.length] = make(0x10, ++g)),
+    newChannelId: () => (channelIds[channelIds.length] = make(0xc0, ++c)),
+    newSessionId: () => (sessionIds[sessionIds.length] = make(0x50, ++s)),
+  };
+}
+
+export interface Side {
+  label: 'A' | 'B';
+  online: FakeOnline;
+  store: MemoryStore;
+  controller: GameController;
+  engine: WorkerEngine;
+  games: OnlineGames;
+  ids: ReturnType<typeof seqIds>;
+  ensureVariant: ReturnType<typeof vi.fn<(v: Variant) => Promise<boolean>>>;
+  /** The contact ID under which this side knows the other. */
+  peer: string;
+  views: ReturnType<OnlineGames['view']>[];
+}
+
+export const FP_A = Uint8Array.from({ length: 32 }, () => 1);
+export const FP_B = Uint8Array.from({ length: 32 }, () => 2);
+
+export async function makeSide(label: 'A' | 'B', online: FakeOnline, store: MemoryStore, clock: FakeClock, seed: number, controllerAndEngine?: { controller: GameController; engine: WorkerEngine }): Promise<Side> {
+  const { controller, engine } = controllerAndEngine ?? (await makeController());
+  const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
+  const ids = seqIds(seed);
+  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, clock, ids });
+  const side: Side = { label, online, store, controller, engine, games, ids, ensureVariant, peer: online.peerId, views: [] };
+  games.subscribe((v) => side.views.push(v));
+  return side;
+}
+
+export interface Rig {
+  clock: FakeClock;
+  a: Side;
+  b: Side;
+}
+
+export async function makeRig(): Promise<Rig> {
+  const clock = new FakeClock();
+  const { a: onA, b: onB } = pairOnline(clock);
+  const storeA = new MemoryStore(FP_A, [{ id: onA.peerId, fp: FP_B }]);
+  const storeB = new MemoryStore(FP_B, [{ id: onB.peerId, fp: FP_A }]);
+  const a = await makeSide('A', onA, storeA, clock, 1);
+  const b = await makeSide('B', onB, storeB, clock, 2);
+  return { clock, a, b };
+}
+
+/** A challenges B, B accepts, the first session opens and both sides sync: both reach `playing`. */
+export async function startGame(r: Rig, hostSeat: 0 | 1 = 0, variant: OnlineVariant = CLOSED4): Promise<void> {
+  expect_(await r.a.games.challenge(r.a.peer, { variant, hostSeat })).toBe('sent');
+  await settle();
+  await r.b.games.answer(r.b.peer, true);
+  await r.clock.advance(2_500); // past the 2,000 ms between two attempts
+}
+
+function expect_(v: unknown): { toBe(x: unknown): void } {
+  return { toBe: (x) => { if (v !== x) throw new Error(`challenge returned ${String(v)}, not ${String(x)}`); } };
+}
+
+export const phaseOf = (s: Side): string | null => s.games.view().game?.phase ?? null;
+
+/** A legal move of the seat on turn. */
+export const firstLegal = (s: Side): number => s.controller.state.legal[0]!;
+
+
+/** An app signal arrives at `to` as if the peer sent it (no check of the sender's state). */
+export function inject(to: Side, sig: AppSignal, fromContactId: string = to.peer): void {
+  const { type, payload } = encodeSignal(sig);
+  to.online.deliver(fromContactId, { type, sessionId: new Uint8Array(16), sentAt: to.online.clock.now(), payload });
+}
+
+/** The app signals that `s` sent, parsed again; unparsable ones are a test error. */
+export function sentSignals(s: Side): AppSignal[] {
+  return s.online.sent.map((r) => {
+    const p = parseSignal(r.type, r.payload);
+    if (p.kind !== 'ok') throw new Error(`P5 sent a signal that its own parser refuses: type ${r.type}`);
+    return p.signal;
+  });
+}
+export const sentOfType = (s: Side, type: AppSignal['type']): AppSignal[] => sentSignals(s).filter((x) => x.type === type);
+
+export { encodeMessage };
+export type { GameMessage };
+
+// ---- a scripted peer, for the tests of a hostile contact ----
+
+export interface Scripted {
+  clock: FakeClock;
+  a: Side;
+  b: FakeOnline;
+  /** The newest session of A and the peer's end of it. */
+  readonly link: Link;
+  /** The session ID that A announced last. */
+  nextLink(): Promise<Link>;
+  gameId: Uint8Array;
+  /** Sends a game message as the scripted peer. */
+  send(m: GameMessage): Promise<void>;
+  sendRaw(bytes: Uint8Array): Promise<void>;
+  /** The game messages that A sent on the first session, parsed. */
+  received(): GameMessage[];
+}
+
+
+/**
+ * A (P5 instance) challenges the scripted peer, which ACCEPTs; the first session opens, the peer sends HELLO and an empty SYNC and ACKs A's
+ * empty SYNC: A is `playing`. The host seat is A's; the peer plays the other seat.
+ */
+export async function startScripted(hostSeat: 0 | 1 = 0, handshake = true): Promise<Scripted> {
+  const clock = new FakeClock();
+  const { a: onA, b: onB } = pairOnline(clock);
+  onB.expectAll = true;
+  const storeA = new MemoryStore(FP_A, [{ id: onA.peerId, fp: FP_B }]);
+  const a = await makeSide('A', onA, storeA, clock, 1);
+  expect_(await a.games.challenge(a.peer, { variant: CLOSED4, hostSeat })).toBe('sent');
+  await settle();
+  const gameId = (sentSignals(a)[0] as { gameId: Uint8Array }).gameId;
+  inject(a, { type: 'accept', gameId });
+  await clock.advance(50);
+  const script: Scripted = {
+    clock, a, b: onB, gameId,
+    get link() { return onA.links.at(-1)!; },
+    nextLink: async () => {
+      const n = onA.links.length;
+      for (let i = 0; i < 40 && onA.links.length === n; i++) await clock.advance(1_000);
+      await settle();
+      return onA.links.at(-1)!;
+    },
+    send: async (m) => { await script.link.responder.send(encodeMessage(m)); await settle(); },
+    sendRaw: async (bytes) => { await script.link.responder.send(bytes); await settle(); },
+    received: () => script.link.initiator.sent.map((b) => parseMessage(b, 250)!),
+  };
+  if (handshake) {
+    await script.send({ type: 'hello', gameId, role: 'guest', hostSeat, variant: CLOSED4 });
+    await script.send({ type: 'sync', moves: [] });
+    await script.send({ type: 'ack', n: 0 });
+    await clock.advance(10);
+  }
+  return script;
+}
