@@ -169,6 +169,8 @@ The DO request limit of the free plan ends at 100,000 / 6 = 16,667 games a day, 
 
 ### Relay mode: WebSocket relay or TURN
 
+**Status note of 2026-12-10:** the owner accepted the recommendation of this section on 2026-12-10 (decision R1): the default relay mode is now `ws`. [ADR 0008](0008-relay-mode-websocket-default.md) records the decision, its numbers, the manual test M7 before the first public deploy and what switches the mode back. This section stays as the research behind it; where it, the TL;DR, condition 6 of [Requirements for P7](#requirements-for-p7) or item 8 of [Decided items](#decided-items) say "`turn` until the owner decides", ADR 0008 applies.
+
 On 2026-12-09 the owner added a second relay (owner's decision D12, [Decided items](#decided-items), item 8). The P3 spec lets the signalling Worker relay the encrypted session records of a pair through its Durable Object, as `app` frames on the two players' signalling connections, instead of handing out TURN credentials; the Worker does not implement this yet ([P3 spec](../plans/2026-12-06-signal-worker.spec.md), "Code that must still follow"). The service setting `RELAY_MODE` chooses `turn`, `ws` or `both` and announces it to every client ([P3 spec](../plans/2026-12-06-signal-worker.spec.md), "Relay mode and the WebSocket relay"). The committed default is `turn`, the owner's decision D9, until the owner decides on the recommendation below. In every mode a game tries the direct path first; the mode decides only what carries a relayed game.
 
 **The cost of one honest relayed game of 30 minutes.**

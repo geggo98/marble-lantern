@@ -81,7 +81,7 @@ Names inside `contacts/` may change; the roles and the public functions of this 
 
 ### Database and object stores
 
-The database is `marble-lantern-online`, version 1.
+The database is `marble-lantern-online`. Version 1 has the five object stores of this spec. Version 2 adds the object store `games` of the [P5 spec](2026-12-10-online-game.spec.md), "Storage", through migration step 2.
 
 | Object store | Key | Value | Written by |
 |---|---|---|---|
@@ -90,6 +90,7 @@ The database is `marble-lantern-online`, version 1.
 | `pairings` | `id` = base64url(mailboxId), 43 characters | `PairingRecord` ([Records](#records)) | the runner |
 | `seen` | `id` = base64url(sessionId), 22 characters; index `byTime` on `acceptedAt` | `{ id, acceptedAt }` | `acceptOffer` |
 | `offerCounts` | `contactId` | `{ contactId, day, count }` | `acceptOffer`; contact deletion |
+| `games` (version 2) | `id` = base64url(gameId), 22 characters; index `byContact` on `contactId` | `OnlineGameRecord` of the P5 spec: the whole move history of one online game, its variant, its seats, its end, the contact ID while the contact exists, and the contact's name as `label` | P5's runner; contact deletion; reset of the identity |
 
 The store holds no invite secret of B, no typed SAS entry, no `sasExpected` outside the crypto module's comparison object, no IP address, no SDP and no token.
 
@@ -119,14 +120,14 @@ type PairingRecord =
 | Activation (A step 7, B step 8) | `contacts`, `pairings` | put the contact (replacing one with the same `id` only if `replaceAgreed`), delete the pairing record |
 | Abort | `pairings` | delete the record |
 | `acceptOffer` | `seen`, `offerCounts` | the steps of shared contract rule K5 |
-| Contact deletion | `contacts`, `offerCounts` | delete both entries of the contact |
-| Reset of the identity | `meta` (key `identity` only), `contacts`, `pairings`, `seen`, `offerCounts` | replace the identity; clear `contacts`, `pairings`, `seen`, `offerCounts` |
+| Contact deletion | `contacts`, `offerCounts`, `games` | delete both entries of the contact. For the contact's game records (index `byContact`), the caller's choice decides: `games: 'delete'` deletes them; `games: 'keep'` sets their `contactId` to `null` and keeps everything else, the `label` included. P5 has ended a running game with the contact before ([P5 spec](2026-12-10-online-game.spec.md), "Storage") |
+| Reset of the identity | `meta` (key `identity` only), `contacts`, `pairings`, `seen`, `offerCounts`, `games` | replace the identity; clear `contacts`, `pairings`, `seen`, `offerCounts`; in every game record set `contactId` to `null`, and set a record with the status `running` to `over` with the reason `left`; delete no game record |
 
 A step that calls WebCrypto computes first and opens its transaction afterwards, because an IndexedDB transaction ends when it has no pending request (ADR 0006, "Stored state across tabs", which keeps the steps consistent with the Web Lock instead). After each committed transaction, the store notifies its own listeners and broadcasts the `StoreChange` on the BroadcastChannel `marble-lantern-online-store` (shared contract, rule K8).
 
 ### Migrations and versions
 
-- The store opens the database with the version of the code. In `upgradeneeded` it runs the migration steps from `oldVersion + 1` to the new version in order. Step 1 creates the five stores and the index. A released step never changes; a later version appends a step.
+- The store opens the database with the version of the code. In `upgradeneeded` it runs the migration steps from `oldVersion + 1` to the new version in order. Step 1 creates the five stores and the index. Step 2, defined by the P5 spec, creates the store `games` with its index `byContact` and changes no record of step 1. A released step never changes; a later version appends a step.
 - A migration step uses only synchronous IndexedDB calls inside the upgrade transaction; it calls no WebCrypto function.
 - If the stored version is higher than the code's (an older app after a newer one), the open fails with `VersionError`. The store reports `too-new`, deletes nothing, and the online mode does not start; "Delete all online data" stays available.
 - Every open connection closes itself on `versionchange`, so that another tab can upgrade or delete the database. An open that stays `blocked` for 5,000 ms *(proposal)* is reported as `blocked` to P6, and the open goes on waiting.
@@ -155,7 +156,7 @@ Limits: IndexedDB protects nothing against code of the same origin or a copied p
 | Go online, Go offline (ADR 0007, rows S13 and S14) | P6 calls `openOnline()` or `leaveOnline()` of P4 (P4 spec, "Activation per page load and per tab"). This module writes nothing for either | everything | P4's connection, only after the click |
 | Withdrawal (switch off; "Turn it off" in W-CHANGE) | 1. If an online instance runs, the caller calls `leaveOnline()`, which calls its `shutdown()` (P4 spec, "Consent gate"); in the paused state of ADR 0007, row S4, none runs. 2. The caller calls `optOut()`, which writes one transaction: `onlineMode = false`, `withdrawnAt = now` | every record; the user can turn the mode on again, which asks for consent again | none |
 | Delete all online data | 1. the caller's `shutdown()`. 2. Broadcast `deleted` on the store channel, so every tab shuts down and closes its database connection. 3. Close the own connection and call `indexedDB.deleteDatabase('marble-lantern-online')`. 4. If the deletion stays `blocked` for 5,000 ms *(proposal)*, report `blocked`; the request goes on and completes when the other connections close | the offline games and the offline settings, which live elsewhere | none: no mailbox delete, no request of any kind (ADR 0007, row D6) |
-| Reset online identity | 1. For each pairing record on A's side (`invite`, or `comparing` with role `inviter`), one `MailboxPort.deleteOnce` with its `capA`; the runner waits for these at most 5,000 ms in total and ignores their outcomes. 2. `generateIdentity()`. 3. One transaction of [Transactions](#transactions), row "Reset of the identity". 4. Broadcast `identity`, `contacts` and `pairings` | the consent record, the online mode, the global settings, the flag of row S9, the online games | the deletes of step 1 only |
+| Reset online identity | 1. For each pairing record on A's side (`invite`, or `comparing` with role `inviter`), one `MailboxPort.deleteOnce` with its `capA`; the runner waits for these at most 5,000 ms in total and ignores their outcomes. 2. `generateIdentity()`. 3. One transaction of [Transactions](#transactions), row "Reset of the identity". 4. Broadcast `identity`, `contacts` and `pairings` | the consent record, the online mode, the global settings, the flag of row S9, the online games with all their moves and labels, but without contact IDs | the deletes of step 1 only |
 
 Origin:
 
@@ -197,7 +198,7 @@ export function openStore(clock?: Clock): Promise<ContactsStore>;         // rej
 export interface ContactsStore extends StorePort {                        // StorePort: shared contract
   setSettings(patch: Partial<Pick<OnlineSettings, 'hideIp' | 'lobbyOnly'>>): Promise<void>;
   renameContact(id: string, name: string): Promise<void>;
-  deleteContact(id: string): Promise<void>;
+  deleteContact(id: string, opts: { games: 'keep' | 'delete' }): Promise<void>; // the player's answer to the question of ADR 0007, "Controls", row "Delete contact"
   setContactSettings(id: string, patch: Partial<Pick<ContactRecord, 'hidePresence' | 'ipChoice'>>): Promise<void>;
   health(): Promise<{ state: 'ok' | 'too-new' | 'identity-damaged' | 'blocked'; skippedContacts: number }>;
 }
@@ -205,6 +206,8 @@ export function storageRisk(): Promise<'ios-safari-tab' | 'not-persisted' | 'per
 ```
 
 `optIn` is the only function that creates the database; P6 calls it from the tap on "Turn on online mode" or "Keep online mode on", and then calls `openOnline()` of P4 in the same handler, because that tap is the activation click of the page load (P4 spec, "Activation per page load and per tab", rule 5). `optIn` itself starts no connection. P6 calls `optOut` from the Online mode switch and from "Turn it off" in W-CHANGE, which acts like the switch (ADR 0007, "Consent record and versioning"). `optOut` is a standalone function and no method of `ContactsStore`, because `openStore()` rejects in the paused state of ADR 0007, row S4. In that state the stored consent version is lower than `CONSENT_VERSION`. `deleteAllOnlineData` works while the online mode is off, because the "Online privacy" page offers it then if online data are stored (ADR 0007, "Controls"). The reset lives in the pairing API, because it needs the `MailboxPort` ([Pairing API](#pairing-api-for-p6)).
+
+`deleteContact` has no default for `games`. P6 asks the player each time before it calls it, with "Keep the games" as the preselected answer (owner decision R6 of 2026-12-10; ADR 0007, "Controls", row "Delete contact"; P5 spec, "Storage"). Origin: owner decision R6 of 2026-12-10, "deleting a contact asks the user whether the games with that contact are deleted too". Rationale: a required argument makes every caller pass the player's answer, so no code path deletes saved games silently. Limits: the store deletes or keeps all games of the contact together; a single game is deleted through P5's `deleteGame`.
 
 ## Invites
 
@@ -533,7 +536,7 @@ Each criterion is a test in `web/` unless it says otherwise. Expected values com
 | 6 | `deleteAllOnlineData()`: afterwards the database does not exist; a second store instance received `deleted` and closed its connection; no `MailboxPort` call happened; with a second connection that ignores `versionchange`, the call reports `blocked` after 5,000 ms and completes when that connection closes | ADR 0007, "Controls", row "Delete all online data", row D6 |
 | 7 | Reset: the new identity has another fingerprint and another installation secret; `contacts`, `pairings`, `seen` and `offerCounts` are empty; the consent record, the settings and an object store added by a test migration keep their content; `deleteOnce` was called once for each A-side record with its `capA` and never for a B-side record; the reset completes within 5,000 ms when `deleteOnce` never resolves | ADR 0007, "Controls", row "Reset online identity"; ADR 0006, "Key storage", "Abort" |
 | 8 | `acceptOffer`: a new session ID gives `accepted`; the same ID within 900,000 ms gives `replay`, at 900,001 ms `accepted` again; the 50th offer of a contact on one UTC day gives `accepted`, the 51st `limit`, and the first of the next day `accepted`; `replay` and `limit` leave `seen` and `offerCounts` unchanged | ADR 0006, "Signalling blobs" (seen-set of 15 minutes, 50 offers a day); shared contract, rule K5 |
-| 9 | Migrations: a database of version 1 with one record in each store opens unchanged; a database of version 2 gives `too-new` and keeps every record; a connection that receives `versionchange` closes | [Migrations and versions](#migrations-and-versions) |
+| 9 | Migrations: a database of version 1 with one record in each store opens with every record unchanged; a database of a version one above the code's gives `too-new` and keeps every record; a connection that receives `versionchange` closes. Once the P5 spec's step 2 exists, the code's version is 2, and its criterion 30 checks the migration from version 1 | [Migrations and versions](#migrations-and-versions) |
 | 10 | Validation: a damaged identity gives `identity-damaged`; contact records with a wrong `id`, a bundle that does not match `fp`, a 31-byte `pairSecret` or an empty name are skipped and counted, and `contacts()` returns only the valid ones | [Validation on load](#validation-on-load) |
 | 11 | `storageRisk()` returns `ios-safari-tab` for the iPhone Safari user agent without standalone mode, `persisted` and `not-persisted` from a fake `navigator.storage.persisted`, and `unknown` without `navigator.storage`; it writes nothing | ADR 0006, decided item 8; ADR 0007, rows S2 and S2b |
 | 39 | No setting or stored flag turns the online mode on. (a) Schema: after opt-in, each setter, `setContactSettings`, a pairing and withdrawal, the `meta` record `settings` holds exactly the four fields of `OnlineSettings`, `consent` exactly the five of `ConsentRecord`, and each contact exactly the eight of `ContactRecord`; seen red against a store that writes one extra field. (b) Behaviour: with a current consent and `onlineMode: true`, for each of the 8 combinations of `hideIp`, `lobbyOnly` and `relayNoticeShown` and for a contact with each value of `hidePresence` and `ipChoice`, calling `probeConsent()`, `openStore()`, every setter and `optIn()`, and broadcasting each `StoreChange` kind, records no call on spies of `WebSocket`, `RTCPeerConnection`, `fetch`, `XMLHttpRequest`, `EventSource` and `navigator.sendBeacon`, and no call of a fake `MailboxPort`. (c) A runner from `createPairing` with a stored pairing of each phase and a fake `MailboxPort` that never reports `onAvailable` makes no `write`, `read`, `deleteOnce` or `needPairing` call within 10 minutes of fake time while no watch is held. (d) Static: no file under `web/src/online/contacts/` imports `gate.ts` or names `openOnline`; seen red against a planted import | owner decision D8 of 2026-12-08 ("the consent stays a stored, versioned record, but it never switches online by itself"; "there is no 'remember my choice' for going online"); ADR 0007, "What the app never does", item 13 |
@@ -608,7 +611,8 @@ The owner runs them on real devices; no simulator is used.
 | Item | Value |
 |---|---|
 | Location | `web/src/online/contacts/`; tests next to the code; the join page in `web/join/index.html` with the entry `web/src/join-main.ts` |
-| Database | `marble-lantern-online`, version 1, the five object stores of [Database and object stores](#database-and-object-stores) |
+| Database | `marble-lantern-online`, the five object stores of [Database and object stores](#database-and-object-stores) in version 1, and the store `games` of the P5 spec in version 2 |
+| Contact deletion | deletes or keeps the contact's games by the player's answer, which P6 asks for each time; nothing preselects deleting (owner decision R6 of 2026-12-10) |
 | QR | hand-written, byte mode, level M, versions 1 to 13; oracle `uqr` as a dev dependency |
 | Dev dependencies | `fake-indexeddb` and `uqr`, under [Supply chain](#supply-chain) |
 | Crypto addition | `restoreInviterState`, `restorePendingPairing`, `restoreComparison` |
@@ -637,4 +641,4 @@ The order of the work of P2 and P4 is in the [P4 spec, "Work order of P2 and P4"
 - **ADR 0006, "Consequences", bullet P2:** the join page, the paste field, the share text, the limit of 96 and the storage of pending pairings are here. The bullet P4 says since 2026-12-08 that P2's runner issues the 5-second reads.
 - **ADR 0007, row D14:** the online data on the device live in IndexedDB only; this module writes no `localStorage` key.
 - **`docs/supply-chain.md`:** no table change is needed for two dev dependencies in `web/`; the build report records them.
-- **P5 spec (not yet written):** online games go into this database, in an object store that P5 adds with a migration step.
+- **P5 spec:** written on 2026-12-10 ([2026-12-10-online-game.spec.md](2026-12-10-online-game.spec.md)). Its section "Storage" defines migration step 2, the store `games`, `OnlineGameRecord` and `GameStorePort`, which this spec's rows for `games`, "Contact deletion" and "Reset of the identity" follow since the owner's decisions of 2026-12-10.
