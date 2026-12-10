@@ -1,4 +1,4 @@
-"""Writes web/design/online/index.html and the ten flow pages. Run: python3 build.py"""
+"""Writes web/design/online/index.html and one page per flow. Run: python3 build.py"""
 import html
 import json
 import pathlib
@@ -8,11 +8,13 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from core import sprite  # noqa: E402
 import flows_a  # noqa: E402
 import flows_b  # noqa: E402
+import flows_c  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parents[2]
 
 FLOWS = [flows_a.flow1(), flows_a.flow2(), flows_a.flow3(), flows_a.flow4(), flows_a.flow5(),
-         flows_b.flow6(), flows_b.flow7(), flows_b.flow8(), flows_b.flow9(), flows_b.flow10()]
+         flows_b.flow6(), flows_b.flow7(), flows_b.flow8(), flows_b.flow9(), flows_b.flow10(),
+         flows_c.flow11(), flows_c.flow12()]
 
 
 def anchor(state_id):
@@ -74,7 +76,7 @@ def index_page():
                      f'<p class="mock-note">{html.escape(f["intro"])}</p><ol>{rows}</ol></section>')
     n = sum(len(f['states']) for f in FLOWS)
     intro = (f'<div class="mock-intro"><h1>Online mode: screens and states</h1>'
-             f'<p>The design of the opt-in online mode of Marble Lantern: {n} states in ten flows, each in English and German, light and dark, on a phone and on a desktop. '
+             f'<p>The design of the opt-in online mode of Marble Lantern: {n} states in {len(FLOWS)} flows, each in English and German, light and dark, on a phone and on a desktop. '
              'Use the bar at the top to switch language, theme and frame size; the choice travels with every link. '
              'Every state names the spec criterion or ADR row it shows. Sample contacts are labels a player would type ("Grandma", "Office"); '
              '"game.example" stands for the web address of the app.</p></div>')

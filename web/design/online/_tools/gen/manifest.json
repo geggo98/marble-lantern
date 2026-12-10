@@ -168,8 +168,18 @@
    },
    {
     "id": "4.8",
-    "name": "Delete contact: confirmation",
+    "name": "Delete contact: keep or delete the saved games",
     "anchor": "s4-8"
+   },
+   {
+    "id": "4.10",
+    "name": "Delete contact without saved games",
+    "anchor": "s4-10"
+   },
+   {
+    "id": "4.11",
+    "name": "Delete contact during a game with this contact",
+    "anchor": "s4-11"
    },
    {
     "id": "4.9",
@@ -326,7 +336,7 @@
   "states": [
    {
     "id": "7.1",
-    "name": "Challenge a contact: first game, W-IP",
+    "name": "Challenge a contact: new game, first game with this contact, W-IP",
     "anchor": "s7-1"
    },
    {
@@ -366,7 +376,7 @@
    },
    {
     "id": "7.9",
-    "name": "Incoming challenge, first game with this contact",
+    "name": "Incoming challenge: new game, first game with this contact",
     "anchor": "s7-9"
    },
    {
@@ -381,7 +391,7 @@
    },
    {
     "id": "7.12",
-    "name": "Hidden IP address, relay not available: line A",
+    "name": "Relay mode turn: relay not available: line A",
     "anchor": "s7-12"
    },
    {
@@ -401,12 +411,12 @@
    },
    {
     "id": "7.16",
-    "name": "WebSocket relay: pair budget used up: line E",
+    "name": "Relay mode ws (default): pair budget used up: line E",
     "anchor": "s7-16"
    },
    {
     "id": "7.17",
-    "name": "WebSocket relay: time or data limit: line F",
+    "name": "Relay mode ws (default): time or data limit: line F",
     "anchor": "s7-17"
    },
    {
@@ -443,6 +453,26 @@
     "id": "7.24",
     "name": "A stopped game ends before a new one",
     "anchor": "s7-24"
+   },
+   {
+    "id": "7.25",
+    "name": "Challenge a contact: continued game from ply 9",
+    "anchor": "s7-25"
+   },
+   {
+    "id": "7.26",
+    "name": "Continued challenge sent, waiting for the answer",
+    "anchor": "s7-26"
+   },
+   {
+    "id": "7.27",
+    "name": "Incoming challenge: continued game",
+    "anchor": "s7-27"
+   },
+   {
+    "id": "7.28",
+    "name": "Both challenged each other at the same time",
+    "anchor": "s7-28"
    }
   ]
  },
@@ -452,7 +482,7 @@
   "states": [
    {
     "id": "8.1",
-    "name": "Online game, your move, direct connection",
+    "name": "Online game, your move, direct connection; no engine help",
     "anchor": "s8-1"
    },
    {
@@ -462,13 +492,18 @@
    },
    {
     "id": "8.3",
-    "name": "Relayed connection: the label \"Via Cloudflare\"",
+    "name": "Relayed connection: the label \"Via Cloudflare\", in relay mode ws (default) and turn",
     "anchor": "s8-3"
    },
    {
     "id": "8.4",
-    "name": "Connection interrupted, the app restores it",
+    "name": "Connection interrupted, the app restores it; your move is allowed",
     "anchor": "s8-4"
+   },
+   {
+    "id": "8.24",
+    "name": "A move made during the connection restart",
+    "anchor": "s8-24"
    },
    {
     "id": "8.5",
@@ -491,13 +526,18 @@
     "anchor": "s8-8"
    },
    {
+    "id": "8.25",
+    "name": "Relay mode ws: the server connection ended, so the game waits",
+    "anchor": "s8-25"
+   },
+   {
     "id": "8.9",
     "name": "Relayed game reached its limit",
     "anchor": "s8-9"
    },
    {
     "id": "8.10",
-    "name": "Opponent resigned",
+    "name": "Opponent resigned: analysis back, continue or copy the link",
     "anchor": "s8-10"
    },
    {
@@ -583,8 +623,13 @@
    },
    {
     "id": "9.3",
-    "name": "Online privacy: tab online, IP address hidden, costs opened",
+    "name": "Online privacy: IP address hidden, costs opened, relay mode ws (default)",
     "anchor": "s9-3"
+   },
+   {
+    "id": "9.8",
+    "name": "Online privacy: costs in relay mode turn",
+    "anchor": "s9-8"
    },
    {
     "id": "9.4",
@@ -659,8 +704,110 @@
    },
    {
     "id": "10.10",
-    "name": "Relay: daily limit for all players used up",
+    "name": "Relay mode turn: daily limit for all players used up",
     "anchor": "s10-10"
+   }
+  ]
+ },
+ {
+  "flow": "11-continue",
+  "title": "11. Continue a position and reload",
+  "states": [
+   {
+    "id": "11.1",
+    "name": "From a finished game: \"Continue this game?\" at the last ply",
+    "anchor": "s11-1"
+   },
+   {
+    "id": "11.2",
+    "name": "Stepped back to ply 9: \"How could I have won?\"",
+    "anchor": "s11-2"
+   },
+   {
+    "id": "11.3",
+    "name": "Continued against the engine: all analysis is available",
+    "anchor": "s11-3"
+   },
+   {
+    "id": "11.4",
+    "name": "During a live game: the menu offers \"Continue from here\" in a new tab",
+    "anchor": "s11-4"
+   },
+   {
+    "id": "11.5",
+    "name": "A game link opened in a new tab, online mode on",
+    "anchor": "s11-5"
+   },
+   {
+    "id": "11.6",
+    "name": "A game link opened while the online mode is off",
+    "anchor": "s11-6"
+   },
+   {
+    "id": "11.7",
+    "name": "Challenge a contact from an offline tab: \"Go online\" first",
+    "anchor": "s11-7"
+   },
+   {
+    "id": "11.8",
+    "name": "Challenge a contact from a second tab: the live game in the first tab would stop",
+    "anchor": "s11-8"
+   },
+   {
+    "id": "11.9",
+    "name": "Challenge a contact: the contact list, online",
+    "anchor": "s11-9"
+   },
+   {
+    "id": "11.10",
+    "name": "After a reload: the board returns from the address",
+    "anchor": "s11-10"
+   }
+  ]
+ },
+ {
+  "flow": "12-saved",
+  "title": "12. Finished games: keep, link, delete",
+  "states": [
+   {
+    "id": "12.1",
+    "name": "Finished games: the list",
+    "anchor": "s12-1"
+   },
+   {
+    "id": "12.2",
+    "name": "Finished games: link copied",
+    "anchor": "s12-2"
+   },
+   {
+    "id": "12.3",
+    "name": "Finished games: one game deleted",
+    "anchor": "s12-3"
+   },
+   {
+    "id": "12.4",
+    "name": "Delete all finished games: confirmation",
+    "anchor": "s12-4"
+   },
+   {
+    "id": "12.5",
+    "name": "Finished games after the storage-pressure sweep",
+    "anchor": "s12-5"
+   },
+   {
+    "id": "12.6",
+    "name": "Finished games: none yet",
+    "anchor": "s12-6"
+   },
+   {
+    "id": "12.7",
+    "name": "A finished game that could not be saved",
+    "anchor": "s12-7"
+   },
+   {
+    "id": "12.8",
+    "name": "Open a saved game: the dialog with every ply",
+    "anchor": "s12-8"
    }
   ]
  }

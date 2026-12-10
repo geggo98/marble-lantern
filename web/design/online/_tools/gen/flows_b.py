@@ -176,12 +176,39 @@ def strip_c():
     return conn('online', compact=True)
 
 
-def challenge(kind='first'):
-    facts_html = facts(GAME_FACTS)
-    choose = f'<a class="ml-ol-back" href="#">{icon("i-edit")}{t("Change the game", "Spiel ändern")}</a>'
+VARIANT_FACTS = GAME_FACTS[:3]
+PLY = 9  # the start ply of the continued games in the examples
+YOU_NEXT = ('You move next.', 'Du bist als Nächstes am Zug.')
+THEY_NEXT = (f'{N0} moves next.', f'{N1} ist als Nächstes am Zug.')
+
+
+def side_choice(mover=True):
+    """The host of a continued game chooses the side (game spec, "Continuing a position", row Seats). Native radios."""
+    nm = uid('side')
+    opts = [(True, ('The side on move', 'Die Seite am Zug'), YOU_NEXT), (False, ('The other side', 'Die andere Seite'), THEY_NEXT)]
+    rows = ''
+    for val, (en, de), (nen, nde) in opts:
+        rid = uid('r')
+        ch = ' checked' if val == mover else ''
+        rows += (f'<label class="ml-ol-radio" for="{rid}"><input type="radio" name="{nm}" id="{rid}"{ch}>'
+                 f'<span><b>{t(en, de)}</b> <span class="ml-ol-muted">{t(nen, nde)}</span></span></label>')
+    return (f'<fieldset class="ml-ol-fieldset"><legend class="ml-ol-field__label">{t("Your side", "Deine Seite")}</legend>'
+            f'<!-- accent-color on the radios: not Baseline Widely available (Safari 26.2) -->{rows}</fieldset>')
+
+
+ANSWER_IN = (f'{N0} has 2 minutes to answer, counted from when the challenge arrives.',
+             f'{N1} hat 2 Minuten Zeit für die Antwort, gezählt ab dem Eintreffen der Herausforderung.')
+
+
+def challenge(kind='first', game='new'):
     ip = w_ip() if kind == 'first' else ip_line(kind)
-    limit = f'<p class="ml-ol-muted">{t(f"{N0} has 2 minutes to answer.", f"{N1} hat 2 Minuten Zeit für die Antwort.")}</p>'
-    body = f'{strip_c()}{facts_html}{choose}{ip}{limit}'
+    limit = f'<p class="ml-ol-muted">{t(*ANSWER_IN)}</p>'
+    if game == 'new':
+        choose = f'<a class="ml-ol-back" href="#">{icon("i-edit")}{t("Change the game", "Spiel ändern")}</a>'
+        body = f'{strip_c()}{kind_marker("new")}{facts(GAME_FACTS)}{choose}{ip}{limit}'
+    else:
+        # the variant is the source's and cannot change (game spec, "Continuing a position", row Variant)
+        body = f'{strip_c()}{kind_marker("continued", PLY)}{preview(PLY)}{facts(VARIANT_FACTS)}{side_choice()}{ip}{limit}'
     return dialog(t(f'Challenge {N0}', f'{N1} herausfordern'), body,
                   stack(btn('Send challenge', 'Herausforderung senden', kind='primary', ic='i-play'), btn('Cancel', 'Abbrechen')))
 
@@ -199,21 +226,43 @@ NOT_STARTED = {
 }
 
 
-def challenge_wait(outcome=None, left=94):
+def challenge_wait(outcome=None, left=94, game='new'):
     if outcome is None:
-        m = (msg(f'<span class="ml-ol-who"><span class="ml-spinner" aria-hidden="true"></span>{t(f"Waiting for {N0} to answer.", f"Warte auf die Antwort von {N1}.")}</span>', ic='i-wait')
+        if game == 'new':
+            line = t(f'You challenged {N0} to a new game. Waiting for the answer.', f'Du hast {N1} zu einem neuen Spiel herausgefordert. Warte auf die Antwort.')
+        else:
+            line = t(f'You challenged {N0} to continue a game from ply {PLY}. Waiting for the answer.',
+                     f'Du hast {N1} herausgefordert, ein Spiel ab Halbzug {PLY} fortzusetzen. Warte auf die Antwort.')
+        m = (msg(f'<span class="ml-ol-who"><span class="ml-spinner" aria-hidden="true"></span><span>{line}</span></span>', ic='i-wait')
              + countdown(f'The challenge ends in {left} seconds.', f'Die Herausforderung endet in {left} Sekunden.'))
         foot = stack(btn('Withdraw challenge', 'Herausforderung zurückziehen'))
     else:
         m = msg(t(*NOT_STARTED[outcome]), ic='i-info')
         foot = stack(btn('Back to the lobby', 'Zurück zur Lobby', kind='primary'))
-    return dialog(t(f'Challenge {N0}', f'{N1} herausfordern'), f'{strip_c()}{facts(GAME_FACTS)}{m}', foot)
+    head = kind_marker('new') if game == 'new' else kind_marker('continued', PLY)
+    fx = facts(GAME_FACTS) if game == 'new' else facts(VARIANT_FACTS)
+    return dialog(t(f'Challenge {N0}', f'{N1} herausfordern'), f'{strip_c()}{head}{fx}{m}', foot)
 
 
-def incoming(first=True, left=102):
+def incoming(first=True, left=102, game='new', crossed=False):
+    """W-CHALLENGE of ADR 0007 with the wording of the game spec, "Draft texts for P6": the kind first,
+    for a continued game the board of the start position above the text; the button "Accept" (R2)."""
     ip = w_ip() if first else ip_line('direct')
-    body = (f'{strip_c()}<p>{t(f"{N0} wants to play this game with you:", f"{N1} möchte dieses Spiel mit dir spielen:")}</p>{facts(GAME_FACTS)}{ip}'
-            + countdown(f'Answer within 2 minutes. The challenge ends in {left} seconds.', f'Antworte innerhalb von 2 Minuten. Die Herausforderung endet in {left} Sekunden.'))
+    cross = ''
+    if crossed:
+        cross = msg(t(f"You and {N0} challenged each other at the same time. Your challenge was withdrawn; you can answer {P0} challenge.",
+                      f'Du und {N1} habt euch gleichzeitig herausgefordert. Deine Herausforderung wurde zurückgezogen; du kannst die von {N1} beantworten.'), ic='i-info', role='note')
+    if game == 'new':
+        top = kind_marker('new')
+        text = t(f'{N0} challenges you to a new game. {N0} begins.', f'{N1} fordert dich zu einem neuen Spiel heraus. {N1} beginnt.')
+        fx = facts(GAME_FACTS)
+    else:
+        top = kind_marker('continued', PLY) + preview(PLY)
+        text = t(f'{N0} challenges you to continue a game from ply {PLY}, shown above. This is not a new game. You move next.',
+                 f'{N1} fordert dich heraus, ein Spiel ab Halbzug {PLY} fortzusetzen, wie oben gezeigt. Das ist kein neues Spiel. Du bist als Nächstes am Zug.')
+        fx = facts(VARIANT_FACTS)
+    body = (f'{strip_c()}{cross}{top}<p>{text}</p>{fx}{ip}'
+            + countdown(f'The challenge ends in {left} seconds.', f'Die Herausforderung endet in {left} Sekunden.'))
     return dialog(t(f'{N0} challenges you', f'{N1} fordert dich heraus'), body,
                   pair(btn('Accept', 'Annehmen', kind='primary'), btn('Decline', 'Ablehnen')))
 
@@ -227,7 +276,7 @@ def incoming_expired():
 
 def incoming_on_play():
     from flows_a import play_screen
-    body = (f'<p class="ml-ol-toast__title">{icon("i-play")}<span>{t(f"{N0} challenges you to a game.", f"{N1} fordert dich zu einem Spiel heraus.")}</span></p>'
+    body = (f'<p class="ml-ol-toast__title">{icon("i-new")}<span>{t(f"{N0} challenges you to a new game.", f"{N1} fordert dich zu einem neuen Spiel heraus.")}</span></p>'
             f'<p class="ml-ol-muted">{t("Your game against the engine stays as it is. The challenge ends in 102 seconds.", "Dein Spiel gegen die Engine bleibt, wie es ist. Die Herausforderung endet in 102 Sekunden.")}</p>'
             + pair(btn('Show', 'Ansehen', kind='primary'), btn('Decline', 'Ablehnen')))
     return play_screen('online', overlay=toast(body))
@@ -290,11 +339,13 @@ def suspended_first():
 
 def flow7():
     states = [
-        S('7.1', 'Challenge a contact: first game, W-IP', f'ADR 0007 row S7; W-IP; label table (challenge screen); {GS}, "Host, guest and what the host decides"',
+        S('7.1', 'Challenge a contact: new game, first game with this contact, W-IP', f'ADR 0007 row S7; W-IP; label table (challenge screen); {GS}, "Host, guest and what the host decides", App signals (CHALLENGE kind new); owner decision R5',
           challenge('first'),
+          'The label "New game" comes first (R5): an outlined label with a plus. A continued game has a solid label with a fork instead (7.25), so the two differ in shape and fill, not only in words. '
           'The IP notice is part of the challenge screen (design rule 1), not a dialog of its own. Sending stores the choice for this contact: hidden if the box is ticked, direct if not. '
           'The game rows come from the start dialog; "Change the game" opens its choices. The challenger is the host and chooses the variant and the seat; seat 0 begins, so "Who begins" '
-          'is the host\'s choice, and P6 may offer "random". The compact strip at the top shows the connection that the dialog needs.'),
+          'is the host\'s choice, and P6 may offer "random". The answer window counts from the arrival (R3), so the line under the notice says so. '
+          'The compact strip at the top shows the connection that the dialog needs.'),
         S('7.2', 'Challenge with a stored choice: direct', 'ADR 0007 row S8',
           challenge('direct'),
           'One line instead of the notice; "Change" opens the contact page switch.'),
@@ -303,9 +354,10 @@ def flow7():
         S('7.4', 'Challenge while "Hide your IP address in all games" is on', 'ADR 0007 "Controls", paragraph after the table; rows S7, S8',
           challenge('global'),
           'No IP notice: the global setting wins. "Change" leads to Online privacy.'),
-        S('7.5', 'Challenge sent, waiting for the answer', f'{GS}, phase challenging (answerBy), rule 5 (120,000 ms), "Draft texts for P6"',
+        S('7.5', 'Challenge sent, waiting for the answer', f'{GS}, phase challenging (answerBy), rule 5 (120,000 ms counted from the arrival), "Draft texts for P6", row "challenging, new game"; owner decision R3',
           challenge_wait(),
-          'The remaining time counts down from 120 seconds. It is plain text, not a live region, so a screen reader reads the current value when the user reaches it. '
+          'The host counts down to the guest\'s end: 120 seconds after the service handed the challenge to the guest\'s connection, because the guest\'s window starts at the arrival (R3). '
+          'The remaining time is plain text, not a live region, so a screen reader reads the current value when the user reaches it. '
           '"Withdraw challenge" calls cancelChallenge().'),
         S('7.6', 'Challenge declined', f'{GS}, over, not-started, detail declined; "Draft texts for P6"',
           challenge_wait('declined'), ''),
@@ -314,20 +366,22 @@ def flow7():
           'The host sends CANCEL "no answer in time" at 120 seconds; the guest\'s prompt ends at the same time on its own clock.'),
         S('7.8', 'The contact went offline meanwhile', f'{GS}, rule 1 (probe before each challenge, result offline); P4 spec, "Presence" (no_peer counts as offline)',
           challenge_wait('offline'), ''),
-        S('7.9', 'Incoming challenge, first game with this contact', f'ADR 0007 row S7 (the player accepts a challenge); W-IP; {GS}, rule 5',
+        S('7.9', 'Incoming challenge: new game, first game with this contact', f'ADR 0007 rows S7, S19; W-CHALLENGE; W-IP; {GS}, rules 5 and 7, "Draft texts for P6", row "incoming challenge, new game"; owner decisions R2, R3, R5',
           incoming(True),
-          'Accepting stores the IP choice like sending does. "Accept" is the primary action; this is a game choice, not a consent. '
-          'The time limit stands in the dialog, so the user can plan the reading of W-IP (WCAG 2.1 SC 2.2.1). The limit cannot be extended, '
-          'because the other player waits for the answer in real time; 120 seconds leave room to read the notice.'),
-        S('7.10', 'Incoming challenge during an offline game', f'{GS}, "Draft texts for P6", row "incoming challenge"; ADR 0007, "Controls", row "Show me online only in the lobby"',
+          'The label "New game" stands first, before the text. Accepting stores the IP choice like sending does. The button says "Accept", in German "Annehmen" (R2); '
+          'it is the primary action, because this is a game choice, not a consent. The 120 seconds count from the arrival on this device (R3), so a slow way through the server '
+          'never shortens the time to read W-IP. The time limit stands in the dialog, so the user can plan the reading (WCAG 2.1 SC 2.2.1). The limit cannot be extended, '
+          'because the other player waits for the answer in real time.'),
+        S('7.10', 'Incoming challenge during an offline game', f'{GS}, "Draft texts for P6", row "incoming challenge, new game"; ADR 0007, "Controls", row "Show me online only in the lobby"; owner decision R5',
           incoming_on_play(),
           'A non-modal notice over the top edge of the screen: it moves nothing, never covers the action bar, and keeps "Show" and "Decline" far from "New game". '
+          'Its first sentence says "new game"; for a continued game it says "to continue a game from ply 9", and "Show" opens 7.27 with the board. '
           'Product: popover="manual" in a region "Notifications"; the app\'s announcer reads its text once. '
           'Challenges arrive outside the lobby only while "Show me online only in the lobby" is off; with it on, the player receives challenges only while the lobby is open.'),
         S('7.11', 'Starting the game', f'{GS}, phase starting, "Draft texts for P6"; P4 spec, SessionState signalling, connecting, handshake, open',
           starting(),
           'Four steps with a check, a spinner and an empty dot: state is never colour alone. "Cancel" calls leave(), which sends CANCEL "withdrawn".'),
-        S('7.12', 'Hidden IP address, relay not available: line A', 'ADR 0007 row S10; W-RELAY-BUSY line A (turn_unavailable); design rule 7',
+        S('7.12', 'Relay mode turn: relay not available: line A', 'ADR 0007 row S10; W-RELAY-BUSY line A (turn_unavailable, relay mode turn); ADR 0008 (turn is the alternative mode); design rule 7',
           relay_busy('A'),
           'The app never falls back to a direct path on its own (design rule 7). Both answers weigh the same. The local time of 00:00 UTC is filled in (here 01:00 for Central European Time).'),
         S('7.13', 'Relay busy or asked too often: line B', 'ADR 0007 W-RELAY-BUSY line B (rate_limited, turn_busy)',
@@ -336,9 +390,9 @@ def flow7():
           relay_busy('C'), ''),
         S('7.15', 'Relayed connection failed: line D', 'ADR 0007 W-RELAY-BUSY line D',
           relay_busy('D'), ''),
-        S('7.16', 'WebSocket relay: pair budget used up: line E', 'ADR 0007 W-RELAY-BUSY line E (room_unavailable)',
+        S('7.16', 'Relay mode ws (default): pair budget used up: line E', 'ADR 0007 W-RELAY-BUSY line E (room_unavailable, relay mode ws); ADR 0008 (ws is the default since 2026-12-10, owner decision R1)',
           relay_busy('E'), ''),
-        S('7.17', 'WebSocket relay: time or data limit: line F', 'ADR 0007 W-RELAY-BUSY line F',
+        S('7.17', 'Relay mode ws (default): time or data limit: line F', 'ADR 0007 W-RELAY-BUSY line F (relay mode ws); ADR 0008',
           relay_busy('F'), ''),
         S('7.18', 'Starting: the first try failed, the app keeps trying', f'{GS}, rule 10 (start window 300,000 ms), "Sessions and reconnect" (attempts every 15,000 ms, "Try later")',
           start_retrying(),
@@ -360,16 +414,40 @@ def flow7():
         S('7.24', 'A stopped game ends before a new one', f'{GS}, rule 6; "Draft texts for P6", last row',
           suspended_first(),
           'Shown before "Send challenge" or "Accept" while a suspended game exists. Product: focus starts on Cancel.'),
+        S('7.25', 'Challenge a contact: continued game from ply 9', f'{GS}, "Continuing a position" (rows Variant, Seats, Result online), App signals (CHALLENGE kind continued with the start position), rule 13; owner decisions R4, R5',
+          challenge('direct', game='continued'),
+          'Reached from "Challenge a contact" in the dialog "Continue this game?" (flow 11). The solid label "Continued game, from ply 9" comes first, then the board of the start position '
+          'with its ply in the corner. The variant rows have no "Change the game": the moves of the source may be illegal under another variant. The host chooses the side with two native radios; '
+          'the side on move is preselected, as in the dialog. Before sending, the app checks the position with the engine (rule 13); only a playable position goes out.'),
+        S('7.26', 'Continued challenge sent, waiting for the answer', f'{GS}, "Draft texts for P6", row "challenging, continued game"; rule 5; owner decisions R3, R5',
+          challenge_wait(game='continued', left=117),
+          'The same wait as 7.5; the label and the sentence name the continued game and its ply.'),
+        S('7.27', 'Incoming challenge: continued game', f'ADR 0007 row S19, W-CHALLENGE (continued game); {GS}, "Draft texts for P6", row "incoming challenge, continued game", rule 13; owner decisions R2, R3, R5',
+          incoming(False, left=114, game='continued'),
+          'The label comes first, then the board of the start position, then the text: "shown above" points at that board, and "This is not a new game" says it once more in words. '
+          'The guest sees only a position that its own engine accepted (rule 13); an illegal or finished history gets a decline and no prompt. '
+          'The board is inert and has a text alternative with the ply; the ply number also stands in the text, so nobody needs the picture.'),
+        S('7.28', 'Both challenged each other at the same time', f'{GS}, rule 9 (glare), "Draft texts for P6", row "not-started, crossed"',
+          incoming(False, left=117, game='continued', crossed=True),
+          'The side that yields sees the kept challenge with its kind and position, and the note above it. It never accepts by itself.'),
     ]
     return dict(slug='07-challenge', title='7. Challenge, accept, decline and start',
-                intro='A game starts with a challenge to an online contact. The challenge screen holds the IP notice before the first game with each contact (ADR 0007, rows S7 to S10). '
+                intro='A game starts with a challenge to an online contact. The challenge says first whether the game is new or continued; a continued game shows its start position and ply (owner decision R5). '
+                      'The answer button is "Accept" ("Annehmen"), and the two minutes count from the arrival (R2, R3). The challenge screen holds the IP notice before the first game with each contact (ADR 0007, rows S7 to S10). '
                       'Phases, end reasons and draft texts come from the online-game spec (docs/plans/2026-12-10-online-game.spec.md, "What each side sees").',
                 states=states)
 
 
 # ================================================================== flow 8: the game screen
 
-def game_screen(strip, turn='you', result='', chip='online', inert=False, note='', status=None):
+CONTINUE = ('Continue from here', 'Ab hier weiterspielen')
+COPY_LINK = ('Copy link', 'Link kopieren')
+NEW_TAB = (f'Opens in a new tab. Your game with {N0} goes on here.', f'Öffnet sich in einem neuen Tab. Dein Spiel mit {N1} läuft hier weiter.')
+
+
+def game_screen(strip, turn='you', result='', chip='online', inert=False, note='', status=None, adv=None, targets=False, ply=13, trail=True):
+    """The game screen of an online game. Live (no result): the slot of the advantage strip holds the line of R9 instead.
+    Finished (a result): the advantage strip is back, and the result card offers "Continue from here" and "Copy link"."""
     if status:
         who = f'{swatch("a")}<span>{t(*status)}</span>'
     elif turn == 'you':
@@ -378,15 +456,23 @@ def game_screen(strip, turn='you', result='', chip='online', inert=False, note='
         who = f'{swatch("b")}<span>{t(f"Waiting for {P0} move", f"Warte auf den Zug von {N1}")}</span>'
     else:
         who = f'{swatch("b")}<span>{t("Game over", "Spiel beendet")}</span>'
-    status_html = f'<div class="ml-status" role="status"><span class="ml-status__who">{who}</span><span class="ml-status__ply">{t("Ply", "Halbzug")} 13/200</span></div>'
+    status_html = f'<div class="ml-status" role="status"><span class="ml-status__who">{who}</span><span class="ml-status__ply">{t("Ply", "Halbzug")} {ply}/200</span></div>'
     seats = (f'<section class="ml-card ml-ol-section ml-ol-wide-only"><h2 class="ml-card__title">{t("Players", "Spieler")}</h2>'
              f'<ul class="ml-ol-steps"><li class="ml-ol-who">{swatch("a")}<span>{t("You", "Du")}</span></li>'
              f'<li class="ml-ol-who">{swatch("b")}<span>{t(N0, N1)}</span><span class="ml-tag">{t("online", "online")}</span></li></ul></section>')
+    live = not result
+    cont = ''
+    if live:
+        # the desktop side column has room for the continuation; a phone reaches it through the menu (flow 11, 11.4)
+        cont = (f'<section class="ml-card ml-ol-section ml-ol-wide-only"><h2 class="ml-card__title">{t("This position", "Diese Stellung")}</h2>'
+                f'<div class="ml-ol-stack">{btn(*CONTINUE, ic="i-ext")}</div><p class="ml-ol-muted">{t(*NEW_TAB)}</p></section>')
+    if adv is None:
+        adv = no_hints() if live else adv_strip('You: clearly ahead', 'Du: klar vorn', 0.74)
     off = 'disabled' if result else ''
     bar = ('<div class="ml-actionbar">' + btn('Resign', 'Aufgeben', ic='i-flag', attrs=off) + btn('End game', 'Spiel beenden', ic='i-door', attrs=off)
            + btn('Menu', 'Menü', ic='i-menu', attrs='data-menu') + '</div>')
-    stage = f'<div class="ml-play__stage">{status_html}{strip}<div class="ml-ol-over">{board(inert=inert or bool(result))}</div></div>'
-    side = f'<div class="ml-play__side">{result}{bar}{note}{seats}</div>'
+    stage = f'<div class="ml-play__stage">{status_html}{strip}<div class="ml-ol-over">{board(inert=inert or bool(result), targets=targets, trail=trail)}</div></div>'
+    side = f'<div class="ml-play__side">{result}{adv}{bar}{note}{seats}{cont}</div>'
     return app(f'<main class="ml-play">{stage}{side}</main>', active='online', chip=chip)
 
 
@@ -395,18 +481,24 @@ def gstate(strip_state, note=None, ic='i-info', **kw):
     return game_screen(game_conn(strip_state, note=note), note=game_note(*note, ic=ic) if note else '', **kw)
 
 
-def result_card(head_en, head_de, meta_en, meta_de, sw='a', actions=True):
-    acts = f'<div class="ml-alert__actions">{btn("New challenge", "Neue Herausforderung", kind="primary", ic="i-play")}{btn("Back to the lobby", "Zurück zur Lobby")}</div>' if actions else ''
+def end_actions():
+    """The actions after a game: a new challenge, the continuation of this position (R4), its link (R8), the lobby."""
+    return (f'<div class="ml-alert__actions ml-ol-endacts">{btn("New challenge", "Neue Herausforderung", kind="primary", ic="i-play")}'
+            f'{btn(*CONTINUE, ic="i-branch")}{btn(*COPY_LINK, ic="i-link")}{btn("Back to the lobby", "Zurück zur Lobby", kind="quiet")}</div>')
+
+
+def result_card(head_en, head_de, meta_en, meta_de, sw='a', actions=True, extra=''):
+    acts = end_actions() if actions else ''
     s = swatch(sw) if sw else ''
-    return (f'<section class="ml-card ml-result" role="status"><h2 class="ml-result__headline">{s}<span>{t(head_en, head_de)}</span></h2>'
-            f'<p class="ml-result__meta">{t(meta_en, meta_de)}</p>{acts}</section>')
+    # the live region holds the result only, not the buttons: a status with buttons inside would read every button aloud
+    return (f'<section class="ml-card ml-result"><div class="ml-result__said" role="status"><h2 class="ml-result__headline">{s}<span>{t(head_en, head_de)}</span></h2>'
+            f'<p class="ml-result__meta">{t(meta_en, meta_de)}</p></div>{extra}{acts}</section>')
 
 
 def ended_card(en, de):
     """An error card for a game that ended without a result. "ended", never "stopped": stopped is kept for games that can go on."""
     return (f'<section class="ml-alert" role="alert">{icon("i-alert")}<div class="ml-alert__body"><h2 class="ml-alert__title">{t("The game has ended", "Das Spiel ist beendet")}</h2>'
-            f'<p>{t(en, de)}</p>'
-            f'<div class="ml-alert__actions">{btn("New challenge", "Neue Herausforderung", kind="primary", ic="i-play")}{btn("Back to the lobby", "Zurück zur Lobby")}</div></div></section>')
+            f'<p>{t(en, de)}</p>{end_actions()}</div></section>')
 
 
 GOES_ON = (f' Your game with {N0} goes on directly. “Reconnect” connects to the server again; the app needs it for new games and to repair this connection.',
@@ -430,21 +522,34 @@ def flow8():
                    f'Die Verbindung zu {N1} ist abgebrochen. Die App versucht es nicht mehr von selbst. „Neu verbinden“ versucht es noch einmal; bis dahin wartet das Spiel.')
     rl = ENDED['relay-limit']
     states = [
-        S('8.1', 'Online game, your move, direct connection', f'P4 spec, SessionState open path direct; {GS}, phase playing; seat kind "remote"',
-          game_screen(game_conn('direct')),
+        S('8.1', 'Online game, your move, direct connection; no engine help', f'P4 spec, SessionState open path direct; {GS}, phase playing; seat kind "remote"; "Hints and analysis"; owner decision R9',
+          game_screen(game_conn('direct'), targets=True),
           'The connection strip sits between the status bar and the board in every online game. It has one row of a fixed height on every width: an icon, a title of at most two lines '
           'and one action slot. A state\'s explanation stands in a note below the action bar, so no change of state moves the board, the status line or the action bar. '
-          'The other player is the seat of kind "remote": the blue ringed marble, the name and the tag "online". An online game has no Undo; "Resign" and "End game" take its place.'),
+          'The other player is the seat of kind "remote": the blue ringed marble, the name and the tag "online". An online game has no Undo; "Resign" and "End game" take its place. '
+          'No engine helps during a live game against a person (R9): no move marks, no net hints, no advantage strip, no "Explain this position". The board still shows the legal targets '
+          'of the selected marble (guide level "Targets"), because they show the rules, not an evaluation. The line of R9 stands in the slot of the advantage strip, so the board does not move '
+          'when the game ends and the strip comes back. On a desktop the side column offers "Continue from here", which opens a new tab.'),
         S('8.2', 'Relayed connection, first time on this device: W-RELAY', 'ADR 0007 row S9; W-RELAY (form with the second sentence while "Hide my IP address" is on)',
           gstate('relay', (f'Connected through a Cloudflare server. {N0} does not see your IP address.', f'Verbunden über einen Server von Cloudflare. {N1} sieht deine IP-Adresse nicht.'), ic='i-relay', turn='them'),
           'The second sentence appears only while this player hides the IP address; otherwise the setup messages have already shown the address. '
           'The note below the action bar stays for this first relayed game; it moves nothing when it goes.'),
-        S('8.3', 'Relayed connection: the label "Via Cloudflare"', 'ADR 0007 row S9; label of the relay icon',
+        S('8.3', 'Relayed connection: the label "Via Cloudflare", in relay mode ws (default) and turn', f'ADR 0007 row S9; label of the relay icon; ADR 0008 ("The UI texts call the relay \'a Cloudflare server\' in both modes"); {GS}, view path relay or ws; owner decision R1',
           game_screen(game_conn('relay'), turn='them'),
-          'The relay icon draws the path through a server node; the direct icon draws a straight line. A label, not a toast over the board.'),
-        S('8.4', 'Connection interrupted, the app restores it', f'P4 spec, "Interruptions and ICE restarts"; {GS}, playing with interrupted, "Draft texts for P6"',
-          gstate('interrupted', ('The connection to Grandma is interrupted. The app is trying to restore it.', 'Die Verbindung zu Oma ist unterbrochen. Die App versucht, sie wiederherzustellen.'), ic='i-interrupted'),
-          'The phase stays playing, so the board accepts a move; P4 sends it when the path is back. The dotted line of the icon tells the state without colour.'),
+          'The relay icon draws the path through a server node; the direct icon draws a straight line. A label, not a toast over the board. '
+          'The screen is the same in both relay modes. In mode ws, the default since 2026-12-10, the encrypted game records travel over the two signalling connections and no peer connection exists, '
+          'so the other player sees no address at all. In mode turn, the game runs through Cloudflare TURN. Where the modes differ, the texts differ: the costs in Online privacy (9.3 for ws, 9.8 for turn), '
+          'the relay lines A to F (7.12 to 7.17), and what happens when the server connection ends during a relayed game (8.25).'),
+        S('8.4', 'Connection interrupted, the app restores it; your move is allowed', f'P4 spec, "Interruptions and ICE restarts"; {GS}, playing with interrupted, "Events and the view on both sides", row "P4 reports interrupted"; owner decision R7',
+          gstate('interrupted', ('The connection to Grandma is interrupted. The app is trying to restore it. You can still move; the app sends your move when the connection is back.',
+                                 'Die Verbindung zu Oma ist unterbrochen. Die App versucht, sie wiederherzustellen. Du kannst trotzdem ziehen; die App sendet deinen Zug, sobald die Verbindung wieder da ist.'), ic='i-interrupted', targets=True),
+          'The phase stays playing, so the board accepts a move during the connection restart (R7); the move goes out on the same session when the path is back. The status keeps "Your move", '
+          'and the board shows the targets of the selected marble. The third sentence of the note is new in this design (the game spec has the first two). The dotted line of the icon tells the state without colour.'),
+        S('8.24', 'A move made during the connection restart', f'{GS}, "Events and the view on both sides", row "P4 reports interrupted" (the MOVE goes out on the same session); owner decision R7',
+          gstate('interrupted', ('The connection to Grandma is interrupted. The app is trying to restore it. Your move goes out when the connection is back.',
+                                 'Die Verbindung zu Oma ist unterbrochen. Die App versucht, sie wiederherzustellen. Dein Zug geht hinaus, sobald die Verbindung wieder da ist.'), ic='i-interrupted', turn='them', ply=14),
+          'After the move the status says whose turn it is, and the note says where the move is. If the path does not come back, the session ends and the game waits (8.5); '
+          'the next session carries the move in its SYNC.'),
         S('8.5', 'Connection to the opponent lost: the app reconnects', f'{GS}, waiting-for-opponent, cause lost, auto true; "Moves while waiting"; owner decision D11',
           gstate('lost', lost_auto, ic='i-broken'),
           'The host tries again every 15 seconds for 10 minutes; the guest waits for it. "Reconnect" in the strip starts an attempt at once. '
@@ -456,15 +561,23 @@ def flow8():
         S('8.7', 'Server ended the connection: too much traffic; the game goes on directly', f'ADR 0007 row S18, W-ENDED "traffic"; owner decision D11; close 4003; {GS}, "Events and the view on both sides"',
           srv_ended('traffic'),
           'The service ended the signalling connection, not the game: a direct game goes on, and the note says so. No reconnect on its own; only the button. '
-          'A game on the WebSocket relay would lose its session instead and show 8.5.'),
+          'A game on the relay of mode ws loses its session instead (8.25).'),
         S('8.8', 'Server ended the connection: the app did not wait; the game goes on directly', f'ADR 0007 W-ENDED "delay"; owner decision D10; close 4002; {GS}, "Events and the view on both sides"',
           srv_ended('delay'), 'The text names a fault of the app, because an honest app always waits.'),
+        S('8.25', 'Relay mode ws: the server connection ended, so the game waits', f'{GS}, "Events and the view on both sides", row "the service ends the signalling connection" (a game on the path ws goes to waiting-for-opponent, lost); "Sessions and reconnect"; P4 spec, "WebSocket relay", item "End"; ADR 0007 W-ENDED "traffic"; owner decisions R1, D11',
+          gstate('lost', (ENDED['traffic'][0] + ' Your game with Grandma runs through this server, so it waits until you reconnect.',
+                          ENDED['traffic'][1] + ' Dein Spiel mit Oma läuft über diesen Server, deshalb wartet es, bis du neu verbindest.'), ic='i-broken', chip='lost', trail=False),
+          'With ws as the default relay (R1), a relayed game needs the signalling connection: when the service ends that connection, the game loses its session. '
+          'Unlike 8.7, the game does not go on; the strip shows the lost connection to the opponent with "Reconnect", which also reconnects to the server. '
+          'The second sentence of the note is new in this design.'),
         S('8.9', 'Relayed game reached its limit', f'ADR 0007 W-ENDED "relay limit"; close 4005; {GS}, waiting-for-opponent, cause relay-limit, "Draft texts for P6"',
           gstate('relay-limit', (rl[0] + WAITS[0], rl[1] + WAITS[1]), ic='i-broken'),
           'No automatic attempt after this end (owner decision D11); "Reconnect" is the way back, "End game" the way out.'),
-        S('8.10', 'Opponent resigned', f'{GS}, over, opponent-resigned; "Draft texts for P6"',
+        S('8.10', 'Opponent resigned: analysis back, continue or copy the link', f'{GS}, over, opponent-resigned; "Draft texts for P6"; "Hints and analysis"; "Continuing a position"; owner decisions R4, R8, R9',
           game_screen(game_conn('direct'), turn='over', result=result_card(f'{N0} resigned. You win.', f'{N1} hat aufgegeben. Du gewinnst.', 'The game ended after 13 plies.', 'Das Spiel endete nach 13 Halbzügen.')),
-          'The result card uses the existing style; its two actions lead back into the online mode. The finished board is inert.'),
+          'The result card uses the existing style. With the end of the game the engine help is back (R9): the advantage strip takes the slot of the line, and the stored guide level applies again. '
+          '"Continue from here" opens the dialog of flow 11 at the last ply; "Copy link" copies the game address, which holds only the moves and the variant (R4, R8). '
+          'The finished board is inert until the player continues.'),
         S('8.11', 'Opponent left the game', f'{GS}, over, opponent-left ("Ending a game": end with kind stopped); P4 spec, SessionState closed player-left',
           game_screen(game_conn('direct'), turn='over', result=result_card(f'{N0} left the game.', f'{N1} hat das Spiel verlassen.', 'The game ended without a result.', 'Das Spiel endete ohne Ergebnis.', sw='')),
           'The spec ends the game without a result (kind stopped), not as a loss. Its open question 5 asks the owner whether leaving should count as resignation.'),
@@ -510,6 +623,7 @@ def flow8():
     ]
     return dict(slug='08-game', title='8. Online game: connection status and endings',
                 intro='The game screen of an online game adds one fixed strip: the path to the other player, and the "Reconnect" button whenever a connection ended (owner decision D11). '
+                      'During a live game no engine helps either player; the help is back when the game ends (owner decision R9). '
                       'Phases, end reasons and draft texts come from the online-game spec (docs/plans/2026-12-10-online-game.spec.md, "What each side sees").',
                 states=states)
 
@@ -536,9 +650,14 @@ def flow9():
         S('9.2', 'Online privacy: online mode on, this tab offline', 'ADR 0007 "Controls"; W-GLOBAL; W-OFF switch text; W-TAB',
           privacy_settings('on-offline'),
           'W-GLOBAL stands at the top, above the switch. The connection strip repeats "Go online" here (row S13). Each contact links to its page.'),
-        S('9.3', 'Online privacy: tab online, IP address hidden, costs opened', 'ADR 0007 "Controls", rows "Hide my IP address from other players" and its "Cost and limits"; delegated decisions 6a, 6e; owner decisions D9, D12',
+        S('9.3', 'Online privacy: IP address hidden, costs opened, relay mode ws (default)', 'ADR 0007 "Controls", row "Hide my IP address from other players" (relay mode ws) and its costs; ADR 0008; owner decisions R1, D12',
           privacy_settings('on-online', hide_ip=True, cost_open=True),
-          'The costs are in plain words without numbers that change with the relay mode; the numbers live in layer 3.'),
+          'The costs are in plain words without numbers; the numbers (4 MB or 2 hours at a time, 16 MB a day per pair) live in layer 3. In mode ws no peer connection exists, '
+          'so the second line can promise that the other player sees no address at all. The texts of "What this costs" are new in this design; ADR 0007 gives the facts, not the wording.'),
+        S('9.8', 'Online privacy: costs in relay mode turn', 'ADR 0007 "Controls", row "Hide my IP address from other players" (relay mode turn); ADR 0008 (switch back to turn); delegated decision 6e; owner decision D9',
+          privacy_settings('on-online', hide_ip=True, cost_open=True, relay='turn'),
+          'What the players see after the operator switches back to turn. Only the costs change: TURN sees both addresses, the other player sees a Cloudflare address, '
+          'the daily limit is shared by all players, and two players behind one address get no relay (no_peer, line C of W-RELAY-BUSY).'),
         S('9.4', 'Online privacy: online mode paused after a material change', 'ADR 0007 rows S4, S11; W-CHANGE',
           privacy_settings('on-offline', paused=True),
           'The state word next to the switch says "Paused", not "On", and the switch\'s description says what pausing means and that the switch turns the mode off (row S11). '
@@ -605,7 +724,7 @@ def flow10():
           newer, ''),
         S('10.9', 'Some contacts could not be loaded', 'contacts spec, health() skippedContacts; "Validation on load"',
           skipped, ''),
-        S('10.10', 'Relay: daily limit for all players used up', 'ADR 0007 W-RELAY-BUSY line A; owner decision 6e (200 credentials a day), D9 (10 in 600 s, line B)',
+        S('10.10', 'Relay mode turn: daily limit for all players used up', 'ADR 0007 W-RELAY-BUSY line A (relay mode turn); ADR 0008; owner decision 6e (200 credentials a day), D9 (10 in 600 s, line B)',
           relay_busy('A'), 'The same dialog as 7.12; listed here because it is the "cap reached" of the relay.'),
     ]
     return dict(slug='10-errors', title='10. Errors and unavailable states',

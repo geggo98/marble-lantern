@@ -65,7 +65,13 @@ def pending_section():
             + '</ul></section>')
 
 
-def lobby_side(lobby_only=False, ios=False):
+def games_row(n=12):
+    """The way to the list of finished games (flow 12). Only in a connected leader tab: the P5 instance, which reads
+    the saved games, exists only there (game spec, "Retention of saved games", item "When the sweep runs")."""
+    return link_row(t('Finished games', 'Beendete Spiele'), t(f'{n} games on this device', f'{n} Spiele auf diesem Gerät'))
+
+
+def lobby_side(lobby_only=False, ios=False, games=False):
     hint = ''
     if ios:
         hint = ios_hint()
@@ -75,7 +81,7 @@ def lobby_side(lobby_only=False, ios=False):
                     checked=lobby_only)
     return (f'{hint}<div class="ml-ol-stack">{btn("Invite a contact", "Kontakt einladen", kind="primary", ic="i-userplus")}'
             f'{btn("Paste an invite link", "Einladungslink einfügen", ic="i-paste")}</div>'
-            f'<div class="ml-ol-rows">{sw}{link_row(t("Online privacy", "Online-Privatsphäre"), t("Hide your IP address, online mode, delete data", "IP-Adresse verbergen, Online-Modus, Daten löschen"))}</div>')
+            f'<div class="ml-ol-rows">{games_row() if games else ""}{sw}{link_row(t("Online privacy", "Online-Privatsphäre"), t("Hide your IP address, online mode, delete data", "IP-Adresse verbergen, Online-Modus, Daten löschen"))}</div>')
 
 
 def ios_hint():
@@ -103,7 +109,7 @@ def lobby(state='online', rows=None, lobby_only=False, pending=False, ios=False,
         lead = f'<p class="ml-ol-muted">{t(*FOLLOWER_LEAD)}</p>' if state == 'follower' else ''
         main = (suspended_card() if suspended else '') + contact_list(rows, lead=lead) + (pending_section() if pending else '') + no_directory()
     body = (f'{title}{extra_top}{strip}<div class="ml-ol-cols"><div class="ml-ol-col">{main}</div>'
-            f'<div class="ml-ol-col">{lobby_side(lobby_only, ios)}</div></div>')
+            f'<div class="ml-ol-col">{lobby_side(lobby_only, ios, games=state in ("online", "online-lobby") and not empty)}</div></div>')
     return app(page(body), chip=chip)
 
 
@@ -180,26 +186,30 @@ def details(open_=False):
         (('What goes where', 'Was wohin geht'),
          tb('<ul class="ml-ol-bullets"><li>To Cloudflare’s game server: your IP address, the time, and secret codes that let your contacts find you. The server does not save your IP address. While you are connected, and for up to a minute after, it keeps a scrambled form of it to stop abuse.</li>'
             '<li>To Cloudflare’s connection helper (STUN): your IP address, so that your device can find a direct path to the other player.</li>'
-            '<li>To Cloudflare’s relay, which is either its TURN service or the game’s server itself, as the operator set it up: the IP addresses of both players, when you play and how much data you send. This happens only when a direct path does not work or when one of you hides the IP address. The game itself stays encrypted.</li>'
-            '<li>To the other player: your IP address, unless you hide it. The other player’s app gets it while the game is set up, also if the game then runs through Cloudflare’s relay.</li>'
+            '<li>To Cloudflare’s game server, when it passes a game on: your encrypted moves, when you play and how much data you send. This happens only when a direct path does not work or when one of you hides the IP address. The server cannot read your moves and does not save them. If the operator switches this relay to Cloudflare’s TURN service, TURN gets the IP addresses of both players, when you play and how much data you send; the game itself stays encrypted.</li>'
+            '<li>To the other player: your IP address, unless you hide it. The other player’s app gets it while the game is set up, also if the game then runs through a Cloudflare server.</li>'
             '<li>When you add a contact, the server keeps encrypted pairing data for at most 49 hours. After that, Cloudflare’s backups can bring them back for up to 30 days.</li>'
             '<li>Invite links: anyone who sees your link can try to use it for 24 hours. Show the QR code in person when you can.</li></ul>',
             '<ul class="ml-ol-bullets"><li>An den Spielserver von Cloudflare: deine IP-Adresse, die Uhrzeit und geheime Codes, über die dich deine Kontakte finden. Der Server speichert deine IP-Adresse nicht. Solange du verbunden bist, und bis zu einer Minute danach, behält er eine unkenntlich gemachte Form davon, um Missbrauch zu stoppen.</li>'
             '<li>An den Verbindungshelfer von Cloudflare (STUN): deine IP-Adresse. So findet dein Gerät einen direkten Weg zu deinem Mitspieler.</li>'
-            '<li>An den Weiterleitungsserver von Cloudflare, je nach Einrichtung durch den Betreiber den TURN-Dienst oder den Spielserver selbst: die IP-Adressen beider Spieler, wann ihr spielt und wie viele Daten ihr sendet. Das passiert nur, wenn kein direkter Weg klappt oder wenn einer von euch seine IP-Adresse verbirgt. Das Spiel selbst bleibt verschlüsselt.</li>'
-            '<li>An deinen Mitspieler: deine IP-Adresse, wenn du sie nicht verbirgst. Die App deines Mitspielers bekommt sie, während das Spiel aufgebaut wird, auch wenn das Spiel dann über den Weiterleitungsserver von Cloudflare läuft.</li>'
+            '<li>An den Spielserver von Cloudflare, wenn er ein Spiel weiterleitet: deine verschlüsselten Züge, wann ihr spielt und wie viele Daten ihr sendet. Das passiert nur, wenn kein direkter Weg klappt oder wenn einer von euch seine IP-Adresse verbirgt. Der Server kann deine Züge nicht lesen und speichert sie nicht. Stellt der Betreiber diese Weiterleitung auf den TURN-Dienst von Cloudflare um, bekommt TURN die IP-Adressen beider Spieler, wann ihr spielt und wie viele Daten ihr sendet; das Spiel selbst bleibt verschlüsselt.</li>'
+            '<li>An deinen Mitspieler: deine IP-Adresse, wenn du sie nicht verbirgst. Die App deines Mitspielers bekommt sie, während das Spiel aufgebaut wird, auch wenn das Spiel dann über einen Server von Cloudflare läuft.</li>'
             '<li>Wenn du einen Kontakt hinzufügst, hält der Server verschlüsselte Daten dafür höchstens 49 Stunden. Danach können Sicherungen von Cloudflare sie noch bis zu 30 Tage lang zurückholen.</li>'
             '<li>Einladungslinks: Wer deinen Link sieht, kann ihn 24 Stunden lang ausprobieren. Zeig lieber den QR-Code, wenn ihr euch trefft.</li></ul>')),
         (('How long', 'Wie lange'),
-         tb('<p>Cloudflare does not say how long it keeps IP addresses. When the firewall blocks a request, the operator can see its IP address for up to 31 days. Everything on your device stays until you delete it or your browser removes it (see “On this device”).</p>',
-            '<p>Cloudflare sagt nicht, wie lange es IP-Adressen speichert. Wenn die Firewall eine Anfrage blockiert, sieht der Betreiber deren IP-Adresse bis zu 31 Tage lang. Alles auf deinem Gerät bleibt, bis du es löschst oder dein Browser es entfernt (siehe „Auf diesem Gerät“).</p>')),
+         tb('<p>Cloudflare does not say how long it keeps IP addresses. When the firewall blocks a request, the operator can see its IP address for up to 31 days. Finished online games stay on your device for 90 days, at most 200 of them. Everything else on your device stays until you delete it or your browser removes it (see “On this device”).</p>',
+            '<p>Cloudflare sagt nicht, wie lange es IP-Adressen speichert. Wenn die Firewall eine Anfrage blockiert, sieht der Betreiber deren IP-Adresse bis zu 31 Tage lang. Beendete Online-Spiele bleiben 90 Tage auf deinem Gerät, höchstens 200 davon. Alles andere auf deinem Gerät bleibt, bis du es löschst oder dein Browser es entfernt (siehe „Auf diesem Gerät“).</p>')),
         (('Where', 'Wo'),
          tb('<p>Cloudflare handles your data at the location nearest to you and can send it to the USA. The EU has decided that US companies on the “Data Privacy Framework” list protect data well enough. Cloudflare is on that list (checked on 10 Dec 2026). A court case against this EU decision is open. If the decision falls, Cloudflare’s contract uses the EU’s standard contract clauses instead.</p>',
             '<p>Cloudflare verarbeitet deine Daten am Standort, der dir am nächsten ist, und kann sie in die USA schicken. Die EU hat entschieden: US-Firmen auf der Liste des „Data Privacy Framework“ schützen Daten ausreichend. Cloudflare steht auf dieser Liste (geprüft am 10.12.2026). Gegen diese Entscheidung der EU läuft ein Gerichtsverfahren. Fällt die Entscheidung, gelten in Cloudflares Vertrag stattdessen die Standardvertragsklauseln der EU.</p>')),
         (('On this device', 'Auf diesem Gerät'),
-         tb('<p>This device saves:</p><ul class="ml-ol-bullets"><li>your online identity (a secret key),</li><li>your contacts, with the names you gave them,</li><li>a note of what you agreed to.</li></ul>'
-            '<p>Backups of your device can contain them too. Anyone with such a backup could pretend to be you to your contacts. If you lose a device or a backup, use “Reset online identity”. On iPhone and iPad, Safari can delete these data if you do not use the app for a while. Add the app to your Home Screen to keep them.</p>',
-            '<p>Dieses Gerät speichert:</p><ul class="ml-ol-bullets"><li>deine Online-Identität (einen geheimen Schlüssel),</li><li>deine Kontakte, mit den Namen, die du ihnen gegeben hast,</li><li>einen Vermerk, wozu du zugestimmt hast.</li></ul>'
+         tb('<p>This device saves:</p><ul class="ml-ol-bullets"><li>your online identity (a secret key),</li><li>your contacts, with the names you gave them,</li>'
+            '<li>your online games with all their moves; finished games for 90 days, at most 200, and the oldest go first when the device runs short of storage,</li><li>a note of what you agreed to.</li></ul>'
+            '<p>The moves of a game also stand in the page address, so your browser history keeps them, without names. “Delete all online data” does not clear your browser history.</p>'
+            '<p>Backups of your device can contain these data too. Anyone with such a backup could pretend to be you to your contacts. If you lose a device or a backup, use “Reset online identity”. On iPhone and iPad, Safari can delete these data if you do not use the app for a while. Add the app to your Home Screen to keep them.</p>',
+            '<p>Dieses Gerät speichert:</p><ul class="ml-ol-bullets"><li>deine Online-Identität (einen geheimen Schlüssel),</li><li>deine Kontakte, mit den Namen, die du ihnen gegeben hast,</li>'
+            '<li>deine Online-Spiele mit allen Zügen; beendete Spiele 90 Tage lang, höchstens 200, und die ältesten gehen zuerst, wenn der Speicher des Geräts knapp wird,</li><li>einen Vermerk, wozu du zugestimmt hast.</li></ul>'
+            '<p>Die Züge eines Spiels stehen auch in der Adresse der Seite, deshalb behält dein Browserverlauf sie, ohne Namen. „Alle Online-Daten löschen“ leert deinen Browserverlauf nicht.</p>'
             '<p>Auch Sicherungskopien deines Geräts können diese Daten enthalten. Wer so eine Sicherung hat, könnte sich bei deinen Kontakten als du ausgeben. Wenn du ein Gerät oder eine Sicherung verlierst, nutze „Online-Identität zurücksetzen“. Auf iPhone und iPad kann Safari diese Daten löschen, wenn du die App eine Weile nicht nutzt. Füge die App zum Home-Bildschirm hinzu, damit sie bleiben.</p>')),
         (('Why, and on what legal basis', 'Warum, und auf welcher Rechtsgrundlage'),
          tb('<p>To let you play online: your consent. To stop abuse, such as floods of requests, the server limits requests per IP address: legitimate interest. Both legal bases come from Article 6(1) of the EU’s General Data Protection Regulation (GDPR), points (a) and (f).</p>',
@@ -257,7 +267,7 @@ def privacy_page():
     return app(page(body), active='about', chip='offline')
 
 
-def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=False, stored=True, deleted_msg=False, ios=False):
+def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=False, stored=True, deleted_msg=False, ios=False, relay='ws'):
     """The page Settings > Online privacy (ADR 0007, "Controls")."""
     top = warning_global()
     if mode == 'off':
@@ -289,16 +299,26 @@ def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=F
                       'An: Mit „Online gehen“ gehst du online. Die App startet jedes Mal offline, wenn du sie öffnest. Solange du online bist, sehen deine Kontakte das; die Einstellungen darunter können das einschränken.'),
                     checked=True)
     strip = conn('online' if online else 'offline')
+    # the costs differ by relay mode (ADR 0007, "Controls", row "Hide my IP address from other players"; ADR 0008):
+    # ws, the default since 2026-12-10 (owner decision R1), or turn, the mode the operator can switch to
+    if relay == 'ws':
+        cost_body = tb('<ul class="ml-ol-bullets"><li>Games can react a little slower.</li>'
+                       '<li>Your encrypted moves go through the Cloudflare game server. The other player sees no IP address at all, not even one of Cloudflare.</li>'
+                       '<li>The server has limits for each pair of players, for data and for time. When a limit is used up, the app asks you before a game starts directly.</li></ul>',
+                       '<ul class="ml-ol-bullets"><li>Spiele können etwas langsamer reagieren.</li>'
+                       '<li>Deine verschlüsselten Züge gehen über den Spielserver von Cloudflare. Dein Mitspieler sieht überhaupt keine IP-Adresse, auch keine von Cloudflare.</li>'
+                       '<li>Der Server hat Limits für jedes Spielerpaar, für Daten und für Zeit. Ist ein Limit aufgebraucht, fragt dich die App, bevor ein Spiel direkt startet.</li></ul>')
+    else:
+        cost_body = tb('<ul class="ml-ol-bullets"><li>Games can react a little slower.</li>'
+                       '<li>The Cloudflare relay (TURN) sees the IP addresses of both players. The other player sees an address of Cloudflare.</li>'
+                       '<li>The relay has a daily limit for all players together. When it is used up, the app asks you before a game starts directly.</li>'
+                       '<li>Two players on the same internet connection, for example the same Wi-Fi, cannot play through it.</li></ul>',
+                       '<ul class="ml-ol-bullets"><li>Spiele können etwas langsamer reagieren.</li>'
+                       '<li>Die Weiterleitung von Cloudflare (TURN) sieht die IP-Adressen beider Spieler. Dein Mitspieler sieht eine Adresse von Cloudflare.</li>'
+                       '<li>Die Weiterleitung hat ein Tageslimit für alle Spieler zusammen. Ist es aufgebraucht, fragt dich die App, bevor ein Spiel direkt startet.</li>'
+                       '<li>Zwei Spieler an derselben Internetverbindung, zum Beispiel im selben WLAN, können nicht darüber spielen.</li></ul>')
     cost = (f'<details class="ml-ol-more ml-ol-more--plain"{" open" if cost_open else ""}><summary>{t("What this costs", "Was das kostet")}</summary><div class="ml-ol-prose">'
-            + tb('<ul class="ml-ol-bullets"><li>Games can react a little slower.</li>'
-                 '<li>The Cloudflare server sees the IP addresses of both players.</li>'
-                 '<li>The server has limits: a daily limit for all players together, and limits per pair of players for data and time. When a limit is used up, the app asks you before a game starts directly.</li>'
-                 '<li>Two players on the same internet connection, for example the same Wi-Fi, cannot play through it.</li></ul>',
-                 '<ul class="ml-ol-bullets"><li>Spiele können etwas langsamer reagieren.</li>'
-                 '<li>Der Cloudflare-Server sieht die IP-Adressen beider Spieler.</li>'
-                 '<li>Der Server hat Limits: ein Tageslimit für alle Spieler zusammen und Limits je Spielerpaar für Daten und Zeit. Ist ein Limit aufgebraucht, fragt dich die App, bevor ein Spiel direkt startet.</li>'
-                 '<li>Zwei Spieler an derselben Internetverbindung, zum Beispiel im selben WLAN, können nicht darüber spielen.</li></ul>')
-            + '</div></details>')
+            + cost_body + '</div></details>')
     hide = switch_row(t('Hide your IP address in all games', 'IP-Adresse in allen Spielen verbergen'),
                       t('Games then run through a Cloudflare server. Other players do not see your IP address.', 'Spiele laufen dann über einen Server von Cloudflare. Andere Spieler sehen deine IP-Adresse nicht.'),
                       checked=hide_ip)
@@ -444,10 +464,26 @@ def contact_page(global_hide=False, hidden=False, rename=False):
     return app(page(body), chip='online')
 
 
+def delete_contact(games=3, live=False):
+    """W-DELETE-CONTACT of ADR 0007 (row S20, owner decision R6). With saved games: two choices of the same size and
+    style, "Keep the games" first and focused, then Cancel. Without saved games: only the first two sentences and Delete, Cancel."""
+    first = t(f"This deletes {P0} keys and the name on this device. To play again, you have to add {N0} again.",
+              f"Das löscht die Schlüssel von {N1} und den Namen auf diesem Gerät. Um wieder zu spielen, musst du {N1} neu hinzufügen.")
+    body = f'<p>{first}</p>'
+    if live:
+        # not in ADR 0007: the game spec, "Storage", item "Deleting a contact", ends a live game with this contact first
+        body += msg(t(f'Your running game with {N0} ends first. {N0} sees that you left.', f'Dein laufendes Spiel mit {N1} endet zuerst. {N1} sieht, dass du gegangen bist.'), ic='i-door', role='note')
+    if games:
+        body += (f'<p>{t(f"You have {games} saved games with {N0}. Keep them? Kept games show the name {N0} but are no longer linked to a contact.", f"Du hast {games} gespeicherte Spiele mit {N1}. Behalten? Behaltene Spiele zeigen den Namen {N1}, sind aber mit keinem Kontakt mehr verbunden.")}</p>')
+        foot = (pair(btn('Keep the games', 'Spiele behalten', attrs='data-autofocus'), btn('Delete the games too', 'Spiele auch löschen'))
+                + stack(btn('Cancel', 'Abbrechen', kind='quiet')))
+    else:
+        foot = pair(btn('Delete', 'Löschen', ic='i-trash'), btn('Cancel', 'Abbrechen', attrs='data-autofocus'))
+    return dialog(t(f'Delete {N0}?', f'{N1} löschen?'), body, foot)
+
+
 def flow4():
-    delete = dialog(t(f'Delete {N0}?', f'{N1} löschen?'),
-                    f'<p>{t(f"This deletes {N0} and your shared keys on this device. On {P0} device your entry stays until it is deleted there. To play each other again, you add each other again.", f"Das löscht {N1} und eure gemeinsamen Schlüssel auf diesem Gerät. Auf {P1} Gerät bleibt dein Eintrag, bis er dort gelöscht wird. Um wieder miteinander zu spielen, fügt ihr euch neu hinzu.")}</p>',
-                    pair(btn('Delete', 'Löschen', ic='i-trash'), btn('Cancel', 'Abbrechen', attrs='data-autofocus')))
+    delete = delete_contact()
     states = [
         S('4.1', 'Lobby, online, with contacts', 'ADR 0007 "Controls"; P4 spec, PresenceState (offline, probing, online, unavailable, hidden); ADR 0006 D13 (presence only for confirmed contacts)',
           lobby('online', pending=True),
@@ -471,9 +507,16 @@ def flow4():
         S('4.7', 'Rename contact', 'ADR 0007 "Controls", row "Rename contact"',
           contact_page(rename=True),
           'Inline on the contact page. The name stays on this device; the other side never learns it.'),
-        S('4.8', 'Delete contact: confirmation', 'ADR 0007 "Controls", row "Delete contact" (the other side keeps its entry, v1 has no revocation)',
+        S('4.8', 'Delete contact: keep or delete the saved games', 'ADR 0007 "Controls", row "Delete contact"; row S20; W-DELETE-CONTACT; game spec, "Storage", item "Deleting a contact (owner decision R6)"',
           delete,
+          'The question comes every time (R6). The two answers stand side by side with the same size and style; neither is primary. "Keep the games" comes first and has the focus, '
+          'so Enter keeps them. Both answers delete the contact; "Cancel" keeps everything. Kept games stay in the list of finished games under the name, without a link to a contact (flow 12, 12.1).'),
+        S('4.10', 'Delete contact without saved games', 'ADR 0007 W-DELETE-CONTACT, last paragraph ("only the first two sentences and [Delete] [Cancel]")',
+          delete_contact(games=0),
           'Product: focus starts on Cancel.'),
+        S('4.11', 'Delete contact during a game with this contact', 'game spec, "Storage", item "Deleting a contact" (P6 first calls leave()); ADR 0007 "Controls", row "Delete contact" ("a game that runs with this contact ends first")',
+          delete_contact(live=True),
+          'The note between the two paragraphs is new in this design: ADR 0007 names the consequence but has no sentence for it in W-DELETE-CONTACT.'),
         S('4.9', 'Lobby in a Safari tab on iPhone: the storage hint', 'ADR 0007 row S2b; W-IOS one-line hint',
           lobby('online', ios=True),
           'After consent the full W-IOS never blocks again; this one line takes its place at the top of the lobby side.'),

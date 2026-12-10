@@ -74,6 +74,13 @@ NEW_SPRITE = (
     '<g id="i-key"><circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5M16 7l2.5 2.5"/></g>'
     '<g id="i-shield"><path d="M12 3l7.5 3v5.5c0 4.5-3.3 8-7.5 9.5-4.2-1.5-7.5-5-7.5-9.5V6z"/></g>'
     '<g id="i-phone"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></g>'
+    # continuing a position: a line of moves that forks off (continued game), a fresh start (new game)
+    '<g id="i-branch"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-6 3-11.2 6.6"/></g>'
+    '<g id="i-new"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></g>'
+    '<g id="i-users"><circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19.5a5.5 5.5 0 0 1 11 0M14.5 14.6a4.5 4.5 0 0 1 6.5 4"/></g>'
+    '<g id="i-engine"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></g>'
+    '<g id="i-games"><rect x="4" y="4" width="16" height="5" rx="1.2"/><rect x="4" y="10.5" width="16" height="5" rx="1.2"/><path d="M4 18.5h16"/></g>'
+    '<g id="i-link"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/></g>'
 )
 
 
@@ -129,26 +136,96 @@ def _corner(top):
     return [(q, r) for (q, r) in cells() if r in rs]
 
 
-def board(label_en='Board', label_de='Spielbrett', inert=False, trail=True):
+def _position(pos):
+    """Sample positions. 'early': a few plies in (the running game of the flows). 'mid': the position at ply 9
+    that the continued games of flows 7, 11 and 12 start from."""
     a = _corner(False)
     b = _corner(True)
-    # a position after a few moves: two amber and two blue pieces have left their corner
+    if pos == 'mid':
+        a = [c for c in a if c not in ((-1, 5), (-2, 5), (-2, 6), (-3, 6))] + [(-1, 3), (0, 1), (-2, 2), (1, 0)]
+        b = [c for c in b if c not in ((1, -5), (2, -6), (2, -5), (3, -6))] + [(1, -3), (2, -2), (0, -1), (3, -3)]
+        return a, b, ((3, -6), (3, -5), (3, -3))
     a = [c for c in a if c not in ((-1, 5), (-2, 6))] + [(-1, 3), (0, 1)]
     b = [c for c in b if c not in ((1, -5), (2, -6))] + [(1, -3), (2, -2)]
+    return a, b, ((2, -6), (2, -4), (2, -2))
+
+
+def board(label_en='Board', label_de='Spielbrett', inert=False, trail=True, pos='early', targets=False, cls_extra=''):
+    """The board. targets: the guide level "Targets" with a selected marble and its legal targets (no engine work)."""
+    a, b, path = _position(pos)
     pieces = ''.join(f'<use href="#ml-piece-a" x="{xy(q, r)[0]}" y="{xy(q, r)[1]}"/>' for q, r in a)
     pieces += ''.join(f'<use href="#ml-piece-b" x="{xy(q, r)[0]}" y="{xy(q, r)[1]}"/>' for q, r in b)
     tr = ''
     if trail:
-        x1, y1 = xy(2, -6)
-        x2, y2 = xy(2, -2)
+        (x1, y1), (xm, ym), (x2, y2) = (xy(*c) for c in path)
         tr = (f'<g class="ml-trail ml-trail--b"><circle class="ml-trail__origin" cx="{x1}" cy="{y1}" r="15"/>'
-              f'<path class="ml-trail__line" d="M{x1} {y1}L{xy(2, -4)[0]} {xy(2, -4)[1]}L{x2} {y2}"/>'
+              f'<path class="ml-trail__line" d="M{x1} {y1}L{xm} {ym}L{x2} {y2}"/>'
               f'<circle class="ml-trail__dest" cx="{x2}" cy="{y2}" r="16.5"/></g>')
+    tg = ''
+    if targets:
+        sx, sy = xy(0, 1)
+        tg = f'<circle class="ml-ol-sel" cx="{sx}" cy="{sy}" r="17"/>' + ''.join(
+            f'<circle class="ml-ol-target" cx="{xy(q, r)[0]}" cy="{xy(q, r)[1]}" r="6"/>' for q, r in ((0, 0), (-1, 1), (1, -1)))
     cls = 'ml-board__svg is-inert' if inert else 'ml-board__svg'
     lid, lab = hidden_label(label_en, label_de)
     ina = ' inert' if inert else ''
-    return (f'<div class="ml-board"{ina}>{lab}<svg class="{cls}" viewBox="-234 -266 468 532" role="img" '
-            f'aria-labelledby="{lid}" xmlns="http://www.w3.org/2000/svg"><use href="#ol-board"/>{tr}<g>{pieces}</g></svg></div>')
+    extra = f' {cls_extra}' if cls_extra else ''
+    return (f'<div class="ml-board{extra}"{ina}>{lab}<svg class="{cls}" viewBox="-234 -266 468 532" role="img" '
+            f'aria-labelledby="{lid}" xmlns="http://www.w3.org/2000/svg"><use href="#ol-board"/>{tr}<g>{pieces}</g>{tg}</svg></div>')
+
+
+# ---------------------------------------------------------------- continuing a position (owner decisions R4, R5)
+
+def kind_marker(kind, ply=None):
+    """NEW or CONTINUED, the first thing a challenge says (owner decision R5). Shape, fill and words differ:
+    a new game is an outlined label with a plus, a continued game a solid label with a fork and the ply."""
+    if kind == 'new':
+        return f'<p class="ml-ol-kind ml-ol-kind--new">{icon("i-new")}<span>{t("New game", "Neues Spiel")}</span></p>'
+    return (f'<p class="ml-ol-kind ml-ol-kind--continued">{icon("i-branch")}<span>{t("Continued game", "Fortgesetztes Spiel")}</span>'
+            f'<span class="ml-ol-kind__ply">{t(f"from ply {ply}", f"ab Halbzug {ply}")}</span></p>')
+
+
+def preview(ply, label=('Start position', 'Startstellung'), pos='mid'):
+    """A small, inert board of a start position with its ply in the corner (the incoming continued challenge, the dialog)."""
+    en, de = label
+    return (f'<figure class="ml-ol-preview">{board(f"{en} at ply {ply}", f"{de} bei Halbzug {ply}", inert=True, trail=False, pos=pos, cls_extra="ml-ol-preview__board")}'
+            f'<figcaption class="ml-ol-preview__ply" aria-hidden="true">{t(f"Ply {ply}", f"Halbzug {ply}")}</figcaption></figure>')
+
+
+def stepper(k, n):
+    """The step control of the dialog "Continue this game?" (game spec, "Continuing a position"): Ply k of n, Back, Forward.
+    The value is an <output>, so the new ply is announced after each step; a step is the user's own action."""
+    back_dis = ' disabled' if k == 0 else ''
+    fwd_dis = ' disabled' if k >= n else ''
+    lid, lab = hidden_label('Choose the ply to continue from', 'Halbzug wählen, ab dem es weitergeht')
+    return (f'{lab}<div class="ml-ol-stepper" role="group" aria-labelledby="{lid}">'
+            f'<output class="ml-ol-stepper__value">{t(f"Ply {k} of {n}", f"Halbzug {k} von {n}")}</output>'
+            f'<button type="button" class="ml-btn ml-ol-stepper__back"{back_dis}>{icon("i-back")}<span>{t("Back", "Zurück")}</span></button>'
+            f'<button type="button" class="ml-btn ml-ol-stepper__fwd"{fwd_dis}><span>{t("Forward", "Vor")}</span>{icon("i-chevron")}</button></div>')
+
+
+def adv_strip(en, de, frac=0.62):
+    """The advantage strip of the app (web/src/ui/AdvantageBar.tsx), shown in a finished game and in a continuation (R9).
+    frac: where the fill ends, 0.5 is even; above 0.5 the person (amber, right end) leads."""
+    left = min(frac, 0.5) * 100
+    width = abs(frac - 0.5) * 100
+    side = 'a' if frac >= 0.5 else 'b'
+    lid, lab = hidden_label(f'Advantage: {en}', f'Vorteil: {de}')
+    return (f'<div class="ml-play__adv"><div class="ml-advantage" data-state="value">{lab}'
+            f'<p class="ml-advantage__text" aria-hidden="true"><span class="ml-advantage__heading">{t("Advantage", "Vorteil")}: </span>{t(en, de)}</p>'
+            f'<div class="ml-advantage__gauge">{swatch("b")}<div class="ml-advantage__track" role="img" aria-labelledby="{lid}">'
+            f'<div class="ml-advantage__fill" data-fill="{side}" style="inset-inline-start:{left:.0f}%;inline-size:{width:.0f}%"></div>'
+            f'<div class="ml-advantage__centre"></div></div>{swatch("a")}</div></div></div>')
+
+
+NO_HINTS = ('Hints and analysis are off while you play against a person. They come back when the game is over, or when you continue from a position.',
+            'Hinweise und Analyse sind aus, solange du gegen einen Menschen spielst. Sie sind wieder da, wenn das Spiel vorbei ist oder du ab einer Stellung weiterspielst.')
+
+
+def no_hints():
+    """The line in the slot of the advantage strip during a live game against a person (game spec, "Hints and analysis"; R9).
+    It takes the strip's place, so the board does not move when the game ends and the strip comes back."""
+    return f'<div class="ml-play__adv ml-ol-nohints" role="note">{icon("i-info")}<p>{t(*NO_HINTS)}</p></div>'
 
 
 # ---------------------------------------------------------------- QR placeholder
@@ -302,7 +379,9 @@ def _strip_spec(state, n, total, name):
                  acts=[btn(*RECONNECT, kind='primary', ic='i-reconnect'), off])
     elif state == 'follower':
         s.update(ic='i-lantern-on', title=('Online through another tab', 'Online über einen anderen Tab'),
-                 detail=('You are online through another tab of this app. Games run in that tab.', 'Du bist über einen anderen Tab dieser App online. Spiele laufen in dem anderen Tab.'),
+                 # W-TAB line 3 of ADR 0007 (revised 2026-12-10 for R7: the game in the other tab stops and can be resumed here)
+                 detail=('You are online through another tab of this app. Games run in that tab. If you play here, a game in the other tab stops, and you can resume it here.',
+                         'Du bist über einen anderen Tab dieser App online. Spiele laufen in dem anderen Tab. Wenn du hier spielst, hält ein Spiel im anderen Tab an, und du kannst es hier fortsetzen.'),
                  acts=[btn('Play online in this tab', 'In diesem Tab online spielen'), off])
     elif state == 'leader-gone':
         s.update(needs=True, ic='i-lantern-off', title=('This tab is offline now', 'Dieser Tab ist jetzt offline'),
