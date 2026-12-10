@@ -124,7 +124,7 @@ export class SignallingClient {
   #sock: WebSocketLike | null = null;
   #gen = 0;
   #phase: 'none' | 'hello' | 'delayed' | 'claiming' | 'online' = 'none';
-  #relay: RelayMode = 'turn';
+  #relay: RelayMode = 'ws'; // owner decision R1 (ADR 0008): the committed mode, until a hello says otherwise
   #readyWaiters: ((ok: boolean) => void)[] = [];
   #stun: IceServer[] = [];
   #helloAt = 0;
@@ -170,7 +170,7 @@ export class SignallingClient {
   stun(): IceServer[] {
     return this.#stun;
   }
-  /** The relay mode of the `hello` of this connection (`turn` until a hello has arrived). */
+  /** The relay mode of the `hello` of this connection (`ws` until a hello has arrived, owner decision R1). */
   relayMode(): RelayMode {
     return this.#relay;
   }

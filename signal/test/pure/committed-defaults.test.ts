@@ -18,9 +18,9 @@ describe("criterion 49: committed defaults of signal/wrangler.jsonc", () => {
     for (const r of config.ratelimits) expect(comments, `placeholder ${r.namespace_id} of ${r.name}`).toContain(r.namespace_id);
     expect(new Set(config.ratelimits.map((r) => r.namespace_id)).size, "distinct placeholders").toBe(3);
   });
-  // Spec, "Decided", row `RELAY_MODE`: "The committed `signal/wrangler.jsonc` holds `turn`, the owner's decision D9 of 2026-12-09, until the owner decides".
-  it("vars.RELAY_MODE is turn (owner decision D9: the committed default follows the TURN cap until the owner decides on `ws`)", () => {
-    expect(config.vars.RELAY_MODE).toBe("turn");
+  // Spec, "Decided", row `RELAY_MODE`: "The committed `signal/wrangler.jsonc` holds `ws`, the owner's decision R1 of 2026-12-10 (ADR 0008)".
+  it("vars.RELAY_MODE is ws (owner decision R1 of 2026-12-10: the WebSocket relay is the committed default)", () => {
+    expect(config.vars.RELAY_MODE).toBe("ws");
   });
   it("the committed file names no local origin as a default", () => {
     expect(text).not.toMatch(/localhost/);

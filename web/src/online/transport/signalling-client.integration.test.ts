@@ -21,7 +21,8 @@ import { IDENTITY_A, IDENTITY_B, contactOf, makeNode, tokenFor, type Node } from
 import { nodeSockets, pause, realClock, serviceFixture, until } from './testing/integration.ts';
 import { b64 } from './testing/helpers.ts';
 
-const svc = serviceFixture();
+// these tests are about TURN credentials, which only the relay mode `turn` serves (P3 spec, "Relay mode": mode `ws` answers `turn_unavailable`); the committed mode is `ws` since owner decision R1
+const svc = serviceFixture({ relayMode: 'turn' });
 beforeAll(async () => {
   await svc.start();
 }, 90_000);

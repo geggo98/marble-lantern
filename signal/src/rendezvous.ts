@@ -312,7 +312,7 @@ export class Rendezvous extends DurableObject<Env> {
 
   /** The relay mode of the service; the Worker and `fetch` refuse every upgrade when it is invalid, so it is valid whenever a frame arrives. */
   private relayMode(): RelayMode {
-    return parseRelayMode(this.env.RELAY_MODE) ?? "turn";
+    return parseRelayMode(this.env.RELAY_MODE) ?? "ws";
   }
 
   /** The accepted upgrades in the 60,000 ms before `now` (spec, "Connect delay"): the seconds that start after `now - 60,000 ms` and not after `now`. */
