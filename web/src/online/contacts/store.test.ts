@@ -16,6 +16,7 @@ import { loadIdentity } from '../crypto/index.ts';
 import { testIdentity } from '../crypto/testkit.ts';
 import { DB_NAME, StoreUnavailableError, deleteAllOnlineData, openStore, optIn, optOut, probeConsent, type ContactsStore } from './store.ts';
 import { b64url } from './records.ts';
+import { MIGRATIONS } from './migrations.ts';
 import { contactOf, databaseNames, freshIndexedDb, rawAll, rawGet, rawOpen, rawPut } from './testing.ts';
 
 const open: ContactsStore[] = [];
@@ -76,7 +77,7 @@ describe('criterion 1: nothing before consent', () => {
     await expect(store.setSettings({ hideIp: true })).rejects.toBeInstanceOf(ConsentRequiredError);
     await expect(store.renameContact(c.id, 'X')).rejects.toBeInstanceOf(ConsentRequiredError);
     await expect(store.setContactSettings(c.id, { hidePresence: true })).rejects.toBeInstanceOf(ConsentRequiredError);
-    await expect(store.deleteContact(c.id)).rejects.toBeInstanceOf(ConsentRequiredError);
+    await expect(store.deleteContact(c.id, { games: 'keep' })).rejects.toBeInstanceOf(ConsentRequiredError);
     await expect(store.setRelayNoticeShown()).rejects.toBeInstanceOf(ConsentRequiredError);
     await expect(store.acceptOffer(new Uint8Array(16), c.id, 1, 1)).rejects.toBeInstanceOf(ConsentRequiredError);
     await expect(store.deletePairing('x')).rejects.toBeInstanceOf(ConsentRequiredError);
@@ -153,7 +154,7 @@ async function rawFutureVersion(): Promise<void> {
   }
   const now = (await indexedDB.databases()).find((d) => d.name === DB_NAME)!.version!;
   await new Promise<void>((resolve, reject) => {
-    const r = indexedDB.open(DB_NAME, now + 1);
+    const r = indexedDB.open(DB_NAME, Math.max(now, MIGRATIONS.length) + 1); // one above the code's version
     r.onsuccess = () => { r.result.close(); resolve(); };
     r.onerror = () => reject(r.error);
   });
@@ -412,7 +413,7 @@ describe('criterion 9: migrations and versions', () => {
     const blocker = await rawOpen(); // old version, ignores versionchange
     const { MIGRATIONS } = await import('./migrations.ts');
     vi.resetModules();
-    vi.doMock('./migrations.ts', () => ({ MIGRATIONS: [...MIGRATIONS, (db: IDBDatabase) => { db.createObjectStore('games', { keyPath: 'id' }); }] }));
+    vi.doMock('./migrations.ts', () => ({ MIGRATIONS: [...MIGRATIONS, (db: IDBDatabase) => { db.createObjectStore('extra', { keyPath: 'id' }); }] }));
     const fresh = await import('./store.ts');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const onBlocked = vi.fn();
@@ -426,24 +427,24 @@ describe('criterion 9: migrations and versions', () => {
     vi.useRealTimers();
     const store = await opening;
     open.push(store);
-    expect(((await rawOpen()).objectStoreNames.contains('games'))).toBe(true);
+    expect(((await rawOpen()).objectStoreNames.contains('extra'))).toBe(true);
     vi.doUnmock('./migrations.ts');
     vi.resetModules();
   });
-  it('a migration to version 2 keeps every record of version 1 (the way P5 will add its store)', async () => {
+  it('a further migration step keeps every record of the earlier versions', async () => {
     await optIn('en');
     const c = contactOf(4);
     await rawPut('contacts', c);
     const { MIGRATIONS } = await import('./migrations.ts');
     vi.resetModules();
-    vi.doMock('./migrations.ts', () => ({ MIGRATIONS: [...MIGRATIONS, (db: IDBDatabase) => { db.createObjectStore('games', { keyPath: 'id' }); }] }));
+    vi.doMock('./migrations.ts', () => ({ MIGRATIONS: [...MIGRATIONS, (db: IDBDatabase) => { db.createObjectStore('extra', { keyPath: 'id' }); }] }));
     const fresh = await import('./store.ts');
     const s = await fresh.openStore();
     open.push(s);
     expect((await s.health()).state).toBe('ok');
     expect(await rawGet('contacts', c.id)).toEqual(c);
     const db = await rawOpen();
-    expect(db.version).toBe(2);
+    expect(db.version).toBe(3); // the code's two steps and this test's third
     db.close();
     vi.doUnmock('./migrations.ts');
     vi.resetModules();
@@ -503,7 +504,7 @@ describe('settings and contact controls', () => {
     expect((await s.contacts())[0]).toMatchObject({ hidePresence: true, ipChoice: null });
     await s.setRelayNoticeShown();
     expect((await s.settings()).relayNoticeShown).toBe(true);
-    await s.deleteContact(c.id);
+    await s.deleteContact(c.id, { games: 'keep' });
     expect(await s.contacts()).toEqual([]);
     expect(await rawAll('offerCounts')).toEqual([]);
     expect(seen).toEqual(expect.arrayContaining(['settings', 'contacts']));

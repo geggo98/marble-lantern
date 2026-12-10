@@ -17,12 +17,18 @@ import {
 } from '../contract.ts';
 import { forwardOk } from './forward.ts';
 import { MIGRATIONS } from './migrations.ts';
-import { b64url, validContact, validPairing, type PairingRecord } from './records.ts';
+import { b64url, validContact, validGame, validPairing, type OnlineGameRecord, type PairingRecord } from './records.ts';
+import { decodeStoredMoves, gameMoveLimit } from './records.ts';
 
 export const DB_NAME = 'marble-lantern-online';
 export const BLOCKED_MS = 5000; // proposal of the spec
 const SEEN_MS = 900_000; // ADR 0006, "Signalling blobs": the seen-set keeps a session ID for 15 minutes
 const OFFERS_PER_DAY = 50; // ADR 0006, "Signalling blobs"
+// P5 spec, "Retention of saved games" (the numbers are proposals there)
+export const SAVED_MAX_AGE_MS = 7_776_000_000; // 90 days after `end.at`
+export const SAVED_MAX_COUNT = 200;
+export const PRESSURE_BATCH = 20; // deleted per transaction under storage pressure and after a quota error
+export const PRESSURE_FLOOR = 20; // the newest saved games that storage pressure never deletes
 const DEFAULT_SETTINGS: OnlineSettings = { onlineMode: false, hideIp: false, lobbyOnly: false, relayNoticeShown: false };
 const systemClock: Clock = {
   now: () => Date.now(),
@@ -301,13 +307,54 @@ export async function openStore(clock: Clock = systemClock, options: { onBlocked
 
 // ------------------------------------------------------------------------------------------------ the store
 
+/** The record without its contact; a running game ends as `left`, because nobody can resume it. */
+function detach(value: Record<string, unknown>, now: number): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...value, contactId: null };
+  if (next.status === 'running') Object.assign(next, { status: 'over', end: { reason: 'left', at: now }, updatedAt: now });
+  return next;
+}
+
+/** The forward-only rule: a running record is replaced by the same game with the same moves or more; an over record never changes. */
+function extendsGame(stored: OnlineGameRecord, next: OnlineGameRecord): boolean {
+  if (stored.status === 'over') return false;
+  const same =
+    stored.role === next.role && stored.hostSeat === next.hostSeat && stored.kind === next.kind && stored.startPly === next.startPly && stored.createdAt === next.createdAt &&
+    stored.variant.jump === next.variant.jump && stored.variant.rows === next.variant.rows && stored.variant.camps === next.variant.camps;
+  if (!same) return false;
+  const limit = gameMoveLimit(stored.variant);
+  const a = decodeStoredMoves(stored.moves, limit);
+  const b = decodeStoredMoves(next.moves, limit);
+  return b.length >= a.length && a.every((m, i) => b[i] === m);
+}
+
 export type PairingPut = 'stored' | 'exists' | 'refused' | 'limit';
 export type Activation = 'added' | 'replaced' | 'needs-replace' | 'gone';
 
-export interface ContactsStore extends StorePort {
+/** The games of P5 (P5 spec, "Storage"). */
+export interface GameStorePort {
+  getGame(id: string): Promise<OnlineGameRecord | null>;
+  /** Valid records, newest `updatedAt` first. */
+  listGames(): Promise<OnlineGameRecord[]>;
+  putGame(record: OnlineGameRecord): Promise<'stored' | 'refused' | 'quota'>;
+  /** Refuses a running game (does nothing for it). */
+  deleteGame(id: string): Promise<void>;
+  /** Every record that is over; never a running one. */
+  deleteAllGames(): Promise<void>;
+  /** Retention; `estimate` is `navigator.storage.estimate` where it exists. Returns how many records it deleted. */
+  sweepGames(now: number, estimate: (() => Promise<{ usage?: number; quota?: number }>) | null): Promise<number>;
+}
+
+const isQuota = (e: unknown): boolean => typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'QuotaExceededError';
+const savedOf = (all: OnlineGameRecord[]): OnlineGameRecord[] => all.filter((g) => g.status === 'over').sort((a, b) => a.end!.at - b.end!.at || a.id.localeCompare(b.id));
+const validAll = (raw: unknown[]): OnlineGameRecord[] => raw.flatMap((v) => validGame(v) ?? []);
+
+export interface ContactsStore extends StorePort, GameStorePort {
+  /** How many stored game records the last `listGames` skipped because they were not valid. */
+  skippedGames(): number;
   setSettings(patch: Partial<Pick<OnlineSettings, 'hideIp' | 'lobbyOnly'>>): Promise<void>;
   renameContact(id: string, name: string): Promise<void>;
-  deleteContact(id: string): Promise<void>;
+  /** `games` is the player's answer to the question of owner decision R6; there is no default. */
+  deleteContact(id: string, opts: { games: 'keep' | 'delete' }): Promise<void>;
   setContactSettings(id: string, patch: Partial<Pick<ContactRecord, 'hidePresence' | 'ipChoice'>>): Promise<void>;
   health(): Promise<{ state: 'ok' | 'too-new' | 'identity-damaged' | 'blocked'; skippedContacts: number }>;
   /** Contacts plus pairing records (ADR 0006, "Contact limit"). */
@@ -328,6 +375,7 @@ export interface ContactsStore extends StorePort {
 class Store implements ContactsStore {
   private closed = false;
   private skipped = 0;
+  private skippedGameCount = 0;
   private cached: { bytes: Uint8Array; identity: Identity } | null = null;
   private readonly listeners = new Set<(w: StoreChange) => void>();
   private readonly channel: BroadcastChannel | null;
@@ -485,13 +533,163 @@ class Store implements ContactsStore {
       ipChoice: patch.ipChoice === undefined ? c.ipChoice : patch.ipChoice,
     }));
   }
-  async deleteContact(id: string): Promise<void> {
-    await guarded<void>(this.conn(), ['contacts', 'offerCounts'], (tx, ctl) => {
+  async deleteContact(id: string, opts: { games: 'keep' | 'delete' }): Promise<void> {
+    if (opts?.games !== 'keep' && opts?.games !== 'delete') throw new RangeError("deleteContact needs the player's answer: games 'keep' or 'delete'");
+    const now = this.clock.now();
+    await guarded<void>(this.conn(), ['contacts', 'offerCounts', 'games'], (tx, ctl) => {
       tx.objectStore('contacts').delete(id);
       tx.objectStore('offerCounts').delete(id);
-      ctl.done(undefined);
+      const cur = tx.objectStore('games').index('byContact').openCursor(IDBKeyRange.only(id));
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return ctl.done(undefined);
+        if (opts.games === 'delete') c.delete();
+        else c.update(detach(c.value, now));
+        c.continue();
+      };
     });
     this.emit('contacts');
+  }
+
+  // ---- games (P5 spec, "Storage")
+  skippedGames(): number {
+    return this.skippedGameCount;
+  }
+  async getGame(id: string): Promise<OnlineGameRecord | null> {
+    const raw = await run<unknown>(this.conn(), ['games'], 'readonly', (tx, ctl) => {
+      const r = tx.objectStore('games').get(id);
+      r.onsuccess = () => ctl.done(r.result);
+    });
+    return validGame(raw);
+  }
+  async listGames(): Promise<OnlineGameRecord[]> {
+    const raw = await run<unknown[]>(this.conn(), ['games'], 'readonly', (tx, ctl) => {
+      const r = tx.objectStore('games').getAll();
+      r.onsuccess = () => ctl.done(r.result as unknown[]);
+    });
+    const valid = validAll(raw);
+    this.skippedGameCount = raw.length - valid.length;
+    return valid.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  async putGame(record: OnlineGameRecord): Promise<'stored' | 'refused' | 'quota'> {
+    const next = validGame(record);
+    if (next === null) throw new RangeError('the game record is not valid');
+    try {
+      return await this.putGameOnce(next);
+    } catch (e) {
+      if (!isQuota(e)) throw e;
+    }
+    await this.deleteOldestSaved(PRESSURE_BATCH, 0).catch(() => 0); // P5 spec: the 20 oldest saved games go, then one more try
+    try {
+      return await this.putGameOnce(next);
+    } catch (e) {
+      if (!isQuota(e)) throw e;
+    }
+    if (next.status === 'over') await this.dropRunning(next.id).catch(() => undefined); // the game must not come back as suspended
+    return 'quota';
+  }
+  /** The forward-only rule and the count bound, in one transaction. */
+  private putGameOnce(next: OnlineGameRecord): Promise<'stored' | 'refused'> {
+    return guarded<'stored' | 'refused'>(this.conn(), ['games', 'contacts'], (tx, ctl) => {
+      const games = tx.objectStore('games');
+      // P5 spec, "Storage": a record never names a contact that is gone (the deletion may come from another tab); the same transaction decides.
+      // The count is requested first: the requests of a transaction finish in the order they were made, so its result is there in `r.onsuccess`.
+      const known = next.contactId === null ? null : tx.objectStore('contacts').count(next.contactId);
+      const r = games.getAll();
+      r.onsuccess = () => {
+        try {
+          if (known !== null && known.result === 0) return ctl.done('refused'); // the contact is gone: the record must not come back
+          const raw = r.result as { id?: unknown }[];
+          const all = validAll(raw);
+          const stored = all.find((g) => g.id === next.id) ?? null;
+          if (stored === null && raw.some((x) => x?.id === next.id)) return ctl.done('refused'); // a damaged record under this ID stays as it is
+          if (stored === null) {
+            if (next.status === 'running' && all.some((g) => g.status === 'running')) return ctl.done('refused');
+          } else if (!extendsGame(stored, next)) {
+            return ctl.done('refused');
+          }
+          games.put(next);
+          if (next.status === 'over') {
+            const others = savedOf(all.filter((g) => g.id !== next.id));
+            for (const g of others.slice(0, Math.max(0, others.length + 1 - SAVED_MAX_COUNT))) games.delete(g.id);
+          }
+          ctl.done('stored');
+        } catch (e) {
+          ctl.fail(e); // the browser's QuotaExceededError of a put reaches the caller as it is
+        }
+      };
+    });
+  }
+  /** Deletes up to `batch` of the oldest saved games, keeping the `floor` newest; returns how many it deleted. */
+  private deleteOldestSaved(batch: number, floor: number): Promise<number> {
+    return guarded<number>(this.conn(), ['games'], (tx, ctl) => {
+      const games = tx.objectStore('games');
+      const r = games.getAll();
+      r.onsuccess = () => {
+        const saved = savedOf(validAll(r.result as unknown[]));
+        const doomed = saved.slice(0, Math.max(0, Math.min(batch, saved.length - floor)));
+        for (const g of doomed) games.delete(g.id);
+        ctl.done(doomed.length);
+      };
+    });
+  }
+  private dropRunning(id: string): Promise<void> {
+    return guarded<void>(this.conn(), ['games'], (tx, ctl) => {
+      const games = tx.objectStore('games');
+      const r = games.get(id);
+      r.onsuccess = () => {
+        if (validGame(r.result)?.status === 'running') games.delete(id);
+        ctl.done(undefined);
+      };
+    });
+  }
+  async deleteGame(id: string): Promise<void> {
+    await guarded<void>(this.conn(), ['games'], (tx, ctl) => {
+      const games = tx.objectStore('games');
+      const r = games.get(id);
+      r.onsuccess = () => {
+        if (validGame(r.result)?.status !== 'running') games.delete(id);
+        ctl.done(undefined);
+      };
+    });
+  }
+  async deleteAllGames(): Promise<void> {
+    await guarded<void>(this.conn(), ['games'], (tx, ctl) => {
+      const cur = tx.objectStore('games').openCursor();
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return ctl.done(undefined);
+        if (validGame(c.value)?.status !== 'running') c.delete();
+        c.continue();
+      };
+    });
+  }
+  async sweepGames(now: number, estimate: (() => Promise<{ usage?: number; quota?: number }>) | null): Promise<number> {
+    let deleted = await guarded<number>(this.conn(), ['games'], (tx, ctl) => {
+      const games = tx.objectStore('games');
+      const r = games.getAll();
+      r.onsuccess = () => {
+        const saved = savedOf(validAll(r.result as unknown[]));
+        const old = saved.filter((g) => now - g.end!.at >= SAVED_MAX_AGE_MS);
+        const rest = saved.filter((g) => !old.includes(g));
+        const over = rest.slice(0, Math.max(0, rest.length - SAVED_MAX_COUNT));
+        for (const g of [...old, ...over]) games.delete(g.id);
+        ctl.done(old.length + over.length);
+      };
+    });
+    while (estimate !== null) {
+      let e: { usage?: number; quota?: number };
+      try {
+        e = await estimate();
+      } catch {
+        break; // no estimate: the pressure rule is skipped
+      }
+      if (typeof e?.usage !== 'number' || typeof e.quota !== 'number' || !(e.quota > 0) || e.usage * 5 < e.quota * 4) break;
+      const n = await this.deleteOldestSaved(PRESSURE_BATCH, PRESSURE_FLOOR);
+      if (n === 0) break;
+      deleted += n;
+    }
+    return deleted;
   }
 
   async acceptOffer(sessionId: Uint8Array, contactId: string, day: number, now: number): Promise<OfferDecision> {
@@ -584,10 +782,18 @@ class Store implements ContactsStore {
     return outcome;
   }
   async resetIdentity(identity: Identity): Promise<void> {
-    await guarded<void>(this.conn(), ['meta', 'contacts', 'pairings', 'seen', 'offerCounts'], (tx, ctl) => {
+    const now = this.clock.now();
+    await guarded<void>(this.conn(), ['meta', 'contacts', 'pairings', 'seen', 'offerCounts', 'games'], (tx, ctl) => {
       tx.objectStore('meta').put({ bytes: serialiseIdentity(identity) }, 'identity');
       for (const s of ['contacts', 'pairings', 'seen', 'offerCounts']) tx.objectStore(s).clear();
-      ctl.done(undefined);
+      // the games stay, without contact IDs; a running game ends as left (P2 spec, "Transactions"; ADR 0007, row "Reset online identity")
+      const cur = tx.objectStore('games').openCursor();
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return ctl.done(undefined);
+        c.update(detach(c.value, now));
+        c.continue();
+      };
     });
     this.cached = null;
     this.emit('identity', 'contacts', 'pairings');

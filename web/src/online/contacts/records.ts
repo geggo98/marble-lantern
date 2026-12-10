@@ -11,6 +11,9 @@ import {
   type InviterState, type PendingPairing, type SasComparison,
 } from '../crypto/index.ts';
 import type { ContactRecord } from '../contract.ts';
+import { base64urlDecode } from '../../game/base64url';
+import { packedLength, unpackMoves } from '../../game/move-codec';
+import type { OnlineVariant } from '../game/types.ts';
 
 export type PairingRecord =
   | { id: string; kind: 'invite'; invite: InviterState } // A, from step 1 until step 3
@@ -75,6 +78,91 @@ export function readableCapA(value: unknown): Uint8Array | null {
     if (v.kind === 'invite' && isBytes(v.invite?.capA, 32)) return v.invite.capA.slice();
     if (v.kind === 'comparing' && v.comparison?.role === 'inviter' && isBytes(v.comparison.cap, 32)) return v.comparison.cap.slice();
     return null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ online games (P5 spec, "Storage")
+
+export type StoredEndReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error';
+
+/**
+ * One online game, with every move of it (P5 spec, "Storage"). It holds no session ID, channel ID, key, pair secret, token, SDP text,
+ * candidate or address: only the opponent's contact ID while the contact exists, and the name that the player typed as `label`.
+ */
+export interface OnlineGameRecord {
+  id: string; // base64url(gameId), 22 characters
+  contactId: string | null; // 43 characters while the contact exists; null after "Keep the games" or a reset of the identity
+  label: string; // the contact's name at the last write, not empty
+  role: 'host' | 'guest';
+  hostSeat: 0 | 1;
+  variant: OnlineVariant;
+  kind: 'new' | 'continued';
+  startPly: number; // 0 for a new game; 1 to moveLimit - 1 for a continued one
+  moves: string; // encodeMoves(history), the start position included; '' for no move
+  status: 'running' | 'over';
+  end: { reason: StoredEndReason; at: number } | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'hostSeat', 'variant', 'kind', 'startPly', 'moves', 'status', 'end', 'createdAt', 'updatedAt'];
+const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error'];
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+/** `moveLimit` of a two-player game of this variant: 200 on 4 rows, 250 on 5. */
+export const gameMoveLimit = (v: OnlineVariant): number => (v.rows === 5 ? 250 : 200);
+
+/**
+ * The moves of a stored text: canonical base64url, a whole number of 14-bit moves, at most `limit`, every cell 0 to 120, zero padding. Throws RangeError.
+ * The same text rules as `decodeMoves` of the game URL, without that module's imports.
+ */
+export function decodeStoredMoves(text: string, limit: number): number[] {
+  const bytes = base64urlDecode(text);
+  if (bytes === null) throw new RangeError('the moves are not canonical base64url');
+  const count = Math.floor((bytes.length * 8) / 14);
+  if (packedLength(count) !== bytes.length) throw new RangeError('the moves are not a whole number of moves');
+  if (count > limit) throw new RangeError(`${count} moves, the limit is ${limit}`);
+  return unpackMoves(bytes, count);
+}
+
+/** The record as a clean copy with exactly the fields of `OnlineGameRecord`, or null when a field fails its type or range. Never throws. */
+export function validGame(value: unknown): OnlineGameRecord | null {
+  try {
+    if (typeof value !== 'object' || value === null) return null;
+    const v = value as Record<string, unknown>;
+    if (Object.keys(v).length !== GAME_KEYS.length || !GAME_KEYS.every((k) => k in v)) return null;
+    if (typeof v.id !== 'string' || v.id.length !== 22 || base64urlDecode(v.id)?.length !== 16) return null;
+    if (v.contactId !== null && (typeof v.contactId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(v.contactId))) return null;
+    if (typeof v.label !== 'string' || v.label.length === 0) return null;
+    if (v.role !== 'host' && v.role !== 'guest') return null;
+    if (v.hostSeat !== 0 && v.hostSeat !== 1) return null;
+    const vr = v.variant as Record<string, unknown> | null;
+    if (typeof vr !== 'object' || vr === null || Object.keys(vr).length !== 3) return null;
+    if ((vr.jump !== 'adjacent' && vr.jump !== 'long') || (vr.rows !== 4 && vr.rows !== 5)) return null;
+    if (vr.camps !== 'closed' && vr.camps !== 'pass-through' && vr.camps !== 'open') return null;
+    const variant: OnlineVariant = { jump: vr.jump, rows: vr.rows, camps: vr.camps };
+    const limit = gameMoveLimit(variant);
+    if (v.kind !== 'new' && v.kind !== 'continued') return null;
+    if (typeof v.startPly !== 'number' || !Number.isInteger(v.startPly)) return null;
+    if (v.kind === 'new' ? v.startPly !== 0 : v.startPly < 1 || v.startPly > limit - 1) return null;
+    if (typeof v.moves !== 'string') return null;
+    if (decodeStoredMoves(v.moves, limit).length < v.startPly) return null; // throws RangeError for a bad text
+    if (v.status !== 'running' && v.status !== 'over') return null;
+    let end: OnlineGameRecord['end'] = null;
+    if (v.status === 'over') {
+      const e = v.end as Record<string, unknown> | null;
+      if (typeof e !== 'object' || e === null || Object.keys(e).length !== 2 || !END_REASONS.includes(e.reason as string) || !isTime(e.at)) return null;
+      end = { reason: e.reason as StoredEndReason, at: e.at };
+    } else if (v.end !== null) {
+      return null;
+    }
+    if (!isTime(v.createdAt) || !isTime(v.updatedAt)) return null;
+    return {
+      id: v.id, contactId: v.contactId, label: v.label, role: v.role, hostSeat: v.hostSeat, variant, kind: v.kind, startPly: v.startPly,
+      moves: v.moves, status: v.status, end, createdAt: v.createdAt, updatedAt: v.updatedAt,
+    };
   } catch {
     return null;
   }

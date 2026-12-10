@@ -1,0 +1,416 @@
+/**
+ * The game store of P5 (spec docs/plans/2026-12-10-online-game.spec.md, "Storage" and "Retention of saved games"; criteria 30, 31, 40, 41).
+ *
+ * Oracle: the P5 spec (the forward-only rule, the record, the numbers: 90 days = 7,776,000,000 ms, 200 saved games, 80 % of the quota,
+ * 20 per transaction, a floor of 20, a retry after `QuotaExceededError`), the P2 spec ("Transactions": contact deletion with the player's
+ * choice, reset of the identity), owner decisions R6 and R8 of 2026-12-10. Moves are cells only: the store checks the codec, not the rules.
+ * Method: `fake-indexeddb` in Node, a fresh factory per test; stored values are read through a raw connection, never through the store.
+ * The quota fault is injected by wrapping `IDBObjectStore.prototype.put` of the fake: no hook in production code.
+ * Coverage contribution: the games methods of store.ts, `validGame` of records.ts, migration step 2.
+ */
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeMoves } from '../../app/game-url';
+import { makeMove } from '../../engines/engine';
+import { CONSENT_VERSION, TEXT_REVISION } from '../consent.ts';
+import { testIdentity } from '../crypto/testkit.ts';
+import { DB_NAME, openStore, optIn, type ContactsStore } from './store.ts';
+import { b64url, type OnlineGameRecord } from './records.ts';
+import { contactOf, freshIndexedDb, rawAll, rawGet, rawOpen, rawPut } from './testing.ts';
+
+const DAY = 86_400_000;
+const NINETY_DAYS = 90 * DAY; // P5 spec, "Retention of saved games": 7,776,000,000 ms
+const NOW = 1_800_000_000_000;
+const open: ContactsStore[] = [];
+beforeEach(() => freshIndexedDb());
+afterEach(() => {
+  while (open.length) open.pop()!.close();
+  vi.restoreAllMocks();
+});
+async function store(clockNow = NOW): Promise<ContactsStore> {
+  await optIn('en');
+  const s = await openStore({ now: () => clockNow, setTimer: () => () => undefined });
+  open.push(s);
+  await rawPut('contacts', contact); // a record names a stored contact (P5 spec, "Storage"); the tests of the deletion put their own
+  return s;
+}
+const gid = (n: number): string => b64url(Uint8Array.from({ length: 16 }, (_, i) => (i === 15 ? n & 255 : i === 14 ? n >> 8 : 7)));
+const cell = (a: number, b: number): number => makeMove(a, b);
+const MOVES = [cell(1, 2), cell(120, 0), cell(3, 4), cell(5, 6)];
+const contact = contactOf(1);
+
+function rec(n: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord {
+  return {
+    id: gid(n), contactId: contact.id, label: 'Ada', role: 'host', hostSeat: 0, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
+    kind: 'new', startPly: 0, moves: encodeMoves(MOVES.slice(0, 2)), status: 'running', end: null, createdAt: NOW - 1000, updatedAt: NOW, ...over,
+  };
+}
+const saved = (n: number, endAt: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord =>
+  rec(n, { status: 'over', end: { reason: 'board', at: endAt }, updatedAt: endAt, ...over });
+
+describe('criterion 30: migration step 2', () => {
+  it('a version-1 database with a record in every store opens as version 2 with `games` and `byContact`, and keeps every record', async () => {
+    const c = contactOf(2);
+    await new Promise<void>((resolve, reject) => {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        db.createObjectStore('meta');
+        db.createObjectStore('contacts', { keyPath: 'id' });
+        db.createObjectStore('pairings', { keyPath: 'id' });
+        db.createObjectStore('seen', { keyPath: 'id' }).createIndex('byTime', 'acceptedAt');
+        db.createObjectStore('offerCounts', { keyPath: 'contactId' });
+        const tx = r.transaction!;
+        tx.objectStore('meta').put({ consentVersion: CONSENT_VERSION, textRevision: TEXT_REVISION, language: 'en', acceptedAt: 1, withdrawnAt: null }, 'consent');
+        tx.objectStore('meta').put({ onlineMode: true, hideIp: false, lobbyOnly: false, relayNoticeShown: false }, 'settings');
+        tx.objectStore('contacts').put(c);
+        tx.objectStore('seen').put({ id: 'abc', acceptedAt: 5 });
+        tx.objectStore('offerCounts').put({ contactId: c.id, day: 1, count: 2 });
+      };
+      r.onsuccess = () => { r.result.close(); resolve(); };
+      r.onerror = () => reject(r.error);
+    });
+    const s = await openStore();
+    open.push(s);
+    const db = await rawOpen();
+    try {
+      expect(db.version).toBe(2);
+      expect([...db.objectStoreNames].sort()).toEqual(['contacts', 'games', 'meta', 'offerCounts', 'pairings', 'seen']);
+      const g = db.transaction('games').objectStore('games');
+      expect(g.keyPath).toBe('id');
+      expect(g.index('byContact').keyPath).toBe('contactId');
+      expect(g.index('byContact').unique).toBe(false);
+    } finally {
+      db.close();
+    }
+    expect(await rawGet('contacts', c.id)).toEqual(c);
+    expect(await rawGet('seen', 'abc')).toEqual({ id: 'abc', acceptedAt: 5 });
+    expect(await rawGet('offerCounts', c.id)).toEqual({ contactId: c.id, day: 1, count: 2 });
+    expect(await s.listGames()).toEqual([]);
+  });
+});
+
+describe('records: what is stored', () => {
+  it('stores exactly the fields of the record, with every move', async () => {
+    const s = await store();
+    expect(await s.putGame(rec(1))).toBe('stored');
+    const raw = await rawGet<Record<string, unknown>>('games', gid(1));
+    expect(raw).toEqual(rec(1));
+    expect(Object.keys(raw!).sort()).toEqual(['contactId', 'createdAt', 'end', 'hostSeat', 'id', 'kind', 'label', 'moves', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(await s.getGame(gid(1))).toEqual(rec(1));
+  });
+  it('refuses to write a record with a field of an identity, key, session or address: the call rejects and nothing is stored', async () => {
+    const s = await store();
+    for (const extra of [{ pairSecret: new Uint8Array(32) }, { fp: new Uint8Array(32) }, { sessionId: 'x' }, { address: '10.0.0.1' }]) {
+      await expect(s.putGame({ ...rec(1), ...extra } as OnlineGameRecord)).rejects.toBeInstanceOf(RangeError);
+    }
+    expect(await rawAll('games')).toEqual([]);
+  });
+  it.each<[string, Partial<OnlineGameRecord>]>([
+    ['a new game with a start ply', { kind: 'new', startPly: 1 }],
+    ['a continued game with start ply 0', { kind: 'continued', startPly: 0 }],
+    ['a continued game with start ply moveLimit (200)', { kind: 'continued', startPly: 200 }],
+    ['moves shorter than the start ply', { kind: 'continued', startPly: 3 }],
+    ['a running game with an end', { end: { reason: 'left', at: 1 } }],
+    ['an over game without an end', { status: 'over' }],
+    ['an empty label', { label: '' }],
+    ['a contact ID of the wrong length', { contactId: 'short' }],
+    ['more moves than the variant allows', { moves: encodeMoves(Array.from({ length: 201 }, () => cell(1, 2))) }],
+  ])('refuses %s', async (_name, change) => {
+    const s = await store();
+    await expect(s.putGame({ ...rec(1), ...change })).rejects.toBeInstanceOf(RangeError);
+  });
+  it('accepts a continued game at start ply 1 and 199 (ON points of 1 to moveLimit - 1) and a null contact', async () => {
+    const s = await store();
+    expect(await s.putGame(rec(1, { kind: 'continued', startPly: 1 }))).toBe('stored');
+    expect(await s.putGame(saved(2, NOW, { kind: 'continued', startPly: 199, moves: encodeMoves(Array.from({ length: 199 }, () => cell(1, 2))), contactId: null }))).toBe('stored');
+  });
+  it('listGames gives newest updatedAt first and skips and counts an invalid record', async () => {
+    const s = await store();
+    await s.putGame(saved(1, NOW - 5));
+    await s.putGame(saved(2, NOW - 1));
+    await rawPut('games', { ...rec(3), moves: 5 });
+    expect((await s.listGames()).map((g) => g.id)).toEqual([gid(2), gid(1)]);
+    expect(s.skippedGames()).toBe(1);
+    expect(await s.getGame(gid(3))).toBeNull();
+  });
+});
+
+describe('criterion 31: forward only', () => {
+  it('replaces a running record by the same game with the same or more moves, and refuses fewer moves or a changed earlier move', async () => {
+    const s = await store();
+    await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 2)) }));
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 2)), updatedAt: NOW + 1 }))).toBe('stored');
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 3)) }))).toBe('stored');
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 2)) }))).toBe('refused');
+    expect(await s.putGame(rec(1, { moves: encodeMoves([MOVES[0]!, cell(9, 10), MOVES[2]!]) }))).toBe('refused');
+    expect((await s.getGame(gid(1)))!.moves).toBe(encodeMoves(MOVES.slice(0, 3)));
+  });
+  it.each<[string, Partial<OnlineGameRecord>]>([
+    ['role', { role: 'guest' }],
+    ['hostSeat', { hostSeat: 1 }],
+    ['variant', { variant: { jump: 'long', rows: 4, camps: 'closed' } }],
+    ['kind', { kind: 'new', startPly: 0 }],
+    ['startPly', { kind: 'continued', startPly: 2 }],
+    ['createdAt', { createdAt: NOW - 999 }],
+  ])('refuses a running record whose %s changes', async (_f, change) => {
+    const s = await store();
+    await s.putGame(rec(1, { kind: 'continued', startPly: 1 }));
+    expect(await s.putGame({ ...rec(1, { kind: 'continued', startPly: 1 }), ...change })).toBe('refused');
+  });
+  it('lets a running record become over, and then refuses every change of it', async () => {
+    const s = await store();
+    await s.putGame(rec(1));
+    expect(await s.putGame(saved(1, NOW + 5, { moves: encodeMoves(MOVES.slice(0, 3)) }))).toBe('stored');
+    expect(await s.putGame(saved(1, NOW + 6, { moves: encodeMoves(MOVES.slice(0, 3)) }))).toBe('refused');
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES) }))).toBe('refused');
+    expect((await s.getGame(gid(1)))!.end).toEqual({ reason: 'board', at: NOW + 5 });
+  });
+  it('allows one running record: a second running one is refused, an over one is not, and a running one is allowed again after the first ended', async () => {
+    const s = await store();
+    expect(await s.putGame(rec(1))).toBe('stored');
+    expect(await s.putGame(rec(2))).toBe('refused');
+    expect(await s.putGame(saved(3, NOW))).toBe('stored');
+    await s.putGame(saved(1, NOW + 1));
+    expect(await s.putGame(rec(2))).toBe('stored');
+  });
+  it('the 201st saved game deletes the oldest by end time, the 200th does not', async () => {
+    const s = await store();
+    for (let i = 0; i < 200; i++) expect(await s.putGame(saved(i + 1, NOW - 100_000 + i * 10))).toBe('stored');
+    expect((await s.listGames()).length).toBe(200);
+    expect(await s.putGame(saved(201, NOW))).toBe('stored');
+    const ids = (await s.listGames()).map((g) => g.id);
+    expect(ids.length).toBe(200);
+    expect(ids).not.toContain(gid(1));
+    expect(ids).toContain(gid(2));
+    expect(ids).toContain(gid(201));
+  });
+});
+
+describe('criterion 40: retention', () => {
+  it('time: a saved game 7,775,999,999 ms after its end stays, one 7,776,000,000 ms after is deleted; a running game stays', async () => {
+    const s = await store();
+    await s.putGame(saved(1, NOW - (NINETY_DAYS - 1)));
+    await s.putGame(saved(2, NOW - NINETY_DAYS));
+    await s.putGame(rec(3, { createdAt: 1, updatedAt: 1 }));
+    expect(await s.sweepGames(NOW, null)).toBe(1);
+    expect((await s.listGames()).map((g) => g.id).sort()).toEqual([gid(1), gid(3)].sort());
+  });
+  it('count: a sweep deletes the saved games beyond 200, the oldest end first', async () => {
+    const s = await store();
+    for (let i = 0; i < 205; i++) await rawPut('games', saved(i + 1, NOW - 100_000 + i * 10));
+    expect(await s.sweepGames(NOW, null)).toBe(5);
+    const ids = (await s.listGames()).map((g) => g.id);
+    expect(ids.length).toBe(200);
+    expect(ids).not.toContain(gid(5));
+    expect(ids).toContain(gid(6));
+  });
+  const est = (usage: number, quota: number, calls: { n: number }) => async () => {
+    calls.n++;
+    return { usage, quota };
+  };
+  async function fifty(s: ContactsStore): Promise<void> {
+    for (let i = 0; i < 50; i++) await s.putGame(saved(i + 1, NOW - 50_000 + i * 10));
+  }
+  it('pressure at 80 %: deletes 20 per transaction, asks the estimate after each, and stops with the 20 newest', async () => {
+    const s = await store();
+    await fifty(s);
+    const sizes: number[] = [];
+    const calls = { n: 0 };
+    const estimate = async () => {
+      sizes.push((await s.listGames()).length);
+      calls.n++;
+      return { usage: 80, quota: 100 };
+    };
+    expect(await s.sweepGames(NOW, estimate)).toBe(30);
+    expect(sizes).toEqual([50, 30, 20]); // before the first batch, after 20 were deleted, after 10 more; then the floor of 20 holds
+    expect(calls.n).toBe(3);
+    const left = (await s.listGames()).map((g) => g.id).sort();
+    expect(left).toEqual(Array.from({ length: 20 }, (_, i) => gid(31 + i)).sort()); // the 20 newest ends
+  });
+  it('pressure stops as soon as the estimate falls below 80 %', async () => {
+    const s = await store();
+    await fifty(s);
+    let n = 0;
+    const estimate = async () => ({ usage: n++ === 0 ? 85 : 79, quota: 100 });
+    expect(await s.sweepGames(NOW, estimate)).toBe(20);
+    expect((await s.listGames()).length).toBe(30);
+  });
+  it.each([
+    [8_000, 10_000, true], // ON point: 80 % exactly
+    [7_999, 10_000, false], // OFF point: one byte below
+    [3, 4, false], // 75 % of a tiny quota: a limit that is a hair below 80 % must not delete
+    [4, 5, true], // 80 % of 5
+  ])('the 80 %% boundary at the byte: usage %i of quota %i deletes: %s', async (usage, quota, deletes) => {
+    const s = await store();
+    await fifty(s);
+    expect(await s.sweepGames(NOW, async () => ({ usage, quota }))).toBe(deletes ? 30 : 0);
+  });
+  it('79 % deletes none', async () => {
+    const s = await store();
+    await fifty(s);
+    const calls = { n: 0 };
+    expect(await s.sweepGames(NOW, est(79, 100, calls))).toBe(0);
+    expect(calls.n).toBe(1);
+    expect((await s.listGames()).length).toBe(50);
+  });
+  it('without an estimate, with a rejecting estimate and with one that reports no quota, only time and count apply', async () => {
+    const s = await store();
+    await fifty(s);
+    expect(await s.sweepGames(NOW, null)).toBe(0);
+    expect(await s.sweepGames(NOW, async () => { throw new Error('no'); })).toBe(0);
+    expect(await s.sweepGames(NOW, async () => ({}))).toBe(0);
+    expect((await s.listGames()).length).toBe(50);
+  });
+  it('pressure never deletes a running game', async () => {
+    const s = await store();
+    await s.putGame(rec(99, { createdAt: 1, updatedAt: 1 }));
+    for (let i = 0; i < 30; i++) await s.putGame(saved(i + 1, NOW - 50_000 + i * 10));
+    await s.sweepGames(NOW, async () => ({ usage: 99, quota: 100 }));
+    expect((await s.getGame(gid(99)))!.status).toBe('running');
+    expect((await s.listGames()).filter((g) => g.status === 'over').length).toBe(20);
+  });
+  it('deleteGame deletes a saved game and leaves a running one; deleteAllGames deletes every saved game and leaves the running one', async () => {
+    const s = await store();
+    await s.putGame(rec(1));
+    await s.putGame(saved(2, NOW));
+    await s.putGame(saved(3, NOW));
+    await s.deleteGame(gid(1));
+    expect(await s.getGame(gid(1))).not.toBeNull();
+    await s.deleteGame(gid(2));
+    expect(await s.getGame(gid(2))).toBeNull();
+    await s.deleteAllGames();
+    expect((await s.listGames()).map((g) => g.id)).toEqual([gid(1)]);
+  });
+});
+
+describe('criterion 41: quota', () => {
+  function failPuts(times: number): { calls: () => number } {
+    const orig = IDBObjectStore.prototype.put;
+    let failed = 0;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'games' && failed < times) {
+        failed++;
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      return orig.apply(this, a);
+    });
+    return { calls: () => failed };
+  }
+  it('one QuotaExceededError: the 20 oldest saved games go, and the record is stored', async () => {
+    const s = await store();
+    for (let i = 0; i < 30; i++) await s.putGame(saved(i + 1, NOW - 50_000 + i * 10));
+    const f = failPuts(1);
+    expect(await s.putGame(rec(100))).toBe('stored');
+    expect(f.calls()).toBe(1);
+    expect((await s.getGame(gid(100)))!.status).toBe('running');
+    const ids = (await s.listGames()).filter((g) => g.status === 'over').map((g) => g.id);
+    expect(ids.sort()).toEqual(Array.from({ length: 10 }, (_, i) => gid(21 + i)).sort());
+  });
+  it('two failures: `quota`, and the 20 oldest are gone', async () => {
+    const s = await store();
+    for (let i = 0; i < 30; i++) await s.putGame(saved(i + 1, NOW - 50_000 + i * 10));
+    failPuts(2);
+    expect(await s.putGame(rec(100))).toBe('quota');
+    expect(await s.getGame(gid(100))).toBeNull();
+    expect((await s.listGames()).length).toBe(10);
+  });
+  it('a record that ends a running game and hits the quota twice deletes the running record', async () => {
+    const s = await store();
+    await s.putGame(rec(1));
+    failPuts(2);
+    expect(await s.putGame(saved(1, NOW + 1))).toBe('quota');
+    expect(await s.getGame(gid(1))).toBeNull();
+  });
+  it('another error is thrown, not mistaken for the quota', async () => {
+    const s = await store();
+    const orig = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'games') throw new DOMException('boom', 'DataError');
+      return orig.apply(this, a);
+    });
+    await expect(s.putGame(rec(1))).rejects.toMatchObject({ name: 'DataError' });
+  });
+});
+
+describe('a record of a contact that is gone (P5 spec, "Storage": the safety net when the deletion comes from another tab)', () => {
+  it("after deleteContact with games 'delete', the write that ends the game as left is refused and the store stays empty; so is a move write", async () => {
+    const s = await store();
+    expect(await s.putGame(rec(1))).toBe('stored');
+    await s.deleteContact(contact.id, { games: 'delete' });
+    expect(await s.listGames()).toEqual([]);
+    expect(await s.putGame({ ...rec(1), moves: encodeMoves([...MOVES, cell(7, 8)]) })).toBe('refused');
+    expect(await s.putGame(saved(1, NOW))).toBe('refused');
+    expect(await s.listGames()).toEqual([]);
+  });
+  it('a record with a null contact ID is stored without a contact', async () => {
+    const s = await store();
+    expect(await s.putGame(saved(5, NOW, { contactId: null }))).toBe('stored');
+  });
+});
+
+describe('contact deletion and reset of the identity (owner decision R6, P2 spec "Transactions")', () => {
+  const other = contactOf(2);
+  async function withGames(s: ContactsStore): Promise<void> {
+    await rawPut('contacts', contact);
+    await rawPut('contacts', other);
+    await s.putGame(saved(1, NOW - 10));
+    await s.putGame(saved(2, NOW - 5));
+    await s.putGame(saved(3, NOW - 1, { contactId: other.id, label: 'Bo' }));
+  }
+  const byContact = async (id: string): Promise<IDBValidKey[]> => {
+    const db = await rawOpen();
+    try {
+      return await new Promise((resolve, reject) => {
+        const r = db.transaction('games').objectStore('games').index('byContact').getAllKeys(id);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+  it("games: 'delete' deletes that contact's games and no other", async () => {
+    const s = await store();
+    await withGames(s);
+    await s.deleteContact(contact.id, { games: 'delete' });
+    expect((await s.listGames()).map((g) => g.id)).toEqual([gid(3)]);
+    expect(await rawGet('contacts', contact.id)).toBeUndefined();
+  });
+  it("games: 'keep' keeps every move, the end and the label, sets contactId to null and leaves the index without the contact", async () => {
+    const s = await store();
+    await withGames(s);
+    await s.deleteContact(contact.id, { games: 'keep' });
+    const g1 = await s.getGame(gid(1));
+    expect(g1).toEqual({ ...saved(1, NOW - 10), contactId: null });
+    expect((await s.getGame(gid(2)))!.contactId).toBeNull();
+    expect((await s.getGame(gid(3)))!.contactId).toBe(other.id);
+    expect(await byContact(contact.id)).toEqual([]);
+    expect(await byContact(other.id)).toEqual([gid(3)]);
+  });
+  it('keep ends a running game of the contact as left, because without a contact it cannot be resumed', async () => {
+    const s = await store();
+    await rawPut('contacts', contact);
+    await s.putGame(rec(1));
+    await s.deleteContact(contact.id, { games: 'keep' });
+    const g = (await s.getGame(gid(1)))!;
+    expect(g).toMatchObject({ status: 'over', contactId: null, end: { reason: 'left', at: NOW } });
+  });
+  it('the reset of the identity sets every contactId to null, ends a running game as left and deletes no record', async () => {
+    const s = await store();
+    await withGames(s);
+    await s.putGame(rec(4));
+    await s.resetIdentity(testIdentity(9));
+    const all = await s.listGames();
+    expect(all.length).toBe(4);
+    expect(all.every((g) => g.contactId === null)).toBe(true);
+    expect(all.find((g) => g.id === gid(4))).toMatchObject({ status: 'over', end: { reason: 'left', at: NOW } });
+    expect(all.find((g) => g.id === gid(1))).toEqual({ ...saved(1, NOW - 10), contactId: null });
+    expect(await byContact(contact.id)).toEqual([]);
+  });
+  it('a deletion without the choice does not type-check or run: the choice has no default', async () => {
+    const s = await store();
+    // @ts-expect-error the second argument is required (P2 spec: `deleteContact` has no default for `games`)
+    await expect(s.deleteContact(contact.id)).rejects.toBeInstanceOf(RangeError);
+  });
+});
