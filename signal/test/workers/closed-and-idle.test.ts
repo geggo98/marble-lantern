@@ -352,13 +352,13 @@ describe("criterion 48 (D1, proposal): a connection that holds no token and send
     expect(await upgradeAt(t0 + 160_000)).toBe(101);
     expect((await A.waitClosed()).code).toBe(4001);
   });
-  it("a connection that never sent a frame counts from its accept", async () => {
+  it("a connection that never sent a frame counts from the end of its connect delay (criterion 48, owner's decision D10: wait 3,000 ms, accept at t1: open at t1 + 62,999 ms, closed at t1 + 63,000 ms)", async () => {
     const t0 = Date.now();
     await setClock(t0);
-    const A = await connectUnclaimed();
-    expect(await upgradeAt(t0 + 59_999)).toBe(101);
+    const A = await connectUnclaimed(freshIp(), ORIGIN, { keepDelay: true });
+    expect(await upgradeAt(t0 + 62_999)).toBe(101);
     expect(await closedAfter(A)).toBeNull();
-    expect(await upgradeAt(t0 + 60_000)).toBe(101);
+    expect(await upgradeAt(t0 + 63_000)).toBe(101);
     expect((await A.waitClosed()).code).toBe(4001);
   });
   it("after the close with 4001 the connection is dropped: it keeps its place under the caps and its frames are ignored", async () => {

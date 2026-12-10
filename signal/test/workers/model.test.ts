@@ -127,13 +127,21 @@ class Model {
   upgradeUnambiguous(): boolean {
     if (this.sim === null) return true;
     const now = simNow(this.sim);
-    return this.clients.every((c) => c === null || c.held.size > 0 || now - c.lastAt < 30_000 || now - c.lastAt > 90_000);
+    // 60 s without a token (4001) and 30 minutes with one (4004; owner's decision D11): the model stays away from both boundaries
+    return this.clients.every((c) => c === null || (c.held.size > 0 ? now - c.lastAt < 1_770_000 || now - c.lastAt > 1_830_000 : now - c.lastAt < 30_000 || now - c.lastAt > 90_000));
   }
-  /** Spec "Connections", idle timeout: the slots whose connection an upgrade now closes with 4001. */
+  /** Spec "Connections", idle timeouts: the slots whose connection an upgrade now closes, with 4001 (no token, 60 s) or 4004 (a token, 30 minutes). */
   idleSlots(): number[] {
+    return this.idleCloses().map((x) => x.slot);
+  }
+  idleCloses(): { slot: number; code: number }[] {
     if (this.sim === null) return [];
     const now = simNow(this.sim);
-    return this.clients.flatMap((c, i) => (c !== null && c.held.size === 0 && now - c.lastAt >= 60_000 ? [i] : []));
+    return this.clients.flatMap((c, slot) => {
+      if (c === null) return [];
+      if (c.held.size === 0) return now - c.lastAt >= 60_000 ? [{ slot, code: 4001 }] : [];
+      return now - c.lastAt >= 1_800_000 ? [{ slot, code: 4004 }] : [];
+    });
   }
   // Time must stay >= 10 minutes away from every expiry the model will compare against.
   safeJump(j: number): boolean {
@@ -182,12 +190,12 @@ function connected(m: Model, s: number): boolean {
 
 /** The upgrade of a new connection closes the idle ones (spec "Connections", idle timeout): the model removes them, and the real clients must see 4001. */
 function applyIdleSweep(m: Model, r: Real): () => Promise<void> {
-  const closed = m.idleSlots().map((i) => ({ i, old: m.remove(i), c: r.clients[i]! }));
+  const closed = m.idleCloses().map(({ slot: i, code }) => ({ i, code, old: m.remove(i), c: r.clients[i]! }));
   for (const { i } of closed) r.clients[i] = null;
   // Call after the upgrade: the close comes with it.
   return async () => {
-    for (const { i, old, c } of closed) {
-      expect((await c.waitClosed()).code, `idle slot ${i}`).toBe(4001);
+    for (const { i, code, old, c } of closed) {
+      expect((await c.waitClosed()).code, `idle slot ${i}`).toBe(code);
       tally.set("IdleClose", (tally.get("IdleClose") ?? 0) + 1);
       expect(pushFrames(c)).toEqual(old.expected.map(norm));
     }

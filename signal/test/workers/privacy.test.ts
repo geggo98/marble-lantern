@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../../src/index";
 import type { Rendezvous } from "../../src/rendezvous";
-import { blobOfSize, CAP_A, CAP_B, closeAll, connect, freshB16, freshB32, ORIGIN, open, stub, VER_A, VER_B, wrap, type Client } from "../support/client";
+import { blobOfSize, CAP_A, CAP_B, closeAll, connect, freshB16, freshB32, ORIGIN, open, skipConnectDelay, stub, VER_A, VER_B, wrap, type Client } from "../support/client";
 
 const IP = "203.0.113.7"; // RFC 5737 documentation address
 
@@ -64,6 +64,7 @@ describe("criterion 20: the client IP is never stored, sent or logged (plan; spe
     const res = await open({ Origin: ORIGIN, "CF-Connecting-IP": IP });
     expect(res.status).toBe(101);
     const A: Client = wrap(res.webSocket!);
+    await skipConnectDelay(); // this test opens its connection by hand, with an address of its own
     const connIdA = freshB16();
     expect((await A.request({ t: "claim", connId: connIdA })).t).toBe("ok");
     const B = await connect();

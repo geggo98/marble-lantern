@@ -13,6 +13,15 @@ export const MAX_ID = 2147483647;
 
 export const TURN_TTL_SECONDS = 600;
 
+/** The relay modes of the service setting `RELAY_MODE` (spec, "Relay mode and the WebSocket relay"). */
+export const RELAY_MODES = ["turn", "ws", "both"] as const;
+export type RelayMode = (typeof RELAY_MODES)[number];
+
+/** The mode named by a setting value, exactly as written; null for anything else (a missing value, another letter case, a trailing space). */
+export function parseRelayMode(v: unknown): RelayMode | null {
+  return RELAY_MODES.find((m) => m === v) ?? null;
+}
+
 /** The five mailbox slots, in the order in which they are written (ADR 0006, "Pairing over the mailbox"). */
 export const SLOTS = ["offer", "answer", "confirm", "sasOkB", "sasOkA"] as const;
 export type Slot = (typeof SLOTS)[number];
@@ -33,6 +42,9 @@ export type ErrorCode =
   | "out_of_order"
   | "rate_limited"
   | "turn_unavailable"
+  | "turn_busy"
+  | "room_unavailable"
+  | "no_room"
   | "server_error";
 
 /** The WebRTC `RTCIceServer` dictionary (W3C WebRTC), without a DOM dependency. */
@@ -125,6 +137,8 @@ export type ClientMessage =
   | { t: "mailbox.get"; id?: number; inviteId: string }
   | { t: "mailbox.delete"; id?: number; inviteId: string; cap: string }
   | { t: "turn"; id?: number; token: string }
+  | { t: "room.open"; id?: number; token: string }
+  | { t: "app"; token: string; blob: string }
   | { t: "ping" };
 
 export type ParseResult = { ok: true; msg: ClientMessage } | { ok: false; code: ErrorCode; id?: number };
@@ -156,6 +170,14 @@ export function parseClientMessage(text: string): ParseResult {
 
   // A ping has no id field (spec, row ping): extra fields are ignored, so a bad id must not fail it, and it is dropped so that no error frame can echo it.
   if (o.t === "ping") return { ok: true, msg: { t: "ping" } };
+
+  // An app frame has no id either (spec, row app): it is ignored, never echoed, and a bad one does not fail the frame.
+  if (o.t === "app") {
+    if (!isB16(o.token)) return fail("bad_request", undefined);
+    const e = blobError(o.blob);
+    if (e !== null) return fail(e, undefined);
+    return { ok: true, msg: { t: "app", token: o.token, blob: o.blob as string } };
+  }
 
   let id: number | undefined;
   if (o.id !== undefined) {
@@ -204,6 +226,9 @@ export function parseClientMessage(text: string): ParseResult {
     case "turn":
       if (!isB16(o.token)) return fail("bad_request", id);
       return good({ t: "turn", token: o.token });
+    case "room.open":
+      if (!isB16(o.token)) return fail("bad_request", id);
+      return good({ t: "room.open", token: o.token });
     default:
       return fail("unknown_type", id);
   }
@@ -212,14 +237,16 @@ export function parseClientMessage(text: string): ParseResult {
 // ---- server to client ----
 
 export type ServerMessage =
-  | { t: "hello"; v: typeof PROTOCOL_VERSION; stun: IceServer[]; limits: typeof LIMITS }
+  | { t: "hello"; v: typeof PROTOCOL_VERSION; stun: IceServer[]; limits: typeof LIMITS; relay: RelayMode; wait: number }
   | { t: "ok"; id?: number }
   | { t: "presence"; on: string[]; off: string[] }
   | { t: "relay"; token: string; blob: string }
   | { t: "mailbox"; id?: number; inviteId: string; slots: Record<Slot, string | null> }
   | { t: "turn"; id?: number; iceServers: IceServer[]; ttl: typeof TURN_TTL_SECONDS }
+  | { t: "room"; id?: number; token: string; ms: number; bytes: number }
+  | { t: "app"; token: string; blob: string }
   | { t: "pong" }
-  | { t: "error"; id?: number; code: ErrorCode; retryAfter?: number };
+  | { t: "error"; id?: number; code: ErrorCode; retryAfter?: number; token?: string };
 
 export function encodeServerMessage(m: ServerMessage): string {
   return JSON.stringify(m);

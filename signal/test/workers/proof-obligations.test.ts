@@ -26,7 +26,7 @@ afterEach(async () => {
 
 const sql = <T>(fn: (s: SqlStorage) => T) => runInDurableObject(stub(), (_i: Rendezvous, st) => fn(st.storage.sql));
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const wipeCounters = () => sql((s) => s.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%'"));
+const wipeCounters = () => sql((s) => { s.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%'"); s.exec("DELETE FROM turn_window"); });
 const turnRows = () => sql((s) => s.exec("SELECT k, n FROM counters WHERE k LIKE 'daily/turn/%' ORDER BY k").toArray().map((r) => [r.k as string, r.n as number]));
 
 /** Replaces bindings of the live Durable Object instance; `{}` restores the originals. */
@@ -99,8 +99,17 @@ describe("W-L1: the only outbound request is the TURN API call, whatever the cli
     if (typeof f === "string" && f.startsWith("raw:")) return f.slice(4);
     return JSON.stringify(f, (_k, v) => (v === PLACEHOLDER_TOKEN ? T : v));
   }
+  const REVOKE_URL = /^https:\/\/rtc\.live\.cloudflare\.com\/v1\/turn\/keys\/test-key-id\/credentials\/u\/revoke$/; // the user name "u" is the one of this test's provider answer
   function expectOnlyTheConstantCall(calls: unknown[][], context: string): void {
     for (const [url, init] of calls as [string, RequestInit][]) {
+      if (REVOKE_URL.test(url)) {
+        // spec "TURN credentials", Secrets: a revoke request has the API token in `Authorization`, no body, and `redirect: "manual"`
+        expect(init.method, context).toBe("POST");
+        expect(init.redirect, context).toBe("manual");
+        expect(init.body, context).toBeUndefined();
+        expect(init.headers, context).toEqual({ Authorization: "Bearer test-api-token-123" });
+        continue;
+      }
       expect(url, context).toBe(PROVIDER_URL);
       expect(init.method, context).toBe("POST");
       expect(init.redirect, context).toBe("manual");
@@ -110,8 +119,9 @@ describe("W-L1: the only outbound request is the TURN API call, whatever the cli
     }
   }
 
-  // Oracle: spec "TURN credentials" bullet 4 ("The request to the provider carries the key ID in its URL, the API token in its Authorization header and the
-  // body {"ttl":600}, and nothing of a client") and "Security goals" bound (a) ("the Worker makes no outbound request other than to the TURN provider").
+  // Oracle: spec "TURN credentials" bullet "Secrets" ("A request to the provider carries the key ID in its URL, the API token in its Authorization header ...
+  // The request that issues a credential has the body {"ttl":600}; a revoke request ... has no body") and "Security goals" bound (a) ("the Worker makes no outbound
+  // request other than the issue and the revoke of TURN credentials at the TURN provider").
   // Contribution: regression guard of claim A W-L1 over random valid and invalid frames; the example tests of cost-bounds.test.ts ("goal c, outbound requests") cover
   // fixed inputs only. Limit: the spy sees calls to globalThis.fetch, not other sockets the platform might open.
   it("over random sequences of valid and hostile frames every call that reaches the fetch spy is the constant provider request", async () => {
@@ -159,13 +169,15 @@ describe("W-L1: the only outbound request is the TURN API call, whatever the cli
 describe("W-L5: 300 concurrent turn requests from 60 pseudonym pairs", () => {
   // Oracle: spec "TURN credentials" bullet 2 ("at most 200 credentials per UTC day, all users together. The count is a number in DO storage. Above it the reply is
   // turn_unavailable and the TURN API is not called") and "Security goals" bound (a) ("no UTC day sees more than 200 TURN credentials, whatever the attacker budget").
-  // The test makes RL_TURN always allow, so that only the budget is under test. Contribution: regression guard of claim A W-L5; kills a removal of
-  // `turnInFlight` from the budget check (the 5-request test of cost-bounds.test.ts has 1 free place, this one has 200 and 300 askers).
-  it("at most 200 turn replies, at most 200 provider calls, and the counter of the day equals the granted replies", async () => {
+  // Since the credential window (owner's decision D9, 10 credentials in any 600 s) also binds, the day is preset to 195 credentials: 5 places are left and the
+  // window has 10, so the day budget decides. The test makes RL_TURN always allow, so that only the budgets are under test. Contribution: regression guard of claim A W-L5; kills a removal of
+  // `turnInFlight` from the budget check (the 5-request test of cost-bounds.test.ts has 1 free place, this one has 5 places and 300 askers).
+  it("with 195 credentials counted on the day: at most 5 turn replies, at most 5 provider calls, and the counter of the day equals 195 plus the granted replies", async () => {
     const t0 = Date.now();
     await setClock(t0);
     await patchEnv({ RL_TURN: ALLOW });
     await wipeCounters();
+    await sql((s) => s.exec("INSERT INTO counters (k, n) VALUES (?, 195)", `daily/turn/${day(t0)}`));
     // the provider answers after 30 ms of real time: many requests are in flight together
     fetchSpy.mockImplementation(() => new Promise<Response>((resolve) => setTimeout(() => resolve(okAnswer()), 30)));
     const pairs: { T: string; asker: Client }[] = [];
@@ -178,11 +190,10 @@ describe("W-L5: 300 concurrent turn requests from 60 pseudonym pairs", () => {
     const granted = replies.filter((r) => r.t === "turn").length;
     const refused = replies.filter((r) => r.t === "error" && r.code === "turn_unavailable").length;
     expect(granted, "positive control: credentials are issued").toBeGreaterThan(0);
-    expect(granted).toBeLessThanOrEqual(200);
+    expect(granted, "exactly the 5 places that the day has left").toBe(5);
     expect(granted + refused, "every other reply is turn_unavailable: " + JSON.stringify(replies.filter((r) => r.t !== "turn").slice(0, 3))).toBe(300);
-    expect(fetchSpy.mock.calls.length).toBeLessThanOrEqual(200);
-    expect(fetchSpy.mock.calls.length, "one provider call per granted reply (no failure injected)").toBe(granted);
-    expect(await turnRows()).toEqual([[`daily/turn/${day(t0)}`, granted]]);
+    expect(fetchSpy.mock.calls.filter((c: unknown[]) => String(c[0]).endsWith("/generate-ice-servers")).length, "one provider call per granted reply (no failure injected)").toBe(granted);
+    expect(await turnRows()).toEqual([[`daily/turn/${day(t0)}`, 195 + granted]]);
   }, 120_000);
 });
 

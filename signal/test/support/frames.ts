@@ -18,6 +18,9 @@ const ERROR_CODES = [
   "out_of_order",
   "rate_limited",
   "turn_unavailable",
+  "turn_busy",
+  "room_unavailable",
+  "no_room",
   "server_error",
 ];
 export const ALL_ERROR_CODES: readonly string[] = ERROR_CODES;
@@ -34,7 +37,9 @@ export function frameProblems(f: Frame): string[] {
   const withId = (...rest: string[]) => keys(f).filter((k) => k !== "id").join() === [...rest].sort().join() && (f.id === undefined || Number.isInteger(f.id));
   switch (f.t) {
     case "hello":
-      need(keys(f).join() === "limits,stun,t,v", `hello fields ${keys(f)}`);
+      need(keys(f).join() === "limits,relay,stun,t,v,wait", `hello fields ${keys(f)}`);
+      need(["turn", "ws", "both"].includes(f.relay), "hello relay");
+      need(Number.isInteger(f.wait) && f.wait >= 3000 && f.wait <= 60000, "hello wait");
       need(f.v === 2, "hello v");
       need(JSON.stringify(f.limits) === JSON.stringify({ tokens: 200, blob: 16384, frame: 32768 }), "hello limits");
       need(Array.isArray(f.stun), "hello stun");
@@ -62,12 +67,24 @@ export function frameProblems(f: Frame): string[] {
       need(f.ttl === 600 && Array.isArray(f.iceServers), "turn values");
       for (const s of f.iceServers ?? []) need(keys(s).every((k) => ["urls", "username", "credential"].includes(k)) && s.urls !== undefined, "iceServer fields");
       break;
+    case "room":
+      need(withId("t", "token", "ms", "bytes"), `room fields ${keys(f)}`);
+      need(B16.test(f.token) && Number.isInteger(f.ms) && f.ms >= 0 && Number.isInteger(f.bytes) && f.bytes >= 0, "room values");
+      break;
+    case "app":
+      need(keys(f).join() === "blob,t,token", `app fields ${keys(f)}`);
+      need(B16.test(f.token) && BLOB.test(f.blob), "app values");
+      break;
     case "pong":
       need(keys(f).join() === "t", `pong fields ${keys(f)}`);
       break;
     case "error": {
       const expected = f.code === "rate_limited" ? ["t", "code", "retryAfter"] : ["t", "code"];
-      need(withId(...expected), `error fields ${keys(f)}`);
+      // An error to an app frame names the room token (spec, review finding P8); other errors carry none.
+      const noToken = { ...f } as Record<string, unknown>;
+      delete noToken.token;
+      need(keys(noToken).filter((k) => k !== "id").join() === [...expected].sort().join() && (f.id === undefined || Number.isInteger(f.id)), `error fields ${keys(f)}`);
+      need(f.token === undefined || B16.test(f.token), "error token");
       need(ERROR_CODES.includes(f.code), `error code ${f.code}`);
       if (f.code === "rate_limited") need(Number.isInteger(f.retryAfter) && f.retryAfter >= 1, "retryAfter");
       break;

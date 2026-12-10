@@ -94,6 +94,27 @@ describe("criterion 38: every server frame carries exactly the fields of its row
 
     // turn
     await A.request({ t: "turn", token: T });
+    // room, app, no_room, room_unavailable (relay mode both: the test configuration); the clock moves on so that no bucket refuses
+    await tickingClock(1000);
+    const R = freshB16();
+    await A.request({ t: "subscribe", tokens: [R] });
+    await B.request({ t: "subscribe", tokens: [R] });
+    A.send({ t: "app", token: R, blob: blobOfSize(2) }); // no_room
+    await A.waitFor((f) => f.t === "error" && f.code === "no_room");
+    expect((await A.request({ t: "room.open", token: R })).t).toBe("room");
+    A.send({ t: "app", token: R, blob: blobOfSize(2) }); // forwarded to B and the others
+    await B.waitFor((f) => f.t === "app");
+    for (let i = 0; i < 3; i++) {
+      const extra = freshB16();
+      await A.request({ t: "subscribe", tokens: [extra] });
+      await B.request({ t: "subscribe", tokens: [extra] });
+      await A.request({ t: "room.open", token: extra }); // the 2nd and 3rd open rooms; the 4th room of A (R, and two of these three) gets room_unavailable
+    }
+    // turn_busy: the window already holds 10 credentials
+    await runInDurableObject(stub(), (_i: Rendezvous, state) => { state.storage.sql.exec("INSERT INTO turn_window (id, issued) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET issued = excluded.issued", Array.from({ length: 10 }, () => Date.now()).join(",")); });
+    await B.request({ t: "turn", token: T }); // turn_busy (B: the requests of A have used the 5 of RL_TURN)
+    await runInDurableObject(stub(), (_i: Rendezvous, state) => { state.storage.sql.exec("DELETE FROM turn_window"); });
+    await setClock(null);
     // turn_unavailable: the provider fails
     fetchSpy.mockImplementation(async () => new Response("x", { status: 500 }));
     await B.request({ t: "turn", token: T });
@@ -125,8 +146,9 @@ describe("criterion 38: every server frame carries exactly the fields of its row
     // the spec's code list, minus the one that the budget test provokes (see criterion 32)
     const missing = ALL_ERROR_CODES.filter((c) => !seen.has(c));
     expect(missing).toEqual(["turn_unavailable"].filter((c) => !seen.has(c)));
+    for (const code of ["turn_busy", "room_unavailable", "no_room"]) expect(seen.has(code), code).toBe(true);
     const types = new Set(all.flatMap((c) => c.frames.map((f) => f.t)));
-    expect([...types].sort()).toEqual(["error", "hello", "mailbox", "ok", "pong", "presence", "relay", "turn"]);
+    expect([...types].sort()).toEqual(["app", "error", "hello", "mailbox", "ok", "pong", "presence", "relay", "room", "turn"]);
   }, 60000);
 });
 
@@ -323,7 +345,7 @@ describe("criterion 41 (proposal): robustness against generated frames (spec, 'S
     expect(frames.some((f) => f.startsWith("[[[[") || f.startsWith('{"a":{"a"'))).toBe(true); // deep nesting
   });
 
-  it("10,000 generated frames: only replies of the table, one error frame or a close with 1008 or 1009; no server_error; a ping afterwards gets pong", async () => {
+  it("10,000 generated frames: only replies of the table, one error frame or a close with 1008, 1009, 4003 or 4005; no server_error; a ping afterwards gets pong", async () => {
     await tickingClock(1000); // no bucket refuses: every refill per frame is at least 5 tokens
     const next = generator(20261207);
     const allowed = new Set([...ALL_ERROR_CODES].filter((c) => c !== "server_error"));
@@ -346,8 +368,8 @@ describe("criterion 41 (proposal): robustness against generated frames (spec, 'S
       }
       const closedNow = (client as Client).closed; // the socket may have closed while we waited
       if (closedNow) {
-        // the only closes that the spec allows: 1008 (more than 100 rate_limited replies) and 1009 (frame too big)
-        if (![1008, 1009].includes(closedNow.code)) problems.push(`frame ${i}: closed with ${closedNow.code} for ${JSON.stringify(text.slice(0, 100))}`);
+        // the only closes that the spec allows (goal c, C5): 1008 (more than 100 rate_limited replies), 1009 (frame too big), and the codes 4003 (traffic limit) and 4005 (relay budget)
+        if (![1008, 1009, 4003, 4005].includes(closedNow.code)) problems.push(`frame ${i}: closed with ${closedNow.code} for ${JSON.stringify(text.slice(0, 100))}`);
         closes += 1;
         client = await connect(freshIp());
         clients.push(client);

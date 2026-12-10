@@ -30,6 +30,7 @@ function fakeEnv(overrides: Partial<Record<keyof Env, unknown>> = {}) {
     RL_TURN: { limit: async () => ({ success: true }) },
     RL_MAILBOX: { limit: async () => ({ success: true }) },
     ALLOWED_ORIGINS: "http://localhost:5173",
+    RELAY_MODE: "both",
     STUN_URLS: "stun:stun.cloudflare.com:3478",
     RL_PEPPER: PEPPER,
     ...overrides,

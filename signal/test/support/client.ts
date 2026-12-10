@@ -83,13 +83,32 @@ export function closeAll(): void {
   for (const c of live.splice(0)) c.close();
 }
 
-/** Opens a connection and does not claim a connection ID. */
-export async function connectUnclaimed(ip: string = freshIp(), origin: string = ORIGIN): Promise<Client> {
+/**
+ * Opens a connection and does not claim a connection ID. Unless `keepDelay` is set, the connect delay of `hello` (spec, "Connect delay")
+ * is lifted at once, so that the test can send its first frame: the delay has its own tests, which pass `keepDelay`.
+ */
+export async function connectUnclaimed(ip: string = freshIp(), origin: string = ORIGIN, opts: { keepDelay?: boolean } = {}): Promise<Client> {
   const res = await open({ Origin: origin, "CF-Connecting-IP": ip });
   if (res.status !== 101 || !res.webSocket) throw new Error(`upgrade failed: ${res.status}`);
   const c = wrap(res.webSocket);
   live.push(c);
+  if (!opts.keepDelay) await skipConnectDelay();
   return c;
+}
+
+/** Ends the connect delay of every connection that still waits (its end becomes 0, so that a test may move the clock back) and starts its traffic window at the clock of the Durable Object now. */
+export async function skipConnectDelay(): Promise<void> {
+  await runInDurableObject(stub(), (instance: Rendezvous, state) => {
+    const now = instance.now();
+    for (const ws of state.getWebSockets()) {
+      const a = ws.deserializeAttachment() as { d?: true; w?: number; ts?: number } | null;
+      if (!a || a.d || a.w === undefined || a.w <= now) continue;
+      ws.serializeAttachment({ ...a, w: 0, ts: now });
+      const c = (instance as unknown as { conn(w: WebSocket): { delayEnd: number; trafficStart: number } }).conn(ws);
+      c.delayEnd = 0;
+      c.trafficStart = now;
+    }
+  });
 }
 
 /** Opens a connection and claims a fresh connection ID (spec: the first request of a connection). */
@@ -260,4 +279,35 @@ export async function storageCalls(fn: () => Promise<void>): Promise<number> {
   await startRowCounts();
   await fn();
   return (await rowCountsSince()).calls;
+}
+
+/** The server-side socket of a claimed client. */
+export function socketOf(state: DurableObjectState, c: Client): WebSocket {
+  const ws = state.getWebSockets().find((w) => (w.deserializeAttachment() as { c?: string } | null)?.c === c.connId);
+  if (!ws) throw new Error("server socket not found");
+  return ws;
+}
+
+const savedEnv = new Map<string, unknown>();
+/**
+ * Replaces bindings of the live Durable Object instance and of the Worker's own `env`; `{}` restores the originals.
+ * The Worker reads `RELAY_MODE` at the upgrade and the Durable Object at `hello` and at every request.
+ */
+export async function patchEnv(patch: Record<string, unknown>): Promise<void> {
+  const worker = env as unknown as Record<string, unknown>;
+  await runInDurableObject(stub(), (inst: Rendezvous) => {
+    const e = (inst as unknown as { env: Record<string, unknown> }).env;
+    for (const [k, v] of savedEnv) { e[k] = v; worker[k] = v; }
+    savedEnv.clear();
+    for (const [k, v] of Object.entries(patch)) {
+      savedEnv.set(k, e[k]);
+      e[k] = v;
+      worker[k] = v;
+    }
+  });
+}
+
+/** Opens one upgrade and returns the raw response (status 101 with a socket, or the refusal). */
+export async function upgrade(ip: string = freshIp()): Promise<Response> {
+  return open({ Origin: ORIGIN, "CF-Connecting-IP": ip });
 }

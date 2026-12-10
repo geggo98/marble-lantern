@@ -10,7 +10,8 @@ export interface TurnEnv {
 export interface FetchInit {
   method: string;
   headers: Record<string, string>;
-  body: string;
+  /** The issue request has the body {"ttl":600}; the revoke request has none. */
+  body?: string;
   /** "manual": a redirect answer is a failure; the Worker never follows it to another host. */
   redirect: "manual";
   signal: AbortSignal;
@@ -80,6 +81,43 @@ export async function requestIceServers(env: TurnEnv, ttl: number, timeoutMs: nu
       return servers.every((s): s is IceServer => s !== null) ? servers : null;
     } catch {
       return null;
+    }
+  })();
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Asks the provider to revoke the credential with this user name (spec, "TURN credentials", Revoke). True when the provider
+ * answered with a 2xx status. Never throws and never retries; the answer changes nothing else. The request carries the key ID,
+ * the API token and the user name of the provider's own earlier answer, and nothing of a client.
+ */
+export async function revokeCredential(env: TurnEnv, username: string, timeoutMs: number, doFetch: FetchLike): Promise<boolean> {
+  const keyId = env.TURN_KEY_ID;
+  const token = env.TURN_KEY_API_TOKEN;
+  if (!keyId || !token) return false;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(false);
+    }, timeoutMs);
+  });
+  const call = (async (): Promise<boolean> => {
+    try {
+      const res = await doFetch(`${TURN_API_ORIGIN}/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/${encodeURIComponent(username)}/revoke`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      return res.ok;
+    } catch {
+      return false;
     }
   })();
   try {

@@ -160,7 +160,10 @@ describe("criterion 9: five write-once slots (ADR 0006, 'Pairing over the mailbo
     const box = new Box();
     await box.offer();
     const tables = await sql((s) => [...s.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'")].map((r) => r.name as string));
-    expect(tables.sort()).toEqual(["counters", "mailbox"]);
+    // spec, "What the storage holds": the mailbox rows and a table of counters; the credential window is one more table of numbers (issue times), added 2026-12-09
+    expect(tables.sort()).toEqual(["counters", "mailbox", "turn_window"]);
+    const window = await sql((s) => [...s.exec("SELECT issued FROM turn_window")].map((r) => r.issued as string));
+    expect(window.every((v) => /^[0-9,]*$/.test(v))).toBe(true); // numbers only
     const keys = await sql((s) => [...s.exec("SELECT k FROM counters")].map((r) => r.k as string));
     expect(keys.every((k) => k === "mailbox" || /^daily\/turn\/\d{4}-\d{2}-\d{2}$/.test(k))).toBe(true);
     expect(await sql((s) => s.exec("SELECT COUNT(*) AS n FROM mailbox").one().n)).toBe(1); // one row per mailbox

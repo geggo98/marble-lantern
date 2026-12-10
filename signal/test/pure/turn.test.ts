@@ -25,7 +25,7 @@ describe("requestIceServers", () => {
     expect(calls[0]!.init.method).toBe("POST");
     expect(calls[0]!.init.headers.Authorization).toBe("Bearer secret-token-xyz");
     expect(calls[0]!.init.headers["Content-Type"]).toBe("application/json");
-    expect(JSON.parse(calls[0]!.init.body)).toEqual({ ttl: 600 });
+    expect(JSON.parse(calls[0]!.init.body ?? "")).toEqual({ ttl: 600 });
   });
 
   it("returns null without a request when a secret is missing or empty", async () => {

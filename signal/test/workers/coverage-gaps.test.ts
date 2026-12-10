@@ -93,13 +93,13 @@ describe("rendezvous.fetch: hello with no STUN URL", () => {
   // Oracle: spec, section "Decided" (variables), row `STUN_URLS`: "an empty value sends an empty `stun` list"; section "Server to client", row hello: `stun: RTCIceServer[]`.
   // Coverage: Rendezvous.fetch, decision `stun.length > 0 ? [{ urls: stun }] : []`: false outcome. Criterion: branch.
   it("STUN_URLS empty: hello carries an empty stun list", async () => {
-    expect(await helloWith("")).toEqual({ t: "hello", v: 2, stun: [], limits: helloLimits });
+    expect(await helloWith("")).toEqual({ t: "hello", v: 2, stun: [], limits: helloLimits, relay: "both", wait: expect.any(Number) });
   });
 
   // Oracle: spec, section "Decided", row `STUN_URLS` (list of STUN URLs; an empty value gives an empty list), derivation: a variable that is not set lists no URL, so its list is empty too.
   // Coverage: Rendezvous.fetch, operand `this.env.STUN_URLS ?? ""`: STUN_URLS undefined, right operand taken. Criterion: branch.
   it("STUN_URLS not set: hello carries an empty stun list", async () => {
-    expect(await helloWith(undefined)).toEqual({ t: "hello", v: 2, stun: [], limits: helloLimits });
+    expect(await helloWith(undefined)).toEqual({ t: "hello", v: 2, stun: [], limits: helloLimits, relay: "both", wait: expect.any(Number) });
   });
 });
 

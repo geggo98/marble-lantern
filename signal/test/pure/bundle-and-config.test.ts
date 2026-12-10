@@ -22,8 +22,8 @@ describe("O14 (goal c): wrangler.jsonc has no key that adds code, logging or rea
       expect(Object.keys(WRANGLER), key).not.toContain(key);
     }
   });
-  it("vars are exactly ALLOWED_ORIGINS and STUN_URLS (secrets are never vars)", () => {
-    expect(Object.keys(WRANGLER.vars as object).sort()).toEqual(["ALLOWED_ORIGINS", "STUN_URLS"]);
+  it("vars are exactly ALLOWED_ORIGINS, RELAY_MODE and STUN_URLS (secrets are never vars; spec, \"Decided\", row Bindings)", () => {
+    expect(Object.keys(WRANGLER.vars as object).sort()).toEqual(["ALLOWED_ORIGINS", "RELAY_MODE", "STUN_URLS"]);
   });
   it("observability is off, no workers.dev hostname, no preview URLs (L10; spec 'Decided', row 'Public routes')", () => {
     expect(WRANGLER.observability).toEqual({ enabled: false });

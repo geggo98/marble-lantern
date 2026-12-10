@@ -19,7 +19,12 @@ describe("criterion 1: hello comes first (ADR 0005)", () => {
       v: 2,
       stun: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] }],
       limits: { tokens: 200, blob: 16384, frame: 32768 },
+      relay: "both", // RELAY_MODE of the test configuration (spec, criterion 1)
+      wait: expect.any(Number),
     });
+    // spec, "Server to client", row hello: `wait` is an integer from 3,000 to 60,000 (milliseconds)
+    const wait = c.frames[0]!.wait as number;
+    expect(Number.isInteger(wait) && wait >= 3_000 && wait <= 60_000).toBe(true);
     expect(c.frames.filter((f) => f.t === "hello")).toHaveLength(1);
   });
 });

@@ -37,6 +37,41 @@ export const TURN_TIMEOUT_MS = 5_000;
 /** A connection that holds no token and sent no frame for this long is closed with 4001 by the next upgrade (spec, "Connections", idle timeout; proposal). */
 export const IDLE_TIMEOUT_MS = 60_000;
 
+/** Credential window (spec, "TURN credentials"; owner decision D9): at most this many credentials in any window, all users together. */
+export const TURN_WINDOW_MS = 600_000;
+export const TURN_WINDOW_MAX = 10;
+
+/** Connect delay (spec, "Connect delay"; D10): from 3,000 ms to 60,000 ms by the load, the upgrades of the 60,000 ms before. */
+export const CONNECT_DELAY_MIN_MS = 3_000;
+export const CONNECT_DELAY_MAX_MS = 60_000;
+export const LOAD_WINDOW_MS = 60_000;
+/** The delay stays at its minimum while the load is at most this; above it, +1,000 ms per started step of 20 upgrades. */
+export const LOAD_FREE_UPGRADES = 60;
+const LOAD_STEP_UPGRADES = 20;
+const LOAD_STEP_MS = 1_000;
+
+/** The connect delay in ms for a load of `n` accepted upgrades in the last 60,000 ms. */
+export function connectDelayMs(n: number): number {
+  if (n <= LOAD_FREE_UPGRADES) return CONNECT_DELAY_MIN_MS;
+  return Math.min(CONNECT_DELAY_MAX_MS, CONNECT_DELAY_MIN_MS + LOAD_STEP_MS * Math.ceil((n - LOAD_FREE_UPGRADES) / LOAD_STEP_UPGRADES));
+}
+
+/** A connection that holds at least one token and sent no billed frame for this long is closed with 4004 by the next upgrade (spec, "Connections"; D11; proposal). */
+export const LONG_IDLE_TIMEOUT_MS = 1_800_000;
+
+/** Traffic limit (spec, "Connections"; D11; proposal): bytes of billed frames other than `app` frames per connection and window. */
+export const TRAFFIC_LIMIT_BYTES = 1_000_000;
+export const TRAFFIC_WINDOW_MS = 600_000;
+
+/** WebSocket relay rooms (spec, "Relay mode and the WebSocket relay"; D12; proposals). */
+export const ROOM_TTL_MS = 7_200_000;
+export const ROOM_BYTES = 4_000_000;
+export const DAY_BYTES_PER_TOKEN = 16_000_000;
+export const MAX_OPEN_ROOMS_PER_PSEUDONYM = 3;
+/** A live room with less time than this left is renewed by the next room.open (review finding P4). */
+export const ROOM_RENEW_BELOW_MS = 1_800_000;
+export const MAX_DAY_RECORDS = 10_000;
+
 const MILLI = 1000;
 
 /**

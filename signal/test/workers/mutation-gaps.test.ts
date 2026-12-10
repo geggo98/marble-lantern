@@ -199,7 +199,7 @@ describe("RL_TURN counts per IP pseudonym, not per token (spec, criterion 16)", 
 describe("the Durable Object stores nothing of a request but the pseudonym it is given (spec, 'Privacy constraints')", () => {
   // Oracle: spec, 'Privacy constraints': "No raw client IP is ever written to DO storage, an attachment, an alarm, a frame, an HTTP response or a log. The attachment may hold the pseudonym."
   // Contribution: kills the mutant that adds the CF-Connecting-IP header to the attachment in Rendezvous.fetch. The Worker strips that header; this test reaches the object directly (defence in depth).
-  it("a request that carries CF-Connecting-IP leaves an attachment with exactly p, tokens and f", async () => {
+  it("a request that carries CF-Connecting-IP leaves an attachment with exactly p, tokens, f, w and ts", async () => {
     const res = await stub().fetch("http://localhost/v2/ws", {
       headers: { Upgrade: "websocket", "X-Ip-Pseudonym": "pseudonym-for-this-test", "CF-Connecting-IP": "198.51.100.77" },
     });
@@ -210,7 +210,8 @@ describe("the Durable Object stores nothing of a request but the pseudonym it is
       const attachments = await runInDurableObject(stub(), (_i: Rendezvous, st) => st.getWebSockets().map((w) => w.deserializeAttachment()));
       const mine = attachments.find((a) => (a as { p?: string } | null)?.p === "pseudonym-for-this-test");
       // Spec "Connections", attachment: the pseudonym, the tokens and the time of the last frame (a number); no IP.
-      expect(mine).toEqual({ p: "pseudonym-for-this-test", tokens: [], f: expect.any(Number) });
+      // and the end of the connect delay `w` and the start of the traffic window `ts` (spec "Connect delay", "Connections"): numbers, no IP.
+      expect(mine).toEqual({ p: "pseudonym-for-this-test", tokens: [], f: expect.any(Number), w: expect.any(Number), ts: expect.any(Number) });
       expect(JSON.stringify(attachments)).not.toContain("198.51.100.77");
     } finally {
       client.close(1000);

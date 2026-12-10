@@ -2,7 +2,7 @@
 // Durable Object. Spec: docs/plans/2026-12-06-signal-worker.spec.md, sections "HTTP responses
 // before the upgrade", "Rate limits" and "Privacy constraints".
 import { normaliseIp } from "./ip";
-import { b64urlEncode } from "./protocol";
+import { b64urlEncode, parseRelayMode } from "./protocol";
 import { RATE_LIMIT_PERIOD_SECONDS } from "./limits";
 import { checkLimit, rendezvousStub, type Env } from "./rendezvous";
 
@@ -39,8 +39,9 @@ export default {
     const origin = request.headers.get("Origin");
     if (origin === null || !allowedOrigins(env).includes(origin)) return status(403);
 
-    // Without the pepper the per-IP key cannot be formed without the raw IP: refuse.
-    if (!env.RL_PEPPER) return status(500);
+    // Without the pepper the per-IP key cannot be formed without the raw IP: refuse. The same for a relay mode that is not exactly `turn`, `ws` or `both`
+    // (spec, "HTTP responses before the upgrade", row 4; checked before any rate limiter is asked).
+    if (!env.RL_PEPPER || parseRelayMode(env.RELAY_MODE) === null) return status(500);
 
     // A missing header only happens outside Cloudflare's edge; all such requests share one key.
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";

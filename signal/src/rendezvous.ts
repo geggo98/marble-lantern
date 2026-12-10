@@ -5,36 +5,52 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   TURN_TTL_SECONDS,
+  b64urlByteLength,
   b64urlDecode,
   b64urlEncode,
   encodeServerMessage,
   frameByteLength,
   parseClientMessage,
+  parseRelayMode,
   type ClientMessage,
   type ErrorCode,
   type IceServer,
   type MailboxWrite,
+  type RelayMode,
   type ServerMessage,
   type Slot,
 } from "./protocol";
 import {
+  DAY_BYTES_PER_TOKEN,
   IDLE_TIMEOUT_MS,
+  LOAD_WINDOW_MS,
+  LONG_IDLE_TIMEOUT_MS,
   MAILBOX_CLEANUP_RETRY_MS,
   MAILBOX_CLEANUP_SLACK_MS,
   MAILBOX_MAX_LIVE,
   MAILBOX_TTL_MS,
   MAX_CONNECTIONS,
   MAX_CONNECTIONS_PER_PSEUDONYM,
+  MAX_DAY_RECORDS,
   MAX_HOLDERS_PER_TOKEN,
+  MAX_OPEN_ROOMS_PER_PSEUDONYM,
   MAX_RATE_LIMITED_REPLIES,
   PSEUDONYM_BUCKET_CAPACITY,
   PSEUDONYM_BUCKET_REFILL_PER_SECOND,
   RATE_LIMIT_PERIOD_SECONDS,
+  ROOM_BYTES,
+  ROOM_RENEW_BELOW_MS,
+  ROOM_TTL_MS,
+  TRAFFIC_LIMIT_BYTES,
+  TRAFFIC_WINDOW_MS,
   TURN_DAILY_BUDGET,
   TURN_TIMEOUT_MS,
+  TURN_WINDOW_MAX,
+  TURN_WINDOW_MS,
   TokenBucket,
+  connectDelayMs,
 } from "./limits";
-import { requestIceServers, type FetchLike } from "./turn";
+import { requestIceServers, revokeCredential, type FetchLike } from "./turn";
 
 /** The part of the Workers `ratelimit` binding that this code uses. */
 export interface Limiter {
@@ -51,6 +67,8 @@ export interface Env {
   RL_PEPPER?: string;
   ALLOWED_ORIGINS: string;
   STUN_URLS: string;
+  /** The relay mode of the service: exactly `turn`, `ws` or `both` (spec, "Relay mode and the WebSocket relay"). */
+  RELAY_MODE: string;
 }
 
 /**
@@ -70,6 +88,22 @@ export function rendezvousStub(env: Pick<Env, "RENDEZVOUS">): DurableObjectStub<
   return env.RENDEZVOUS.get(env.RENDEZVOUS.idFromName("v2"));
 }
 
+/** A TURN credential that a connection requested: the user name from the provider's answer, the token of the request and the expiry (ms). */
+interface CredRecord {
+  u: string;
+  t: string;
+  e: number;
+}
+
+/** The room of one token as an attachment carries it: token, expiry, bytes of the room, bytes of the day and the UTC day number of those. */
+interface RoomRecord {
+  t: string;
+  e: number;
+  b: number;
+  y: number;
+  n: number;
+}
+
 /** What survives hibernation, per connection: the IP pseudonym, the held tokens and the claimed connection ID. At most 16,384 bytes. */
 interface Attachment {
   p: string;
@@ -80,8 +114,17 @@ interface Attachment {
   d?: true;
   /** Number of rate_limited replies sent on this connection; the abuse counter must survive hibernation (spec, "Rate limits", row Abuse; criterion 19). */
   r?: number;
-  /** Time (ms) of the connection's last frame, or of its accept; the idle timeout counts from it and it survives a wake-up (spec, "Connections"). */
+  /** Time (ms) of the connection's last frame, or of the end of its connect delay; the idle timeouts count from it and it survives a wake-up (spec, "Connections"). */
   f?: number;
+  /** End of the connect delay (ms): the accept time plus `wait` (spec, "Connect delay"). */
+  w?: number;
+  /** Start of the current traffic window (ms) and the bytes counted in it (spec, "Connections", Traffic limit). */
+  ts?: number;
+  tb?: number;
+  /** The credentials that this connection requested and that have not expired or been revoked (spec, "TURN credentials", Revoke). */
+  cr?: CredRecord[];
+  /** The rooms of the tokens that this connection holds (spec, "Relay mode and the WebSocket relay", Accounting across hibernation). */
+  rm?: RoomRecord[];
 }
 
 interface Conn {
@@ -97,8 +140,31 @@ interface Conn {
   dropped?: boolean;
   /** True once the platform reported the end of the connection (close or error event): it never counts again. */
   ended?: boolean;
-  /** Time (ms) of the last frame that reached the DO, or of the accept. */
+  /** Time (ms) of the last frame that reached the DO, or the end of the connect delay. */
   lastFrame: number;
+  /** A billed frame that reaches the DO before this time drops the connection with 4002. */
+  delayEnd: number;
+  /** Start of the traffic window and the bytes of billed frames other than `app` frames counted in it. */
+  trafficStart: number;
+  trafficBytes: number;
+  /** The live credentials that this connection requested. */
+  creds: CredRecord[];
+  /** The room records that the attachment named when this object was built; read once, at a wake-up. */
+  wakeRooms: RoomRecord[];
+}
+
+/** What the DO keeps in memory for one token that has had a room: the room and the day budget (spec, "Relay mode and the WebSocket relay"). */
+interface TokenRecord {
+  /** Expiry of the room (ms); null while the record holds only a day count. */
+  expiry: number | null;
+  roomBytes: number;
+  /** UTC day number (days since the epoch) that `dayBytes` counts for. */
+  day: number;
+  dayBytes: number;
+  /** Last use (ms); the oldest record of a token without a holder goes first when the table is full. */
+  lastUse: number;
+  /** IP pseudonym that opened the current room; memory only, so the cap of open rooms counts what a pseudonym opened itself (review finding P3). Unknown after a wake-up. */
+  opener?: string;
 }
 
 /** What all connections of one IP pseudonym share. Lives only while the pseudonym has an open connection. */
@@ -111,6 +177,18 @@ interface PseudonymState {
 const CLOSE_REPLACED = 4000;
 /** Close code for a connection that held no token and sent no frame for the idle time (RFC 6455, section 7.4.2). */
 const CLOSE_IDLE = 4001;
+/** A billed frame arrived before the connect delay had passed. */
+const CLOSE_TOO_EARLY = 4002;
+/** The connection sent more than the traffic limit of bytes other than `app` frames in one traffic window. */
+const CLOSE_TRAFFIC = 4003;
+/** The connection held a token and sent no billed frame for the long idle time. */
+const CLOSE_LONG_IDLE = 4004;
+/** An `app` frame met an expired room or a budget that it would exceed, or its bytes could not be recorded. */
+const CLOSE_ROOM_BUDGET = 4005;
+
+/** Bytes of an attachment that the room records may use; the platform allows 16,384 and the tokens and credentials take their share (review finding P1). */
+const ATTACHMENT_RECORD_BUDGET = 15_000;
+const MS_PER_DAY = 86_400_000;
 
 const PING = '{"t":"ping"}';
 const PONG = '{"t":"pong"}';
@@ -125,6 +203,12 @@ export class Rendezvous extends DurableObject<Env> {
   /** claimed connection ID -> the connection that holds it. Rebuilt from the attachments after a wake-up. */
   private readonly claimed = new Map<string, WebSocket>();
   private totalConnections = 0;
+  /** Accepted upgrades per second (second number -> count), for the load of the connect delay. In memory only: an eviction sets the load to 0. */
+  private readonly upgradeBins = new Map<number, number>();
+  /** token -> the connections that hold a record of a credential for it. Rebuilt from the attachments after a wake-up. */
+  private readonly credOwners = new Map<string, Set<WebSocket>>();
+  /** token -> its room and day budget. Rebuilt from the attachments of the holders after a wake-up. */
+  private readonly records = new Map<string, TokenRecord>();
   private schemaReady = false;
   /** `now()` of the last re-arm check of any traffic; limits the check to one read per interval. */
   private lastRearmCheck = -Infinity;
@@ -152,6 +236,9 @@ export class Rendezvous extends DurableObject<Env> {
       this.count(c);
       for (const t of c.held) this.addHolder(t, ws);
       if (c.connId !== undefined) this.claimed.set(c.connId, ws);
+      for (const r of c.creds) this.addCredOwner(r.t, ws);
+      for (const r of c.wakeRooms) this.mergeRoomRecord(r);
+      c.wakeRooms = [];
     }
   }
 
@@ -172,6 +259,8 @@ export class Rendezvous extends DurableObject<Env> {
     sql.exec("CREATE INDEX IF NOT EXISTS mailbox_expiry ON mailbox (expiry)");
     // Numbers only: 'mailbox' = rows in `mailbox` (expired ones included until the clean-up), 'daily/turn/<UTC day>' = credentials issued that day.
     sql.exec("CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID");
+    // The credential window (spec, "TURN credentials"): one row, id 1, with the issue times (ms) of the credentials of the current window as a comma-separated list of numbers.
+    sql.exec("CREATE TABLE IF NOT EXISTS turn_window (id INTEGER PRIMARY KEY, issued TEXT NOT NULL)");
     if (sql.exec("SELECT 1 FROM counters WHERE k = 'mailbox'").toArray().length === 0) {
       sql.exec("INSERT INTO counters (k, n) SELECT 'mailbox', COUNT(*) FROM mailbox");
     }
@@ -187,6 +276,8 @@ export class Rendezvous extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
+    const mode = parseRelayMode(this.env.RELAY_MODE);
+    if (mode === null) return new Response(null, { status: 500 }); // the Worker has refused this already; the object does not rely on it
     const pseudonym = request.headers.get("X-Ip-Pseudonym") ?? "";
     // Idle connections go first, so that the caps below see the connections that really hold a place (spec, "Connections", idle timeout). A closed one still counts until it has ended.
     this.dropIdle();
@@ -205,12 +296,39 @@ export class Rendezvous extends DurableObject<Env> {
       // The platform holds its maximum of 32,768 sockets on this object (sockets of dropped connections that never answered the close count): refuse like a cap.
       return new Response(null, { status: 429, headers: { "Retry-After": String(RATE_LIMIT_PERIOD_SECONDS) } });
     }
-    const attachment: Attachment = { p: pseudonym, tokens: [], f: this.now() };
+    // The connect delay grows with the upgrades of the last 60,000 ms; this upgrade is counted after its own delay is known (spec, "Connect delay").
+    const accepted = this.now();
+    const wait = connectDelayMs(this.upgradeLoad(accepted));
+    this.countUpgrade(accepted);
+    // The idle time of a connection counts from the end of its delay, and so does its traffic window.
+    const delayEnd = accepted + wait;
+    const attachment: Attachment = { p: pseudonym, tokens: [], f: delayEnd, w: delayEnd, ts: delayEnd };
     server.serializeAttachment(attachment);
     this.count(this.conn(server));
     const stun = (this.env.STUN_URLS ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0);
-    this.send(server, { t: "hello", v: PROTOCOL_VERSION, stun: stun.length > 0 ? [{ urls: stun }] : [], limits: LIMITS });
+    this.send(server, { t: "hello", v: PROTOCOL_VERSION, stun: stun.length > 0 ? [{ urls: stun }] : [], limits: LIMITS, relay: mode, wait });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** The relay mode of the service; the Worker and `fetch` refuse every upgrade when it is invalid, so it is valid whenever a frame arrives. */
+  private relayMode(): RelayMode {
+    return parseRelayMode(this.env.RELAY_MODE) ?? "turn";
+  }
+
+  /** The accepted upgrades in the 60,000 ms before `now` (spec, "Connect delay"): the seconds that start after `now - 60,000 ms` and not after `now`. */
+  private upgradeLoad(now: number): number {
+    let n = 0;
+    for (const [sec, count] of this.upgradeBins) {
+      const start = sec * 1000;
+      if (start <= now - LOAD_WINDOW_MS) this.upgradeBins.delete(sec);
+      else if (start <= now) n += count;
+    }
+    return n;
+  }
+
+  private countUpgrade(now: number): void {
+    const sec = Math.floor(now / 1000);
+    this.upgradeBins.set(sec, (this.upgradeBins.get(sec) ?? 0) + 1);
   }
 
   // ---- per-connection state ----
@@ -224,7 +342,20 @@ export class Rendezvous extends DurableObject<Env> {
       } catch {
         a = null;
       }
-      c = { held: new Set(a?.tokens ?? []), pseudonym: a?.p ?? "", connId: a?.c, rateLimitedReplies: a?.r ?? 0, counted: false, dropped: a?.d === true ? true : undefined, lastFrame: a?.f ?? this.now() };
+      c = {
+        held: new Set(a?.tokens ?? []),
+        pseudonym: a?.p ?? "",
+        connId: a?.c,
+        rateLimitedReplies: a?.r ?? 0,
+        counted: false,
+        dropped: a?.d === true ? true : undefined,
+        lastFrame: a?.f ?? this.now(),
+        delayEnd: a?.w ?? 0,
+        trafficStart: a?.ts ?? a?.w ?? 0,
+        trafficBytes: a?.tb ?? 0,
+        creds: a?.cr ?? [],
+        wakeRooms: a?.rm ?? [],
+      };
       this.conns.set(ws, c);
     }
     return c;
@@ -262,9 +393,34 @@ export class Rendezvous extends DurableObject<Env> {
       ws.serializeAttachment({ p: c.pseudonym, tokens: [], d: true } satisfies Attachment);
       return;
     }
-    const a: Attachment = { p: c.pseudonym, tokens: [...c.held], f: c.lastFrame };
+    const a: Attachment = { p: c.pseudonym, tokens: [...c.held], f: c.lastFrame, w: c.delayEnd, ts: c.trafficStart };
     if (c.connId !== undefined) a.c = c.connId;
     if (c.rateLimitedReplies > 0) a.r = c.rateLimitedReplies;
+    if (c.trafficBytes > 0) a.tb = c.trafficBytes;
+    const now = this.now();
+    c.creds = c.creds.filter((r) => r.e > now); // an expired credential is forgotten (spec, "TURN credentials", Revoke)
+    if (c.creds.length > 0) a.cr = c.creds;
+    // Live rooms first, then the day counts of today that a held token keeps after its room has ended (review finding P1), most recent first.
+    // The attachment is small, so only as many records as fit stay; a count that does not fit is lost, which is the lesser harm.
+    const today = this.dayNumber(now);
+    const cands: Array<{ t: string; r: TokenRecord; live: boolean }> = [];
+    for (const t of c.held) {
+      const r = this.records.get(t);
+      if (r === undefined) continue;
+      const live = r.expiry !== null && now < r.expiry;
+      if (live || (r.day === today && r.dayBytes > 0)) cands.push({ t, r, live });
+    }
+    cands.sort((x, y) => Number(y.live) - Number(x.live) || y.r.lastUse - x.r.lastUse);
+    const rooms: RoomRecord[] = [];
+    let size = JSON.stringify(a).length + 8;
+    for (const { t, r } of cands) {
+      const rec: RoomRecord = { t, e: r.expiry ?? 0, b: r.roomBytes, y: r.day === today ? r.dayBytes : 0, n: today };
+      const add = JSON.stringify(rec).length + 1;
+      if (size + add > ATTACHMENT_RECORD_BUDGET) break;
+      size += add;
+      rooms.push(rec);
+    }
+    if (rooms.length > 0) a.rm = rooms;
     ws.serializeAttachment(a);
   }
 
@@ -291,10 +447,12 @@ export class Rendezvous extends DurableObject<Env> {
     }
   }
 
-  private error(ws: WebSocket, id: number | undefined, code: ErrorCode, retryAfter?: number): void {
+  /** `token` names the room token of a refused `app` frame, which has no id; the client then knows which session the error is for (review finding P8). */
+  private error(ws: WebSocket, id: number | undefined, code: ErrorCode, retryAfter?: number, token?: string): void {
     const m: ServerMessage = { t: "error", code };
     if (id !== undefined) m.id = id;
     if (retryAfter !== undefined) m.retryAfter = retryAfter;
+    if (token !== undefined) m.token = token;
     this.send(ws, m);
     if (code === "rate_limited") {
       const c = this.conn(ws);
@@ -321,7 +479,12 @@ export class Rendezvous extends DurableObject<Env> {
   /** Takes the connection's tokens and its claim away, so that others see it gone. It keeps its place under the caps. Safe to call twice. */
   private releaseAll(ws: WebSocket): void {
     const c = this.conn(ws);
+    // After a wake-up that its own close event caused, the platform no longer lists the closing socket, so the index of credentials lacks it: put its records in.
+    for (const r of c.creds) this.addCredOwner(r.t, ws);
     this.release(ws, [...c.held]);
+    // The credentials of this connection leave with it. Each was requested on a token that the connection held, and `release` has judged every such token.
+    for (const r of c.creds) this.removeCredOwner(r.t, ws);
+    c.creds = [];
     // Only the current holder of a connection ID gives it up: after a replacement the map names the newer connection.
     if (c.connId !== undefined && this.claimed.get(c.connId) === ws) this.claimed.delete(c.connId);
   }
@@ -372,6 +535,185 @@ export class Rendezvous extends DurableObject<Env> {
       }
     }
     for (const [lone, list] of off) this.send(lone, { t: "presence", on: [], off: list });
+    this.revokeIfUnjustified([...tokens]);
+  }
+
+  // ---- revoke of TURN credentials (spec, "TURN credentials", Revoke) ----
+
+  private addCredOwner(token: string, ws: WebSocket): void {
+    let set = this.credOwners.get(token);
+    if (!set) {
+      set = new Set();
+      this.credOwners.set(token, set);
+    }
+    set.add(ws);
+  }
+
+  private removeCredOwner(token: string, ws: WebSocket): void {
+    const set = this.credOwners.get(token);
+    if (!set) return;
+    set.delete(ws);
+    if (set.size === 0) this.credOwners.delete(token);
+  }
+
+  /** True when at least two connections with different IP pseudonyms hold the token. */
+  private hasTwoPseudonyms(token: string): boolean {
+    const set = this.holders.get(token);
+    if (!set) return false;
+    const seen = new Set<string>();
+    for (const p of set) seen.add(this.conn(p).pseudonym);
+    return seen.size >= 2;
+  }
+
+  /**
+   * For each token that no longer has two holders of different IP pseudonyms: sends one revoke request for each credential of that
+   * token whose expiry lies in the future, and forgets all its credentials. The answer of the provider changes nothing.
+   */
+  private revokeIfUnjustified(tokens: Iterable<string>): void {
+    const now = this.now();
+    for (const token of new Set(tokens)) {
+      const owners = this.credOwners.get(token);
+      if (!owners || this.hasTwoPseudonyms(token)) continue;
+      for (const ws of [...owners]) {
+        const c = this.conn(ws);
+        for (const r of c.creds) if (r.t === token && r.e > now) this.revoke(r.u);
+        c.creds = c.creds.filter((r) => r.t !== token);
+        this.removeCredOwner(token, ws);
+        if (!c.dropped && !c.ended) this.trySaveAttachment(ws, c);
+      }
+    }
+  }
+
+  /** One revoke request, 5 s timeout, no retry; it runs after the handler returned. Never throws. */
+  private revoke(username: string): void {
+    this.ctx.waitUntil(revokeCredential(this.env, username, TURN_TIMEOUT_MS, (url, init) => fetch(url, init)).catch(() => false));
+  }
+
+  // ---- rooms and day budgets (spec, "Relay mode and the WebSocket relay") ----
+
+  private dayNumber(ms: number): number {
+    return Math.floor(ms / MS_PER_DAY);
+  }
+
+  private roomLive(r: TokenRecord | undefined, now: number): r is TokenRecord & { expiry: number } {
+    return r !== undefined && r.expiry !== null && now < r.expiry;
+  }
+
+  private dayUsed(r: TokenRecord | undefined, now: number): number {
+    return r !== undefined && r.day === this.dayNumber(now) ? r.dayBytes : 0;
+  }
+
+  /** After a wake-up: takes the earliest expiry and the largest byte counts that any holder names (spec, "Accounting across hibernation"). */
+  private mergeRoomRecord(r: RoomRecord): void {
+    const now = this.now();
+    const have = this.records.get(r.t);
+    if (have === undefined) {
+      this.records.set(r.t, { expiry: r.e > 0 ? r.e : null, roomBytes: r.b, day: r.n, dayBytes: r.y, lastUse: now });
+      return;
+    }
+    if (r.e > 0) have.expiry = have.expiry === null ? r.e : Math.min(have.expiry, r.e);
+    have.roomBytes = Math.max(have.roomBytes, r.b);
+    if (r.n > have.day) {
+      have.day = r.n;
+      have.dayBytes = r.y;
+    } else if (r.n === have.day) have.dayBytes = Math.max(have.dayBytes, r.y);
+  }
+
+  /**
+   * Makes room for one more record. First goes, among the tokens without a holder, the record with the oldest last use.
+   * Then goes the oldest record whose room is not live, even if the token has a holder: a held record must not stay for ever,
+   * or a few connections could fill the table and block every new room (review finding P2). False when every record has a live room or a holder.
+   */
+  private makeRoomForRecord(): boolean {
+    if (this.records.size < MAX_DAY_RECORDS) return true;
+    const now = this.now();
+    let oldest: string | undefined;
+    let oldestUse = Infinity;
+    let oldestHeld: string | undefined;
+    let oldestHeldUse = Infinity;
+    for (const [t, r] of this.records) {
+      if (this.holderCount(t) === 0) {
+        if (r.lastUse < oldestUse) {
+          oldest = t;
+          oldestUse = r.lastUse;
+        }
+      } else if (!this.roomLive(r, now) && r.lastUse < oldestHeldUse) {
+        oldestHeld = t;
+        oldestHeldUse = r.lastUse;
+      }
+    }
+    const victim = oldest ?? oldestHeld;
+    if (victim === undefined) return false;
+    this.records.delete(victim);
+    return true;
+  }
+
+  /** Saves the attachment of every holder of the token. Throws when one save throws. */
+  private saveHolders(token: string): void {
+    for (const w of this.holders.get(token) ?? []) this.saveAttachment(w, this.conn(w));
+  }
+
+  private async roomOpen(ws: WebSocket, m: Extract<ClientMessage, { t: "room.open" }>): Promise<void> {
+    if (this.relayMode() === "turn") return this.error(ws, m.id, "room_unavailable");
+    const me = this.conn(ws);
+    if (!me.held.has(m.token)) return this.error(ws, m.id, "not_subscribed");
+    const peers = [...(this.holders.get(m.token) ?? [])].filter((p) => p !== ws && this.conn(p).pseudonym !== me.pseudonym);
+    if (peers.length === 0) return this.error(ws, m.id, "no_peer");
+    if (!(await checkLimit(this.env.RL_TURN, me.pseudonym))) return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
+    const now = this.now();
+    let rec = this.records.get(m.token);
+    if (this.dayUsed(rec, now) >= DAY_BYTES_PER_TOKEN) return this.error(ws, m.id, "room_unavailable");
+    // A room with little time left is renewed, so that a second session of the same pair does not end in the middle of a game (review finding P4).
+    // The renewal costs a room.open like any other (RL_TURN) and the day budget bounds its bytes.
+    if (!this.roomLive(rec, now) || rec.expiry - now < ROOM_RENEW_BELOW_MS) {
+      // The cap counts the rooms that this pseudonym opened itself, whichever tokens it holds now: unsubscribing does not free a room (review finding P3).
+      let open = 0;
+      for (const [t, r] of this.records) if (t !== m.token && r.opener === me.pseudonym && this.roomLive(r, now)) open += 1;
+      if (open >= MAX_OPEN_ROOMS_PER_PSEUDONYM) return this.error(ws, m.id, "room_unavailable");
+      if (rec === undefined && !this.makeRoomForRecord()) return this.error(ws, m.id, "room_unavailable");
+      const before = rec === undefined ? undefined : { ...rec };
+      const day = this.dayNumber(now);
+      rec = { expiry: now + ROOM_TTL_MS, roomBytes: 0, day, dayBytes: this.dayUsed(before, now), lastUse: now, opener: me.pseudonym };
+      this.records.set(m.token, rec);
+      try {
+        this.saveHolders(m.token);
+      } catch {
+        if (before === undefined) this.records.delete(m.token);
+        else this.records.set(m.token, before);
+        return this.error(ws, m.id, "room_unavailable"); // the DO cannot save the room
+      }
+    }
+    rec.lastUse = now;
+    const reply: ServerMessage = { t: "room", token: m.token, ms: rec.expiry! - now, bytes: Math.min(ROOM_BYTES - rec.roomBytes, DAY_BYTES_PER_TOKEN - this.dayUsed(rec, now)) };
+    if (m.id !== undefined) reply.id = m.id;
+    this.send(ws, reply);
+  }
+
+  /** Relays one `app` frame after the checks of the spec, in this order; see "The check at every relayed message". */
+  private appFrame(ws: WebSocket, m: Extract<ClientMessage, { t: "app" }>): void {
+    const me = this.conn(ws);
+    if (!me.held.has(m.token)) return this.error(ws, undefined, "not_subscribed", undefined, m.token);
+    const rec = this.records.get(m.token);
+    if (rec === undefined || rec.expiry === null) return this.error(ws, undefined, "no_room", undefined, m.token);
+    const now = this.now();
+    if (now >= rec.expiry) return this.drop(ws, CLOSE_ROOM_BUDGET, "room expired");
+    const n = b64urlByteLength(m.blob) ?? 0; // the parser has checked the blob: it is canonical
+    const day = this.dayUsed(rec, now);
+    if (rec.roomBytes + n > ROOM_BYTES || day + n > DAY_BYTES_PER_TOKEN) return this.drop(ws, CLOSE_ROOM_BUDGET, "relay budget used up");
+    const others = [...(this.holders.get(m.token) ?? [])].filter((p) => p !== ws);
+    if (others.length === 0) return this.error(ws, undefined, "no_peer", undefined, m.token);
+    // Count first, save in memory and in the attachment of every holder, and only then forward (spec: "Only after these saves does it send").
+    // A frame whose record cannot be saved stays counted: the sender is dropped and nothing is forwarded, so the room is never emptier than the bytes that were relayed.
+    rec.roomBytes += n;
+    rec.day = this.dayNumber(now);
+    rec.dayBytes = day + n;
+    rec.lastUse = now;
+    try {
+      this.saveHolders(m.token);
+    } catch {
+      return this.drop(ws, CLOSE_ROOM_BUDGET, "cannot record");
+    }
+    for (const p of others) this.send(p, { t: "app", token: m.token, blob: m.blob });
   }
 
   private subscribe(ws: WebSocket, m: Extract<ClientMessage, { t: "subscribe" }>): void {
@@ -416,13 +758,16 @@ export class Rendezvous extends DurableObject<Env> {
 
   // ---- connection ID ----
 
-  /** Closes every connection that holds no token and has sent no frame for the idle time (spec, "Connections"). Runs at each upgrade, before the caps are checked. */
+  /** Closes every connection that has been idle too long: 60 s without a token, 30 minutes with one (spec, "Connections"). Runs at each upgrade, before the caps are checked. */
   private dropIdle(): void {
     const now = this.now();
     for (const ws of this.ctx.getWebSockets()) {
       const c = this.conn(ws);
-      if (c.dropped || c.ended || c.held.size > 0 || ws.readyState !== WebSocket.OPEN) continue;
-      if (now - c.lastFrame >= IDLE_TIMEOUT_MS) this.drop(ws, CLOSE_IDLE, "idle");
+      if (c.dropped || c.ended || ws.readyState !== WebSocket.OPEN) continue;
+      // A connection without a token is idle after 60 s; one that holds a token after 30 minutes without a billed frame (spec, "Connections").
+      if (c.held.size === 0) {
+        if (now - c.lastFrame >= IDLE_TIMEOUT_MS) this.drop(ws, CLOSE_IDLE, "idle");
+      } else if (now - c.lastFrame >= LONG_IDLE_TIMEOUT_MS) this.drop(ws, CLOSE_LONG_IDLE, "idle for long");
     }
   }
 
@@ -683,16 +1028,34 @@ export class Rendezvous extends DurableObject<Env> {
     return { key, used };
   }
 
-  /** Counts one issued credential: the only write of a turn request, made after the provider answered. */
-  private countTurnCredential(): void {
+  /** The issue times (ms) of the credentials of the current window: those less than 600,000 ms old. Reads one row. */
+  private turnWindowTimes(): number[] {
+    this.ensureSchema();
+    const row = this.ctx.storage.sql.exec("SELECT issued FROM turn_window WHERE id = 1").toArray()[0];
+    return this.parseIssued(row?.issued as string | undefined).filter((t) => t > this.now() - TURN_WINDOW_MS);
+  }
+
+  private parseIssued(text: string | undefined): number[] {
+    return (text ?? "").split(",").filter((p) => p.length > 0).map(Number).filter((n) => Number.isFinite(n));
+  }
+
+  /** Counts one issued credential in the day and in the window: the only writes of a turn request, made after the provider answered, in one transaction. */
+  private countTurnCredential(issuedAt: number): void {
     const sql = this.ctx.storage.sql;
-    // The key is taken now, not before the provider call: a credential handed out after 00:00 UTC counts for the new day.
-    const key = `daily/turn/${new Date(this.now()).toISOString().slice(0, 10)}`;
-    sql.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%' AND k < ?", key); // earlier days only; ISO dates sort in day order
-    sql.exec("INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1", key);
+    this.ctx.storage.transactionSync(() => {
+      // The key is taken now, not before the provider call: a credential handed out after 00:00 UTC counts for the new day.
+      const key = `daily/turn/${new Date(issuedAt).toISOString().slice(0, 10)}`;
+      sql.exec("DELETE FROM counters WHERE k LIKE 'daily/turn/%' AND k < ?", key); // earlier days only; ISO dates sort in day order
+      sql.exec("INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = n + 1", key);
+      const row = sql.exec("SELECT issued FROM turn_window WHERE id = 1").toArray()[0];
+      const times = [...this.parseIssued(row?.issued as string | undefined).filter((t) => t > issuedAt - TURN_WINDOW_MS), issuedAt];
+      sql.exec("INSERT INTO turn_window (id, issued) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET issued = excluded.issued", times.join(","));
+    });
   }
 
   private async turn(ws: WebSocket, m: Extract<ClientMessage, { t: "turn" }>): Promise<void> {
+    // Check 1 of "TURN credentials": in relay mode `ws` no credential is issued, whatever the token.
+    if (this.relayMode() === "ws") return this.error(ws, m.id, "turn_unavailable");
     const me = this.conn(ws);
     if (!me.held.has(m.token)) return this.error(ws, m.id, "not_subscribed");
     // The peer must come from another IP pseudonym: one attacker with two connections is not a peer.
@@ -701,15 +1064,18 @@ export class Rendezvous extends DurableObject<Env> {
     if (!(await checkLimit(this.env.RL_TURN, me.pseudonym))) {
       return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
     }
-    // The daily budget is the real cost control (spec, "TURN credentials"). A request that gets no credential writes no row
-    // (spec, goal a: kill switch and provider failure must not cost rows), so the budget is read first and counted after the answer.
-    let budget: { key: string; used: number };
+    // The daily budget and the credential window are the real cost control (spec, "TURN credentials"). A request that gets no credential writes no row
+    // (spec, goal a: kill switch and provider failure must not cost rows), so both are read first and counted after the answer.
+    let used: number;
+    let inWindow: number;
     try {
-      budget = this.turnBudget();
+      used = this.turnBudget().used;
+      if (used + this.turnInFlight >= TURN_DAILY_BUDGET) return this.error(ws, m.id, "turn_unavailable");
+      inWindow = this.turnWindowTimes().length;
     } catch {
       return this.error(ws, m.id, "turn_unavailable"); // storage failed: no credential, no provider call
     }
-    if (budget.used + this.turnInFlight >= TURN_DAILY_BUDGET) return this.error(ws, m.id, "turn_unavailable");
+    if (inWindow + this.turnInFlight >= TURN_WINDOW_MAX) return this.error(ws, m.id, "turn_busy");
     const doFetch: FetchLike = (url, init) => fetch(url, init);
     this.turnInFlight++;
     let servers: IceServer[] | null;
@@ -719,10 +1085,23 @@ export class Rendezvous extends DurableObject<Env> {
       this.turnInFlight--;
     }
     if (servers === null) return this.error(ws, m.id, "turn_unavailable");
+    const issuedAt = this.now();
     try {
-      this.countTurnCredential();
+      this.countTurnCredential(issuedAt);
     } catch {
       return this.error(ws, m.id, "turn_unavailable"); // not counted: the credential is not handed out
+    }
+    // The user name of the credential, kept for the revoke: in memory and in the attachment of this connection, never in storage.
+    const username = servers.find((s) => typeof s.username === "string")?.username;
+    if (username !== undefined) {
+      if (me.dropped || me.ended || !me.held.has(m.token) || !this.hasTwoPseudonyms(m.token)) {
+        // The pair that justified the credential is gone already, so nobody holds it: revoke it now and hand it to nobody.
+        this.revoke(username);
+        return this.error(ws, m.id, "no_peer");
+      }
+      me.creds.push({ u: username, t: m.token, e: issuedAt + TURN_TTL_SECONDS * 1000 });
+      this.addCredOwner(m.token, ws);
+      this.trySaveAttachment(ws, me);
     }
     const reply: ServerMessage = { t: "turn", iceServers: servers, ttl: TURN_TTL_SECONDS };
     if (m.id !== undefined) reply.id = m.id;
@@ -747,22 +1126,35 @@ export class Rendezvous extends DurableObject<Env> {
     // A frame that arrived before the client's Close frame (readyState CLOSING) still takes effect: relay, mailbox write
     // and mailbox delete are not lost (spec, goal e; RFC 6455, 5.5.1). Replies to a closing socket fail inside `send`.
     const now = this.now();
-    c.lastFrame = now; // idle timeout: counts from the last frame, refused ones included
+    // The first check of every billed frame: the connect delay (spec, "Connect delay"). The frame is not parsed and takes no token.
+    if (now < c.delayEnd) return this.drop(ws, CLOSE_TOO_EARLY, "wait for the connect delay");
+    c.lastFrame = now; // idle timeouts: count from the last frame, refused ones included
     if (typeof message !== "string") return this.drop(ws, 1003, "text frames only");
     // The cheap length check comes first: a string of more than 32,768 code units has more than 32,768 bytes, and nothing has encoded it (spec, "Transport", row "Frame size").
-    if (message.length > LIMITS.frame || frameByteLength(message) > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
+    if (message.length > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
+    const bytes = frameByteLength(message);
+    if (bytes > LIMITS.frame) return this.drop(ws, 1009, "frame too big");
 
     // Only the exact PING string is free: the platform answers it without waking this object. Every
     // other frame, a ping in another form included, is billed, so it takes a token from both buckets.
     const parsed = parseClientMessage(message);
+    // The traffic limit counts every billed frame except an `app` frame, which counts against its room instead (spec, "Connections").
+    if (!(parsed.ok && parsed.msg.t === "app")) {
+      if (now >= c.trafficStart + TRAFFIC_WINDOW_MS) {
+        c.trafficStart += Math.floor((now - c.trafficStart) / TRAFFIC_WINDOW_MS) * TRAFFIC_WINDOW_MS;
+        c.trafficBytes = 0;
+      }
+      if (c.trafficBytes + bytes > TRAFFIC_LIMIT_BYTES) return this.drop(ws, CLOSE_TRAFFIC, "traffic limit");
+      c.trafficBytes += bytes;
+    }
     // A socket the constructor skipped (readyState CLOSING at the wake-up) is not counted yet. Count it before the shared bucket is looked up, so that its close frees the pseudonym entry (spec "Rate limits", Limits).
     this.count(c);
-    // A connection without a token saves its time of last frame, so that the idle timeout survives a wake-up (a connection with tokens is never idle; its next save carries the time).
-    if (c.held.size === 0) this.trySaveAttachment(ws, c);
+    // The time of the last frame and the traffic count survive a wake-up (spec, "Connections"): every billed frame saves them.
+    this.trySaveAttachment(ws, c);
     c.bucket ??= new TokenBucket(now);
     const shared = this.pseudonymState(c.pseudonym).bucket;
     const refused = !c.bucket.take(now) ? c.bucket : !shared.take(now) ? shared : null;
-    if (refused) return this.error(ws, parsed.ok ? (parsed.msg as { id?: number }).id : parsed.id, "rate_limited", refused.retryAfterSeconds());
+    if (refused) return this.error(ws, parsed.ok ? (parsed.msg as { id?: number }).id : parsed.id, "rate_limited", refused.retryAfterSeconds(), parsed.ok && parsed.msg.t === "app" ? parsed.msg.token : undefined);
     if (!parsed.ok) return this.error(ws, parsed.id, parsed.code);
 
     const m = parsed.msg;
@@ -777,7 +1169,7 @@ export class Rendezvous extends DurableObject<Env> {
   private async dispatch(ws: WebSocket, m: ClientMessage): Promise<void> {
     if (m.t === "ping") return this.send(ws, { t: "pong" });
     if (m.t === "claim") return this.claim(ws, m);
-    if (this.conn(ws).connId === undefined) return this.error(ws, m.id, "not_claimed");
+    if (this.conn(ws).connId === undefined) return this.error(ws, m.t === "app" ? undefined : m.id, "not_claimed", undefined, m.t === "app" ? m.token : undefined);
     // No storage call here: claim, subscribe, unsubscribe, relay, turn and ping use none (spec criterion 39, goal e). Mailbox requests re-arm on their own (`rearmCleanup`); other traffic re-arms on the upgrade request (`fetch`).
     switch (m.t) {
       case "subscribe":
@@ -794,6 +1186,10 @@ export class Rendezvous extends DurableObject<Env> {
         return this.mailboxDelete(ws, m);
       case "turn":
         return this.turn(ws, m);
+      case "room.open":
+        return this.roomOpen(ws, m);
+      case "app":
+        return this.appFrame(ws, m);
     }
   }
 

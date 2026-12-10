@@ -22,6 +22,7 @@
   ],
   "vars": {
     "ALLOWED_ORIGINS": "",
+    "RELAY_MODE": "turn",
     "STUN_URLS": "stun:stun.cloudflare.com:3478"
   }
 }
