@@ -4,8 +4,8 @@
  * Origin: docs/plans/2026-12-10-online-game.spec.md, "Host, guest and what the host decides", "App signals", "Layouts", "Storage",
  * "View type" and "API for P6".
  * Rationale: one file names every shape that the codec, the machines and the runner share, so that no layer guesses another's.
- * Limits: the record and the store port are the spec's `OnlineGameRecord` and `GameStorePort`; their implementation in
- * `web/src/online/contacts/` (migration step 2) is not part of this module.
+ * Limits: the record and the store port are the spec's `OnlineGameRecord` and `GameStorePort`; they live with their implementation in
+ * `web/src/online/contacts/` and are re-exported here as types only.
  */
 import type { Side } from '../../game/board-state';
 import type { BoardRows, ForeignCamps, JumpRule } from '../../game/variant';
@@ -78,7 +78,8 @@ export type EndKind = 'resigned' | 'left' | 'desync' | 'finished';
 export type RejectCode = 'wrong-ply' | 'not-your-turn' | 'illegal-move' | 'conflict' | 'mismatch' | 'protocol';
 
 export type AppSignal =
-  | { type: 'challenge'; gameId: Bytes; variant: OnlineVariant; hostSeat: Side }
+  /** `start`: the moves of the start position; empty for a new game, 1 to moveLimit - 1 moves for a continued one (owner decision R5). */
+  | { type: 'challenge'; gameId: Bytes; variant: OnlineVariant; hostSeat: Side; start: number[] }
   | { type: 'accept'; gameId: Bytes }
   | { type: 'decline'; gameId: Bytes; reason: DeclineReason }
   | { type: 'cancel'; gameId: Bytes; reason: CancelReason }
@@ -99,34 +100,15 @@ export type ParsedSignal = { kind: 'ok'; signal: AppSignal } | { kind: 'unsuppor
 
 // ---- storage ----
 
-export type StoredEndReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error';
-
-export interface OnlineGameRecord {
-  id: string; // base64url(gameId), 22 characters
-  contactId: string;
-  role: 'host' | 'guest';
-  hostSeat: 0 | 1;
-  variant: OnlineVariant;
-  moves: string; // base64url of the packed moves; '' for no move
-  status: 'running' | 'over';
-  end: { reason: StoredEndReason; at: number } | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface GameStorePort {
-  getGame(id: string): Promise<OnlineGameRecord | null>;
-  listGames(): Promise<OnlineGameRecord[]>;
-  putGame(record: OnlineGameRecord): Promise<'stored' | 'refused'>;
-  deleteGame(id: string): Promise<void>;
-}
+export type { OnlineGameRecord, StoredEndReason } from '../contacts/records.ts';
+export type { GameStorePort } from '../contacts/store.ts';
 
 // ---- the view for P6 ----
 
 export type OverReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error' | 'not-started';
 export type OverDetail =
   | 'conflict' | 'illegal-move' | 'wrong-ply' | 'not-your-turn' | 'mismatch' | 'protocol' | 'rules' | 'peer-reported'
-  | 'declined' | 'busy' | 'unsupported' | 'no-answer' | 'cancelled' | 'opponent-cancelled' | 'start-failed';
+  | 'declined' | 'busy' | 'unsupported' | 'no-answer' | 'cancelled' | 'opponent-cancelled' | 'start-failed' | 'crossed';
 
 interface GameBase {
   contactId: string;
@@ -134,6 +116,9 @@ interface GameBase {
   role: 'host' | 'guest';
   variant: OnlineVariant;
   localSeat: Side;
+  /** `new`: the game began with no move. `continued`: it began with the first `startPly` moves of another game (owner decision R5). */
+  kind: 'new' | 'continued';
+  startPly: number;
 }
 export type GameView = GameBase &
   (
@@ -142,13 +127,17 @@ export type GameView = GameBase &
     | { phase: 'syncing' }
     | { phase: 'playing'; turn: 'local' | 'remote'; path: 'direct' | 'relay' | 'ws'; interrupted: boolean; unconfirmed: boolean }
     | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null }
-    | { phase: 'over'; reason: OverReason; detail: OverDetail | null }
+    | { phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean }
   );
 
 export interface OnlineGamesView {
   active: boolean;
   connection: ConnectionState;
-  incoming: { contactId: string; gameId: string; variant: OnlineVariant; hostSeat: Side; arrivedAt: number }[];
+  /** At most one per contact; only challenges whose start position passed rule 13. `answerBy` = `arrivedAt` + 120,000 ms (rule 5). */
+  incoming: {
+    contactId: string; gameId: string; variant: OnlineVariant; hostSeat: Side;
+    kind: 'new' | 'continued'; start: readonly number[]; arrivedAt: number; answerBy: number;
+  }[];
   game: GameView | null;
   suspended: { contactId: string; gameId: string; updatedAt: number }[];
 }

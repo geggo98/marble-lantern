@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { makeMove } from '../../engines/engine';
+import { packMoves } from '../../game/move-codec';
 import { encodeMessage, encodeSignal, parseMessage, parseSignal } from './codec';
-import type { GameMessage, OnlineVariant } from './types';
+import type { AppSignal, GameMessage, OnlineVariant } from './types';
 
 const gid = Uint8Array.from({ length: 16 }, (_, i) => i); // 00 01 ... 0F
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -15,10 +16,17 @@ const GID_HEX = '000102030405060708090a0b0c0d0e0f';
 const closed4: OnlineVariant = { jump: 'adjacent', rows: 4, camps: 'closed' };
 
 describe('app signals: the vectors of the spec', () => {
-  it('CHALLENGE: adjacent, 4 rows, closed, host seat 1 is AQABAgMEBQYHCAkKCwwNDg8ABAAB (type 0x10)', () => {
-    const out = encodeSignal({ type: 'challenge', gameId: gid, variant: closed4, hostSeat: 1 });
-    expect(out).toEqual({ type: 0x10, payload: 'AQABAgMEBQYHCAkKCwwNDg8ABAAB' });
-    expect(parseSignal(0x10, 'AQABAgMEBQYHCAkKCwwNDg8ABAAB')).toEqual({ kind: 'ok', signal: { type: 'challenge', gameId: gid, variant: closed4, hostSeat: 1 } });
+  it('CHALLENGE of a new game: adjacent, 4 rows, closed, host seat 1 is AQABAgMEBQYHCAkKCwwNDg8ABAABAAAA (24 bytes, type 0x10)', () => {
+    const sig: AppSignal = { type: 'challenge', gameId: gid, variant: closed4, hostSeat: 1, start: [] };
+    expect(encodeSignal(sig)).toEqual({ type: 0x10, payload: 'AQABAgMEBQYHCAkKCwwNDg8ABAABAAAA' });
+    expect(parseSignal(0x10, 'AQABAgMEBQYHCAkKCwwNDg8ABAABAAAA')).toEqual({ kind: 'ok', signal: sig });
+  });
+
+  it('CHALLENGE that continues from [1 to 2, 120 to 0] is AQABAgMEBQYHCAkKCwwNDg8ABAABAQACAgvAAA (28 bytes)', () => {
+    const start = [makeMove(1, 2), makeMove(120, 0)];
+    const sig: AppSignal = { type: 'challenge', gameId: gid, variant: closed4, hostSeat: 1, start };
+    expect(encodeSignal(sig)).toEqual({ type: 0x10, payload: 'AQABAgMEBQYHCAkKCwwNDg8ABAABAQACAgvAAA' });
+    expect(parseSignal(0x10, 'AQABAgMEBQYHCAkKCwwNDg8ABAABAQACAgvAAA')).toEqual({ kind: 'ok', signal: sig });
   });
 
   it('ACCEPT of the same game is AQABAgMEBQYHCAkKCwwNDg8 (type 0x11)', () => {
@@ -60,16 +68,16 @@ describe('app signals: the vectors of the spec', () => {
 
   it('encodes every variant byte: long = 1, rows 5 = 5, pass-through = 1, open = 2, host seat 0', () => {
     const v: OnlineVariant = { jump: 'long', rows: 5, camps: 'open' };
-    const bytes = Buffer.from(encodeSignal({ type: 'challenge', gameId: gid, variant: v, hostSeat: 0 }).payload, 'base64url');
-    expect(hex(bytes.subarray(17))).toBe('01050200');
-    const pt = Buffer.from(encodeSignal({ type: 'challenge', gameId: gid, variant: { ...v, camps: 'pass-through' }, hostSeat: 1 }).payload, 'base64url');
-    expect(hex(pt.subarray(17))).toBe('01050101');
+    const bytes = Buffer.from(encodeSignal({ type: 'challenge', gameId: gid, variant: v, hostSeat: 0, start: [] }).payload, 'base64url');
+    expect(hex(bytes.subarray(17))).toBe('010502000000' + '00');
+    const pt = Buffer.from(encodeSignal({ type: 'challenge', gameId: gid, variant: { ...v, camps: 'pass-through' }, hostSeat: 1, start: [] }).payload, 'base64url');
+    expect(hex(pt.subarray(17))).toBe('010501010000' + '00');
   });
 });
 
 describe('app signals: what a receiver drops (criterion 7)', () => {
   const challengeBytes = (patch: Record<number, number> = {}, extra = 0, cut = 0): string => {
-    const base = unhex(`01${GID_HEX}00040001`);
+    const base = unhex(`01${GID_HEX}00040001000000`); // adjacent, 4 rows, closed, seat 1, new, n = 0
     for (const [i, v] of Object.entries(patch)) base[Number(i)] = v;
     const bytes = new Uint8Array(base.length + extra - cut);
     bytes.set(base.subarray(0, bytes.length));
@@ -89,10 +97,62 @@ describe('app signals: what a receiver drops (criterion 7)', () => {
     expect(parseSignal(0x10, challengeBytes({ 18: 3 }))).toEqual(drop); // rows below
     expect(parseSignal(0x10, challengeBytes({ 19: 3 }))).toEqual(drop); // camps
     expect(parseSignal(0x10, challengeBytes({ 20: 2 }))).toEqual(drop); // host seat
+    expect(parseSignal(0x10, challengeBytes({ 21: 2 }))).toEqual(drop); // kind
     expect(parseSignal(0x12, Buffer.from(unhex(`01${GID_HEX}03`)).toString('base64url'))).toEqual(drop); // decline reason
     expect(parseSignal(0x13, Buffer.from(unhex(`01${GID_HEX}03`)).toString('base64url'))).toEqual(drop); // cancel reason
     expect(parseSignal(0x16, Buffer.from(unhex(`01${GID_HEX}040000`)).toString('base64url'))).toEqual(drop); // end kind
     expect(parseSignal(0x16, Buffer.from(unhex(`01${GID_HEX}030000`)).toString('base64url'))).toMatchObject({ kind: 'ok' }); // ON point: finished
+  });
+
+  const withMoves = (kind: number, n: number, moves: number[], patch: Record<number, number> = {}): string => {
+    const packed = Buffer.from(packMoves(moves));
+    const head = unhex(`01${GID_HEX}0004000100${n.toString(16).padStart(4, '0')}`);
+    head[21] = kind;
+    for (const [i, v] of Object.entries(patch)) head[Number(i)] = v;
+    return Buffer.concat([head, packed]).toString('base64url');
+  };
+  const walk = (n: number): number[] => Array.from({ length: n }, (_, i) => makeMove(i % 100, (i % 100) + 1));
+
+  it('kind new with n = 1 is dropped, kind continued with n = 0 is dropped (R5)', () => {
+    expect(parseSignal(0x10, withMoves(0, 1, [makeMove(1, 2)]))).toEqual(drop);
+    expect(parseSignal(0x10, withMoves(1, 0, []))).toEqual(drop);
+    expect(parseSignal(0x10, withMoves(1, 1, [makeMove(1, 2)]))).toMatchObject({ kind: 'ok', signal: { start: [makeMove(1, 2)] } });
+  });
+
+  it('kind continued: n = moveLimit - 1 passes and n = moveLimit is dropped, on 4 rows (200) and on 5 rows (250)', () => {
+    expect(parseSignal(0x10, withMoves(1, 199, walk(199)))).toMatchObject({ kind: 'ok' });
+    expect(parseSignal(0x10, withMoves(1, 200, walk(200)))).toEqual(drop);
+    expect(parseSignal(0x10, withMoves(1, 249, walk(249), { 18: 5 }))).toMatchObject({ kind: 'ok' });
+    expect(parseSignal(0x10, withMoves(1, 250, walk(250), { 18: 5 }))).toEqual(drop);
+    expect(parseSignal(0x10, withMoves(1, 200, walk(200), { 18: 5 }))).toMatchObject({ kind: 'ok' }); // 200 is below the limit of 5 rows
+  });
+
+  it('a continued CHALLENGE: a length one byte short or long, a cell above 120, a padding bit set are dropped', () => {
+    const ok = withMoves(1, 2, [makeMove(1, 2), makeMove(120, 0)]);
+    expect(parseSignal(0x10, ok)).toMatchObject({ kind: 'ok' });
+    const bytes = Buffer.from(ok, 'base64url');
+    expect(parseSignal(0x10, bytes.subarray(0, bytes.length - 1).toString('base64url'))).toEqual(drop);
+    expect(parseSignal(0x10, Buffer.concat([bytes, Buffer.from([0])]).toString('base64url'))).toEqual(drop);
+    const cell121 = Buffer.from(bytes);
+    cell121.set(packMoves([makeMove(121, 2)]), 24); // 121 > 120: the first move names cell 121
+    expect(parseSignal(0x10, cell121.toString('base64url'))).toEqual(drop);
+    const pad = Buffer.from(bytes);
+    pad[pad.length - 1]! |= 1; // the last bit of the padding
+    expect(parseSignal(0x10, pad.toString('base64url'))).toEqual(drop);
+  });
+
+  it('a kind byte of 2 is dropped, also with valid moves after it (kind new = 0, continued = 1)', () => {
+    expect(parseSignal(0x10, withMoves(2, 1, [makeMove(1, 2)]))).toEqual(drop);
+    expect(parseSignal(0x10, withMoves(2, 0, []))).toEqual(drop);
+  });
+
+  it('the 21 bytes of the former layout are malformed', () => {
+    expect(parseSignal(0x10, Buffer.from(unhex(`01${GID_HEX}00040001`)).toString('base64url'))).toEqual(drop);
+  });
+
+  it('a payload of 1,025 characters is dropped; one of 1,024 characters is not refused for its size alone', () => {
+    expect(parseSignal(0x16, 'A'.repeat(1025))).toEqual(drop);
+    expect(parseSignal(0x10, Buffer.from(new Uint8Array(24 + 14 * 250)).toString('base64url'))).toEqual(drop); // too long for the table, not a size error
   });
 
   it('version 0x02 is dropped, except that a CHALLENGE of at least 17 bytes gets an unsupported answer', () => {

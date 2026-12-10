@@ -8,7 +8,9 @@
  */
 import type { Side } from '../../game/board-state';
 import type { GameController } from '../../game/game';
+import { withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
+import { decodeMoves, formatOnlineFragment } from '../../app/game-url';
 import type { Clock } from '../contract.ts';
 import { defaultIds } from './ids.ts';
 import type { Ids } from './ids.ts';
@@ -21,7 +23,8 @@ export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameSt
 export interface OnlineGames {
   view(): OnlineGamesView;
   subscribe(listener: (v: OnlineGamesView) => void): () => void;
-  challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'>;
+  /** `start`: [] for a new game, the start position (1 to moveLimit - 1 moves) for a continued one. */
+  challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'>;
   /** Sends CANCEL `withdrawn`; the game ends as not-started, `cancelled`. */
   cancelChallenge(): void;
   answer(contactId: string, accept: boolean): Promise<void>;
@@ -40,6 +43,8 @@ export interface OnlineGames {
   listGames(): Promise<OnlineGameRecord[]>;
   /** Only a game that is over. */
   deleteGame(gameId: string): Promise<void>;
+  /** Every saved game; never a running one. */
+  deleteAllGames(): Promise<void>;
   /** Synchronous: stops timers, releases the need. */
   shutdown(): void;
 }
@@ -50,7 +55,11 @@ export interface OnlineGamesDeps {
   controller: GameController;
   /** The app shell readies an engine that plays the variant. */
   ensureVariant(variant: Variant): Promise<boolean>;
+  /** The app shell replays the moves with the engine under the variant (rule 13); it never touches the controller's game. */
+  checkPosition(variant: Variant, moves: readonly number[]): Promise<'playable' | 'illegal' | 'finished'>;
   clock?: Clock;
+  /** `navigator.storage.estimate`; the default is the browser's where it exists. Pass `null` for none. */
+  estimate?: (() => Promise<{ usage?: number; quota?: number }>) | null;
   /** The sources of random values; the default is the crypto module's (see `ids.ts`). */
   ids?: Ids;
 }
@@ -63,8 +72,30 @@ const realClock: Clock = {
   },
 };
 
+const browserEstimate = (): (() => Promise<{ usage?: number; quota?: number }>) | null =>
+  typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function' ? () => navigator.storage.estimate() : null;
+
+/** The address of a saved game: `#g=v1.<moves>` with the variant fields, nothing else (spec, "Retention of saved games", "The link of a saved game"). */
+export function gameAddress(record: Pick<OnlineGameRecord, 'moves' | 'variant'>): string {
+  const { jump, rows, camps } = record.variant;
+  return formatOnlineFragment({ moves: decodeMoves(record.moves, rows === 5 ? 250 : 200), variant: withCamps(withRows({ jump, players: 2 }, rows), camps) });
+}
+
+/**
+ * The sweep of the saved games by time, count and storage pressure, without an online instance. The app shell calls it once per page load
+ * whenever the stored consent is current, so that the 90 days of ADR 0007 (D16, layer 2) hold for a player who never clicks "Go online"
+ * again (D8). It opens IndexedDB and sends no network request. A failing sweep (no consent, a store that fails) returns 0; the next one tries again.
+ */
+export async function sweepSavedGames(store: Pick<RunnerStore, 'sweepGames'>, deps: { clock?: Clock; estimate?: OnlineGamesDeps['estimate'] } = {}): Promise<number> {
+  try {
+    return await store.sweepGames((deps.clock ?? realClock).now(), deps.estimate === undefined ? browserEstimate() : deps.estimate);
+  } catch {
+    return 0;
+  }
+}
+
 export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGames> {
-  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds });
+  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, checkPosition: deps.checkPosition, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds, estimate: deps.estimate === undefined ? browserEstimate() : deps.estimate });
   await runner.start();
   return {
     view: () => runner.view(),
@@ -80,6 +111,7 @@ export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGa
     relayChoice: (c) => runner.relayChoice(c),
     listGames: () => runner.listGames(),
     deleteGame: (g) => runner.deleteGame(g),
+    deleteAllGames: () => runner.deleteAllGames(),
     shutdown: () => runner.shutdown(),
   };
 }

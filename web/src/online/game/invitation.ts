@@ -1,12 +1,15 @@
 /**
  * The pure rules of the invitation: the answer window, glare and the rate stamps.
  *
- * Origin: docs/plans/2026-12-10-online-game.spec.md, "Rules of the invitation" (rules 2, 3, 5 and 9) and "Bounds and timeouts".
+ * Origin: docs/plans/2026-12-10-online-game.spec.md, "Rules of the invitation" (rules 2, 3, 5 and 9) and "Bounds and timeouts"; owner decision R3 of 2026-12-10.
  * Rationale: the numbers sit in one place with their rule, and the stamp table is bounded by contact and kind, as the abuse
  * argument (lemma B-L11) demands for every table that a peer's value keys.
  * Limits: the clock and the sending belong to the runner.
  */
+/** The guest's player has 120,000 ms from the ARRIVAL of the CHALLENGE (owner decision R3). */
 export const ANSWER_WINDOW_MS = 120_000;
+/** The host counts an ACCEPT or DECLINE that arrives less than 130,000 ms after `sendAppSignal` resolved `sent`: the guest's window plus 10,000 ms for the two ways. */
+export const HOST_ANSWER_WAIT_MS = 130_000;
 export const START_WINDOW_MS = 300_000;
 export const SYNC_WINDOW_MS = 15_000;
 export const UNCONFIRMED_MS = 10_000;
@@ -21,9 +24,9 @@ export const CLOSE_AFTER_OVER_MS = 5_000;
 export const MAX_QUEUED_MESSAGES = 8;
 export const MAX_INCOMING = 96;
 
-/** An ACCEPT or DECLINE counts only when it arrives less than 120,000 ms after the CHALLENGE left. */
+/** An ACCEPT or DECLINE counts only when it arrives less than 130,000 ms after the CHALLENGE was handed to the service (`sentAt`). */
 export function answerCounts(sentAt: number, now: number): boolean {
-  return now >= sentAt && now - sentAt < ANSWER_WINDOW_MS;
+  return now >= sentAt && now - sentAt < HOST_ANSWER_WAIT_MS;
 }
 
 /** Glare: the side whose fingerprint is smaller, compared byte by byte, keeps its own challenge. */

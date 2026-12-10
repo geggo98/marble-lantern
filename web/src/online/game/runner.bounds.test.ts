@@ -11,7 +11,7 @@ const gid = (n: number, m = 0): Uint8Array => Uint8Array.from({ length: 16 }, (_
 describe('incoming challenges: 1 per contact, 96 in total', () => {
   it('the 96th contact gets a prompt, the 97th does not', async () => {
     const r = await makeRig();
-    for (let i = 0; i < 97; i++) inject(r.b, { type: 'challenge', gameId: gid(i + 1), variant: CLOSED4, hostSeat: 0 }, `contact-${i}`);
+    for (let i = 0; i < 97; i++) inject(r.b, { type: 'challenge', gameId: gid(i + 1), variant: CLOSED4, hostSeat: 0, start: [] }, `contact-${i}`);
     await settle(20);
     expect(r.b.games.view().incoming).toHaveLength(96);
     expect(r.b.games.view().incoming.some((i) => i.contactId === 'contact-96')).toBe(false);
@@ -23,7 +23,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
     await r.a.games.leave();
     await r.clock.advance(10);
     const g = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
-    inject(r.b, { type: 'challenge', gameId: g, variant: CLOSED4, hostSeat: 0 });
+    inject(r.b, { type: 'challenge', gameId: g, variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(0);
   });
@@ -38,7 +38,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
   });
   it('a CANCEL for an incoming challenge removes it; one with another game ID does not', async () => {
     const r = await makeRig();
-    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0 });
+    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     inject(r.b, { type: 'cancel', gameId: gid(2), reason: 'withdrawn' });
     await settle();
@@ -49,7 +49,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
   });
   it('the guest removes a challenge 120,000 ms after it arrived: present at 119,999, gone at 120,000', async () => {
     const r = await makeRig();
-    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0 });
+    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     await r.clock.advance(119_999);
     expect(r.b.games.view().incoming).toHaveLength(1);
@@ -96,7 +96,7 @@ describe('a new game after one that is over', () => {
     await r.a.games.resign();
     await r.clock.advance(10);
     expect(r.a.games.view().game).toMatchObject({ phase: 'over', reason: 'resigned' });
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 1 })).toBe('sent');
+    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 1, start: [] })).toBe('sent');
     expect(r.a.games.view().game).toMatchObject({ phase: 'challenging' });
   });
 });

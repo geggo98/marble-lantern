@@ -54,7 +54,7 @@ export function encodeSignal(signal: AppSignal): { type: number; payload: string
   let bytes: number[];
   switch (signal.type) {
     case 'challenge':
-      bytes = [...head, ...variantBytes(signal.variant), signal.hostSeat];
+      bytes = [...head, ...variantBytes(signal.variant), signal.hostSeat, signal.start.length === 0 ? 0 : 1, ...u16(signal.start.length), ...packMoves(signal.start)];
       break;
     case 'accept':
     case 'retry':
@@ -89,9 +89,20 @@ export function parseSignal(type: number, payload: string): ParsedSignal {
   const ok = (signal: AppSignal): ParsedSignal => ({ kind: 'ok', signal });
   switch (type) {
     case SIGNAL_TYPE.challenge: {
-      if (b.length !== 21) return DROP;
+      if (b.length < 24) return DROP;
       const v = variantAt(b, 17);
-      return v ? ok({ type: 'challenge', gameId, variant: v.variant, hostSeat: v.seat }) : DROP;
+      const kind = b[21];
+      const n = (b[22]! << 8) | b[23]!;
+      if (!v || (kind !== 0 && kind !== 1)) return DROP;
+      // new: n is 0; continued: 1 to moveLimit - 1 of the variant (200 or 250 moves in all)
+      const limit = v.variant.rows === 5 ? 250 : 200;
+      if (kind === 0 ? n !== 0 : n < 1 || n > limit - 1) return DROP;
+      if (b.length !== 24 + packedLength(n)) return DROP;
+      try {
+        return ok({ type: 'challenge', gameId, variant: v.variant, hostSeat: v.seat, start: unpackMoves(b.subarray(24), n) });
+      } catch {
+        return DROP; // a cell above 120, or a padding bit that is set
+      }
     }
     case SIGNAL_TYPE.accept:
       return b.length === 17 ? ok({ type: 'accept', gameId }) : DROP;

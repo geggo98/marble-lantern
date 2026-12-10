@@ -69,17 +69,17 @@ describe('ending a game (criterion 21)', () => {
 
   it('leave() during challenging or starting sends CANCEL withdrawn and ends as not-started/cancelled', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0 });
+    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     await r.a.games.leave();
     expect(sentOfType(r.a, 'cancel')).toMatchObject([{ reason: 'withdrawn' }]);
     expect(gv(r.a)).toMatchObject({ phase: 'over', reason: 'not-started', detail: 'cancelled' });
     const r2 = await makeRig();
     r2.a.online.peerReachable = false;
-    await r2.a.games.challenge(r2.a.peer, { variant: CLOSED4, hostSeat: 0 }).catch(() => undefined);
+    await r2.a.games.challenge(r2.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] }).catch(() => undefined);
     // a guest in starting
     const r3 = await makeRig();
-    await r3.a.games.challenge(r3.a.peer, { variant: CLOSED4, hostSeat: 0 });
+    await r3.a.games.challenge(r3.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     r3.a.online.peerReachable = false;
     await r3.b.games.answer(r3.b.peer, true);
@@ -535,7 +535,7 @@ describe('END as a reply and as news (criterion 28)', () => {
     await settle();
     expect(gv(r.b)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'conflict' });
     const q = await makeRig();
-    await q.a.games.challenge(q.a.peer, { variant: CLOSED4, hostSeat: 0 });
+    await q.a.games.challenge(q.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     q.a.online.peerReachable = false;
     await q.b.games.answer(q.b.peer, true);
@@ -630,7 +630,7 @@ describe('reload and suspended games (criterion 27, owner decision D8)', () => {
     const { fresh } = await reloaded('host');
     const key = [...fresh.store.games.keys()][0]!;
     fresh.online.peerReachable = true;
-    expect(await fresh.games.challenge(fresh.peer, { variant: CLOSED4, hostSeat: 0 })).toBe('sent');
+    expect(await fresh.games.challenge(fresh.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('sent');
     expect(fresh.store.games.get(key)).toMatchObject({ status: 'over', end: { reason: 'left' } });
   });
 });
@@ -638,7 +638,7 @@ describe('reload and suspended games (criterion 27, owner decision D8)', () => {
 describe('play directly this time and try later (criterion 26)', () => {
   it('"Try later" during starting sends CANCEL start-failed and ends as not-started/cancelled; during waiting it turns auto off', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0 });
+    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     r.a.online.peerReachable = false;
     await r.b.games.answer(r.b.peer, true);
@@ -687,7 +687,7 @@ describe('the follower tab and a lost leadership (criterion 29)', () => {
     r.a.online.setConnection({ kind: 'follower' });
     await settle();
     expect(r.a.games.view().active).toBe(false);
-    await expect(r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0 })).rejects.toThrow();
+    await expect(r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).rejects.toThrow();
     await expect(r.a.games.answer(r.a.peer, true)).rejects.toThrow();
     await expect(r.a.games.playLocal(1)).rejects.toThrow();
     await expect(r.a.games.resume('x')).rejects.toThrow();

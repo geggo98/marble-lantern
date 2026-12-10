@@ -18,7 +18,7 @@ import type { Bytes, Clock } from '../contract.ts';
 import { encodeMessage, encodeSignal, parseMessage, parseSignal } from './codec.ts';
 import type { Ids } from './ids.ts';
 import {
-  ANSWER_WINDOW_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, DEMAND_ATTEMPT_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES,
+  ANSWER_WINDOW_MS, HOST_ANSWER_WAIT_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, DEMAND_ATTEMPT_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES,
   RATE_MS, RETRY_MS, RateStamps, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
 } from './invitation.ts';
 import { acceptedPly, allowedInPhase, moveVerdict, relateHistories } from './match.ts';
@@ -31,7 +31,7 @@ import type {
 /** The store of P2 with the games extension; only the calls that P5 makes. */
 export interface RunnerStore extends GameStorePort {
   identity(): Promise<{ fp: Bytes }>;
-  contacts(): Promise<{ id: string; fp: Bytes }[]>;
+  contacts(): Promise<{ id: string; fp: Bytes; name: string }[]>;
   onChange(listener: (what: 'consent' | 'settings' | 'identity' | 'contacts' | 'pairings' | 'deleted') => void): () => void;
 }
 
@@ -40,8 +40,12 @@ export interface RunnerDeps {
   store: RunnerStore;
   controller: GameController;
   ensureVariant(variant: Variant): Promise<boolean>;
+  /** Replays the moves with the engine under the variant (rule 13); never touches the controller's game. */
+  checkPosition(variant: Variant, moves: readonly number[]): Promise<'playable' | 'illegal' | 'finished'>;
   clock: Clock;
   ids: Ids;
+  /** `navigator.storage.estimate` where the browser has it, else null (retention under storage pressure). */
+  estimate: (() => Promise<{ usage?: number; quota?: number }>) | null;
 }
 
 type Phase = 'challenging' | 'starting' | 'syncing' | 'playing' | 'waiting' | 'over';
@@ -54,6 +58,12 @@ interface Loaded {
   variant: OnlineVariant;
   hostSeat: Side;
   localSeat: Side;
+  /** The start position: no move for a new game, the first `startPly` moves for a continued one (owner decision R5). */
+  start: number[];
+  /** The contact's name at the last write; the label of the record. */
+  label: string;
+  /** False when the write that ended the game hit the quota: the game is over and not saved. */
+  saved: boolean;
   phase: Phase;
   // challenging
   sentAt: number;
@@ -103,7 +113,7 @@ interface Loaded {
   over: { reason: OverReason; detail: OverDetail | null } | null;
 }
 
-interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; hostSeat: Side; arrivedAt: number; cancel: () => void }
+interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; hostSeat: Side; start: number[]; arrivedAt: number; cancel: () => void }
 
 interface EndSpec {
   reason: OverReason;
@@ -154,13 +164,26 @@ export class Runner {
       d.online.subscribe((s) => this.#onConnection(s.connection.kind)),
       d.online.onAppSignal((contactId, m) => {
         if (!this.#active || this.#dead) return;
-        this.#signalChain = this.#signalChain.then(() => this.#onSignal(contactId, m.type, m.payload)).catch(() => undefined);
+        const arrivedAt = d.clock.now(); // the arrival counts, not the time the chain gets to it (owner decision R3)
+        this.#signalChain = this.#signalChain.then(() => this.#onSignal(contactId, m.type, m.payload, arrivedAt)).catch(() => undefined);
       }),
       d.online.onIncomingSession((s) => this.#onIncomingSession(s)),
       d.store.onChange((what) => void this.#onStoreChange(what)),
       d.controller.subscribe(() => this.#onController()),
     );
-    if (this.#active) await this.#refreshSuspended();
+    if (this.#active) {
+      await this.#refreshSuspended();
+      await this.#sweep(); // awaited: the first list shows no record past its retention
+    }
+  }
+
+  /** Retention of the saved games (P5 spec, "Retention of saved games"): at the start in a leader tab and after each write that ends a game. */
+  async #sweep(): Promise<void> {
+    try {
+      await this.#d.store.sweepGames(this.#d.clock.now(), this.#d.estimate);
+    } catch {
+      /* the next sweep tries again; a failed sweep never ends a game */
+    }
   }
 
   // ---- view ----
@@ -170,7 +193,10 @@ export class Runner {
     return {
       active: this.#active && !this.#dead,
       connection: this.#d.online.state().connection,
-      incoming: [...this.#incoming.values()].map((i) => ({ contactId: i.contactId, gameId: i.idText, variant: i.variant, hostSeat: i.hostSeat, arrivedAt: i.arrivedAt })),
+      incoming: [...this.#incoming.values()].map((i) => ({
+        contactId: i.contactId, gameId: i.idText, variant: i.variant, hostSeat: i.hostSeat, kind: i.start.length === 0 ? ('new' as const) : ('continued' as const),
+        start: [...i.start], arrivedAt: i.arrivedAt, answerBy: i.arrivedAt + ANSWER_WINDOW_MS,
+      })),
       game: g ? this.#viewOf(g) : null,
       suspended: this.#suspended.map((s) => ({ ...s })),
     };
@@ -182,7 +208,10 @@ export class Runner {
   }
 
   #viewOf(g: Loaded): GameView {
-    const base = { contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, localSeat: g.localSeat };
+    const base = {
+      contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, localSeat: g.localSeat,
+      kind: g.start.length === 0 ? ('new' as const) : ('continued' as const), startPly: g.start.length,
+    };
     switch (g.phase) {
       case 'challenging':
         return { ...base, phase: 'challenging', answerBy: g.sentAt + ANSWER_WINDOW_MS };
@@ -195,7 +224,7 @@ export class Runner {
       case 'waiting':
         return { ...base, phase: 'waiting-for-opponent', cause: g.cause, since: g.since, auto: g.auto, relayBusy: g.relayBusy };
       case 'over':
-        return { ...base, phase: 'over', reason: g.over!.reason, detail: g.over!.detail };
+        return { ...base, phase: 'over', reason: g.over!.reason, detail: g.over!.detail, saved: g.saved };
     }
   }
 
@@ -210,10 +239,15 @@ export class Runner {
 
   // ---- public operations ----
 
-  async challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'> {
+  async challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'> {
     this.#requireActive();
     if (this.#busy() || this.#outgoing()) return 'busy';
-    if (!(await this.#d.ensureVariant(toVariant(offer.variant)))) return 'unsupported';
+    const variant = toVariant(offer.variant);
+    const start = [...offer.start];
+    if (start.length > moveLimit(variant) - 1) return 'unsupported'; // a start position of 1 to moveLimit - 1 moves, or none
+    if (!(await this.#d.ensureVariant(variant))) return 'unsupported';
+    // rule 13: only a position that the engine replays and that is not over goes out
+    if (start.length > 0 && (await this.#d.checkPosition(variant, start)) !== 'playable') return 'unsupported';
     this.#requireActive();
     if (this.#busy() || this.#outgoing()) return 'busy';
     const probe = await this.#d.online.probe(contactId);
@@ -222,20 +256,24 @@ export class Runner {
     await this.#endSuspendedGames();
     const now = this.#d.clock.now();
     const gameId = this.#d.ids.newGameId();
-    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, offer.hostSeat, 'challenging');
-    g.sentAt = now;
+    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, offer.hostSeat, 'challenging', start, await this.#labelOf(contactId));
+    g.sentAt = now; // provisional, until the service has handed the CHALLENGE over
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
-    // the answer window starts when the CHALLENGE leaves
-    this.#timer(g, 'answer', ANSWER_WINDOW_MS, () => {
-      if (this.#game !== g || g.phase !== 'challenging') return;
-      void this.#endGame(g, { reason: 'not-started', detail: 'no-answer', cancel: 'no-answer', controller: null });
-    });
     this.#emit();
-    const out = await this.#sendSignal(contactId, { type: 'challenge', gameId, variant: offer.variant, hostSeat: offer.hostSeat });
+    const out = await this.#sendSignal(contactId, { type: 'challenge', gameId, variant: offer.variant, hostSeat: offer.hostSeat, start });
     if (out !== 'sent') {
       if (this.#game === g && g.phase === 'challenging') this.#drop(g);
       return out;
+    }
+    // rule 5: the host's clock starts when `sendAppSignal` resolves `sent`; it waits 130,000 ms, the guest's player has 120,000 ms from the arrival
+    if (this.#game === g && g.phase === 'challenging') {
+      g.sentAt = this.#d.clock.now();
+      this.#timer(g, 'answer', HOST_ANSWER_WAIT_MS, () => {
+        if (this.#game !== g || g.phase !== 'challenging') return;
+        void this.#endGame(g, { reason: 'not-started', detail: 'no-answer', cancel: 'no-answer', controller: null });
+      });
+      this.#emit();
     }
     return 'sent';
   }
@@ -268,7 +306,7 @@ export class Runner {
     await this.#endSuspendedGames();
     const own = this.#game;
     if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
-    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.hostSeat, 'starting');
+    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.hostSeat, 'starting', inc.start, await this.#labelOf(contactId));
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
@@ -354,13 +392,19 @@ export class Runner {
   async resume(gameId: string): Promise<void> {
     this.#requireActive();
     const rec = await this.#d.store.getGame(gameId);
-    if (!rec || rec.status !== 'running') throw new Error('no suspended game');
+    if (!rec || rec.status !== 'running' || rec.contactId === null) throw new Error('no suspended game');
     if (this.#busy()) throw new Error('another game is loaded');
     const variant = toVariant(rec.variant);
     if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
     this.#requireActive();
     const gameBytes = base64urlDecodeBytes(rec.id);
-    const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, rec.hostSeat, 'waiting');
+    let stored: number[] | null = null;
+    try {
+      stored = decodeMoves(rec.moves, moveLimit(variant));
+    } catch {
+      /* a damaged text: the game ends as `local-error` below */
+    }
+    const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, rec.hostSeat, 'waiting', stored?.slice(0, rec.startPly) ?? [], rec.label);
     g.stored = true;
     g.helloPassed = true;
     g.createdAt = rec.createdAt;
@@ -373,7 +417,8 @@ export class Runner {
     g.releaseNeed = this.#d.online.need('game');
     const c = this.#d.controller;
     try {
-      const moves = decodeMoves(rec.moves, moveLimit(variant));
+      const moves = stored;
+      if (moves === null) throw new RangeError('the stored moves are damaged');
       g.confirmed = { text: rec.moves, moves };
       await c.loadGame(moves, { seats: this.#seats(g), variant });
     } catch {
@@ -413,6 +458,12 @@ export class Runner {
     return this.#d.store.listGames();
   }
 
+  /** Deletes every saved game; a running game stays (spec, "Retention of saved games", "By the player"). */
+  async deleteAllGames(): Promise<void> {
+    if (!this.#active) return;
+    await this.#d.store.deleteAllGames();
+  }
+
   async deleteGame(gameId: string): Promise<void> {
     if (!this.#active) return;
     const rec = await this.#d.store.getGame(gameId);
@@ -449,10 +500,19 @@ export class Runner {
     return g !== null && g.phase !== 'over' && g.phase !== 'challenging';
   }
 
-  #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, hostSeat: Side, phase: Phase): Loaded {
+  /** The name of the contact for the label of a record; a placeholder only if the contact is gone from the store already. */
+  async #labelOf(contactId: string): Promise<string> {
+    try {
+      return (await this.#d.store.contacts()).find((c) => c.id === contactId)?.name ?? '?';
+    } catch {
+      return '?';
+    }
+  }
+
+  #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, hostSeat: Side, phase: Phase, start: number[], label: string): Loaded {
     const now = this.#d.clock.now();
     return {
-      contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, hostSeat,
+      contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, hostSeat, start: [...start], label, saved: true,
       localSeat: role === 'host' ? hostSeat : ((1 - hostSeat) as Side), phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
       interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, waitingAck: false, unconfirmed: false, directOnce: false, attempting: false,
@@ -468,7 +528,7 @@ export class Runner {
   /** The history of this game: empty until the game is on the controller (the first HELLO passed); the stored one if the controller holds another game. */
   #history(g: Loaded): number[] {
     if (this.#holds(g)) return [...this.#d.controller.state.history];
-    return g.confirmed ? [...g.confirmed.moves] : [];
+    return g.confirmed ? [...g.confirmed.moves] : [...g.start]; // before the first HELLO the game stands at its start position
   }
 
   /** The controller holds this game: it was loaded by this runner, and the seats and the variant are still those of the game. */
@@ -564,7 +624,7 @@ export class Runner {
     const list = await this.#d.store.listGames();
     if (this.#dead) return;
     const loaded = this.#game?.idText;
-    this.#suspended = list.filter((r) => r.status === 'running' && r.id !== loaded).map((r) => ({ contactId: r.contactId, gameId: r.id, updatedAt: r.updatedAt }));
+    this.#suspended = list.flatMap((r) => (r.status === 'running' && r.id !== loaded && r.contactId !== null ? [{ contactId: r.contactId, gameId: r.id, updatedAt: r.updatedAt }] : []));
     this.#emit();
   }
 
@@ -596,6 +656,7 @@ export class Runner {
     const rec = await this.#d.store.getGame(gameId);
     if (!rec || rec.status !== 'running') return;
     const now = this.#d.clock.now();
+    if (rec.contactId === null) return;
     try {
       await this.#d.store.putGame({ ...rec, status: 'over', end: { reason: 'left', at: now }, updatedAt: now });
     } catch {
@@ -639,7 +700,7 @@ export class Runner {
 
   // ---- incoming app signals ----
 
-  async #onSignal(contactId: string, type: number, payload: string): Promise<void> {
+  async #onSignal(contactId: string, type: number, payload: string, arrivedAt: number): Promise<void> {
     if (!this.#active || this.#dead) return;
     const parsed = parseSignal(type, payload);
     if (parsed.kind === 'drop') return;
@@ -650,7 +711,7 @@ export class Runner {
     const s = parsed.signal;
     switch (s.type) {
       case 'challenge':
-        return this.#onChallenge(contactId, s);
+        return this.#onChallenge(contactId, s, arrivedAt);
       case 'accept':
         return this.#onAccept(contactId, s.gameId);
       case 'decline':
@@ -671,7 +732,7 @@ export class Runner {
     return g && g.contactId === contactId && hexOf(g.gameId) === hexOf(gameId) ? g : null;
   }
 
-  async #onChallenge(contactId: string, c: Extract<AppSignal, { type: 'challenge' }>): Promise<void> {
+  async #onChallenge(contactId: string, c: Extract<AppSignal, { type: 'challenge' }>, arrivedAt: number): Promise<void> {
     const now = this.#d.clock.now();
     const idText = base64urlEncode(c.gameId);
     if (this.#game?.idText === idText || (await this.#d.store.getGame(idText))) return; // a game of that ID exists: a replay
@@ -679,33 +740,47 @@ export class Runner {
       if (this.#rates.take(contactId, 'decline-busy', now)) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'busy' });
       return;
     }
+    // glare, for every pair of kinds: the side with the smaller fingerprint keeps its own challenge; the other yields, but only once it
+    // knows that it will list the peer's challenge (spec rule 9), so the checks below run before the own challenge is withdrawn
     const own = this.#game;
+    let yields: Loaded | null = null;
     if (own && own.phase === 'challenging' && own.contactId === contactId) {
-      // glare: the side with the smaller fingerprint keeps its own challenge
       const [identity, contacts] = await Promise.all([this.#d.store.identity(), this.#d.store.contacts()]);
       const peer = contacts.find((x) => x.id === contactId);
       if (!peer || keepsOwnChallenge(identity.fp, peer.fp)) return;
       if (this.#game !== own || own.phase !== 'challenging') return;
-      await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
+      yields = own;
     }
     if (this.#busy()) return;
     const existing = this.#incoming.get(contactId);
     if (!existing && this.#incoming.size >= MAX_INCOMING) return;
-    if (!(await this.#d.ensureVariant(toVariant(c.variant)))) {
-      if (this.#rates.take(contactId, 'decline-unsupported', now)) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'unsupported' });
-      return;
-    }
-    if (!this.#active || this.#dead || this.#busy()) return;
+    // rule 3: the rate stamp comes first; the replay of a start position (rule 13) is bounded by it, one per contact in 10,000 ms
     if (!this.#rates.take(contactId, 'prompt', this.#d.clock.now())) return;
-    existing?.cancel();
-    const arrivedAt = this.#d.clock.now();
-    const cancel = this.#d.clock.setTimer(ANSWER_WINDOW_MS, () => {
+    const variant = toVariant(c.variant);
+    const unsupported = async (): Promise<void> => {
+      if (this.#rates.take(contactId, 'decline-unsupported', this.#d.clock.now())) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'unsupported' });
+    };
+    if (!(await this.#d.ensureVariant(variant))) return unsupported();
+    // rule 13: a start position from a peer is input that may be hostile; only a playable one reaches the view
+    if (c.start.length > 0 && (await this.#d.checkPosition(variant, c.start)) !== 'playable') return unsupported();
+    if (!this.#active || this.#dead || this.#busy()) return;
+    if (yields) {
+      if (this.#game !== yields || yields.phase !== 'challenging') return; // the own challenge was answered or ended while the checks ran
+      if (arrivedAt + ANSWER_WINDOW_MS - this.#d.clock.now() <= 0) return;
+      await this.#endGame(yields, { reason: 'not-started', detail: 'crossed', cancel: 'withdrawn', controller: null });
+      if (this.#busy()) return;
+    }
+    // rule 5 and owner decision R3: the window counts from the ARRIVAL; what the checks took is gone from it
+    const left = arrivedAt + ANSWER_WINDOW_MS - this.#d.clock.now();
+    if (left <= 0) return;
+    this.#incoming.get(contactId)?.cancel();
+    const cancel = this.#d.clock.setTimer(left, () => {
       if (this.#incoming.get(contactId)?.idText === idText) {
         this.#incoming.delete(contactId);
         this.#emit();
       }
     });
-    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, hostSeat: c.hostSeat, arrivedAt, cancel });
+    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, hostSeat: c.hostSeat, start: c.start, arrivedAt, cancel });
     this.#emit();
   }
 
@@ -1173,7 +1248,9 @@ export class Runner {
     if (!g.stored) {
       g.createdAt = this.#d.clock.now();
       try {
-        await this.#d.controller.newGame({ seats: this.#seats(g), variant: toVariant(g.variant) });
+        // a new game starts empty; a continued one starts from exactly the moves of its CHALLENGE, on both sides (spec, "Session protocol", step 2)
+        if (g.start.length === 0) await this.#d.controller.newGame({ seats: this.#seats(g), variant: toVariant(g.variant) });
+        else await this.#d.controller.loadGame(g.start, { seats: this.#seats(g), variant: toVariant(g.variant) });
       } catch {
         return this.#endGame(g, { reason: 'local-error', message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: null });
       }
@@ -1307,6 +1384,8 @@ export class Runner {
     if (wasStored && STORED_REASONS.has(spec.reason)) work.push(this.#persist(g, 'over', { reason: spec.reason as StoredEndReason, at: this.#d.clock.now() }));
     await Promise.all(work);
     void this.#refreshSuspended();
+    if (wasStored) void this.#sweep();
+    this.#emit();
   }
 
   /** The game stops without an end: the record stays `running` and is listed as suspended. */
@@ -1345,11 +1424,20 @@ export class Runner {
     if (moves === null) return 'refused';
     const text = holds || !g.confirmed ? encodeMoves(moves) : g.confirmed.text;
     const record: OnlineGameRecord = {
-      id: g.idText, contactId: g.contactId, role: g.role, hostSeat: g.hostSeat, variant: { ...g.variant },
+      id: g.idText, contactId: g.contactId, label: g.label, role: g.role, hostSeat: g.hostSeat, variant: { ...g.variant },
+      kind: g.start.length === 0 ? 'new' : 'continued', startPly: g.start.length,
       moves: text, status, end, createdAt: g.createdAt, updatedAt: now,
     };
     try {
       const r = await this.#d.store.putGame(record);
+      if (r === 'quota') {
+        // a move that cannot be stored ends the game as `local-error`; the write that ends a game leaves it over and unsaved (spec, "Retention of saved games")
+        if (status === 'over') {
+          g.saved = false;
+          return 'ok';
+        }
+        return 'failed';
+      }
       if (r !== 'stored') return 'refused';
       g.confirmed = { text, moves };
       return 'ok';

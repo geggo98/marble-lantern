@@ -10,6 +10,8 @@ import { decodeMoves } from '../../../app/game-url';
 import type { Clock } from '../../contract.ts';
 import type { ConnectionState, GameStorePort, OnlineGameRecord, SessionState } from '../types.ts';
 
+const NINETY_DAYS = 7_776_000_000; // P5 spec, "Retention of saved games"
+
 export const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** Lets the microtask queue and the macrotask queue run. */
@@ -131,6 +133,8 @@ export class FakeOnline {
   autoOpen = true; // sessions open by themselves after `connect`
   expectAll = false; // a scripted peer without a P5 instance takes every offer
   hangSignals = false; // sendAppSignal never resolves
+  /** `sendAppSignal` hands the blob to the peer at once and resolves `sent` this many ms (of the fake clock) later. */
+  sendDelayMs = 0;
   /** Sessions that this side starts with `connect` resolve their `send` only after it (see `FakeSession.sendGate`). */
   sendGate: Promise<void> | null = null;
   readonly sent: AppSignalRecord[] = [];
@@ -186,6 +190,7 @@ export class FakeOnline {
     if (this.connection.kind !== 'online') return 'not-connected';
     if (!this.peerReachable || this.peerNode.connection.kind !== 'online') return 'offline';
     queueMicrotask(() => this.peerNode.deliver(this.selfIdAtPeer, { type, sessionId: Uint8Array.from(sessionId), sentAt: this.clock.now(), payload }));
+    if (this.sendDelayMs > 0) await new Promise<void>((resolve) => this.clock.setTimer(this.sendDelayMs, resolve));
     return 'sent';
   }
   onAppSignal(l: (contactId: string, m: Incoming) => void): () => void {
@@ -275,16 +280,19 @@ export class MemoryStore implements GameStorePort {
   /** While set, `putGame` waits for it before it stores. */
   gate: Promise<void> | null = null;
   fp: Uint8Array;
-  contactIds: { id: string; fp: Uint8Array }[];
+  contactIds: { id: string; fp: Uint8Array; name: string }[];
+  /** The next `putGame` calls answer `quota` this many times. */
+  quotaPuts = 0;
+  readonly sweeps: number[] = [];
   #changeListeners = new Set<(w: string) => void>();
-  constructor(ownFp: Uint8Array, contacts: { id: string; fp: Uint8Array }[]) {
+  constructor(ownFp: Uint8Array, contacts: { id: string; fp: Uint8Array; name?: string }[]) {
     this.fp = ownFp;
-    this.contactIds = contacts;
+    this.contactIds = contacts.map((c) => ({ ...c, name: c.name ?? `Contact ${c.id}` }));
   }
   async identity(): Promise<{ fp: Uint8Array }> {
     return { fp: this.fp };
   }
-  async contacts(): Promise<{ id: string; fp: Uint8Array }[]> {
+  async contacts(): Promise<{ id: string; fp: Uint8Array; name: string }[]> {
     return [...this.contactIds];
   }
   onChange(l: (w: never) => void): () => void {
@@ -302,9 +310,15 @@ export class MemoryStore implements GameStorePort {
     return [...this.games.values()].sort((x, y) => y.updatedAt - x.updatedAt).map((g) => structuredClone(g));
   }
   /** The forward-only rule of the spec, "Storage". */
-  async putGame(record: OnlineGameRecord): Promise<'stored' | 'refused'> {
+  async putGame(record: OnlineGameRecord): Promise<'stored' | 'refused' | 'quota'> {
     if (this.gate) await this.gate;
     if (this.failPuts) throw new Error('disk full');
+    if (this.quotaPuts > 0) {
+      this.quotaPuts--;
+      // P5 spec, "Retention of saved games": a write that ends a game and hits the quota twice deletes the running record
+      if (record.status === 'over') this.games.delete(record.id);
+      return 'quota';
+    }
     const stored = this.games.get(record.id);
     const running = [...this.games.values()].some((g) => g.status === 'running' && g.id !== record.id);
     if (!stored) {
@@ -322,5 +336,20 @@ export class MemoryStore implements GameStorePort {
   async deleteGame(id: string): Promise<void> {
     if (this.games.get(id)?.status === 'running') return;
     this.games.delete(id);
+  }
+  async deleteAllGames(): Promise<void> {
+    for (const [id, g] of [...this.games]) if (g.status === 'over') this.games.delete(id);
+  }
+  /** Time and count only; the store's own tests cover the pressure rule. */
+  async sweepGames(now: number): Promise<number> {
+    this.sweeps.push(now);
+    let n = 0;
+    for (const [id, g] of [...this.games]) {
+      if (g.status === 'over' && now - g.end!.at >= NINETY_DAYS) {
+        this.games.delete(id);
+        n++;
+      }
+    }
+    return n;
   }
 }
