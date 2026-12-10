@@ -1,0 +1,53 @@
+/**
+ * The pure rules of the invitation: the answer window, glare and the rate stamps.
+ *
+ * Origin: docs/plans/2026-12-10-online-game.spec.md, "Rules of the invitation" (rules 2, 3, 5 and 9) and "Bounds and timeouts".
+ * Rationale: the numbers sit in one place with their rule, and the stamp table is bounded by contact and kind, as the abuse
+ * argument (lemma B-L11) demands for every table that a peer's value keys.
+ * Limits: the clock and the sending belong to the runner.
+ */
+export const ANSWER_WINDOW_MS = 120_000;
+export const START_WINDOW_MS = 300_000;
+export const SYNC_WINDOW_MS = 15_000;
+export const UNCONFIRMED_MS = 10_000;
+export const AUTO_ATTEMPT_MS = 15_000;
+export const AUTO_WINDOW_MS = 600_000;
+export const DEMAND_ATTEMPT_MS = 2_000;
+export const RETRY_MS = 10_000;
+export const START_HONOUR_MS = 2_000;
+export const RATE_MS = 10_000;
+export const LEAVE_WAIT_MS = 1_000;
+export const CLOSE_AFTER_OVER_MS = 5_000;
+export const MAX_QUEUED_MESSAGES = 8;
+export const MAX_INCOMING = 96;
+
+/** An ACCEPT or DECLINE counts only when it arrives less than 120,000 ms after the CHALLENGE left. */
+export function answerCounts(sentAt: number, now: number): boolean {
+  return now >= sentAt && now - sentAt < ANSWER_WINDOW_MS;
+}
+
+/** Glare: the side whose fingerprint is smaller, compared byte by byte, keeps its own challenge. */
+export function keepsOwnChallenge(ownFp: Uint8Array, peerFp: Uint8Array): boolean {
+  for (let i = 0; i < Math.min(ownFp.length, peerFp.length); i++) if (ownFp[i] !== peerFp[i]) return ownFp[i]! < peerFp[i]!;
+  return ownFp.length < peerFp.length;
+}
+
+/** At most one event per contact and kind in `intervalMs`: one stamp per pair, so a peer cannot grow the table. */
+export class RateStamps {
+  #stamps = new Map<string, number>();
+  constructor(private readonly intervalMs: number) {}
+  get size(): number {
+    return this.#stamps.size;
+  }
+  /** True, and the stamp moves, when the last event of this contact and kind is at least `intervalMs` old; false otherwise. */
+  take(contactId: string, kind: string, now: number): boolean {
+    const key = `${contactId}|${kind}`;
+    const last = this.#stamps.get(key);
+    if (last !== undefined && now - last < this.intervalMs) return false;
+    this.#stamps.set(key, now);
+    return true;
+  }
+  forget(contactId: string): void {
+    for (const k of [...this.#stamps.keys()]) if (k.startsWith(`${contactId}|`)) this.#stamps.delete(k);
+  }
+}
