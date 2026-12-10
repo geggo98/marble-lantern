@@ -39,6 +39,9 @@ export async function until(what: string, check: () => boolean | Promise<boolean
 }
 export const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+export interface ServiceFixtureOptions {
+  relayMode?: 'turn' | 'ws' | 'both';
+}
 export interface ServiceFixture {
   /** Throws the skip through the vitest context when the service did not start. */
   get(skip: (note: string) => never): LocalService;
@@ -48,12 +51,12 @@ export interface ServiceFixture {
 }
 
 /** One service for a group of tests. `start` never throws: a service that cannot start skips the tests with the reason. */
-export function serviceFixture(): ServiceFixture {
+export function serviceFixture(opts: ServiceFixtureOptions = {}): ServiceFixture {
   let service: LocalService | null = null;
   let why: string | null = NOT_AVAILABLE;
   return {
     async start() {
-      const r = await startLocalService();
+      const r = await startLocalService(opts);
       if (r.kind === 'started') {
         service = r.service;
         why = null;

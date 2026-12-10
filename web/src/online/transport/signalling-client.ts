@@ -8,8 +8,9 @@
  * Limits: one connection per instance; the leader and follower tabs, the MailboxPort and the session logic sit above it.
  * Written without a log of any kind: a failure becomes a state or a reply, never a message.
  */
-import { LIMITS, MAX_ID, TURN_TTL_SECONDS, b64urlByteLength, b64urlDecode, b64urlEncode, isB16, isB32, SLOTS, type ClientMessage, type IceServer } from '../../../../signal/src/protocol.ts';
+import { LIMITS, MAX_ID, RELAY_MODES, TURN_TTL_SECONDS, b64urlByteLength, b64urlDecode, b64urlEncode, isB16, isB32, SLOTS, type ClientMessage, type IceServer, type RelayMode } from '../../../../signal/src/protocol.ts';
 import type { Clock, Slot } from '../contract.ts';
+import { checkIceServers } from './ice-servers.ts';
 import type { WebSocketLike } from './ports.ts';
 import type { ConnectionState } from './states.ts';
 
@@ -18,6 +19,7 @@ export type Reply =
   | { kind: 'ok' }
   | { kind: 'mailbox'; slots: Record<Slot, Uint8Array | null> }
   | { kind: 'turn'; iceServers: IceServer[] }
+  | { kind: 'room'; ms: number; bytes: number }
   | { kind: 'error'; code: string; retryAfter?: number }
   | { kind: 'closed' }
   | { kind: 'timeout' };
@@ -31,6 +33,10 @@ export interface ClientEvents {
   tokensFull(tokens: string[]): void;
   /** `too_many_tokens`: the client stops subscribing on this connection. */
   subscribeFault(): void;
+  /** An `app` frame of the WebSocket relay (spec "WebSocket relay"). */
+  app(token: string, blob: Uint8Array): void;
+  /** An `error` without an `id`: the answer to an `app` frame (`not_subscribed`, `no_room`, `no_peer`, `rate_limited`). `token` is the room token of that frame; absent from an older service. */
+  appError(code: string, token?: string): void;
 }
 export interface ClientDeps {
   url: string;
@@ -50,6 +56,8 @@ export interface ClientDeps {
 export type RequestBody =
   | { t: 'relay'; token: string; blob: string }
   | { t: 'turn'; token: string }
+  | { t: 'room.open'; token: string }
+  | { t: 'app'; token: string; blob: string }
   | { t: 'mailbox.get'; inviteId: string }
   | { t: 'mailbox.delete'; inviteId: string; cap: string }
   | ({ t: 'mailbox.write'; inviteId: string; blob: string } & ({ slot: 'offer' | 'answer'; verifier: string } | { slot: 'confirm' | 'sasOkB' | 'sasOkA'; cap: string }));
@@ -60,17 +68,28 @@ export const PING_INTERVAL_MS = 25_000;
 export const PONG_TIMEOUT_MS = 10_000;
 export const IDLE_CLOSE_MS = 30_000;
 export const MAX_ATTEMPTS = 10;
+/** The connect delay that `hello` may announce (P3 spec, "Connect delay"; owner decision D10). */
+export const MIN_WAIT_MS = 3_000;
+export const MAX_WAIT_MS = 60_000;
+/** The WebSocket relay waits while the signalling socket buffers more than this (spec "WebSocket relay", bullet "Backpressure"). */
+export const APP_BUFFER_HIGH = 1_048_576;
 export const STABLE_MS = 60_000;
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16_000, 32_000, 60_000] as const;
 export const LONG_DELAY_MS = 60_000;
 export const NUDGE_SPACING_MS = 10_000;
 /** Rule K4: a request that waits for a connection during a backoff wait is resolved after at most 20 s. */
 export const WAIT_REQUEST_MS = 20_000;
+/**
+ * How long a request of a live session waits for the connection to come back: the hello timeout, the longest connect delay (60 s), the claim reply and the
+ * first subscription pass, about 90 s (transport spec "Close codes and reconnect", row 4004; review finding of 2026-12-10).
+ */
+export const SESSION_WAIT_MS = 90_000;
 export const MAX_CLIENT_FRAME = 32_768;
 export const MAX_SERVER_FRAME = 131_072;
 export const BUCKET_CAPACITY = 10;
 const MAX_SUBSCRIBE_FRAMES = 16;
 const PING_TEXT = '{"t":"ping"}';
+const NEEDS_TOKEN: ReadonlySet<string> = new Set(['relay', 'turn', 'room.open', 'app']);
 const DAY_MS = 86_400_000;
 const ENC = new TextEncoder();
 
@@ -91,47 +110,6 @@ interface Pending {
   mailbox: boolean;
 }
 
-function isIceServers(v: unknown): v is IceServer[] {
-  return Array.isArray(v) && v.every((s) => {
-    if (typeof s !== 'object' || s === null) return false;
-    const u = (s as { urls?: unknown }).urls;
-    return typeof u === 'string' || (Array.isArray(u) && u.every((x) => typeof x === 'string'));
-  });
-}
-/** Most STUN URLs in a hello (a judgement: the P3 form is one RTCIceServer with the operator's few URLs). */
-const MAX_HELLO_STUN_URLS = 16;
-/**
- * True when the host of a stun: or stuns: URL is no loopback, private, link-local or unspecified address and not localhost:
- * the client must not send STUN traffic to a third party's machine or to the player's own network (R2-2).
- */
-function isPublicStunHost(url: string): boolean {
-  // matches:  stun:203.0.113.1:3478   stuns:[2001:db8::1]:5349   stun:stun.example.test   stun:host?transport=udp
-  const m = /^stuns?:(?<host>\[[^\]]*\]|[^:/?]+)/i.exec(url);
-  const raw = m?.groups?.['host'];
-  if (raw === undefined) return false;
-  const host = raw.toLowerCase().replace(/\.$/, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;
-  if (host.startsWith('[')) {
-    const a = host.slice(1, -1);
-    if (a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a)) return false;
-    const mapped = /^::ffff:(?<v4>\d+\.\d+\.\d+\.\d+)$/.exec(a);
-    return mapped?.groups === undefined ? true : isPublicStunHost('stun:' + mapped.groups['v4']);
-  }
-  const q = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (q === null) return !/^[\d.]+$/.test(host) && host.includes('.');
-  const [a, b] = [Number(q[1]), Number(q[2])];
-  return !(a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224);
-}
-/** The hello stun list has the P3 form: at most one RTCIceServer of stun: or stuns: URLs, without credential (P3 spec, row STUN_URLS). */
-function isStunList(v: unknown): v is IceServer[] {
-  if (!Array.isArray(v) || v.length > 1) return false;
-  return v.every((s) => {
-    if (typeof s !== 'object' || s === null || 'username' in s || 'credential' in s) return false;
-    const u = (s as { urls?: unknown }).urls;
-    const urls = typeof u === 'string' ? [u] : u;
-    return Array.isArray(urls) && urls.length <= MAX_HELLO_STUN_URLS && urls.every((x) => typeof x === 'string' && /^stuns?:/i.test(x) && isPublicStunHost(x));
-  });
-}
 const isBlob = (b: unknown): b is string => typeof b === 'string' && (b64urlByteLength(b) ?? 0) > 0 && (b64urlByteLength(b) ?? 0) <= LIMITS.blob;
 const isId = (v: unknown): v is number | undefined => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX_ID);
 
@@ -145,7 +123,9 @@ export class SignallingClient {
   readonly #needs = new Map<number, NeedKind>();
   #sock: WebSocketLike | null = null;
   #gen = 0;
-  #phase: 'none' | 'hello' | 'claiming' | 'online' = 'none';
+  #phase: 'none' | 'hello' | 'delayed' | 'claiming' | 'online' = 'none';
+  #relay: RelayMode = 'turn';
+  #readyWaiters: ((ok: boolean) => void)[] = [];
   #stun: IceServer[] = [];
   #helloAt = 0;
   #connTimers = new Set<() => void>();
@@ -175,6 +155,8 @@ export class SignallingClient {
   readonly #full = new Set<string>();
   #halted = false;
   #syncing = false;
+  /** The first subscription pass of this connection is over: frames that need a held token (relay, turn, room.open, app) leave only now. */
+  #subscribed = false;
   #checking = false; // the consent check of a connect is running
 
   constructor(deps: ClientDeps) {
@@ -187,6 +169,14 @@ export class SignallingClient {
   }
   stun(): IceServer[] {
     return this.#stun;
+  }
+  /** The relay mode of the `hello` of this connection (`turn` until a hello has arrived). */
+  relayMode(): RelayMode {
+    return this.#relay;
+  }
+  /** Bytes that the socket has queued and not sent; 0 without a socket. */
+  bufferedAmount(): number {
+    return this.#sock?.bufferedAmount ?? 0;
   }
 
   // ------------------------------------------------------------------------------------------------ needs and demand
@@ -210,9 +200,47 @@ export class SignallingClient {
     void this.#sync();
   }
 
+  /**
+   * The user's "Reconnect" (spec "Close codes and reconnect"). In `unreachable` and `ended` it starts attempt 1 of the backoff. In `waiting` it
+   * shortens the wait to 1 s, at most once per 10 s and never below the 60 s after 1003, 1008 or 1009 (the rule of `nudge`).
+   */
   retryNow(): void {
     if (this.#off || this.#needs.size === 0) return;
-    if (this.#state.kind === 'unreachable') this.#restartSeries(); // not in 'waiting': a retry there would defeat the 60 s floor and the stop at 10 attempts
+    const k = this.#state.kind;
+    if (k === 'unreachable' || k === 'ended') this.#restartSeries();
+    else if (k === 'waiting') this.nudge();
+  }
+
+  /**
+   * A live session must send a signalling blob (a `0x06`, a `0x08`, a `turn` or a `room.open`): after close 4004 the client then connects on
+   * its own with attempt 1 (P3 rule C6; spec "Close codes and reconnect"). After 4002, 4003 and 4005 it does nothing.
+   */
+  wake(): void {
+    const s = this.#state;
+    if (!this.#off && s.kind === 'ended' && s.cause === 'idle') this.#restartSeries();
+  }
+
+  /** Resolves `true` when the connection is online and its subscriptions have been sent, `false` after `ms` or when the client is shut down. */
+  ready(ms: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      if (this.#off) return resolve(false);
+      if (this.#phase === 'online' && !this.#syncing) return resolve(true);
+      let cancel: () => void = () => undefined;
+      const w = (ok: boolean): void => {
+        cancel();
+        resolve(ok);
+      };
+      cancel = this.#d.clock.setTimer(ms, () => {
+        const i = this.#readyWaiters.indexOf(w);
+        if (i >= 0) this.#readyWaiters.splice(i, 1);
+        resolve(false);
+      });
+      this.#readyWaiters.push(w);
+    });
+  }
+  #notifyReady(): void {
+    if (this.#phase !== 'online' || this.#syncing) return;
+    for (const w of this.#readyWaiters.splice(0)) w(true);
   }
 
   /**
@@ -259,6 +287,7 @@ export class SignallingClient {
     this.#cancelIdle?.();
     this.#cancelIdle = null;
     this.#needs.clear();
+    for (const w of this.#readyWaiters.splice(0)) w(false);
     this.#set({ kind: 'off' });
   }
 
@@ -371,7 +400,7 @@ export class SignallingClient {
 
   #failOwn(gen: number, cause: 'network' | 'protocol'): void {
     if (gen !== this.#gen || !this.#sock) return;
-    const reached = this.#phase === 'claiming' || this.#phase === 'online' ? this.#helloValid : false;
+    const reached = this.#phase === 'delayed' || this.#phase === 'claiming' || this.#phase === 'online' ? this.#helloValid : false;
     this.#ownClose(1000);
     this.#afterClose({ cause, reachedHello: reached, timedOut: false });
   }
@@ -415,6 +444,14 @@ export class SignallingClient {
         return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'replaced' });
       case 4001:
         return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'dormant' });
+      case 4002:
+        return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'ended', endCause: 'delay' });
+      case 4003:
+        return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'ended', endCause: 'traffic' });
+      case 4004:
+        return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'ended', endCause: 'idle' });
+      case 4005:
+        return this.#afterClose({ cause: 'network', reachedHello: reached, terminal: 'ended', endCause: 'relay-limit' });
       default:
         return this.#afterClose({ cause: 'network', reachedHello: reached });
     }
@@ -441,12 +478,13 @@ export class SignallingClient {
       for (const it of q.splice(0)) it.resolve({ kind: as });
     }
     this.#mbInFlight = false;
+    this.#subscribed = false;
     this.#held.clear();
     this.#full.clear();
     this.#halted = false;
   }
 
-  #afterClose(info: { cause: 'network' | 'protocol' | 'rate-limited'; reachedHello: boolean; minDelay?: number; terminal?: 'replaced' | 'dormant'; timedOut?: boolean }): void {
+  #afterClose(info: { cause: 'network' | 'protocol' | 'rate-limited'; reachedHello: boolean; minDelay?: number; terminal?: 'replaced' | 'dormant' | 'ended'; endCause?: 'delay' | 'traffic' | 'idle' | 'relay-limit'; timedOut?: boolean }): void {
     const now = this.#d.clock.now();
     const wasStable = info.reachedHello && now - this.#helloAt >= STABLE_MS;
     this.#helloValid = false;
@@ -456,6 +494,7 @@ export class SignallingClient {
     if (wasStable) this.#backoffIdx = 0;
     this.#noHello = info.reachedHello ? 0 : this.#noHello + 1;
     if (info.terminal === 'replaced') return this.#set({ kind: 'replaced' });
+    if (info.terminal === 'ended') return this.#set({ kind: 'ended', cause: info.endCause! });
     if (info.terminal === 'dormant') {
       this.#dormant = true;
       this.#set({ kind: 'idle' });
@@ -502,8 +541,12 @@ export class SignallingClient {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || typeof (raw as { t?: unknown }).t !== 'string') return this.#failOwn(gen, 'protocol');
     const m = raw as Record<string, unknown> & { t: string };
     if (this.#phase === 'hello') {
-      if (m.t !== 'hello' || m.v !== 2 || !isStunList(m.stun) || typeof m.limits !== 'object' || m.limits === null) return this.#failOwn(gen, 'protocol');
-      this.#onHello(gen, m.stun);
+      if (m.t !== 'hello' || m.v !== 2 || typeof m.limits !== 'object' || m.limits === null) return this.#failOwn(gen, 'protocol');
+      const stun = checkIceServers(m.stun, 'hello'); // the rule for ICE servers: pinned hosts, one entry, no credential
+      const relay = RELAY_MODES.find((r) => r === m.relay);
+      const wait = m.wait;
+      if (stun === null || relay === undefined || typeof wait !== 'number' || !Number.isInteger(wait) || wait < MIN_WAIT_MS || wait > MAX_WAIT_MS) return this.#failOwn(gen, 'protocol');
+      this.#onHello(gen, stun, relay, wait);
       return;
     }
     switch (m.t) {
@@ -540,11 +583,31 @@ export class SignallingClient {
         return this.#reply(m.id, { kind: 'mailbox', slots: out });
       }
       case 'turn':
-        if (!isId(m.id) || !isIceServers(m.iceServers) || typeof m.ttl !== 'number' || m.ttl !== TURN_TTL_SECONDS) return this.#failOwn(gen, 'protocol');
-        return this.#reply(m.id, { kind: 'turn', iceServers: m.iceServers });
+        if (!isId(m.id) || !Array.isArray(m.iceServers) || typeof m.ttl !== 'number' || m.ttl !== TURN_TTL_SECONDS) return this.#failOwn(gen, 'protocol');
+        {
+          const servers = checkIceServers(m.iceServers, 'turn');
+          // a list that breaks the rule counts as a failed `turn` (line D), not as a protocol fault of the connection
+          return this.#reply(m.id, servers === null ? { kind: 'error', code: 'ice_servers_refused' } : { kind: 'turn', iceServers: servers });
+        }
+      case 'room': {
+        const ok = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+        if (!isId(m.id) || !isB16(m.token) || !ok(m.ms) || !ok(m.bytes)) return this.#failOwn(gen, 'protocol');
+        return this.#reply(m.id, { kind: 'room', ms: m.ms, bytes: m.bytes });
+      }
+      case 'app':
+        if (!isB16(m.token) || !isBlob(m.blob)) return this.#failOwn(gen, 'protocol');
+        this.#d.events?.app?.(m.token, b64urlDecode(m.blob)!);
+        return;
       case 'error': {
         if (!isId(m.id) || typeof m.code !== 'string') return this.#failOwn(gen, 'protocol');
+        if (m.token !== undefined && !isB16(m.token)) return this.#failOwn(gen, 'protocol');
         if (m.code === 'rate_limited' && m.retryAfter !== undefined && !(Number.isInteger(m.retryAfter) && (m.retryAfter as number) >= 1 && (m.retryAfter as number) <= 60)) return this.#failOwn(gen, 'protocol');
+        if (m.id === undefined) {
+          // the service answers an `app` frame without an id; a refused frame is dropped, and rate_limited pauses the billed frames like any other (rule C2)
+          if (m.code === 'rate_limited') this.#pausedUntil = Math.max(this.#pausedUntil, this.#d.clock.now() + ((m.retryAfter as number | undefined) ?? 1) * 1000);
+          this.#d.events?.appError?.(m.code, m.token as string | undefined);
+          return;
+        }
         const retryAfter = typeof m.retryAfter === 'number' && m.retryAfter >= 0 ? m.retryAfter : undefined;
         if (m.code === 'rate_limited') this.#pausedUntil = Math.max(this.#pausedUntil, this.#d.clock.now() + (retryAfter ?? 1) * 1000);
         this.#reply(m.id, { kind: 'error', code: m.code, ...(retryAfter === undefined ? {} : { retryAfter }) });
@@ -556,14 +619,24 @@ export class SignallingClient {
     }
   }
 
-  #onHello(gen: number, stun: IceServer[]): void {
+  #onHello(gen: number, stun: IceServer[], relay: RelayMode, wait: number): void {
     this.#helloValid = true;
     this.#helloAt = this.#d.clock.now();
     this.#stun = stun;
+    this.#relay = relay;
     for (const c of this.#connTimers) c();
     this.#connTimers.clear();
-    this.#phase = 'claiming';
+    this.#phase = 'delayed';
     this.#schedulePing(gen);
+    // the connect delay (D10): no billed frame before `readyAt`; requests that arrive meanwhile wait in the queues; the exact ping may go out
+    const readyAt = this.#helloAt + wait;
+    this.#set({ kind: 'delayed', attempt: this.#attempt, readyAt });
+    this.#timer(wait, () => this.#startClaim(gen));
+  }
+
+  #startClaim(gen: number): void {
+    if (gen !== this.#gen || this.#phase !== 'delayed') return;
+    this.#phase = 'claiming';
     const day = Math.floor(this.#d.clock.now() / DAY_MS);
     void this.#d.connectionId(day).then(
       (id) => {
@@ -639,17 +712,18 @@ export class SignallingClient {
   }
 
   /** Public request: a relay, a TURN request or a mailbox request. */
-  request(body: RequestBody): Promise<Reply> {
+  request(body: RequestBody, opts?: { session?: boolean }): Promise<Reply> {
     return new Promise<Reply>((resolve, reject) => {
+      if (opts?.session) this.wake(); // a live session needs this blob: after 4004 the client connects on its own (P3 rule C6)
       const s = this.#state.kind;
-      if (this.#off || s === 'replaced' || s === 'unreachable' || s === 'off') return resolve({ kind: 'closed' });
+      if (this.#off || s === 'replaced' || s === 'unreachable' || s === 'ended' || s === 'off') return resolve({ kind: 'closed' });
       if (s === 'idle' && this.#needs.size === 0) return resolve({ kind: 'closed' });
       const mailbox = body.t.startsWith('mailbox.');
       const item: Item = { body, resolve, mailbox, reject };
       const queue = mailbox ? this.#mbQueue : this.#q1;
       if (s === 'waiting') {
-        // rule K4: a request waits for the connection at most 20 s; a later connection never carries it after that
-        const cancel = this.#d.clock.setTimer(WAIT_REQUEST_MS, () => {
+        // rule K4: a request waits for the connection at most 20 s, a request of a live session at most 90 s; a later connection never carries it after that
+        const cancel = this.#d.clock.setTimer(opts?.session ? SESSION_WAIT_MS : WAIT_REQUEST_MS, () => {
           const i = queue.indexOf(item);
           if (i >= 0) queue.splice(i, 1)[0]!.resolve({ kind: 'closed' });
         });
@@ -666,11 +740,29 @@ export class SignallingClient {
   sendPresence(key: string, token: string, blob: Uint8Array, onSent?: () => void): Promise<Reply> {
     return new Promise<Reply>((resolve, reject) => {
       const s = this.#state.kind;
-      if (this.#off || s === 'idle' || s === 'replaced' || s === 'unreachable' || s === 'off') return resolve({ kind: 'closed' });
+      if (this.#off || s === 'idle' || s === 'replaced' || s === 'unreachable' || s === 'ended' || s === 'off') return resolve({ kind: 'closed' });
       const item: Item = { body: { t: 'relay', token, blob: b64urlEncode(blob) }, resolve, mailbox: false, key, reject, onSent };
       const i = this.#q2.findIndex((x) => x.key === key);
       if (i >= 0) this.#q2.splice(i, 1, item)[0]!.resolve({ kind: 'closed' });
       else this.#q2.push(item);
+      this.#pump();
+    });
+  }
+
+  /**
+   * One `app` frame of the WebSocket relay: waits in the first queue like every billed frame, takes a token of the bucket and has no reply.
+   * Resolves `ok` when the frame has left the device, `closed` when the connection closed first. While the socket buffers more than
+   * 1,048,576 bytes it waits (spec "WebSocket relay", bullet "Backpressure").
+   */
+  async sendApp(token: string, blob: Uint8Array): Promise<Reply> {
+    while (this.bufferedAmount() > APP_BUFFER_HIGH) {
+      await new Promise<void>((res) => void this.#d.clock.setTimer(50, res));
+      if (this.#off) return { kind: 'closed' };
+    }
+    return new Promise<Reply>((resolve, reject) => {
+      const s = this.#state.kind;
+      if (this.#off || s === 'idle' || s === 'replaced' || s === 'unreachable' || s === 'ended' || s === 'off' || s === 'waiting') return resolve({ kind: 'closed' });
+      this.#q1.push({ body: { t: 'app', token, blob: b64urlEncode(blob) }, resolve, mailbox: false, reject });
       this.#pump();
     });
   }
@@ -692,8 +784,12 @@ export class SignallingClient {
         this.#mbInFlight = true;
         this.#q1.push(this.#mbQueue.shift()!);
       }
-      const item = this.#q1[0] ?? this.#q2[0];
-      if (!item) return;
+      // a frame that needs a held token waits for the first subscription pass: after a reconnect no token is held yet
+      const held = (it: Item): boolean => !this.#subscribed && NEEDS_TOKEN.has(it.body.t);
+      const i1 = this.#q1.findIndex((it) => !held(it));
+      const from = i1 >= 0 ? this.#q1 : this.#subscribed ? this.#q2 : null;
+      const item = from === null ? undefined : from[i1 >= 0 ? i1 : 0];
+      if (!item || from === null) return;
       const now = this.#d.clock.now();
       let wait = 0;
       if (now < this.#pausedUntil) wait = this.#pausedUntil - now;
@@ -709,11 +805,23 @@ export class SignallingClient {
         });
         return;
       }
-      (this.#q1[0] ? this.#q1 : this.#q2).shift();
-      const text = JSON.stringify({ ...item.body, id: this.#nextId });
+      from.splice(i1 >= 0 ? i1 : 0, 1);
+      const isApp = item.body.t === 'app';
+      const text = JSON.stringify(isApp ? item.body : { ...item.body, id: this.#nextId });
       if (ENC.encode(text).length > MAX_CLIENT_FRAME) {
         if (item.mailbox) this.#mbInFlight = false;
         item.reject?.(new RangeError('signalling frame longer than 32,768 bytes'));
+        continue;
+      }
+      if (isApp) {
+        // an `app` frame has no id and no reply (P3 spec, row `app`): it is done when it has left
+        this.#bucket -= 1000;
+        try {
+          this.#sock.send(text);
+        } catch {
+          return this.#failOwn(this.#gen, 'network');
+        }
+        item.resolve({ kind: 'ok' });
         continue;
       }
       const id = this.#nextId++;
@@ -755,6 +863,18 @@ export class SignallingClient {
   }
 
   async #sync(): Promise<void> {
+    try {
+      await this.#syncOnce();
+    } finally {
+      if (this.#phase === 'online' && !this.#syncing && !this.#subscribed) {
+        this.#subscribed = true;
+        this.#pump(); // what waited for the first subscription pass leaves now
+      }
+      this.#notifyReady();
+    }
+  }
+
+  async #syncOnce(): Promise<void> {
     if (this.#syncing || this.#phase !== 'online' || this.#halted) return;
     this.#syncing = true;
     const gen = this.#gen;

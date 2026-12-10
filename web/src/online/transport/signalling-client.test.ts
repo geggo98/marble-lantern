@@ -30,7 +30,7 @@ function setup(opts: { random?: () => number; start?: number; events?: Partial<C
 const inv = (n: number): string => b64(new Uint8Array(32).fill(n));
 const RELAY = (n = 1): RequestBody => ({ t: 'relay', token: tok(n), blob: b64(new Uint8Array(40).fill(n)) });
 const online = async (s: ReturnType<typeof setup>) => {
-  await s.clock.advance(1);
+  await s.clock.advance(3001);
   await until('online', () => s.last().kind === 'online');
 };
 
@@ -44,6 +44,8 @@ describe('hello and claim (criterion 7)', () => {
     expect(s.server.last.received).toHaveLength(0);
     const pending = s.client.request(RELAY());
     await s.clock.advance(1); // hello arrives at 500
+    expect(s.server.last.received).toHaveLength(0); // the connect delay of 3,000 ms: no billed frame yet
+    await s.clock.advance(3000); // the claim leaves at 3,500
     await until('claim sent', () => s.server.last.received.length >= 1);
     expect(s.server.last.received.map((r) => r.msg?.t)).toEqual(['claim']);
     expect(s.server.last.received[0]!.msg).toMatchObject({ t: 'claim', connId: CONN_ID[20793] });
@@ -59,7 +61,7 @@ describe('hello and claim (criterion 7)', () => {
     const s = setup();
     s.server.opts.helloVersion = 3;
     s.client.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('closed', () => s.server.last.closedByClient !== null);
     expect(s.server.last.closedByClient!.code).toBe(1000);
     expect(s.server.last.received).toHaveLength(0);
@@ -88,7 +90,7 @@ describe('hello and claim (criterion 7)', () => {
     const s = setup();
     s.server.opts.stun = stun as never;
     s.client.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('closed', () => s.server.last.closedByClient !== null);
     expect(s.server.last.closedByClient!.code).toBe(1000);
     expect(s.server.last.received).toHaveLength(0);
@@ -96,7 +98,7 @@ describe('hello and claim (criterion 7)', () => {
   });
 
   it('a hello with the P3 form (one entry, stun: and stuns: URLs, and an empty list) is accepted', async () => {
-    for (const stun of [[{ urls: ['stun:stun.example.test:3478', 'stuns:stun.example.test:5349'] }], []]) {
+    for (const stun of [[{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53'] }], []]) {
       const s = setup();
       s.server.opts.stun = stun;
       s.client.acquire('presence');
@@ -109,7 +111,7 @@ describe('hello and claim (criterion 7)', () => {
     const s = setup();
     s.server.opts.helloDelayMs = null;
     s.client.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     s.server.send(s.server.last, { t: 'pong' });
     await until('closed', () => s.server.last.closedByClient !== null);
     expect(s.server.last.closedByClient!.code).toBe(1000);
@@ -123,7 +125,7 @@ describe('hello and claim (criterion 7)', () => {
     expect(s.server.last.received[0]!.msg).toMatchObject({ connId: CONN_ID[20793] });
     await s.clock.advance(10_000); // past midnight
     s.server.closeFromServer(s.server.last, 1006);
-    await s.clock.advance(1000); // first delay, factor 1.0
+    await s.clock.advance(1000 + 3000); // first delay, factor 1.0, then the connect delay
     await until('second claim', () => s.server.conns.length === 2 && s.server.last.received.length > 0);
     expect(s.server.last.received[0]!.msg).toMatchObject({ connId: CONN_ID[20794] });
   });
@@ -143,7 +145,7 @@ describe('hello and claim (criterion 7)', () => {
     const s = setup();
     s.server.opts.claimDelayMs = 60_000;
     s.client.acquire('presence');
-    await s.clock.advance(14_999);
+    await s.clock.advance(17_999); // the claim leaves at 3,000 (connect delay); 15 s later it is without reply
     expect(s.server.last.closedByClient).toBeNull();
     await s.clock.advance(1);
     expect(s.server.last.closedByClient?.code).toBe(1000);
@@ -195,7 +197,7 @@ describe('requests, replies and timeouts', () => {
     s.server.closeFromServer(s.server.last, 1006);
     await until('closed', () => reply !== undefined);
     expect(reply).toEqual({ kind: 'closed' });
-    await s.clock.advance(1500);
+    await s.clock.advance(1500 + 3000);
     await until('second connection online', () => s.server.conns.length === 2 && s.last().kind === 'online');
     await s.clock.advance(1000);
     expect(s.server.conns[1]!.frames('mailbox.get')).toHaveLength(0);
@@ -296,8 +298,8 @@ describe('backoff and close codes (criterion 14)', () => {
       await s.clock.advance(1000);
       await until('a2', () => s.server.attempts.length === 2); // delay 2 s
       s.server.opts.refuseUpgrade = false;
-      await s.clock.advance(2000);
-      await until('online', () => s.last().kind === 'online'); // third attempt succeeded: next delay would be 4 s
+      await s.clock.advance(2000 + 3000); // the third attempt succeeds; its hello comes with a connect delay of 3 s
+      await until('online', () => s.last().kind === 'online'); // next delay would be 4 s
       await s.clock.setTo(s.server.last.sent[0]!.at + open); // `open` ms after the hello
       s.server.closeFromServer(s.server.last, 1006);
       await settle();
@@ -322,7 +324,7 @@ describe('backoff and close codes (criterion 14)', () => {
     expect(s.server.attempts).toHaveLength(10);
     s.server.opts.refuseUpgrade = false;
     s.client.retryNow();
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('11th attempt and online', () => s.server.attempts.length === 11 && s.last().kind === 'online');
   });
 
@@ -405,7 +407,7 @@ describe('replaced, idle and dormant (criteria 12, 13, 19)', () => {
     await s.clock.advance(10 * 60_000);
     expect(s.server.conns).toHaveLength(1);
     s.client.resume();
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('online again', () => s.server.conns.length === 2 && s.last().kind === 'online');
   });
 
@@ -415,7 +417,7 @@ describe('replaced, idle and dormant (criteria 12, 13, 19)', () => {
     await online(s);
     const other = new SignallingClient({ url: 'x', sockets: s.server.sockets, clock: s.clock, connectionId: (d) => connectionId(SECRET, d), events: {} });
     other.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('replaced', () => s.last().kind === 'replaced');
     await s.clock.advance(5 * 60_000);
     expect(s.server.conns).toHaveLength(2);
@@ -434,7 +436,7 @@ describe('replaced, idle and dormant (criteria 12, 13, 19)', () => {
       expect(s.server.conns).toHaveLength(1);
       if (wake === 'mailbox') void s.client.request({ t: 'mailbox.get', inviteId: inv(1) });
       else s.client.setDesiredTokens([tok(7)]);
-      await s.clock.advance(1);
+      await s.clock.advance(3001);
       await until('connection opened', () => s.server.conns.length === 2);
     }
   });
@@ -666,7 +668,7 @@ describe('mailbox requests (criterion 10, rule C1)', () => {
     void s.client.request({ t: 'mailbox.get', inviteId: inv(1) });
     await s.clock.advance(10);
     s.server.closeFromServer(s.server.last, 1006);
-    await s.clock.advance(1000);
+    await s.clock.advance(1000 + 3000);
     await until('second online', () => s.server.conns.length === 2 && s.last().kind === 'online');
     s.server.holdMailboxReplies = false;
     void s.client.request({ t: 'mailbox.get', inviteId: inv(1) });

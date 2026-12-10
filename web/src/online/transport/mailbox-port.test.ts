@@ -42,7 +42,7 @@ async function setup(settings: Partial<typeof DEFAULT_SETTINGS> = { lobbyOnly: t
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-async function drive(w: World, cond: () => boolean, limit = 400): Promise<void> {
+async function drive(w: World, cond: () => boolean, limit = 1000): Promise<void> {
   for (let i = 0; i < limit && !cond(); i++) {
     await w.clock.advance(10);
     await settle(3);
@@ -174,11 +174,9 @@ describe('write, criterion 21 (rules K2 and K3)', () => {
   it('no reply within 15 s gives retry; the write is not sent again on the next connection', async () => {
     const s = await setup();
     s.port.needPairing();
-    const t0 = s.clock.now();
     const r = writeCall(s.port);
-    await frame(s, 'mailbox.write');
-    const sent = s.clock.now();
-    await s.clock.advance(15_000 - (sent - t0) - 1);
+    await frame(s, 'mailbox.write'); // leaves after the connect delay of 3 s
+    await s.clock.advance(15_000 - 1);
     await settle();
     let early = false;
     void r.then(() => (early = true));
@@ -308,7 +306,7 @@ describe('criterion 22, rule K4: without a need, at once; with a need, it waits 
     s.server.opts.silent = false;
     const rel = s.port.needPairing();
     const r = s.port.write(MBX, 'offer', BLOB, VERIFIER);
-    await s.clock.advance(3100);
+    await s.clock.advance(3100 + 3000); // the hello after 3 s, then the connect delay of 3 s
     await settle(10);
     expect(await r).toEqual({ kind: 'accepted' });
     expect(s.server.conns).toHaveLength(1);

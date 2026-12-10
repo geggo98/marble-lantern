@@ -20,7 +20,7 @@ async function started(n: Node, w: ReturnType<typeof world>): Promise<void> {
   await n.hub.setContacts(await n.store.contacts());
   n.hub.setSubscribing(true);
   n.client.acquire('presence');
-  await w.clock.advance(1);
+  await w.clock.advance(3001);
   await until('online', () => n.log.states.some((s) => s.kind === 'online'));
 }
 const DAY = 86_400_000;
@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 describe('subscription sets (criteria 8 and 9)', () => {
   it('holds exactly the vector set at each of the six instants; subscribes at 23:50:00.000, unsubscribes at 00:10:00.000, nothing at 00:00:00.000', async () => {
     const insts = SET8.instants;
-    const w = world(insts[0]!.unixMillis - 1); // `started` moves the clock by 1 ms
+    const w = world(insts[0]!.unixMillis - 3001); // `started` moves the clock by 3,001 ms (the connect delay and 1 ms)
     const n = makeNode(w, syntheticOwn, syntheticContacts());
     await started(n, w);
     const expectSet = (i: number) => [...(insts[i]!.tokens as string[]).map((t) => b64(hex(t)))].sort();
@@ -64,7 +64,7 @@ describe('subscription sets (criteria 8 and 9)', () => {
     const n = makeNode(w, IDENTITY_A, [contactOf(IDENTITY_B)]);
     await n.hub.setContacts(await n.store.contacts());
     n.client.acquire('pairing');
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => n.log.states.some((s) => s.kind === 'online'));
     await w.clock.advance(5000);
     expect(w.server.last.frames('subscribe')).toHaveLength(0);
@@ -123,7 +123,7 @@ describe('presence by encrypted ping and pong (criteria 24 and 25)', () => {
     const stranger = makeNode(w, IDENTITY_B, []);
     stranger.client.acquire('presence');
     stranger.client.setDesiredTokens([await tokenFor(IDENTITY_A, IDENTITY_B, 20793)]);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('ping sent', () => w.server.conns[0]!.frames('relay').length === 1);
     const sentAt = await pingTime(w, IDENTITY_A, IDENTITY_B);
     expect(a.hub.presenceStates()[b64(IDENTITY_B.fp)]).toBe('probing');
@@ -156,7 +156,7 @@ describe('presence by encrypted ping and pong (criteria 24 and 25)', () => {
       const stranger = makeNode(w, IDENTITY_B, []);
       stranger.client.acquire('presence');
       stranger.client.setDesiredTokens([token]);
-      await w.clock.advance(1);
+      await w.clock.advance(3001);
       await until('ping sent', () => w.server.conns[0]!.frames('relay').length >= 1);
       const sentAt = await pingTime(w, IDENTITY_A, IDENTITY_B);
       const frame = w.server.conns[0]!.frames('relay')[0] as { blob: string };
@@ -238,7 +238,7 @@ describe('presence by encrypted ping and pong (criteria 24 and 25)', () => {
 
 describe('sending and routing', () => {
   it('sends on the token of the own current UTC day, also after midnight', async () => {
-    const w = world(DAY_20793 + DAY - 5000);
+    const w = world(DAY_20793 + DAY - 10_000); // two `started` moves of 3,001 ms each stay before midnight
     const a = makeNode(w, IDENTITY_A, [contactOf(IDENTITY_B)]);
     await started(a, w);
     const holder = makeNode(w, IDENTITY_B, []);
@@ -246,7 +246,7 @@ describe('sending and routing', () => {
     const t1 = await tokenFor(IDENTITY_A, IDENTITY_B, 20794);
     holder.client.acquire('presence');
     holder.client.setDesiredTokens([t0, t1]);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('held', () => holder.client.state().kind === 'online');
     const idB = b64(IDENTITY_B.fp);
     await a.hub.send(idB, 0x10, new Uint8Array(16).fill(1), 'x');

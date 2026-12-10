@@ -5,6 +5,8 @@
  * the browser classes; they are seams for fakes, not switches that only tests use. Limits: only what P4 calls is listed.
  */
 export interface WebSocketLike {
+  /** Bytes queued and not yet sent (W3C WebSockets); the WebSocket relay waits while this is above 1,048,576 (spec "WebSocket relay", bullet "Backpressure"). */
+  readonly bufferedAmount?: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
   onopen: ((ev?: unknown) => void) | null;

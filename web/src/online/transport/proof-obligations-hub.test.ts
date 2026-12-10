@@ -37,7 +37,7 @@ describe('a forged relay blob', () => {
     await a.hub.setContacts(await a.store.contacts());
     a.hub.setSubscribing(true);
     a.client.acquire('presence');
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.log.states.some((s) => s.kind === 'online'));
     await settle();
     const token = await tokenFor(IDENTITY_A, IDENTITY_B, 20793);

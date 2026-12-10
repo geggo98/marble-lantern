@@ -62,6 +62,8 @@ export interface StartOptions {
   origin?: string;
   /** Milliseconds to wait for the service; the spec says 60 s. */
   timeoutMs?: number;
+  /** The relay mode of the service (`--var RELAY_MODE:<mode>`, spec "Integration suite", step 2); default: the committed `turn`. */
+  relayMode?: 'turn' | 'ws' | 'both';
 }
 
 export async function startLocalService(opts: StartOptions = {}): Promise<StartResult> {
@@ -78,7 +80,8 @@ export async function startLocalService(opts: StartOptions = {}): Promise<StartR
   const child: ChildProcess = spawn(
     WRANGLER,
     ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', persist,
-      '--var', `ALLOWED_ORIGINS:${origin}`, '--var', `RL_PEPPER:${randomBytes(32).toString('hex')}`, '--var', 'STUN_URLS:'],
+      '--var', `ALLOWED_ORIGINS:${origin}`, '--var', `RL_PEPPER:${randomBytes(32).toString('hex')}`, '--var', 'STUN_URLS:',
+      ...(opts.relayMode === undefined ? [] : ['--var', `RELAY_MODE:${opts.relayMode}`])],
     { cwd: SIGNAL_DIR, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' } },
   );
   let exited = false;

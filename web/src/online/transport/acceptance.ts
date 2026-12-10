@@ -52,6 +52,18 @@ export class Acceptance {
   readonly #lastOffer = new Map<string, number>();
   #seqSweptAt = 0;
   #pendingAccepts = 0;
+  /** Contacts whose `acceptOffer` has not returned yet (spec "Sessions at a time": at most one session per contact, pending offers included). */
+  readonly #pendingContacts = new Set<string>();
+
+  /** Accepts that wait for the store (spec "Sessions at a time": they count toward the 3 sessions, so `connect()` counts them too). */
+  get pendingAccepts(): number {
+    return this.#pendingAccepts;
+  }
+
+  /** True while an offer of this contact waits for the store. */
+  acceptingFor(contactId: string): boolean {
+    return this.#pendingContacts.has(contactId);
+  }
 
   constructor(q: AcceptanceQueries, store: Pick<StorePort, 'acceptOffer'>) {
     this.#q = q;
@@ -135,16 +147,27 @@ export class Acceptance {
     const prev = this.#lastOffer.get(contactId);
     if (prev !== undefined && now - prev < OFFER_SPACING_MS) return DROP;
     // An offer that waits for the store already holds a slot, so a second check of another contact cannot pass the same free one.
+    if (this.#pendingContacts.has(contactId)) return DROP; // a second offer of the same contact while the first waits
     this.#pendingAccepts++;
+    this.#pendingContacts.add(contactId);
     let decision: OfferDecision;
     try {
       decision = await this.#store.acceptOffer(m.sessionId, contactId, utcDay(now), now);
     } finally {
       this.#pendingAccepts--;
+      this.#pendingContacts.delete(contactId);
     }
     if (decision !== 'accepted') return DROP;
+    // The store took time: a session of this side may have started meanwhile. Check again, as the checks above did.
+    let yieldGlare = glare;
+    if (!glare) {
+      if (this.#q.ownPendingOffer(contactId) !== undefined) {
+        if (this.#q.ownFpSmaller(contactId)) return DROP; // this side stays initiator
+        yieldGlare = true;
+      } else if (this.#q.liveWithContact(contactId)) return DROP;
+    }
     this.#lastOffer.set(contactId, now);
     this.#expect.delete(contactId);
-    return { kind: 'offer', yieldGlare: glare };
+    return { kind: 'offer', yieldGlare };
   }
 }

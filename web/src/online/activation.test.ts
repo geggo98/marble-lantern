@@ -329,7 +329,7 @@ describe('criterion 50: inside one running session a drop reconnects by itself, 
     await advance(1200 - 799 + 5);
     expect(server.conns).toHaveLength(2);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(800);
-    await advance(500);
+    await advance(500 + 3000); // the connect delay of the new connection
     expect(ready.online.state().connection.kind).toBe('online');
     expect(page.gate.activation()).toEqual({ kind: 'online' });
   });
@@ -354,7 +354,7 @@ describe('criterion 50: inside one running session a drop reconnects by itself, 
     for (const r of releases) r();
     server.opts.refuseUpgrade = false;
     ready.online.retryNow();
-    await advance(1000);
+    await advance(1000 + 3000); // the connect delay
     expect(spies.counts.WebSocket).toBe(1 + 10 + 1);
     expect(ready.online.state().connection.kind).toBe('online');
   });

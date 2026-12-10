@@ -47,7 +47,7 @@ describe('many contacts online at once', () => {
       });
       holder.acquire('presence');
       holder.setDesiredTokens(tokens);
-      await w.clock.advance(1);
+      await w.clock.advance(3001);
       await until('holder subscribed', () => w.server.conns[0]?.tokens.size === N);
       const holderConn = () => w.server.conns[0]!;
       const a = makeNode(w, IDENTITY_A, contacts, { subscribing: true });

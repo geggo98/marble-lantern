@@ -4,7 +4,7 @@
  * Limits: it models the rules that the client tests need: hello, claim and replacement, subscribe with presence, relay, turn,
  * a small mailbox, the two token buckets, the abuse close and the ping answer. It stores no data between tests.
  */
-import { LIMITS, b64urlByteLength, parseClientMessage, type ClientMessage, type IceServer, type ServerMessage } from '../../../../../signal/src/protocol.ts';
+import { LIMITS, b64urlByteLength, parseClientMessage, type ClientMessage, type IceServer, type RelayMode, type ServerMessage } from '../../../../../signal/src/protocol.ts';
 import type { WebSocketLike } from '../ports.ts';
 import type { Clock } from '../../contract.ts';
 
@@ -18,6 +18,8 @@ export class FakeConn {
   closedByClient: { code: number; at: number } | null = null;
   closedByServer: number | null = null;
   rateLimited = 0;
+  /** End of the connect delay (P3 spec, "Connect delay"): the time of `hello` plus `wait`. A billed frame before it is closed with 4002 (rule C5). */
+  delayEnd = 0;
   /** Token buckets in milli-tokens. */
   #bucket: number;
   #bucketAt: number;
@@ -74,6 +76,14 @@ export interface ServerOptions {
   claimDelayMs: number;
   /** Ignore every frame except ping and claim: the test answers by hand. */
   silent: boolean;
+  /** The relay mode and the connect delay that `hello` announces (P3 spec, "Connect delay", "Relay mode and the WebSocket relay"). */
+  relay: RelayMode;
+  wait: number;
+  /** A room that `room.open` creates: remaining time and bytes (P3 proposals: 7,200,000 ms and 4,000,000 bytes). */
+  roomMs: number;
+  roomBytes: number;
+  /** `room.open` answers this error instead of a room. */
+  roomError: string | null;
 }
 
 export class FakeSignalServer {
@@ -81,14 +91,21 @@ export class FakeSignalServer {
   readonly opts: ServerOptions = {
     helloDelayMs: 0,
     helloVersion: 2,
-    stun: [{ urls: 'stun:stun.example.test:3478' }],
+    stun: [{ urls: 'stun:stun.cloudflare.com:3478' }],
     mailboxDelayMs: () => 0,
     answerPing: true,
-    turn: { iceServers: [{ urls: ['turn:turn.example.test:3478'], username: 'u', credential: 'c' }] },
+    turn: { iceServers: [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }] },
     refuseUpgrade: false,
     claimDelayMs: 0,
     silent: false,
+    relay: 'turn',
+    wait: 3000,
+    roomMs: 7_200_000,
+    roomBytes: 4_000_000,
+    roomError: null,
   };
+  /** Rooms by token: expiry (fake time) and bytes used. */
+  readonly rooms = new Map<string, { expiry: number; used: number; budget: number }>();
   /** Mailbox requests that the server received and has not answered yet, and the highest value seen. */
   mailboxInFlight = 0;
   maxMailboxInFlight = 0;
@@ -119,7 +136,12 @@ export class FakeSignalServer {
     queueMicrotask(() => {
       if (!c.open) return;
       s.onopen?.();
-      if (this.opts.helloDelayMs !== null) this.clock.setTimer(this.opts.helloDelayMs, () => c.open && this.send(c, { t: 'hello', v: this.opts.helloVersion as 2, stun: this.opts.stun, limits: LIMITS }));
+      if (this.opts.helloDelayMs !== null)
+        this.clock.setTimer(this.opts.helloDelayMs, () => {
+          if (!c.open) return;
+          c.delayEnd = this.clock.now() + this.opts.wait;
+          this.send(c, { t: 'hello', v: this.opts.helloVersion as 2, stun: this.opts.stun, limits: LIMITS, relay: this.opts.relay, wait: this.opts.wait });
+        });
     });
     return s;
   };
@@ -176,6 +198,11 @@ export class FakeSignalServer {
       if (this.opts.answerPing) this.send(c, { t: 'pong' });
       return;
     }
+    if (at < c.delayEnd) {
+      c.received.push({ at, text, msg: null });
+      this.closeFromServer(c, 4002); // rule C5: no billed frame before the connect delay has passed
+      return;
+    }
     if (new TextEncoder().encode(text).length > LIMITS.frame) {
       c.received.push({ at, text, msg: null });
       this.closeFromServer(c, 1009);
@@ -183,15 +210,15 @@ export class FakeSignalServer {
     }
     const parsed = parseClientMessage(text);
     c.received.push({ at, text, msg: parsed.ok ? parsed.msg : null });
-    const reject = (code: string, id?: number, retryAfter?: number): void => {
-      this.send(c, { t: 'error', ...(id === undefined ? {} : { id }), code, ...(retryAfter === undefined ? {} : { retryAfter }) } as ServerMessage);
+    const reject = (code: string, id?: number, retryAfter?: number, token?: string): void => {
+      this.send(c, { t: 'error', ...(id === undefined ? {} : { id }), code, ...(retryAfter === undefined ? {} : { retryAfter }), ...(token === undefined ? {} : { token }) } as ServerMessage);
     };
     // token buckets first (P3, "Client to server": the order of the checks)
     const okConn = c.takeConnToken(at);
     const okPseudo = okConn ? this.#pseudonymToken() : false;
     if (!okConn || !okPseudo) {
       c.rateLimited++;
-      reject('rate_limited', parsed.ok ? parsed.msg.t !== 'ping' ? (parsed.msg as { id?: number }).id : undefined : parsed.id, 1);
+      reject('rate_limited', parsed.ok ? parsed.msg.t !== 'ping' ? (parsed.msg as { id?: number }).id : undefined : parsed.id, 1, parsed.ok && parsed.msg.t === 'app' ? parsed.msg.token : undefined);
       if (c.rateLimited > 100) this.closeFromServer(c, 1008);
       return;
     }
@@ -238,11 +265,38 @@ export class FakeSignalServer {
         return ok();
       }
       case 'turn': {
+        if (this.opts.relay === 'ws') return reject('turn_unavailable', id);
         if (!c.tokens.has(m.token)) return reject('not_subscribed', id);
         if (!this.conns.some((x) => x !== c && x.open && x.tokens.has(m.token))) return reject('no_peer', id);
         const t = this.opts.turn;
         if ('error' in t) return reject(t.error, id, t.retryAfter);
         this.send(c, { t: 'turn', ...(id === undefined ? {} : { id }), iceServers: t.iceServers, ttl: 600 });
+        return;
+      }
+      case 'room.open': {
+        if (this.opts.relay === 'turn' || this.opts.roomError === 'room_unavailable') return reject('room_unavailable', id);
+        if (!c.tokens.has(m.token)) return reject('not_subscribed', id);
+        if (!this.conns.some((x) => x !== c && x.open && x.tokens.has(m.token))) return reject('no_peer', id);
+        if (this.opts.roomError !== null) return reject(this.opts.roomError, id);
+        let room = this.rooms.get(m.token);
+        if (!room || room.expiry <= at) {
+          room = { expiry: at + this.opts.roomMs, used: 0, budget: this.opts.roomBytes };
+          this.rooms.set(m.token, room);
+        }
+        this.send(c, { t: 'room', ...(id === undefined ? {} : { id }), token: m.token, ms: room.expiry - at, bytes: room.budget - room.used });
+        return;
+      }
+      case 'app': {
+        // P3 spec, "The check at every relayed message": not_subscribed, no_room, expiry and budget close with 4005, no_peer; the error has no id
+        if (!c.tokens.has(m.token)) return reject('not_subscribed', undefined, undefined, m.token);
+        const room = this.rooms.get(m.token);
+        if (!room) return reject('no_room', undefined, undefined, m.token);
+        const n = b64urlByteLength(m.blob) ?? 0;
+        if (at >= room.expiry || room.used + n > room.budget) return this.closeFromServer(c, 4005);
+        const peers = this.conns.filter((x) => x !== c && x.open && x.tokens.has(m.token));
+        if (peers.length === 0) return reject('no_peer', undefined, undefined, m.token);
+        room.used += n;
+        for (const p of peers) this.send(p, { t: 'app', token: m.token, blob: m.blob });
         return;
       }
       case 'mailbox.write':

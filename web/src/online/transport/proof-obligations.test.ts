@@ -72,7 +72,7 @@ describe('C-L4 and claim B: the hello stun list', () => {
   }
   const refused = async (stun: unknown) => {
     const s = client(stun);
-    await s.w.clock.advance(1);
+    await s.w.clock.advance(3001);
     await until('closed', () => s.w.server.last.closedByClient !== null);
     expect(s.w.server.last.closedByClient!.code).toBe(1000);
     expect(s.w.server.last.received).toHaveLength(0); // no claim
@@ -80,11 +80,11 @@ describe('C-L4 and claim B: the hello stun list', () => {
   };
   const accepted = async (stun: unknown) => {
     const s = client(stun);
-    await s.w.clock.advance(1);
+    await s.w.clock.advance(3001);
     await until('online', () => s.last().kind === 'online');
     expect(s.w.server.last.closedByClient).toBeNull();
   };
-  const urlsOf = (n: number) => Array.from({ length: n }, (_, i) => `stun:stun.example.test:${3000 + i}`);
+  const urlsOf = (n: number) => Array.from({ length: n }, (_, i) => `stun:stun.cloudflare.com:${3000 + i}`);
 
   // Oracle: P3 spec, row STUN_URLS ("one RTCIceServer of stun: URLs, no credential"); the count limit of 16 URLs is a judgement of the code's comment (MAX_HELLO_STUN_URLS),
   // so this pair of tests is `characterised, not derived` at its ON and OFF points (16 / 17); the entry bound of 1 is the spec's "one RTCIceServer".
@@ -113,9 +113,10 @@ describe('C-L4 and claim B: the hello stun list', () => {
   it.each(REFUSED_HOSTS)('the host %s is refused with 1000 and the cause protocol', async (host) => {
     await refused([{ urls: [`stun:${host}:3478`] }]);
   });
-  const ACCEPTED_HOSTS = ['126.255.255.255', '128.0.0.1', '11.0.0.1', '9.255.255.255', '172.15.255.255', '172.32.0.1', '192.167.255.255', '192.169.0.1', '169.253.255.255', '169.255.0.1', '[fe7f::1]', '[fec0::1]', '[fbff::1]', '[fe00::1]', '[2001:db8::1]', '[::ffff:203.0.113.1]'];
-  it.each(ACCEPTED_HOSTS)('the neighbouring public host %s is accepted', async (host) => {
-    await accepted([{ urls: [`stun:${host}:3478`] }]);
+  // Since the delegated decision of 2026-12-09 (spec "TURN credentials", "Rule for ICE servers") only the pinned hosts pass: the public neighbours of the ranges above are refused too.
+  const PUBLIC_HOSTS = ['126.255.255.255', '128.0.0.1', '11.0.0.1', '9.255.255.255', '172.15.255.255', '172.32.0.1', '192.167.255.255', '192.169.0.1', '169.253.255.255', '169.255.0.1', '[fe7f::1]', '[fec0::1]', '[fbff::1]', '[fe00::1]', '[2001:db8::1]', '[::ffff:203.0.113.1]'];
+  it.each(PUBLIC_HOSTS)('the public host %s is refused: it is no pinned host', async (host) => {
+    await refused([{ urls: [`stun:${host}:3478`] }]);
   });
 });
 
@@ -134,7 +135,7 @@ describe('the hello host rules beyond the list of R2-2 (characterised, not deriv
   };
   const outcome = async (host: string): Promise<'refused' | 'accepted'> => {
     const { w, states } = client([{ urls: [`stun:${host}:3478`] }]);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('hello decided', () => states.some((s) => s.kind === 'online' || s.kind === 'waiting'));
     return states.some((s) => s.kind === 'online') ? 'accepted' : 'refused';
   };
@@ -142,9 +143,13 @@ describe('the hello host rules beyond the list of R2-2 (characterised, not deriv
   it.each(REFUSED)('characterised: the host %s is refused', async (host) => {
     expect(await outcome(host)).toBe('refused');
   });
-  const ACCEPTED = ['1.0.0.1', '99.255.255.255', '100.63.255.255', '100.128.0.0', '223.255.255.255', 'stun.example.test', '[2606:4700::1]'];
-  it.each(ACCEPTED)('characterised: the host %s is accepted', async (host) => {
-    expect(await outcome(host)).toBe('accepted');
+  // Since 2026-12-09 only the pinned hosts pass (spec "Rule for ICE servers"): the other public hosts are refused, the pinned one is accepted.
+  const NOT_PINNED = ['1.0.0.1', '99.255.255.255', '100.63.255.255', '100.128.0.0', '223.255.255.255', '[2606:4700::1]'];
+  it.each(NOT_PINNED)('the public host %s is refused: it is no pinned host', async (host) => {
+    expect(await outcome(host)).toBe('refused');
+  });
+  it('the pinned host stun.cloudflare.com is accepted', async () => {
+    expect(await outcome('stun.cloudflare.com')).toBe('accepted');
   });
 });
 
@@ -162,7 +167,7 @@ describe('C-L7: the pace of billed frames on one connection', () => {
   it('a contact that sends a ping every 100 ms for 60 s, among 95 others that come online at once, never gets the frames above 10 + t in any interval', async () => {
     const s = setup();
     s.client.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('online', () => s.last().kind === 'online');
     for (let i = 1; i < 96; i++) void s.client.sendPresence(`ping:${i}`, tok(i + 1), new Uint8Array(30));
     for (let tick = 0; tick < 600; tick++) {
@@ -196,7 +201,7 @@ describe('rate_limited: the pause is the retryAfter of the reply', () => {
   const arm = async (retryAfter: number | undefined) => {
     const s = setup();
     s.client.acquire('presence');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('online', () => s.last().kind === 'online');
     await s.clock.advance(1_000_000);
     void s.client.request(RELAY(1));
@@ -234,7 +239,7 @@ describe('renewClaim at the level of the client', () => {
     const c = new SignallingClient({ url: URL, sockets: w.server.sockets, clock: w.clock, connectionId: (d) => connectionId(SECRET, d), random: () => 0.5, events: { state: (s) => states.push(s) } });
     c.acquire('presence');
     c.setDesiredTokens([tok(1), tok(2)]);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('subscribed', () => w.server.last.tokens.size === 2);
     const old = w.server.last;
     c.renewClaim();
@@ -247,7 +252,7 @@ describe('renewClaim at the level of the client', () => {
       expect(n.frames('subscribe'), 'no subscribe before the owner sets a new token set').toEqual([]);
     }
     c.setDesiredTokens([tok(3)]);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('new set', () => w.server.last.tokens.size === 1 && w.server.last.tokens.has(tok(3)));
     c.shutdown();
   });
@@ -291,7 +296,7 @@ describe('C-L7b: browser events during a backoff', () => {
     it(`after close ${code} a nudge every 100 ms starts no attempt before 60 s have passed, and one at 60 s`, async () => {
       const s = setup();
       s.client.acquire('presence');
-      await s.clock.advance(1);
+      await s.clock.advance(3001);
       await until('online', () => s.last().kind === 'online');
       const closedAt = s.clock.now();
       s.server.closeFromServer(s.server.last, code);
@@ -400,6 +405,7 @@ describe('C-NF2: turn requests of a relayed session over 2 hours', () => {
       await r.clock.advance(500);
       await r.settle(40);
       r.pcI().setIceState('connected');
+      r.pcR().setIceState('connected'); // R accepts 3 restart offers without `connected` between them (delegated decision of 2026-12-09)
       await r.settle(40);
       expect(r.state.turnCalls.I - before, `window ${windows}`).toBe(1);
       expect(r.state.turnCalls.I, `after window ${windows}`).toBeLessThanOrEqual(1 + Math.floor((r.clock.now() - t0) / 540_000));
@@ -409,9 +415,11 @@ describe('C-NF2: turn requests of a relayed session over 2 hours', () => {
     expect(I.state().kind).not.toBe('failed');
   }, 60_000);
 
-  // Oracle: transport spec :592 and :620: a restart goes with credentials that are younger than the renewal clock of 540 s (they last 600 s), and with new ones otherwise.
-  // Contribution: the bookkeeping of the credential time in #renew (a good renewal makes the credentials young again) and the `#renewing` flag (a failed renewal leaves them old).
-  it('a restart 60 s after a good renewal asks for no credentials; a restart 100 ms after a failed renewal asks again', async () => {
+  // Oracle: transport spec "TURN credentials", bullet "Reuse" (decision of 2026-12-09): a restart reuses the credentials while they are younger than their lifetime of 600,000 ms
+  // and no sign of a revoke came. After a failed renewal at 540 s the credentials are 540.1 s old: a restart 100 ms later still reuses them (the criterion-63 test of
+  // session-bounds.test.ts covers the edge at 599,999 and 600,000 ms).
+  // Contribution: the bookkeeping of the credential time in #renew (a good renewal makes the credentials young again) and the `#renewing` flag.
+  it('a restart 60 s after a good renewal asks for no credentials; a restart 100 ms after a failed renewal reuses the credentials, which are 540.1 s old', async () => {
     for (const renewalWorks of [true, false]) {
       const r = rig();
       const I = await relayed(r);
@@ -424,11 +432,11 @@ describe('C-NF2: turn requests of a relayed session over 2 hours', () => {
       await r.settle(20);
       await r.clock.advance(renewalWorks ? 60_000 : 100);
       await r.settle(20);
-      r.pcI().setIceState('failed'); // the restart that follows asks for credentials only if the current ones are not younger than 540 s
+      r.pcI().setIceState('failed'); // the restart that follows asks for credentials only if the current ones are not younger than 600 s
       await r.settle(40);
       await r.clock.advance(500);
       await r.settle(40);
-      expect(r.state.turnCalls.I, renewalWorks ? 'good renewal: credentials are 60 s old' : 'failed renewal: credentials are 540.1 s old').toBe(renewalWorks ? 2 : 3);
+      expect(r.state.turnCalls.I, renewalWorks ? 'good renewal: credentials are 60 s old' : 'failed renewal: credentials are 540.1 s old, below 600 s').toBe(2);
       expect(I.state().kind).not.toBe('closed');
     }
   }, 30_000);
@@ -485,7 +493,7 @@ describe('claim B: connect() and an incoming offer share the 3 sessions', () => 
     const make = (st: FakeStore) => createOnline({ store: st, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     const a = await make(storeA);
     const b = await make(storeB);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('both online', () => a.state().contacts[idB] === 'online' && b.state().contacts[idA] === 'online', 15_000);
     // two live sessions of A with contacts that never answer: the service reports `sent` and the answers do not come
     const ids = fakes.map((p) => b64(p.fp));
@@ -543,7 +551,7 @@ describe('claim B: reset of the online identity in an online leader, on the wire
     const store = new FakeStore(IDENTITY_A);
     store.contactList = [];
     const core = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: new FakeNet(w.clock).peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
     const oldConn = w.server.last;
     const framesBefore = oldConn.received.length;
@@ -577,7 +585,7 @@ describe('claim B: reset of the online identity in an online leader, on the wire
     const store = new FakeStore(IDENTITY_A);
     store.contactList = [contactOf(IDENTITY_B)];
     const core = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: new FakeNet(w.clock).peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('subscribed', () => w.server.live.length === 1 && w.server.last.tokens.size > 0, 15_000);
     const oldConn = w.server.last;
     const oldTokens = new Set(oldConn.tokens);
@@ -604,7 +612,7 @@ describe('claim B: reset of the online identity in an online leader, on the wire
     const store = new FakeStore(IDENTITY_A);
     store.contactList = [contactOf(IDENTITY_B)];
     const core = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: new FakeNet(w.clock).peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('subscribed', () => w.server.live.length === 1 && w.server.last.tokens.size > 0, 15_000);
     const conn = w.server.last;
     for (const what of ['contacts', 'settings', 'pairings', 'identity'] as const) {

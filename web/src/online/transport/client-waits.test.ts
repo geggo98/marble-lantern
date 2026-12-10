@@ -25,7 +25,7 @@ function setup() {
   return { ...w, client, states, last: () => states[states.length - 1]! };
 }
 const online = async (s: ReturnType<typeof setup>) => {
-  await s.clock.advance(1);
+  await s.clock.advance(3001);
   await until('online', () => s.last().kind === 'online');
 };
 const delFrame = { t: 'mailbox.delete', inviteId: b64(new Uint8Array(32).fill(3)), cap: b64(new Uint8Array(32).fill(4)) } as const;
@@ -78,7 +78,7 @@ describe('a request that waits for a backoff', () => {
     expect(outcome).toEqual({ kind: 'closed' });
     expect(s.last().kind).toBe('idle');
     s.client.acquire('lobby');
-    await s.clock.advance(1);
+    await s.clock.advance(3001);
     await until('online again', () => s.last().kind === 'online');
     await settle(20);
     expect(s.server.conns.flatMap((c) => c.frames('mailbox.delete'))).toHaveLength(0);

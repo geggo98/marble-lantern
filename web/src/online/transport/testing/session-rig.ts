@@ -4,14 +4,17 @@ import type { Bytes, ContactRecord } from '../../contract.ts';
 import type { Identity, SignalMessage } from '../../crypto/index.ts';
 import { PeerSessionImpl, type SessionHost } from '../session.ts';
 import type { RelayLine, SendOutcome } from '../states.ts';
+import type { RelayMode } from '../../../../../signal/src/protocol.ts';
 import { FakeClock, settle } from './fake-clock.ts';
 import { FakeNet, FakePeer } from './fake-peer.ts';
 import { IDENTITY_A, IDENTITY_B, contactOf } from './node.ts';
 
 export interface BusItem { from: 'I' | 'R'; type: number; payload: string; at: number; sessionId: Bytes }
 export type TurnResult = { kind: 'ok'; iceServers: IceServer[] } | { kind: 'error'; line: RelayLine };
+export type RoomResult = { kind: 'ok'; ms: number; bytes: number } | { kind: 'error'; line: RelayLine; unavailable: boolean };
+export const ROOM_OK: RoomResult = { kind: 'ok', ms: 7_200_000, bytes: 4_000_000 };
 
-export const TURN_OK: TurnResult = { kind: 'ok', iceServers: [{ urls: ['turn:turn.example.test:3478'], username: 'u', credential: 'c' }] };
+export const TURN_OK: TurnResult = { kind: 'ok', iceServers: [{ urls: ['turn:turn.cloudflare.com:3478'], username: 'u', credential: 'c' }] };
 
 export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
   const clock = new FakeClock();
@@ -29,6 +32,14 @@ export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
     sendReplyDelayMs: { I: 0, R: 0 }, // the service delivers the frame at once but reports the outcome this long afterwards, on the fake clock
     sendOutcomeLate: null as SendOutcome | null, // with a delay: the outcome reported late (default: the normal one)
     relayOnlyR: false,
+    /** The relay mode of `hello` (P3 spec, "Relay mode and the WebSocket relay") and the answer of `room.open` per side. */
+    relay: 'turn' as RelayMode,
+    roomI: ROOM_OK as RoomResult,
+    roomR: ROOM_OK as RoomResult,
+    roomCalls: { I: 0, R: 0 },
+    /** The `app` frames of the room, in send order, and a switch that drops them (the service lost the connection). */
+    app: [] as { from: 'I' | 'R'; blob: Uint8Array; at: number }[],
+    dropApp: false,
     I: undefined as PeerSessionImpl | undefined,
     R: undefined as PeerSessionImpl | undefined,
     ended: [] as PeerSessionImpl[],
@@ -39,7 +50,7 @@ export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
     return {
       clock, identity, contact,
       peers: (config) => (events.push(`peer:${side}:${config.iceTransportPolicy ?? 'all'}`), net.peers(config)),
-      stun: () => opts.stun ?? [{ urls: 'stun:stun.example.test:3478' }],
+      stun: () => opts.stun ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
       send: async (type, sessionId, payload) => {
         events.push(`send:${side}:${type.toString(16)}`);
         bus.push({ from: side, type, payload, at: clock.now(), sessionId });
@@ -67,6 +78,19 @@ export function rig(opts: { handshakes?: unknown; stun?: IceServer[] } = {}) {
         if (state.turnDelayMs > 0) await new Promise<void>((res) => clock.setTimer(state.turnDelayMs, res));
         if (state.turnRejects) throw state.turnRejects;
         return side === 'I' ? state.turnI : state.turnR;
+      },
+      relayMode: () => state.relay,
+      openRoom: async () => {
+        state.roomCalls[side]++;
+        events.push(`room:${side}`);
+        return side === 'I' ? state.roomI : state.roomR;
+      },
+      sendApp: async (blob: Uint8Array) => {
+        events.push(`app:${side}`);
+        state.app.push({ from: side, blob: Uint8Array.from(blob), at: clock.now() });
+        if (state.dropApp) return 'closed' as const;
+        queueMicrotask(() => (side === 'I' ? state.R : state.I)?.onAppFrame(Uint8Array.from(blob)));
+        return 'sent' as const;
       },
       handshakes: opts.handshakes,
       ended: (s) => void state.ended.push(s),

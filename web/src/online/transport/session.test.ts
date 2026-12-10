@@ -66,7 +66,7 @@ describe('direct first (criterion 30)', () => {
     expect(r.state.turnCalls.I).toBe(1);
     expect(pc.restarts).toBe(1);
     expect(pc.configs).toHaveLength(2);
-    expect(JSON.stringify(pc.configs[1])).toContain('turn:turn.example.test');
+    expect(JSON.stringify(pc.configs[1])).toContain('turn:turn.cloudflare.com');
     expect(r.state.turnCalls.R).toBe(0);
   });
 
@@ -164,7 +164,7 @@ describe('relay only (criterion 31)', () => {
     expect(r.events.indexOf('turn:I')).toBeGreaterThanOrEqual(0);
     expect(r.events.indexOf('turn:I')).toBeLessThan(r.events.indexOf('send:I:1'));
     expect(r.events.filter((e) => e.startsWith('peer:'))).toEqual(['peer:I:relay', 'peer:R:relay']);
-    expect(JSON.stringify(r.pcI().configs[0])).toContain('turn:turn.example.test');
+    expect(JSON.stringify(r.pcI().configs[0])).toContain('turn:turn.cloudflare.com');
   });
 
   it('R in relay-only mode asks for credentials before its 0x02', async () => {
@@ -643,7 +643,7 @@ describe('interruptions and ICE restarts (criterion 37)', () => {
   });
 
   // R3-1; expected value: transport spec :592 (new credentials 540 s after the current ones arrived) and :620 (a restart goes "with TURN credentials", not fresh ones), signal spec :300 (about 4 credentials per 30-minute relayed game); contribution: the restart branch of #restart that reuses young credentials
-  it('restarts that connect again between them draw no new credentials within 540 s; the first restart at 540 s after the credentials arrived draws one', async () => {
+  it('restarts that connect again between them draw no new credentials within their lifetime of 600 s; the renewal 540 s after the credentials arrived draws one', async () => {
     const r = rig();
     await answered(r, true);
     await until('linked', () => r.net.partnerOf(r.pcI()) !== undefined);
@@ -659,7 +659,8 @@ describe('interruptions and ICE restarts (criterion 37)', () => {
       I.onSignal({ type: 0x08, sessionId: r.sid, sentAt: r.clock.now(), seq: 600 + i, payload: '' });
       await until(`0x06 #${i + 1}`, () => r.sent('I', 0x06).length === i + 1, 10_000);
       await until(`0x07 #${i + 1}`, () => r.sent('R', 0x07).length === i + 1, 10_000);
-      r.pcI().setIceState('connected'); // the restart succeeded: the bound of 3 starts again
+      r.pcI().setIceState('connected'); // the restart succeeded: the bound of 3 starts again, at I and at R (delegated decision of 2026-12-09)
+      r.pcR().setIceState('connected');
       await r.settle(20);
       await r.clock.advance(1_000);
     }
@@ -766,8 +767,9 @@ describe('signalling of a session', () => {
     const R = r.state.R!;
     const mk = (payload: string, seq: number) => R.onSignal({ type: 0x03, sessionId: r.sid, sentAt: r.clock.now(), seq: 100 + seq, payload });
     mk(JSON.stringify({ candidate: 'candidate:9 1 udp 1 192.0.2.9 9 typ host', sdpMid: '0', sdpMLineIndex: 0 }), 1);
-    mk(JSON.stringify({ candidate: 'x'.repeat(1024) }), 2);
-    mk(JSON.stringify({ candidate: 'x'.repeat(1025) }), 3);
+    const base = 'candidate:9 1 udp 1 192.0.2.9 9 typ host ';
+    mk(JSON.stringify({ candidate: base + 'x'.repeat(1024 - base.length) }), 2);
+    mk(JSON.stringify({ candidate: base + 'x'.repeat(1025 - base.length) }), 3);
     mk('not json', 4);
     mk('[1]', 5);
     mk(JSON.stringify({ candidate: 5 }), 6);

@@ -30,7 +30,7 @@ describe('TURN renewal of a relayed session', () => {
     storeB.settingsValue = { ...DEFAULT_SETTINGS };
     const a = await createOnline({ store: storeA, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     const b = await createOnline({ store: storeB, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('both online', () => a.state().contacts[idB] === 'online' && b.state().contacts[idA] === 'online', 15_000);
     const sid = new Uint8Array(16).fill(0x31);
     const incoming: import('./session.ts').PeerSession[] = [];

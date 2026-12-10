@@ -70,6 +70,9 @@ export class FakePeer implements PeerConnectionLike {
   forceCandidates: string[] | null = null;
   /** The pair that `getStats` reports as selected: the types of the local and the remote candidate. */
   selected: { local: 'host' | 'srflx' | 'relay'; remote: 'host' | 'srflx' | 'relay' } = { local: 'host', remote: 'host' };
+  /** Cumulative bytes of the selected pair (W3C WebRTC statistics, `RTCIceCandidatePairStats.bytesSent` and `bytesReceived`). */
+  pairBytes = { sent: 0, received: 0 };
+  statsReads = 0;
   #ufrag = 0;
   #restartPending = false;
   constructor(config: RTCConfiguration, readonly net: FakeNet) {
@@ -112,9 +115,10 @@ export class FakePeer implements PeerConnectionLike {
     this.#restartPending = true;
   }
   async getStats(): Promise<StatsReportLike> {
+    this.statsReads++;
     const items: Record<string, unknown>[] = [
       { type: 'candidate-pair', state: 'failed', nominated: false, localCandidateId: 'X', remoteCandidateId: 'Y' }, // a pair that is not the selected one comes first
-      { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'L', remoteCandidateId: 'R' },
+      { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'L', remoteCandidateId: 'R', bytesSent: this.pairBytes.sent, bytesReceived: this.pairBytes.received },
       { type: 'local-candidate', id: 'L', candidateType: this.selected.local },
       { type: 'remote-candidate', id: 'R', candidateType: this.selected.remote },
       { type: 'local-candidate', id: 'X', candidateType: 'relay' },

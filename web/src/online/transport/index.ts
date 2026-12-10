@@ -68,9 +68,10 @@ const compare = (a: Bytes, b: Bytes): number => {
 export function relayLineOf(r: Reply): RelayLine {
   if (r.kind !== 'error') return 'D';
   if (r.code === 'turn_unavailable') return 'A';
-  if (r.code === 'rate_limited') return 'B';
+  if (r.code === 'rate_limited' || r.code === 'turn_busy') return 'B';
   if (r.code === 'no_peer') return 'C';
-  return 'D'; // not_subscribed, any other code, and a lost reply
+  if (r.code === 'room_unavailable') return 'E';
+  return 'D'; // not_subscribed, a refused ICE server list, any other code, and a lost reply
 }
 
 const realClock: Clock = {
@@ -140,9 +141,26 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
     consent: () => consentStillCurrent(),
     events: {
       state: (s) => {
+        const was = connState;
         connState = s;
         holder.hub?.setConnected(s.kind === 'online');
+        if (was.kind === 'online' && s.kind !== 'online') {
+          // the client's own connection closed: the service revokes the credentials of a token that lost a holder (D9), and every session on the room is lost
+          for (const x of [...sessions]) {
+            x.markCredentialsStale();
+            x.onConnectionClosed(s.kind === 'ended' && s.cause === 'relay-limit' ? 'relay-limit' : 'lost');
+          }
+        }
         publish();
+      },
+      app: (token, blob) => {
+        const id = holder.hub?.contactOfToken(token);
+        if (id === undefined) return; // a token without a contact: dropped
+        for (const x of [...sessions]) if (x.contactId === id && x.live) x.onAppFrame(blob);
+      },
+      appError: (code, token) => {
+        // the error names the room token of the refused frame: only the session of that room is concerned (an older service names none: all sessions)
+        for (const x of [...sessions]) x.onAppError(code, token);
       },
       claimed: () => holder.mailbox?.notifyAvailable(),
       relay: (t, b) => holder.hub?.onRelay(t, b),
@@ -183,6 +201,13 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
       appSignal: (contactId, m) => {
         for (const l of [...appListeners]) l(contactId, m);
       },
+      tokenOff: (contactId, token) => {
+        for (const x of [...sessions])
+          if (x.contactId === contactId) {
+            x.markCredentialsStale();
+            x.onPeerOff(token); // a session on the room ends when the other holder of its room token leaves
+          }
+      },
     },
     setTokens: (tokens) => client.setDesiredTokens(tokens),
   });
@@ -190,25 +215,41 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
 
   const relayOnlyFor = (contact: ContactRecord, once: boolean): boolean => !once && (settings.hideIp || contact.ipChoice === 'hidden');
 
-  const hostFor = (contact: ContactRecord): SessionHost => ({
-    clock,
-    get identity() {
-      return identity;
-    },
-    contact,
-    peers,
-    stun: () => client.stun(),
-    send: (type, sessionId, payload) => hub.send(contact.id, type, sessionId, payload),
-    turn: async () => {
-      const token = await hub.tokenOf(contact.id);
-      const r = await client.request({ t: 'turn', token });
-      return r.kind === 'turn' ? { kind: 'ok', iceServers: r.iceServers } : { kind: 'error', line: relayLineOf(r) };
-    },
-    ended: (s) => {
-      sessions.delete(s);
-      publish();
-    },
-  });
+  const hostFor = (contact: ContactRecord): SessionHost => {
+    let roomToken: string | null = null; // the token under which this session opened its room
+    return {
+      clock,
+      get identity() {
+        return identity;
+      },
+      contact,
+      peers,
+      stun: () => client.stun(),
+      send: (type, sessionId, payload) => hub.send(contact.id, type, sessionId, payload),
+      turn: async () => {
+        const token = await hub.tokenOf(contact.id);
+        const r = await client.request({ t: 'turn', token }, { session: true });
+        return r.kind === 'turn' ? { kind: 'ok', iceServers: r.iceServers } : { kind: 'error', line: relayLineOf(r) };
+      },
+      relayMode: () => client.relayMode(),
+      roomToken: () => roomToken,
+      openRoom: async () => {
+        roomToken = await hub.tokenOf(contact.id);
+        const r = await client.request({ t: 'room.open', token: roomToken }, { session: true });
+        if (r.kind === 'room') return { kind: 'ok', ms: r.ms, bytes: r.bytes };
+        return { kind: 'error', line: relayLineOf(r), unavailable: r.kind === 'error' && r.code === 'room_unavailable' };
+      },
+      sendApp: async (blob) => {
+        // every frame of the session uses the token under which its room was opened
+        const r = roomToken === null ? ({ kind: 'closed' } as const) : await client.sendApp(roomToken, blob);
+        return r.kind === 'ok' ? 'sent' : 'closed';
+      },
+      ended: (s) => {
+        sessions.delete(s);
+        publish();
+      },
+    };
+  };
 
   const register = (s: PeerSessionImpl): void => {
     sessions.add(s);
@@ -379,7 +420,7 @@ export async function createCore(deps: OnlineDeps): Promise<OnlineCore> {
       const contact = contacts.get(contactId);
       if (!contact) throw new RangeError('unknown contact');
       const live = [...sessions].filter((s) => s.live);
-      if (live.some((s) => s.contactId === contactId) || live.length >= MAX_SESSIONS_TOTAL) throw new RangeError('too many sessions');
+      if (live.some((s) => s.contactId === contactId) || hub.acceptingFor(contactId) || live.length + hub.pendingOffers() >= MAX_SESSIONS_TOTAL) throw new RangeError('too many sessions');
       const s = PeerSessionImpl.initiate(hostFor(contact), sessionId, { relayOnly: relayOnlyFor(contact, opts?.directOnce === true) });
       register(s);
       return s;

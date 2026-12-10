@@ -162,7 +162,9 @@ describe('a dropped socket stops acting at once (owner decision D1; P3 "Connecti
     const s = svc.get(ctx.skip);
     const r = await openRaw(s.url, s.origin, { 'CF-Connecting-IP': ip });
     await expect(r.until((f) => f.some((x) => x.opcode === 1), 5000)).resolves.toBe(true);
-    expect(JSON.parse(r.texts()[0]!)).toMatchObject({ t: 'hello', v: 2 });
+    const hello = JSON.parse(r.texts()[0]!) as { t: string; v: number; wait: number };
+    expect(hello).toMatchObject({ t: 'hello', v: 2 });
+    await pause(hello.wait + 100); // a billed frame before the connect delay is closed with 4002 (P3 rule C5)
     return r;
   };
   const okCount = (r: RawSocket): number => r.texts().filter((t) => t.startsWith('{"t":"ok"')).length;
@@ -235,6 +237,8 @@ describe('connection ID derivation', () => {
     const a = await start(ctx.skip, A, { withContact: false, need: 'pairing' });
     const s = svc.get(ctx.skip);
     const raw = await openRaw(s.url, s.origin, { 'CF-Connecting-IP': '198.51.100.40' });
+    await expect(raw.until((f) => f.some((x) => x.opcode === 1), 5000)).resolves.toBe(true);
+    await pause((JSON.parse(raw.texts()[0]!) as { wait: number }).wait + 100); // the connect delay of the raw socket
     const id = await connectionId(IDENTITY_A.installSecret, today());
     raw.sendText(JSON.stringify({ t: 'claim', connId: b64(id) }));
     await until('client replaced by the raw claim', () => a.client.state().kind === 'replaced');

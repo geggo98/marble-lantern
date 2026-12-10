@@ -148,7 +148,7 @@ describe('the pause after rate_limited (K3, C2, K6) on a service of its own', ()
     expect(r.kind).toBe('retry');
     if (r.kind !== 'retry') return;
     expect(r.notBefore).toBeGreaterThanOrEqual(t0 + 1000); // retryAfter is a whole number of seconds, at least 1
-    expect(r.notBefore).toBeLessThanOrEqual(t0 + 60_000 + 5000); // at most the period of 60 s
+    expect(r.notBefore).toBeLessThanOrEqual(replyAt + 60_000 + 1000); // at most the period of 60 s from the reply (the connect delay of the service moved the first write by about 3 s)
     // The pause is longer than the 30 s of rule K6 here (10 writes in the last seconds of a 60 s period), so K6 ends the call first.
     expect(r.notBefore - replyAt, 'precondition of this case: the service pauses for more than 30 s').toBeGreaterThan(30_000);
     const d0 = Date.now();

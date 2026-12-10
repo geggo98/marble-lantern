@@ -37,7 +37,7 @@ describe('a StoreChange that fires while createOnline reads the store', () => {
     const store = new WithdrawDuringIdentity(IDENTITY_A);
     store.contactList = [contactOf(IDENTITY_B)];
     const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await settle(10);
     expect(w.server.conns).toHaveLength(0);
     expect(a.state().connection.kind).toBe('off');
@@ -54,7 +54,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     withdraw(store); // silently: the broadcast is lost
     a.need('lobby');
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await settle(10);
     expect(w.server.conns).toHaveLength(0);
     expect(a.state().connection.kind).toBe('off');
@@ -65,7 +65,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     const net = new FakeNet(w.clock);
     const store = new FakeStore(IDENTITY_A);
     const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().connection.kind === 'online');
     expect(w.server.conns).toHaveLength(1);
     withdraw(store);
@@ -84,7 +84,7 @@ describe('a step that opens a connection re-reads the consent', () => {
     store.settingsValue = { ...DEFAULT_SETTINGS, lobbyOnly: true };
     const a = await createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
     a.need('lobby');
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().connection.kind === 'online');
     expect(w.server.conns).toHaveLength(1);
   });

@@ -11,20 +11,22 @@ export type ConnectionState =
   | { kind: 'idle' } // consent, but no need holds, or Dormant after close 4001
   | { kind: 'follower' } // another tab is the leader; its state is mirrored
   | { kind: 'connecting'; attempt: number }
+  | { kind: 'delayed'; attempt: number; readyAt: number } // connect delay of hello (D10); P6 shows readyAt - now
   | { kind: 'online' }
   | { kind: 'waiting'; cause: 'network' | 'protocol' | 'rate-limited'; retryAt: number }
   | { kind: 'replaced' } // close 4000
-  | { kind: 'unreachable' }; // 10 attempts without hello
+  | { kind: 'unreachable' } // 10 attempts without hello
+  | { kind: 'ended'; cause: 'delay' | 'traffic' | 'idle' | 'relay-limit' }; // close 4002, 4003, 4004, 4005 (D11)
 export type PresenceState = 'offline' | 'probing' | 'online' | 'unavailable' | 'hidden';
-export type RelayLine = 'A' | 'B' | 'C' | 'D';
+export type RelayLine = 'A' | 'B' | 'C' | 'D' | 'E';
 export type SessionState =
   | { kind: 'signalling' } // 0x01 or 0x02 sent, no DataChannel yet
-  | { kind: 'connecting'; path: 'direct' | 'relay' }
+  | { kind: 'connecting'; path: 'direct' | 'relay' | 'ws' }
   | { kind: 'handshake' }
-  | { kind: 'open'; path: 'direct' | 'relay' }
+  | { kind: 'open'; path: 'direct' | 'relay' | 'ws' }
   | { kind: 'interrupted' }
   | { kind: 'closed'; reason: 'normal' | 'player-left' | 'record-limit' | 'lifetime' | 'lost' | 'glare' }
-  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden'; relayLine?: RelayLine };
+  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit'; relayLine?: RelayLine };
 export interface OnlineState {
   connection: ConnectionState;
   contacts: Record<string, PresenceState>; // by contact id

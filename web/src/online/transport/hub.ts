@@ -15,7 +15,7 @@ import type { Bytes, Clock, ContactRecord, StorePort } from '../contract.ts';
 import { openSignal, pairContext, presenceToken, sealSignal, subscriptionSet, utcDay, type Identity, type PairKeys, type SignalMessage } from '../crypto/index.ts';
 import { Acceptance, type AcceptanceQueries } from './acceptance.ts';
 import { newProbe } from './ids.ts';
-import type { Reply, RequestBody } from './signalling-client.ts';
+import { SESSION_WAIT_MS, type Reply, type RequestBody } from './signalling-client.ts';
 import type { PresenceState, SendOutcome } from './states.ts';
 
 export const PROBE_WINDOW_MS = 30_000;
@@ -24,7 +24,11 @@ const WINDOW_MS = 600_000;
 
 export interface HubClient {
   sendPresence(key: string, token: string, blob: Uint8Array, onSent?: () => void): Promise<Reply>;
-  request(body: RequestBody): Promise<Reply>;
+  request(body: RequestBody, opts?: { session?: boolean }): Promise<Reply>;
+  /** After close 4004, a live session that must send a restart blob lets the client connect on its own. */
+  wake(): void;
+  /** Resolves `true` when the connection is online and subscribed, `false` after `ms`. */
+  ready(ms: number): Promise<boolean>;
 }
 export interface HubEvents {
   presenceChanged(): void;
@@ -34,6 +38,8 @@ export interface HubEvents {
   sessionSignal(contactId: string, m: SignalMessage): void;
   /** An accepted `0x10` to `0x1F`. */
   appSignal(contactId: string, m: { type: number; sessionId: Bytes; sentAt: number; payload: string }): void;
+  /** The service reported `off` for a token of this contact: it may have revoked TURN credentials of a session with the contact (owner decision D9). */
+  tokenOff?(contactId: string, token: string): void;
 }
 export interface HubDeps {
   clock: Clock;
@@ -221,6 +227,7 @@ export class Hub {
       const e = id === undefined ? undefined : this.#entries.get(id);
       if (!id || !e) continue;
       e.onTokens.delete(t);
+      this.#d.events.tokenOff?.(id, t);
       if (e.onTokens.size === 0) this.#setOffline(id);
     }
     this.#changed();
@@ -234,6 +241,10 @@ export class Hub {
 
   async #tokenNow(c: ContactRecord): Promise<string> {
     return b64urlEncode(await presenceToken(c.pairSecret, pairContext(this.#d.identity.fp, c.fp), utcDay(this.#d.clock.now())));
+  }
+  /** The contact whose token table holds `token` (the days d-1, d and d+1), or undefined. */
+  contactOfToken(token: string): string | undefined {
+    return this.#table.get(token);
   }
   tokenOf(contactId: string): Promise<string> {
     const c = this.#contacts.get(contactId);
@@ -360,7 +371,13 @@ export class Hub {
     const c = this.#contacts.get(contactId);
     if (!c) return 'offline';
     if (c.hidePresence) return 'hidden';
-    if (!this.#connected || this.#dead) return 'not-connected';
+    if (this.#dead) return 'not-connected';
+    if (!this.#connected) {
+      // a live session that must send a restart (0x06, 0x08) lets a connection that the service ended for idleness come back (P3 rule C6)
+      if (type !== 0x06 && type !== 0x08) return 'not-connected';
+      this.#d.client.wake();
+      if (!(await this.#d.client.ready(SESSION_WAIT_MS)) || !this.#connected || this.#dead) return 'not-connected';
+    }
     const k = `${contactId}:${hexOf(sessionId)}`;
     const seq = type === 0x09 || type === 0x0a ? 0 : (this.#seqOut.get(k) ?? 0);
     if (seq !== 0 || (type !== 0x09 && type !== 0x0a)) this.#seqOut.set(k, seq + 1);
@@ -374,6 +391,14 @@ export class Hub {
     return 'not-connected';
   }
 
+  /** Offers that wait for `acceptOffer`: each holds a place of the 3 sessions (spec "Sessions at a time"). */
+  pendingOffers(): number {
+    return this.#acceptance.pendingAccepts;
+  }
+  /** True while an offer of this contact waits for `acceptOffer`. */
+  acceptingFor(contactId: string): boolean {
+    return this.#acceptance.acceptingFor(contactId);
+  }
   expectOffer(contactId: string, sessionId: Bytes, acceptedAt: number): void {
     this.#acceptance.expectOffer(contactId, sessionId, acceptedAt);
   }

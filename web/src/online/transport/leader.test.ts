@@ -38,7 +38,7 @@ function setup(settings: Partial<OnlineSettings> = {}, contacts = false) {
   const browser = new FakeBrowser();
   const open = (env = browser.tab()) => createOnline({ store, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: env });
   /** Time and tasks move on until the condition holds. */
-  const drive = async (cond: () => boolean, limit = 400): Promise<void> => {
+  const drive = async (cond: () => boolean, limit = 1000): Promise<void> => {
     for (let i = 0; i < limit && !cond(); i++) {
       await w.clock.advance(10);
       await settle(3);
@@ -62,7 +62,7 @@ describe('election (criterion 23, tab half)', () => {
     const s = setup();
     const l = await s.open();
     const f = await s.open();
-    await s.run(1);
+    await s.run(3001);
     expect(isFollower(l)).toBe(false);
     expect(isFollower(f)).toBe(true);
     await s.run(10 * 60_000);
@@ -90,7 +90,7 @@ describe('election (criterion 23, tab half)', () => {
     const s = setup();
     const l = await s.open();
     const f = await s.open();
-    await s.run(1);
+    await s.run(3001);
     expect(f.state().connection).toEqual({ kind: 'follower' });
     expect(l.state().connection).toEqual({ kind: 'online' });
     expect(f.state().sessions).toEqual([]);
@@ -165,7 +165,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     const l = await s.open();
     const f = await s.open();
     const release = f.mailbox.needPairing();
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     expect(s.server.conns).toHaveLength(1);
     const w = await f.mailbox.write(MBX, 'offer', BLOB, VERIFIER);
     expect(w).toEqual({ kind: 'accepted' });
@@ -182,7 +182,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     await s.open();
     const f = await s.open();
     f.mailbox.needPairing();
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     const out = await f.mailbox.deleteOnce(MBX, new Uint8Array(32).fill(2));
     expect(['gone', 'refused', 'deleted']).toContain(out.kind);
     expect(s.server.last.frames('mailbox.delete')).toHaveLength(1);
@@ -194,7 +194,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     const f1 = await s.open();
     const f2 = await s.open();
     f1.mailbox.needPairing();
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     const other = new Uint8Array(32).fill(9);
     const [a, b] = await Promise.all([f1.mailbox.write(MBX, 'offer', BLOB, VERIFIER), f2.mailbox.write(other, 'offer', new Uint8Array(40).fill(8), { verifier: new Uint8Array(32).fill(4) })]);
     expect(a).toEqual({ kind: 'accepted' });
@@ -268,7 +268,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     await s.run(5_000);
     expect(s.server.conns).toHaveLength(0);
     const release = f.need('lobby');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     release();
     await s.run(29_000);
     expect(s.server.last.open).toBe(true);
@@ -282,7 +282,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     const env = s.browser.tab();
     const f = await s.open(env);
     f.need('lobby');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     await s.run(25_000);
     expect(s.server.last.open).toBe(true); // the heartbeat keeps the need alive
     await s.run(40_000); // 65 s: beyond lease and idle time (30 s each); without a heartbeat the connection closes at 60 s
@@ -297,7 +297,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     await s.open();
     const f = await s.open();
     f.need('lobby');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     f.shutdown();
     await s.run(31_000); // idle close 30 s after the last need ended
     expect(s.server.last.closedByClient?.code).toBe(1000);
@@ -323,7 +323,7 @@ describe('a follower forwards to the leader (rule K7, criterion 23)', () => {
     const f1 = await s.open();
     const f2 = await s.open();
     f2.need('game');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     await f1.takeOver();
     await s.run(2_000);
     expect(s.server.live).toHaveLength(1);
@@ -347,7 +347,7 @@ describe('the leader ends (criteria 51 and 23)', () => {
     const s = setup();
     const l = await s.open();
     const f = await s.open();
-    await s.run(1);
+    await s.run(3001);
     expect(f.leaderGone()).toBe(false);
     l.shutdown();
     await s.run(10 * 60_000);
@@ -379,7 +379,7 @@ describe('the leader ends (criteria 51 and 23)', () => {
     const l = await s.open();
     const f1 = await s.open();
     const f2 = await s.open();
-    await s.run(1);
+    await s.run(3001);
     l.shutdown();
     await s.run(1_000);
     expect(f1.leaderGone()).toBe(true);
@@ -393,7 +393,7 @@ describe('the leader ends (criteria 51 and 23)', () => {
     const s = setup();
     const l = await s.open();
     const f = await s.open();
-    await s.run(1);
+    await s.run(3001);
     l.shutdown();
     await s.run(1_000);
     expect(f.leaderGone()).toBe(true);
@@ -410,7 +410,7 @@ describe('the leader ends (criteria 51 and 23)', () => {
     const l = await s.open();
     const f = await s.open();
     f.mailbox.needPairing();
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     const t0 = s.clock.now();
     let out: unknown;
     void f.mailbox.read(MBX).then((v) => (out = v));
@@ -515,7 +515,7 @@ describe('takeOver is a user action (criterion 52)', () => {
     const s = setup();
     const l = await s.open();
     const f = await s.open();
-    await s.run(1);
+    await s.run(3001);
     expect(s.server.conns).toHaveLength(1);
     await f.takeOver();
     await s.run(1_000);
@@ -535,9 +535,9 @@ describe('takeOver is a user action (criterion 52)', () => {
     const l = await s.open();
     const f = await s.open();
     l.need('lobby');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     await f.takeOver();
-    await s.drive(() => s.server.conns.length === 2 && s.server.conns[1]!.open);
+    await s.drive(() => s.server.conns.length === 2 && s.server.conns[1]!.open && s.server.conns[1]!.claimed !== null);
     expect(s.server.conns[0]!.closedByClient?.code).toBe(1000);
     const w = await l.mailbox.write(MBX, 'offer', BLOB, VERIFIER);
     expect(w).toEqual({ kind: 'accepted' });
@@ -549,7 +549,7 @@ describe('takeOver is a user action (criterion 52)', () => {
     await s.open();
     const f = await s.open();
     f.need('game');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     await f.takeOver();
     await s.drive(() => s.server.conns.length === 2 && s.server.conns[1]!.open);
     await s.run(60_000);
@@ -593,14 +593,14 @@ describe('takeOver is a user action (criterion 52)', () => {
   it('takeOver in the leader in the state replaced requests no lock and opens a socket again', async () => {
     const s = setup();
     const l = await s.open();
-    await s.run(1);
+    await s.run(3001);
     s.server.closeFromServer(s.server.last, 4000);
     await s.run(10 * 60_000);
     expect(l.state().connection).toEqual({ kind: 'replaced' });
     expect(s.server.conns).toHaveLength(1);
     const before = s.browser.locks.calls.length;
     await l.takeOver();
-    await s.run(1_000);
+    await s.run(1_000 + 3_000); // the connect delay of the new connection
     expect(s.browser.locks.calls).toHaveLength(before);
     expect(s.server.conns).toHaveLength(2);
     expect(l.state().connection).toEqual({ kind: 'online' });
@@ -609,7 +609,7 @@ describe('takeOver is a user action (criterion 52)', () => {
   it('takeOver in the leader in any other state does nothing', async () => {
     const s = setup();
     const l = await s.open();
-    await s.run(1);
+    await s.run(3001);
     const before = s.browser.locks.calls.length;
     await l.takeOver();
     expect(s.browser.locks.calls).toHaveLength(before);
@@ -665,7 +665,7 @@ describe('what the channel carries (spec "Logging", criterion 44, tab half)', ()
     await s.open();
     const f = await s.open();
     f.need('lobby');
-    await s.drive(() => s.server.live.length === 1);
+    await s.drive(() => s.server.live.length === 1 && s.server.last.claimed !== null);
     await f.mailbox.write(MBX, 'confirm', BLOB, { cap: new Uint8Array(32).fill(5) });
     const text = JSON.stringify(s.browser.posted.map((p) => p.data), (_k, v) => (v instanceof Uint8Array ? `bytes:${[...v].join(',')}` : (v as unknown)));
     expect(text).not.toMatch(/a=fingerprint|candidate:|127\.0\.0\.1/);
@@ -694,7 +694,7 @@ describe('the production defaults', () => {
     vi.stubGlobal('navigator', {});
     const s = setup();
     const online = await createOnline({ store: s.store, signalUrl: URL, clock: s.clock, sockets: s.server.sockets, peers: s.net.peers });
-    await s.run(1);
+    await s.run(3001);
     expect(online.state().connection).toEqual({ kind: 'online' });
     await online.takeOver();
     online.shutdown();

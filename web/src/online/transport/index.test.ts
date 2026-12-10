@@ -33,7 +33,7 @@ function setup(over: { settingsA?: Partial<OnlineSettings>; settingsB?: Partial<
   return { ...w, net, storeA, storeB, make };
 }
 const bothOnline = async (w: ReturnType<typeof setup>, a: OnlineCore, b: OnlineCore) => {
-  await w.clock.advance(1);
+  await w.clock.advance(3001);
   await until('both online', () => a.state().contacts[idB] === 'online' && b.state().contacts[idA] === 'online', 15_000);
 };
 async function drive(w: ReturnType<typeof setup>, done: () => boolean, limit = 60): Promise<void> {
@@ -90,7 +90,7 @@ describe('consent gate (criterion 1)', () => {
     await w.clock.advance(60_000);
     expect(w.server.conns).toHaveLength(0);
     const release = a.need('lobby');
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('subscribed', () => w.server.last?.tokens.size === 8);
     release();
     await w.clock.advance(29_999);
@@ -130,7 +130,7 @@ describe('shutdown (criterion 2)', () => {
     const w = setup();
     const a1 = await w.make(w.storeA);
     const a2 = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('both connected', () => w.server.conns.length >= 1);
     w.storeA.settingsValue = { ...DEFAULT_SETTINGS, onlineMode: false };
     w.storeA.emit('consent');
@@ -145,7 +145,7 @@ describe('shutdown (criterion 2)', () => {
   it('a StoreChange that keeps the consent current changes nothing; deleted data shuts down', async () => {
     const w = setup();
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     w.storeA.emit('contacts');
     await settle(20);
     expect(a.state().connection.kind).not.toBe('off');
@@ -187,7 +187,7 @@ describe('needs, presence and the app signal', () => {
     const b = await w.make(w.storeB);
     const seen: string[] = [];
     a.subscribe((s) => seen.push(`${s.connection.kind}:${s.contacts[idB]}`));
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().contacts[idB] === 'online', 15_000);
     expect(seen).toContain('online:offline');
     expect(seen[seen.length - 1]).toBe('online:online');
@@ -321,7 +321,7 @@ describe('a session through two installations', () => {
   it('no_peer on turn gives line C: the contact holds no token of the pair', async () => {
     const w = setup({ settingsA: { hideIp: true } });
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().connection.kind === 'online');
     const s = await a.connect(idB, new Uint8Array(16).fill(5)).catch((e: unknown) => e);
     // A has no peer on the token: the turn request is answered no_peer
@@ -335,7 +335,7 @@ describe('dormant after close 4001 (criterion 13)', () => {
   it('after 4001 with a presence need and no contact no socket opens in 10 minutes; the activation of a first contact opens one', async () => {
     const w = setup({ contactsA: false });
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().connection.kind === 'online');
     w.server.closeFromServer(w.server.last, 4001);
     await settle(20);
@@ -345,7 +345,7 @@ describe('dormant after close 4001 (criterion 13)', () => {
     w.storeA.contactList = [contactOf(IDENTITY_B)];
     w.storeA.emit('contacts'); // the activation of the first contact gives the full set a token
     await until('second connection', () => w.server.conns.length === 2, 15_000);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('subscribed', () => w.server.conns[1]!.tokens.size === 8, 15_000);
   });
 });
@@ -377,7 +377,7 @@ describe('privacy of the states (criterion 44, unit level)', () => {
     const secrets: string[] = [];
     for (const d of [20792, 20793, 20794]) secrets.push(await tokenFor(IDENTITY_A, IDENTITY_B, d));
     for (const d of V.presence.connectionIds.days) secrets.push(b64(Uint8Array.from(Buffer.from(d.connId, 'hex'))), d.connId);
-    secrets.push(b64(PAIR_SECRET), toHex(PAIR_SECRET), 'a=fingerprint', 'candidate:', '127.0.0.1', '192.0.2.', 'stun.example.test', 'turn.example.test');
+    secrets.push(b64(PAIR_SECRET), toHex(PAIR_SECRET), 'a=fingerprint', 'candidate:', '127.0.0.1', '192.0.2.', 'stun.cloudflare.com', 'turn.cloudflare.com');
     const haystack = [...emitted, ...errs].join('\n');
     expect(emitted.length).toBeGreaterThan(5);
     for (const needle of secrets) expect(haystack, needle).not.toContain(needle);
@@ -438,7 +438,7 @@ describe('sessions at a time', () => {
     const peers = [1, 2, 3, 4].map((n) => ({ ...IDENTITY_B, fp: new Uint8Array(32).fill(0x90 + n), bundle: new Uint8Array(2651).fill(n) }));
     w.storeA.contactList = peers.map((p) => contactOf(p));
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('online', () => a.state().connection.kind === 'online');
     w.server.opts.silent = true; // the service answers no relay: the sessions stay live while they wait
     const ids = peers.map((p) => b64(p.fp));
@@ -473,7 +473,7 @@ describe('reset of the online identity while the tab is online', () => {
   it('a reconnect after the reset claims the connection ID of the new installation secret, never the old one', async () => {
     const w = setup({ contactsA: false });
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
     resetTo(w);
     await settle(20);
@@ -494,7 +494,7 @@ describe('reset of the online identity while the tab is online', () => {
   it('a contact added after the reset is subscribed with the pair token of the new identity', async () => {
     const w = setup({ contactsA: false });
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
     resetTo(w);
     await drive(w, () => w.server.live.some((c) => c.tokens.size > 0)); // the new connection needs the fake clock to run
@@ -508,7 +508,7 @@ describe('reset of the online identity while the tab is online', () => {
   it('the reset closes the connection that claimed the old ID; the new identity claims and subscribes on a new connection', async () => {
     const w = setup({ contactsA: false });
     const a = await w.make(w.storeA);
-    await w.clock.advance(1);
+    await w.clock.advance(3001);
     await until('claimed', () => w.server.live.length === 1 && w.server.last.claimed !== null, 15_000);
     const oldConn = w.server.last;
     resetTo(w);
