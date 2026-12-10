@@ -1,5 +1,5 @@
 /**
- * `newSessionId` and `newProbe` (spec 2026-12-06-online-crypto, "Session and probe values", criteria 64 and 65).
+ * `newSessionId` and `newProbe` (spec 2026-12-06-online-crypto, "Session and probe values", criteria 64 and 65) and, for P5, `newGameId` and `newChannelId` (spec 2026-12-10-online-game, Pre-1: 16 bytes from the random source, like `newSessionId`; ADR 0006 "Randomness", rows gameId and channelId).
  * Method: `random.ts` is mocked with a call-through spy, as in `wrappers.test.ts`; no production hook is involved.
  * Source of the expectations: ADR 0006, "Randomness" (D14), rows `sessionId` and `probe` (16 bytes each); the spec's table
  * "Session and probe values" (exactly one `random(16)` call, the array returned unchanged, owned buffer, no state).
@@ -20,6 +20,8 @@ const SIZE = 16;
 const fns = [
   ['newSessionId', api.newSessionId],
   ['newProbe', api.newProbe],
+  ['newGameId', api.newGameId],
+  ['newChannelId', api.newChannelId],
 ] as const;
 
 beforeEach(() => vi.mocked(random).mockClear());

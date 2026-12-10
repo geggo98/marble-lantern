@@ -21,3 +21,13 @@ export function newSessionId(): Bytes {
 export function newProbe(): Bytes {
   return random(16);
 }
+
+/** A new 16-byte game ID; the host draws one per challenge (spec 2026-12-10-online-game, Pre-1; ADR 0006, "Randomness"). */
+export function newGameId(): Bytes {
+  return random(16);
+}
+
+/** A new 16-byte channel ID; a P5 instance draws one per contact (spec 2026-12-10-online-game, Pre-1; ADR 0006, "Randomness"). */
+export function newChannelId(): Bytes {
+  return random(16);
+}

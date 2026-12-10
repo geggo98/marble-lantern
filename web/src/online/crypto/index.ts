@@ -19,7 +19,7 @@ export {
   restoreInviterState, restorePendingPairing, restoreComparison,
   type NewContact, type InviterState, type PendingPairing, type SasComparison, type SasResult,
 } from './pairing.ts';
-export { newSessionId, newProbe } from './session-values.ts';
+export { newSessionId, newProbe, newGameId, newChannelId } from './session-values.ts';
 export { utcDay, pairContext, presenceToken, connectionId, subscriptionSet } from './presence.ts';
 export { sealSignal, openSignal, dtlsFingerprintSet, type PairKeys, type SignalMessage } from './signalling.ts';
 export type { SessionParams } from './handshake.ts';
