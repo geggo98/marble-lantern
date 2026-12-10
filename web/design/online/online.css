@@ -1,5 +1,5 @@
 /*
- * Design of the online mode: the shared stylesheet of index.html and the ten flow pages.
+ * Design of the online mode: the shared stylesheet of index.html and the flow pages.
  *
  * Load order in every page: ../tokens.css (the design tokens of the app), then this file.
  * Three kinds of class:
@@ -27,6 +27,11 @@
    The inactive language is removed from layout and from the accessibility tree. */
 :root[data-lang="en"] [data-l="de"],
 :root[data-lang="de"] [data-l="en"] { display: none !important; }
+
+/* A forced theme also sets the colour scheme of native controls (radios, checkboxes, progress).
+   ../tokens.css declares "light dark" only, so a forced dark theme on a light system drew white radios. */
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
 
 /* ===================================================================================== */
 /* 2. Product components copied from web/src/ui (see the header)                          */
@@ -209,6 +214,7 @@ a { color: inherit; text-underline-offset: 0.2em; }
 .ml-result { display: grid; gap: var(--ml-space-3); border: 2px solid var(--ml-color-ink); }
 .ml-result__headline { display: flex; align-items: center; gap: var(--ml-space-3); font: var(--ml-weight-medium) var(--ml-text-2xl)/var(--ml-leading-tight) var(--ml-font-display); }
 .ml-result__meta { color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-result__said { display: grid; gap: var(--ml-space-3); }
 
 /* the warning box of the net engines (net.css), reused for W-GLOBAL as ADR 0007, "Notes for phase P6", asks */
 .ml-netwarn__item {
@@ -226,6 +232,29 @@ a { color: inherit; text-underline-offset: 0.2em; }
 
 @media (forced-colors: active) {
   .ml-netwarn__item { border-color: CanvasText; }
+}
+
+/* the advantage strip (guides.css and mobile.css, 2026-12-10): one height in every state; in this design it sits above the action bar on every width */
+.ml-play__adv { display: block; min-block-size: var(--ml-size-adv); min-width: 0; }
+.ml-advantage { display: grid; gap: 2px; align-content: center; block-size: 100%; margin: 0; min-inline-size: 0; }
+.ml-advantage__text { margin: 0; font-size: var(--ml-text-sm); line-height: 1.25; font-weight: var(--ml-weight-medium); min-inline-size: 0; overflow-wrap: break-word; }
+.ml-advantage__text span { color: var(--ml-color-ink-muted); font-weight: var(--ml-weight-regular); }
+.ml-advantage__gauge { display: flex; align-items: center; gap: var(--ml-space-2); }
+.ml-advantage__gauge .ml-swatch { inline-size: 0.875rem; block-size: 0.875rem; flex: none; }
+.ml-advantage__track {
+  flex: 1 1 0; min-inline-size: 0; position: relative; block-size: 0.75rem; border-radius: var(--ml-radius-pill);
+  background: var(--ml-color-surface-sunken); border: var(--ml-border) solid var(--ml-color-line-strong); overflow: hidden;
+}
+.ml-advantage__fill { position: absolute; inset-block: 0; }
+.ml-advantage__fill[data-fill="a"] { background: var(--ml-piece-a); box-shadow: inset 0 0 0 1.5px var(--ml-piece-a-edge); }
+.ml-advantage__fill[data-fill="b"] { background: var(--ml-piece-b); box-shadow: inset 0 0 0 1.5px var(--ml-piece-b-edge); }
+.ml-advantage__centre { position: absolute; inset-block: 0; inset-inline-start: 50%; inline-size: 2px; background: var(--ml-color-ink); transform: translateX(-1px); }
+@container ml-app (min-width: 60rem) {
+  .ml-play__adv { min-block-size: var(--ml-size-adv-wide); padding: var(--ml-space-2) var(--ml-space-3); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); box-shadow: var(--ml-shadow-card); }
+}
+@media (forced-colors: active) {
+  .ml-advantage__fill, .ml-advantage__fill[data-fill] { background: Highlight; forced-color-adjust: none; box-shadow: none; }
+  .ml-advantage__centre { background: CanvasText; }
 }
 
 /* ===================================================================================== */
@@ -645,3 +674,106 @@ a { color: inherit; text-underline-offset: 0.2em; }
 
 /* ---------- a stopped (suspended) game in the lobby ---------- */
 .ml-ol-suspended { background: var(--ml-color-surface); border-left: 4px solid var(--ml-color-ink); }
+
+/* ===================================================================================== */
+/* 5. Continuing a position and saved games (owner decisions R4, R5, R8, R9 of 2026-12-10) */
+/* ===================================================================================== */
+
+/* ---------- R9: the line in the slot of the advantage strip during a live game against a person ----------
+   The dashed edge is the app's sign for "not available" (the advantage strip uses it too), so "off" is a shape, not a colour. */
+.ml-ol-nohints {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ml-space-2); align-items: center;
+  padding: var(--ml-space-1) var(--ml-space-3); border: var(--ml-border) dashed var(--ml-color-line-strong); border-radius: var(--ml-radius-md);
+  color: var(--ml-color-ink-muted); font-size: var(--ml-text-xs); line-height: 1.3;
+}
+.ml-ol-nohints .ml-icon { width: 1rem; height: 1rem; }
+@container ml-app (min-width: 60rem) { .ml-ol-nohints.ml-play__adv { background: transparent; box-shadow: none; } }
+
+/* the guide level "Targets" on the board: the selected marble and where it can go; no engine work */
+.ml-ol-sel { fill: none; stroke: var(--ml-color-ink); stroke-width: 3; }
+.ml-ol-target { fill: var(--ml-color-ink); opacity: 0.7; }
+
+/* ---------- R5: new or continued, the first line of every challenge ----------
+   New: an outlined label with a plus. Continued: a solid label with a fork and the ply. Shape, fill and words
+   differ, so the two never depend on colour, and the label reads first in the dialog's reading order. */
+.ml-ol-kind {
+  justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.45rem;
+  min-block-size: 2rem; padding: 0.25rem 0.75rem 0.25rem 0.55rem; border-radius: var(--ml-radius-sm);
+  border: 2px solid var(--ml-color-ink); font: var(--ml-weight-bold) var(--ml-text-sm)/1.2 var(--ml-font-ui);
+}
+.ml-ol-kind .ml-icon { width: 1.15rem; height: 1.15rem; stroke-width: 2.1; }
+.ml-ol-kind--new { background: var(--ml-color-surface); color: var(--ml-color-ink); }
+.ml-ol-kind--continued { background: var(--ml-color-ink); color: var(--ml-color-bg); }
+.ml-ol-kind__ply { padding-inline-start: 0.45rem; border-inline-start: 1px solid currentColor; font: var(--ml-weight-medium) var(--ml-text-sm)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums; }
+.ml-ol-kind--sm { min-block-size: 1.5rem; padding: 0.1rem 0.5rem 0.1rem 0.4rem; border-width: 1.5px; font-size: var(--ml-text-xs); }
+.ml-ol-kind--sm .ml-icon { width: 0.95rem; height: 0.95rem; }
+@media (forced-colors: active) { .ml-ol-kind { border-color: CanvasText; } .ml-ol-kind--continued { forced-color-adjust: none; background: CanvasText; color: Canvas; } }
+
+/* ---------- a small board of a start position, with its ply in the corner ---------- */
+.ml-ol-preview { position: relative; justify-self: center; inline-size: min(100%, 15rem); padding: var(--ml-space-2); border-radius: var(--ml-radius-lg); background: var(--ml-color-surface-sunken); }
+.ml-ol-preview .ml-board__svg { max-block-size: 13rem; }
+.ml-ol-preview .ml-board__svg.is-inert { opacity: 1; } /* a preview takes no move, but it is not a disabled board */
+.ml-ol-preview__ply {
+  position: absolute; inset-block-start: var(--ml-space-2); inset-inline-start: var(--ml-space-2);
+  padding: 0.15rem 0.45rem; border-radius: var(--ml-radius-sm); background: var(--ml-color-surface); border: var(--ml-border) solid var(--ml-color-line-strong);
+  font: var(--ml-weight-medium) var(--ml-text-xs)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the dialog "Continue this game?": the position, its step control and the ways on ---------- */
+.ml-ol-pick { display: grid; gap: var(--ml-space-2); }
+.ml-ol-stepper { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "value value" "back fwd"; gap: var(--ml-space-2); align-items: center; }
+.ml-ol-stepper__back { grid-area: back; }
+.ml-ol-stepper__fwd { grid-area: fwd; }
+.ml-ol-stepper .ml-btn .ml-icon { width: 1rem; height: 1rem; }
+.ml-ol-stepper__value { grid-area: value; text-align: center; font: var(--ml-weight-medium) var(--ml-text-md)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums; }
+.ml-ol-choices { display: grid; gap: var(--ml-space-2); }
+.ml-ol-choices .ml-btn { inline-size: 100%; justify-content: flex-start; white-space: normal; text-align: start; }
+.ml-ol-choices + .ml-ol-choices { padding-block-start: var(--ml-space-3); border-block-start: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-source { display: flex; align-items: center; gap: var(--ml-space-2); font-size: var(--ml-text-sm); font-weight: var(--ml-weight-medium); }
+.ml-ol-source .ml-icon { width: 1rem; height: 1rem; color: var(--ml-color-ink-muted); }
+@container ml-app (min-width: 40rem) {
+  /* on a wide screen the position stands beside the text and the choices */
+  .ml-ol-dialog--continue { max-inline-size: 44rem; }
+  .ml-ol-dialog--continue .ml-ol-dialog__body { grid-template-columns: 15rem minmax(0, 1fr); column-gap: var(--ml-space-5); align-items: start; }
+  .ml-ol-dialog--continue .ml-ol-dialog__body > .ml-ol-pick { grid-column: 1; grid-row: 1 / span 6; }
+  .ml-ol-dialog--continue .ml-ol-dialog__body > :not(.ml-ol-pick) { grid-column: 2; }
+}
+
+/* the side of a continued game: native radios in a fieldset */
+.ml-ol-fieldset { display: grid; gap: var(--ml-space-2); margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.ml-ol-fieldset > legend { padding: 0; margin-block-end: var(--ml-space-2); }
+.ml-ol-radio {
+  display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--ml-space-2); align-items: center;
+  min-block-size: var(--ml-size-control); padding: var(--ml-space-2) var(--ml-space-3);
+  border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); cursor: pointer; font-size: var(--ml-text-sm);
+}
+.ml-ol-radio b { font-weight: var(--ml-weight-bold); }
+.ml-ol-radio:has(:checked) { border: 2px solid var(--ml-color-ink); padding: calc(var(--ml-space-2) - 1px) calc(var(--ml-space-3) - 1px); }
+.ml-ol-radio input { inline-size: 1.25rem; block-size: 1.25rem; margin: 0;
+  accent-color: var(--ml-color-ink); /* accent-color: not Baseline Widely available (Safari 26.2); without it the radio keeps the system colour */ }
+
+/* a banner that keeps a purpose in view across a screen (choosing a contact for a continued game) */
+.ml-ol-banner { background: var(--ml-color-surface); border-left: 4px solid var(--ml-color-ink); }
+.ml-ol-banner .ml-ol-ip__title { font-size: var(--ml-text-md); line-height: 1.3; }
+
+/* the actions after a game: four buttons that wrap on a phone */
+.ml-ol-endacts .ml-btn { flex: 1 1 9rem; }
+.ml-ol-endacts .ml-btn--primary { flex-basis: 100%; }
+.ml-ol-endacts .ml-btn--quiet { flex-basis: 100%; }
+.ml-ol-linklist { display: grid; }
+.ml-ol-linklist a { display: flex; align-items: center; min-block-size: var(--ml-size-control); font-size: var(--ml-text-sm); }
+
+/* ---------- R8: the list of finished games ---------- */
+.ml-ol-retention { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ml-space-2); align-items: start; }
+.ml-ol-retention .ml-icon { width: 1rem; height: 1rem; margin-top: 2px; }
+.ml-ol-games { display: grid; border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); }
+.ml-ol-game { display: grid; gap: var(--ml-space-2); padding: var(--ml-space-3) var(--ml-space-3) var(--ml-space-2) var(--ml-space-4); }
+.ml-ol-game + .ml-ol-game { border-top: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-game__main { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.ml-ol-game__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ml-space-2); font: var(--ml-weight-medium) var(--ml-text-md)/1.3 var(--ml-font-ui); }
+.ml-ol-game__res { font-weight: var(--ml-weight-medium); font-size: var(--ml-text-sm); margin-block-end: var(--ml-space-1); }
+.ml-ol-game__main .ml-ol-kind { margin-block-end: var(--ml-space-1); }
+.ml-ol-game__acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ml-space-2); }
+.ml-ol-game__acts .ml-btn { padding-inline: var(--ml-space-2); white-space: normal; }
+.ml-ol-game__tip { min-block-size: 1.25rem; }
+@container ml-app (max-width: 22rem) { .ml-ol-game__acts { grid-template-columns: minmax(0, 1fr); } }
