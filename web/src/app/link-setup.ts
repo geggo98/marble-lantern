@@ -1,6 +1,7 @@
 // Between the game URL and the game setup: pure functions, no DOM, no engine.
+import type { GameState } from '../game/game';
 import type { GameSetup, Seat } from '../game/setup';
-import { controllerSeats, humanVsEngine, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
+import { controllerSeats, humanVsEngine, remoteSeatOf, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
 import type { Side } from '../game/board-state';
 import { DEFAULT_VARIANT, campsOf, isDefault, rowsOf } from '../game/variant';
 import type { UrlSnapshot } from './game-nav';
@@ -20,9 +21,20 @@ export function setupFromLink(link: GameLink, fallback: { humanSide: Side; level
 
 /** What the URL has to say about a setup and a game: variant and seats appear for the variants only. */
 export function snapshotOf(moves: readonly number[], setup: GameSetup, humanSide: Side, level: number): UrlSnapshot {
+  if (remoteSeatOf(setup) !== null) throw new RangeError('an online game has no link');
   const variant = variantOf(setup);
   if (isDefault(variant)) return { moves, humanSide, level };
   return { moves, humanSide, level, variant, ...(variant.players === 3 ? { seats: controllerSeats(setup) } : {}) };
+}
+
+/**
+ * What the address shows for the game on the controller, or null when the address shows nothing: an online game has no link, no
+ * `#g=` and no history entry per move (docs/plans/2026-12-10-online-game.spec.md, "Interplay with the offline default", rule 2).
+ * The controller decides, not the setup: the moves of an online game reach its listeners while the app's setup still names an offline game.
+ */
+export function urlSnapshotOf(state: Pick<GameState, 'history' | 'seats'>, setup: GameSetup, humanSide: Side, level: number): UrlSnapshot | null {
+  if (state.seats.includes('remote') || remoteSeatOf(setup) !== null) return null;
+  return snapshotOf(state.history, setup, humanSide, level);
 }
 
 /** What the address shows for a link: the link itself, with `humanSide` and `level` filled in. */

@@ -19,7 +19,7 @@ import { controllerSeats, humanSeatOf, humanSideOf, humanVsEngine, isDemo, level
 import { DEFAULT_VARIANT, campsOf, rankingOf, rowsOf, variantKey, withRanking, withRows } from '../game/variant';
 import type { Player } from '../game/variant';
 import { loadChoice, saveChoice, setupOfChoice } from './start-choice';
-import { isVariantLink, setupFromLink, snapshotOf, snapshotOfLink } from './link-setup';
+import { isVariantLink, setupFromLink, snapshotOf, snapshotOfLink, urlSnapshotOf } from './link-setup';
 import type { GameSetup } from '../game/setup';
 import { isNetEngine } from '../engines/engine';
 import type { EngineId } from '../engines/engine';
@@ -327,7 +327,9 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       if (state.history === seen) return; // a patch (thinking, figures), not a move
       seen = state.history;
       if (flowRef.current.kind !== 'playing' || isDemo(setupRef.current)) return;
-      sync.observe(snapshot());
+      // An online game writes no address (spec "Interplay with the offline default", rule 2): the controller says whether it holds one.
+      const next = urlSnapshotOf(state, setupRef.current, lastHuman.current, levelRef.current);
+      if (next) sync.observe(next);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

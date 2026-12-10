@@ -24,6 +24,10 @@ export type Outcome =
    * the game (the seats still playing are ranked by their distance to the goal), `stalled` for the other endings the engine
    * knows (a repeated position, a seat without a legal move).
    */
+  /** An online game: the seat that resigned; the other seat wins. */
+  | { kind: 'resigned'; side: Player }
+  /** An online game ended without a result: a player left, or the two apps disagreed. */
+  | { kind: 'stopped' }
   | { kind: 'ranking'; ranking: readonly [Player, Player, Player]; reason: 'complete' | 'move-limit' | 'stalled' };
 
 /** Start houses per seat: top and bottom for two players, the three clockwise corners for three; 10 cells with 4 rows, 15 with 5 (board/cells.ts). */

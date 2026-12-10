@@ -9,13 +9,15 @@
 //
 // Extension point: a 'neural-network' seat (a neural network player) has a type but no controller support and no UI yet. Do not build
 // that UI before the controller plays such a seat.
+// A 'remote' seat is the opponent of an online game: its moves arrive over the network (docs/plans/2026-12-10-online-game.spec.md,
+// "The remote seat"). Two players only, one human and one remote seat: humanVsRemote.
 import type { EngineId } from '../engines/engine';
 import type { ControllerSeat } from './game';
 import { DEFAULT_VARIANT, withCamps, withRows } from './variant';
 import type { BoardRows, ForeignCamps, JumpRule, Player, Variant } from './variant';
 import type { Side } from './board-state';
 
-export type SeatKind = 'human' | 'engine' | 'neural-network';
+export type SeatKind = 'human' | 'engine' | 'neural-network' | 'remote';
 
 export interface Seat {
   kind: SeatKind;
@@ -45,6 +47,20 @@ export function humanVsEngine(humanSide: Side, level: number, jump: JumpRule = '
 
 export function engineVsEngine(level: number, jump: JumpRule = 'adjacent'): GameSetup {
   return { seats: [{ kind: 'engine', level }, { kind: 'engine', level }], variant: variantFor(2, jump) };
+}
+
+/** An online game of two players: the person on `humanSide`, the opponent's moves arrive over the network. */
+export function humanVsRemote(humanSide: Side, variant: Variant): GameSetup {
+  if (variant.players !== 2) throw new RangeError('an online game has two players');
+  const human: Seat = { kind: 'human' };
+  const remote: Seat = { kind: 'remote' };
+  return { seats: humanSide === 0 ? [human, remote] : [remote, human], variant };
+}
+
+/** The seat of the one remote seat of a setup; null when there is none or more than one. */
+export function remoteSeatOf(setup: GameSetup): Side | null {
+  const remotes = setup.seats.flatMap((seat, i) => (seat.kind === 'remote' ? [i] : []));
+  return remotes.length === 1 && setup.seats.length === 2 ? (remotes[0] as Side) : null;
 }
 
 /** Three players on one device: two humans take turns at the same board, the engine plays `engineSeat` (default: the last seat). */
@@ -124,6 +140,9 @@ export function withAllEngines(setup: GameSetup, fallbackLevel = 0): GameSetup {
 
 /** The seats in the form the controller takes (`human` or `engine`); throws for a seat it cannot play. */
 export function controllerSeats(setup: GameSetup): ControllerSeat[] {
+  if (setup.seats.some((s) => s.kind === 'remote') && !isRemoteSetup(setup)) {
+    throw new RangeError('a remote seat needs a game of two players with one human and one remote seat');
+  }
   return setup.seats.map((s) => {
     if (s.kind === 'neural-network') throw new Error('the game controller does not play neural-network seats yet');
     return s.kind;
@@ -136,7 +155,13 @@ export function controllerSeats(setup: GameSetup): ControllerSeat[] {
  */
 export function isSupported(setup: GameSetup): boolean {
   const variant = variantOf(setup);
+  if (setup.seats.some((s) => s.kind === 'remote')) return isRemoteSetup(setup);
   if (setup.seats.length !== variant.players || setup.seats.some((s) => s.kind === 'neural-network')) return false;
   if (variant.players === 2) return humanSideOf(setup) !== null || isDemo(setup);
   return humanSeatsOf(setup).length <= 2;
+}
+
+/** Two players, one `human` and one `remote` seat (the only game with a remote seat). */
+function isRemoteSetup(setup: GameSetup): boolean {
+  return variantOf(setup).players === 2 && setup.seats.length === 2 && humanSeatsOf(setup).length === 1 && remoteSeatOf(setup) !== null;
 }

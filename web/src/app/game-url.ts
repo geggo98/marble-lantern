@@ -18,7 +18,8 @@ import type { Side } from '../game/board-state';
 import { DEFAULT_VARIANT, campsOf, isDefault, moveLimit, rankingOf, rowsOf, withCamps, withRows } from '../game/variant';
 import type { ForeignCamps, Variant } from '../game/variant';
 import type { ControllerSeat } from '../game/game';
-import { makeMove, moveFrom, moveTo } from '../engines/engine';
+import { makeMove } from '../engines/engine';
+import { packMoves } from '../game/move-codec';
 import { CELL_COUNT } from '../board/cells';
 import { isValidLevel } from '../skill/level';
 import type { Screen } from '../ui/Chrome';
@@ -105,15 +106,7 @@ export function base64urlDecode(text: string): Uint8Array | null {
 // ---- moves ----
 
 export function encodeMoves(moves: readonly number[]): string {
-  const bytes = new Uint8Array(Math.ceil((moves.length * BITS_PER_MOVE) / 8));
-  let bit = 0;
-  for (const move of moves) {
-    const value = (moveFrom(move) << 7) | moveTo(move);
-    for (let i = BITS_PER_MOVE - 1; i >= 0; i--, bit++) {
-      if ((value >>> i) & 1) bytes[bit >>> 3]! |= 0x80 >>> (bit & 7);
-    }
-  }
-  return base64urlEncode(bytes);
+  return base64urlEncode(packMoves(moves));
 }
 
 export function decodeMoves(payload: string, limit = moveLimit(DEFAULT_VARIANT)): number[] {
@@ -146,6 +139,7 @@ export function decodeMoves(payload: string, limit = moveLimit(DEFAULT_VARIANT))
 
 /** The fragment including the leading "#". Three players need `seats` (and ignore `humanSide`); two players ignore `seats`. */
 export function formatGameFragment(link: GameLink): string {
+  if (link.seats?.includes('remote')) throw new GameUrlError('field', 'an online game has no link');
   const variant = variantOfLink(link);
   let out = `#g=${GAME_URL_VERSION}.${encodeMoves(link.moves)}`;
   if (variant.players === 2 && link.humanSide !== undefined) out += `&h=${link.humanSide}`;
@@ -164,7 +158,7 @@ export function formatGameFragment(link: GameLink): string {
   return out;
 }
 
-const SEAT_CHAR: Readonly<Record<ControllerSeat, string>> = { human: 'h', engine: 'e' };
+const SEAT_CHAR: Readonly<Record<ControllerSeat, string>> = { human: 'h', engine: 'e', remote: 'r' };
 
 function formatSeats(seats: readonly ControllerSeat[], players: number): string {
   const text = seats.map((s) => SEAT_CHAR[s]).join('');

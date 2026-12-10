@@ -14,8 +14,8 @@ import type { Player, Variant } from './variant';
 /** Legacy two-player modes; `seats` expresses every mode. */
 export type GameMode = 'human-vs-engine' | 'engine-vs-engine';
 
-/** The seats the controller plays. (setup.ts also knows `network`, which no controller plays yet.) */
-export type ControllerSeat = 'human' | 'engine';
+/** The seats the controller plays. (setup.ts also knows `neural-network`, which no controller plays yet.) `remote`: the opponent of an online game. */
+export type ControllerSeat = 'human' | 'engine' | 'remote';
 
 /** Pause between two engine moves in a row of a three-player game, in ms. */
 export const ENGINE_PAUSE_MS = 350;
@@ -138,6 +138,12 @@ export class GameController {
     return this.seats[s.sideToMove] === 'engine';
   }
 
+  /** The remote seat of an online game is to move and the game is not over. */
+  isRemoteTurn(): boolean {
+    const s = this.current;
+    return !s.outcome && this.seats[s.sideToMove] === 'remote';
+  }
+
   /** A person is to move: a human seat is on turn and the game is not over. */
   isHumanTurn(): boolean {
     const s = this.current;
@@ -169,6 +175,7 @@ export class GameController {
    * any earlier move) returns the game to first-winner rules. The variant of the state changes (`ranking: 'full'`).
    */
   async continuePlay(): Promise<void> {
+    this.refuseRemote();
     if (!this.current.canPlayOn) throw new Error('play on is offered after a win in a three-player game before the move limit');
     this.cancel();
     await this.idle();
@@ -181,18 +188,34 @@ export class GameController {
     await this.playEngineTurns();
   }
 
-  /** A person plays a move; the engines answer. Rejects with IllegalMoveError if the move is not legal. */
-  async play(move: number): Promise<void> {
+  /**
+   * A person plays a move (`by` 'human', the default), or the opponent's move of an online game arrives (`by` 'remote'); the engines
+   * answer. The move must come from the seat on turn: 'human' only while a human seat is on turn, 'remote' only while the remote seat
+   * is. Rejects with IllegalMoveError if the move is not legal; every rejection changes nothing.
+   */
+  async play(move: number, by: 'human' | 'remote' = 'human'): Promise<void> {
     if (this.busy || this.current.thinking) throw new Error('the engine is thinking');
-    if (!this.isHumanTurn()) throw new Error('it is not the human\'s turn');
+    if (by === 'remote' ? !this.isRemoteTurn() : !this.isHumanTurn()) throw new Error(`it is not the ${by} seat's turn`);
     if (!this.current.legal.includes(move)) throw new IllegalMoveError(move);
     this.commit(move);
     await this.refreshLegal();
     await this.playEngineTurns();
   }
 
+  /**
+   * Ends an online game without a board result: sets `outcome` to `result` and `legal` to the empty list, and drops a running search.
+   * Throws when the game already has an outcome.
+   */
+  end(result: { kind: 'resigned'; side: Player } | { kind: 'stopped' }): void {
+    if (this.current.outcome) throw new Error('the game is over already');
+    this.cancel();
+    this.generation++; // an answer of the engine that is still on its way must not change the game
+    this.patch({ thinking: false, legal: [], outcome: result });
+  }
+
   /** Engine-versus-engine: plays until the game ends, an error occurs or cancel() is called. */
   async runEngineVsEngine(): Promise<void> {
+    this.refuseRemote();
     if (this.mode !== 'engine-vs-engine') throw new Error('not in engine-versus-engine mode');
     await this.playEngineTurns();
   }
@@ -212,6 +235,7 @@ export class GameController {
    * - Two or more human seats (hot-seat), or a game with no human and three players: not offered, see `canSwap`; throws.
    */
   async swapSides(humanSide?: Player): Promise<void> {
+    this.refuseRemote();
     if (!this.current.canSwap) throw new Error('swapping is not offered with two human seats');
     this.cancel();
     await this.idle();
@@ -239,6 +263,7 @@ export class GameController {
    * With no human seat (a demo) the last move. The engine drops its players (newGame) and replays the history on its next search.
    */
   async undo(): Promise<void> {
+    this.refuseRemote();
     this.cancel();
     await this.idle();
     this.generation++;
@@ -286,8 +311,16 @@ export class GameController {
 
   // ---- internals ----
 
+  /** An online game cannot take back moves, swap seats or play on: the opponent's app would not follow. */
+  private refuseRemote(): void {
+    if (this.seats.includes('remote')) throw new Error('an online game does not offer this');
+  }
+
   private checkedSeats(seats: readonly ControllerSeat[], variant: Variant): ControllerSeat[] {
     if (seats.length !== variant.players) throw new RangeError(`${seats.length} seats for ${variant.players} players`);
+    if (seats.includes('remote') && !(variant.players === 2 && seats.filter((s) => s === 'remote').length === 1 && seats.filter((s) => s === 'human').length === 1)) {
+      throw new RangeError('a remote seat needs a game of two players with one human and one remote seat');
+    }
     return [...seats];
   }
 
@@ -313,7 +346,7 @@ export class GameController {
   }
 
   private canSwapNow(): boolean {
-    return this.seats.filter((s) => s === 'human').length <= 1;
+    return !this.seats.includes('remote') && this.seats.filter((s) => s === 'human').length <= 1;
   }
 
   private pauseMs(): number {
