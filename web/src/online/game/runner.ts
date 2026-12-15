@@ -1489,10 +1489,18 @@ export class Runner {
 
   // ---- messages of the session ----
 
+  /**
+   * Arrivals are not counted during an interruption and for `FLOOD_GRACE_MS` after it ends (open question 17). The transport reports `open` only after an
+   * async path lookup, so a held burst can arrive while `interrupted` is still set and before `graceUntil` is.
+   */
+  #inGrace(g: Loaded): boolean {
+    return g.interrupted || this.#d.clock.now() < g.graceUntil;
+  }
+
   #onMessage(g: Loaded, s: PeerSessionLike, body: Uint8Array): void {
     if (this.#game !== g || g.session !== s || g.phase === 'over') return;
     // right after an interruption the bound is wider: an ICE restart delivers what it held in one burst (open question 17)
-    const bound = this.#d.clock.now() < g.graceUntil ? MAX_QUEUED_MESSAGES * 8 : MAX_QUEUED_MESSAGES;
+    const bound = this.#inGrace(g) ? MAX_QUEUED_MESSAGES * 8 : MAX_QUEUED_MESSAGES;
     if (g.queued >= bound) {
       void this.#violation(g, 'protocol', 'protocol');
       return;
@@ -1504,7 +1512,7 @@ export class Runner {
 
   /** A copy that arrives: at most 10 within 5,000 ms on one session, outside the grace after an interruption (spec, "Rate limits for retries"). True when over the bound. */
   #copyFlood(g: Loaded): boolean {
-    return g.copyWin.arrive(this.#d.clock.now(), this.#d.clock.now() < g.graceUntil);
+    return g.copyWin.arrive(this.#d.clock.now(), this.#inGrace(g));
   }
 
   async #handle(g: Loaded, s: PeerSessionLike, body: Uint8Array): Promise<void> {
@@ -1540,7 +1548,7 @@ export class Runner {
 
   /** The level that the peer reports counts as one HELP arrival: at most 10 within 5,000 ms. True when over the bound. */
   #helpFlood(g: Loaded): boolean {
-    return g.helpWin.arrive(this.#d.clock.now(), this.#d.clock.now() < g.graceUntil);
+    return g.helpWin.arrive(this.#d.clock.now(), this.#inGrace(g));
   }
 
   async #onHelp(g: Loaded, help: LevelCode): Promise<void> {

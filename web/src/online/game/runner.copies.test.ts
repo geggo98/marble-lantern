@@ -567,6 +567,34 @@ describe('the retry bounds (criterion 44)', () => {
     expect(await run(5_000)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
 
+  it('arrivals during the interruption itself are not counted either: the transport reports open only after an async path lookup, so a held burst can come first (open question 17)', async () => {
+    const s = await startScripted(1);
+    const move = s.a.controller.state.legal[0]!;
+    await s.send({ type: 'move', ply: 0, move, help: 0 });
+    s.link.initiator.set({ kind: 'interrupted' });
+    s.link.responder.set({ kind: 'interrupted' });
+    // the burst, before `open` is reported; a send after the game ended throws, and the assertion below then names the phase
+    for (let i = 0; i < 25; i++) await s.send({ type: 'move', ply: 0, move, help: 0 }).catch(() => undefined);
+    for (let i = 0; i < 25; i++) await s.send({ type: 'help', help: 1 }).catch(() => undefined);
+    expect(gv(s.a)).toMatchObject({ phase: 'playing', interrupted: true });
+    s.link.initiator.set({ kind: 'open', path: 'direct' });
+    s.link.responder.set({ kind: 'open', path: 'direct' });
+    await s.clock.advance(5_001); // the grace is over; the bound holds again, and the burst left no stamps behind
+    for (let i = 0; i < 10; i++) await s.send({ type: 'move', ply: 0, move, help: 0 });
+    expect(gv(s.a)).toMatchObject({ phase: 'playing' });
+    await s.send({ type: 'move', ply: 0, move, help: 0 });
+    expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
+  it('during the interruption the queue of waiting messages is wider than 8 too', async () => {
+    const s = await startScripted(1);
+    s.link.initiator.set({ kind: 'interrupted' });
+    s.link.responder.set({ kind: 'interrupted' });
+    for (let i = 0; i < 20; i++) void s.link.responder.send(Uint8Array.from([1, 8, 1])); // 20 HELP at once, none handled yet
+    await settle();
+    expect(gv(s.a)).toMatchObject({ phase: 'playing', interrupted: true });
+  });
+
   it('in the grace the queue of waiting messages is wider than 8; outside it, the ninth waiting message ends the game', async () => {
     const burst = async (grace: boolean): Promise<GameView | null> => {
       const s = await startScripted(1);
