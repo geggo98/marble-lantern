@@ -80,6 +80,13 @@ export interface MeshParams {
 }
 
 type MPhase = 'challenging' | 'starting' | 'started' | 'over';
+type Queueable = Extract<GameMessage, { type: 'move' | 'sync' | 'ack' | 'resign' | 'leave' }>;
+/**
+ * The messages that an honest peer sends after a SYNC that this side still holds: its copies, its ACK of this side's SYNC, RESIGN and LEAVE. They need the session phase that the SYNC brings,
+ * so they wait behind it. A MOVE does not: the peer moves only after this side's ACK of its SYNC, so a MOVE behind a held SYNC meets the phase table and is a violation. HELLO, HELP, LINKED
+ * and REJECT never wait.
+ */
+const isQueueable = (m: GameMessage): m is Queueable => m.type === 'sync' || m.type === 'ack' || m.type === 'resign' || m.type === 'leave';
 
 interface MLink {
   seat: Seat;
@@ -88,8 +95,11 @@ interface MLink {
   /** This side starts the link's sessions (sends START and calls `connect`). */
   initiator: boolean;
   session: PeerSessionLike | null;
-  /** The MOVEs of this session that arrived before this side started: they wait in the queue of P5 (at most 8 with the other messages) until the start (rule 9). */
-  waiting: Extract<GameMessage, { type: 'move' }>[];
+  /**
+   * The messages of this session that arrived before this side started: they wait in the queue of P5 (at most 8 with the other messages) until the start (rule 9), in the order
+   * of their arrival. A MOVE waits; so does a SYNC that holds moves this side lacks, and every later message that depends on the phase that SYNC brings.
+   */
+  waiting: Queueable[];
   sessionState: SessionState | null;
   sessionPhase: SessionPhase;
   /** HELLO and SYNC of this session were handed to the session; no other game message goes before them. */
@@ -869,6 +879,16 @@ export class MeshGame {
     if (l.session !== s || this.phase === 'over') return;
     const m = parseMessage(body, moveLimit(meshVariant(this.variant)), this.#start.length);
     if (m === null) return this.#violation(l, 'protocol', 'protocol');
+    // rule 9: while a SYNC with moves waits for the start (`waiting` holds messages only while this side is `starting`), the messages that follow it wait behind it, so that the session goes through its phases in the order of the messages
+    if (l.waiting.some((w) => w.type === 'sync') && isQueueable(m)) {
+      l.waiting.push(m);
+      return;
+    }
+    return this.#dispatch(l, s, m);
+  }
+
+  /** One message of a session by its phase; the same path for a message that arrives and for one that waited for the start. */
+  async #dispatch(l: MLink, s: PeerSessionLike, m: GameMessage): Promise<void> {
     if (!allowedInPhase(l.sessionPhase, m.type, true)) return this.#violation(l, 'protocol', 'protocol');
     switch (m.type) {
       case 'hello':
@@ -972,14 +992,14 @@ export class MeshGame {
     await this.#releaseWaiting();
   }
 
-  /** The MOVEs that waited for the start, link by link and in the order of their arrival; a session that ended meanwhile took its MOVEs with it. */
+  /** The messages that waited for the start (rule 9), link by link and in the order of their arrival; a session that ended meanwhile took its MOVEs with it. */
   async #releaseWaiting(): Promise<void> {
     for (const l of this.#links) {
       const s = l.session;
       for (const m of l.waiting.splice(0)) {
         // defensive: the game ends or the session changes only in the chain or by a START, and a message that is handled on such a session changes nothing (a mutant of either operand survives by that)
         if (!s || l.session !== s || this.phase !== 'started') break;
-        await this.#onMove(l, s, m);
+        await this.#dispatch(l, s, m);
       }
     }
   }
@@ -994,6 +1014,11 @@ export class MeshGame {
       const v = syncCopyVerdict({ first: l.peerSync ?? local, local, incoming: peer, mergedLen: l.mergedLen });
       if (v.kind === 'violation') return this.#violation(l, v.code, v.code);
       if (v.kind === 'ack') await this.#send(l, s, { type: 'ack', n: v.n });
+      return;
+    }
+    // rule 9: nothing is applied before this side has started (the controller holds no game yet); a SYNC with moves that this side lacks waits like a MOVE
+    if (this.phase === 'starting' && relateHistories(local, peer, moveLimit(meshVariant(this.variant))).kind === 'peer-ahead') {
+      l.waiting.push(m);
       return;
     }
     if ((await this.#merge(l, peer)) !== 'ok' || l.session !== s || this.phase === 'over') return;

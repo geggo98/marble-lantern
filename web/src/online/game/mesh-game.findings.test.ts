@@ -122,6 +122,113 @@ describe('finding 1: a MOVE that arrives before this side has started waits for 
 
 });
 
+describe('finding 1b: a SYNC that carries moves and arrives before this side has started waits for the start, like a MOVE (rule 9 of "Invitation with two guests")', () => {
+  /**
+   * A and B play, C is `starting` (B's LINKED to C is held). A has played ply 0. The session between A and C ends and A's next session opens: its SYNC carries ply 0 to C, which has
+   * not started: the SYNC of the first session of a pair was empty, so this is the first SYNC that has anything to apply.
+   * Oracle: "Invitation with two guests" rule 9 ("a MOVE that arrives waits in the queue of P5 (at most 8) until the start"; nothing is applied before this side has stored the game and
+   * called `newGame` or `loadGame`), P5 "Session protocol" ("A side processes received game messages one at a time, in arrival order"; the phase table: ACK, RESIGN only after the peer's
+   * SYNC), "Retries without double processing" (a SYNC after the first one). Contribution: the branch of `#onSync` that holds a SYNC with moves, the queue behind it in `#handle`,
+   * and the release through `#dispatch`; all red against the code that merged the SYNC at once (the controller held no game: `local-error`).
+   */
+  async function cStartingWithSyncOfA(): Promise<{ r: MeshRig; release: () => Promise<void>; m0: number }> {
+    const r = await makeMeshRig();
+    const release = holdLinked(r, 'B', 'C');
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    endOf(r, 'A', 'C').close('normal');
+    await settle();
+    await r.clock.advance(25_000); // A's next automatic attempt: a new session whose HELLO and SYNC (ply 0) reach C
+    expect(view(r.c)!.phase).toBe('starting');
+    return { r, release, m0 };
+  }
+  /** The ACKs that `s` sent to `to` on its latest session with `to`, in order. */
+  const acksOnLatest = (s: MeshSide, to: Name): number[] => {
+    const x = s.online.sessions.filter((q) => s.online.nameOf(q.contactId) === to).at(-1)!;
+    return x.sent.map((b) => parseMessage(b, 375, 0)!).flatMap((m) => (m.type === 'ack' ? [m.n] : []));
+  };
+
+  it('the moves of the SYNC are neither applied nor acknowledged while C is `starting`: the game does not end and the controller holds no move', async () => {
+    const { r } = await cStartingWithSyncOfA();
+    expect(view(r.c)).toMatchObject({ phase: 'starting' }); // not `over` with `local-error`: the controller held no game when the SYNC came
+    expect(historyOf(r.c)).toEqual([]);
+    expect(acksOnLatest(r.c, 'A')).toEqual([]);
+  });
+
+  it('when the start comes, C merges the SYNC (ply 0 with its level) and sends its one ACK with the length 1; the ACK of A after the SYNC was not a violation', async () => {
+    const { r, release, m0 } = await cStartingWithSyncOfA();
+    await release();
+    expect(view(r.c)).toMatchObject({ phase: 'playing', levels: [0] });
+    expect(historyOf(r.c)).toEqual([m0]);
+    expect(acksOnLatest(r.c, 'A')).toEqual([1]); // the ACK of A's SYNC; A's own ACK of C's SYNC arrived behind the SYNC and was handled after it, in order
+  });
+
+  it('a session that ends while the SYNC waits drops it: the start applies nothing from it', async () => {
+    const { r, release } = await cStartingWithSyncOfA();
+    endOf(r, 'A', 'C').close('normal');
+    await settle();
+    await release();
+    expect(view(r.c)!.phase).not.toBe('over');
+    expect(historyOf(r.c)).toEqual([]); // the SYNC of the next session brings the move again
+  });
+
+  it.each([['leave', 'opponent-left'], ['resign', 'opponent-resigned']] as const)(
+    'a %s of A that follows the waiting SYNC waits behind it: after the start C merges ply 0 and then ends as %s with `by` 0 (its game does not end as `not-started`)',
+    async (type, reason) => {
+      const { r, release, m0 } = await cStartingWithSyncOfA();
+      await send(r, 'A', 'C', { type, ply: 1 }); // ply 1: the length of A's history, which C reaches by the SYNC that waits
+      expect(view(r.c)!.phase).toBe('starting');
+      await release();
+      expect(view(r.c)).toMatchObject({ phase: 'over', reason, by: 0 });
+      expect(historyOf(r.c)).toEqual([m0]);
+    },
+  );
+
+  it('a SYNC without moves that follows the waiting SYNC waits behind it: no ACK goes before the start, and afterwards it changes nothing (a prefix of the history, "Retries without double processing")', async () => {
+    const { r, release, m0 } = await cStartingWithSyncOfA();
+    await send(r, 'A', 'C', { type: 'sync', moves: [], levels: [] });
+    expect(acksOnLatest(r.c, 'A')).toEqual([]);
+    await release();
+    expect(view(r.c)!.phase).toBe('playing');
+    expect(historyOf(r.c)).toEqual([m0]);
+    expect(acksOnLatest(r.c, 'A')).toEqual([1]);
+  });
+
+  it('a REJECT of A that follows the waiting SYNC is handled at once: REJECT ends the game for all three (nothing about it needs the start)', async () => {
+    const { r } = await cStartingWithSyncOfA();
+    await send(r, 'A', 'C', { type: 'reject', ply: 0, code: 'conflict' });
+    expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'peer-reported', by: 0 });
+  });
+
+  it('a HELP of A that follows the waiting SYNC is handled at once: its level shows next to A\'s name while C is still `starting` ("When HELP and the levels travel")', async () => {
+    const { r } = await cStartingWithSyncOfA();
+    await send(r, 'A', 'C', { type: 'help', help: 1 });
+    expect(view(r.c)).toMatchObject({ phase: 'starting' });
+    expect(view(r.c)!.seats[0]).toMatchObject({ seat: 0, help: 'targets' });
+  });
+
+  it('a MOVE that follows the waiting SYNC is not an honest message: A moves only after C\'s ACK of its SYNC, so it meets the phase table: REJECT `protocol` at once', async () => {
+    const { r, m0 } = await cStartingWithSyncOfA();
+    await send(r, 'A', 'C', { type: 'move', ply: 1, move: m0, help: 0 });
+    expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
+  it.each([[8, false], [9, true]] as const)('%i messages wait in the queue of one session: a SYNC and its copies count like MOVEs, so the 9th ends the game with REJECT `protocol`: %s', async (n, ends) => {
+    const { r, release, m0 } = await cStartingWithSyncOfA();
+    // the SYNC and the ACK of A already wait (2); A's copies of its SYNC fill the queue
+    const sync: GameMessage = { type: 'sync', moves: [m0], levels: [0] };
+    for (let i = 2; i < n; i++) await send(r, 'A', 'C', sync);
+    if (ends) {
+      expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+      return;
+    }
+    expect(view(r.c)!.phase).toBe('starting');
+    await release();
+    expect(view(r.c)!.phase).toBe('playing');
+    expect(historyOf(r.c)).toEqual([m0]);
+  });
+});
+
 describe('finding 2: a link waits until its session is open (spec, "Phases and the view for three")', () => {
   const link = (s: MeshSide, seat: number) => view(s)!.links!.find((l) => l.seat === seat)!;
 
