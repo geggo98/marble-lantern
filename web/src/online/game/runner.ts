@@ -502,6 +502,7 @@ export class Runner {
     if (this.#gone(g)) return;
     if (failed) return this.#localError(g); // a failure of the host's engine ends the game: LEAVE and END
     const c = this.#d.controller;
+    // the history cannot change while the AI seat is on turn (no other seat may move), so the length check is defensive; the phase can: a new session may be syncing
     if (!this.#aiReady(g) || c.state.history.length !== length) return this.#kickAi(g);
     try {
       await c.play(move, { remote: g.aiSeat as Seat });
