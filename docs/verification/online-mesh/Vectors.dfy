@@ -10,16 +10,19 @@
 // Verify (with the other files, as README.md says): `dafny verify *.dfy`. This file needs no
 // proof beyond the bounds of its loops and the `expect` that guards every call of `Receive`.
 //
-// Rule set: `FixedRules(kind)`. The first run covers TwoPlayers. To add AiSeat or Mesh, give
-// `Configs` the configs of that kind (the cases take the config, the rule set and the sides from
-// there) and add the kind to the list in `Main`; the rows that a kind does not have (held move,
-// sync window tolerance) then show up in the verdicts of the kind. The held `Release` step is not
-// a `Receive` and has no vector yet (TwoPlayers never holds a move).
+// Rule set: `FixedRules(kind)`. The groups are TwoPlayers (this side is side 0, the peer side 1) and
+// AiSeat from both ends of its link: the host (this side 0, the peer 1) and the guest (this side 1,
+// the peer 0). To add Mesh, give `Configs` the configs of that kind and add its groups to `Main`;
+// the rows that a kind does not have (held move, sync window tolerance) then show up in the
+// verdicts of the kind. The held `Release` step is not a `Receive` and has no vector yet (neither
+// TwoPlayers nor AiSeat holds a move). AiSeat has three configs, one for each seat as the guest's:
+// guest on seat 0 with the AI on seat 1, guest on 1 with the AI on 2, guest on 2 with the AI on 0;
+// the host owns the other two seats.
 //
 // The board rules are an uninterpreted function in the model. The driver fixes one:
 // `Legal(moves, m)` is `m < 3`, so the move 3 is illegal, and the levels 0..2 are well formed,
-// the level 3 is not (`LevelOk` with a start ply of 0). Everything else (which side is "me",
-// which seat is the peer's) comes from the config.
+// the level 3 is not (`LevelOk` with a start ply of 0); a move of the AI seat must have the level 2.
+// Everything else (which side is "me", which seat is the peer's) comes from the config.
 //
 // Origin: ledger row A12 of LEDGER.md ("a stronger check compiles Node.dfy ... and uses it as
 // the oracle"), decision of the session of 2026-12-15 to use JSON vectors instead of a JS target.
@@ -115,11 +118,8 @@ module Vectors {
 
   // ---- the cases ----
 
-  // `me` is side 0, the peer of the link is side 1. `owner` of the config says which seat each side plays,
-  // so the two configs of TwoPlayers are the two turn owners at ply 0.
-  const Me: Side := 0
-  const Peer: Side := 1
-
+  // Each group names `me` and `peer`, the sides of the two ends of the link. `owner` of the config says which seat
+  // each side plays, so the two configs of TwoPlayers are the two turn owners at ply 0.
   datatype Case = Case(op: string, cfg: Config, hist: Hist, e: End, m: Msg)
 
   function Legal(ms: seq<Move>, m: Move): bool { m < 3 }
@@ -129,7 +129,8 @@ module Vectors {
   {
     match k
     case TwoPlayers => [Config(TwoPlayers, [0, 1], -1, 0, Legal), Config(TwoPlayers, [1, 0], -1, 0, Legal)]
-    case AiSeat => []
+    // side 0 is the host, side 1 the guest; the AI seat belongs to the host
+    case AiSeat => [Config(AiSeat, [1, 0, 0], 1, 0, Legal), Config(AiSeat, [0, 1, 0], 2, 0, Legal), Config(AiSeat, [0, 0, 1], 0, 0, Legal)]
     case Mesh => []
   }
 
@@ -141,6 +142,11 @@ module Vectors {
 
   // The history of a game that has `n` plies; its entries differ from ply to ply.
   function Canon(n: nat): Hist { seq(n, i => Entry(i % 2, (i / 2) % 2)) }
+
+  // The same for a game of `cfg`: a move of the AI seat has the level 2, so the history is a valid one.
+  function CanonFor(cfg: Config, n: nat): Hist
+    requires WF(cfg)
+  { seq(n, i => Entry(i % 2, if (i % |cfg.owner|) as int == cfg.aiSeat then 2 else (i / 2) % 2)) }
 
   // All histories of length 0..maxLen over the entries `alpha`.
   function HistsOfLen(alpha: seq<Entry>, n: nat): seq<Hist>
@@ -161,21 +167,26 @@ module Vectors {
   // The ack queues: plies of the MOVEs sent on this link that wait for an ACK, oldest first.
   const Queues: seq<seq<nat>> := [[], [0], [0, 1]]
 
-  // The entries of an incoming MOVE: moves 0 and 1 are legal, 3 is not; levels 0 and 1 are well formed, 3 is not.
-  const MoveDomain: seq<Entry> := [Entry(0, 0), Entry(0, 1), Entry(0, 3), Entry(1, 0), Entry(1, 1), Entry(1, 3), Entry(3, 0), Entry(3, 1), Entry(3, 3)]
+  // The entries of an incoming MOVE: moves 0 and 1 are legal, 3 is not; levels 0, 1 and 2 are well formed, 3 is not.
+  const MoveDomain: seq<Entry> := [Entry(0, 0), Entry(0, 1), Entry(0, 2), Entry(0, 3), Entry(1, 0), Entry(1, 1), Entry(1, 2), Entry(1, 3),
+                                   Entry(3, 0), Entry(3, 1), Entry(3, 2), Entry(3, 3)]
 
-  // MOVE in a playing session: ply 0..L+2, ack queue empty or not, held move absent or present.
-  method MoveCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  // MOVE in a playing session: ply 0..L+2, ack queue empty or not, held move absent or present (TwoPlayers only: no other kind of a
+  // game with one link holds a move, so a held move would add vectors that say nothing).
+  method MoveCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     cs := [];
     for ci := 0 to |cfgs| {
+      var heldStates := if cfgs[ci].kind == TwoPlayers then 2 else 1;
       for L := 0 to 5 {
         for qi := 0 to |Queues| {
-          for hi := 0 to 2 {
+          for hi := 0 to heldStates {
             var held := if hi == 0 then None else Some(Held(L + 1, Entry(0, 0)));
             var e := Fresh.(phase := Playing, ackQ := Queues[qi], held := held);
             for ply := 0 to L + 3 {
               for mi := 0 to |MoveDomain| {
-                cs := cs + [Case("move", cfgs[ci], Canon(L), e, MoveMsg(ply, MoveDomain[mi]))];
+                cs := cs + [Case("move", cfgs[ci], CanonFor(cfgs[ci], L), e, MoveMsg(ply, MoveDomain[mi]))];
               }
             }
           }
@@ -185,20 +196,22 @@ module Vectors {
   }
 
   // ACK after this side's SYNC (merged) and in a playing session.
-  method AckCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  method AckCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     cs := [];
     for ci := 0 to |cfgs| {
       for k := 0 to 5 {
         for n := 0 to 6 {
           var e := Fresh.(phase := Merged, merged := true, mergedLen := k);
-          cs := cs + [Case("ack-merged", cfgs[ci], Canon(k), e, Ack(n))];
+          cs := cs + [Case("ack-merged", cfgs[ci], CanonFor(cfgs[ci], k), e, Ack(n))];
         }
       }
       for hiAck := 0 to 5 {
         for qi := 0 to |Queues| {
           for n := 0 to 6 {
             var e := Fresh.(phase := Playing, merged := true, mergedLen := 0, hiAck := hiAck, ackQ := Queues[qi]);
-            cs := cs + [Case("ack-playing", cfgs[ci], Canon(4), e, Ack(n))];
+            cs := cs + [Case("ack-playing", cfgs[ci], CanonFor(cfgs[ci], 4), e, Ack(n))];
           }
         }
       }
@@ -208,7 +221,9 @@ module Vectors {
   // A SYNC after the peer's first one: this side's history and the incoming one are histories of up to two
   // entries over A, B, C; the peer's first one is a history of up to two entries over A, B.
   // `mergedLen` is 9, a value that is no history length here.
-  method SyncCopyCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  method SyncCopyCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     var hs := HistsUpTo(Alpha, 2);
     var firsts := HistsUpTo([EntryA, EntryB], 2);
     cs := [];
@@ -227,9 +242,11 @@ module Vectors {
 
   // The first SYNC of the peer (this side has sent its own): the merge. Histories of up to two entries over
   // A, B, C and of three entries over A, B; plus the local history with one illegal or one ill-levelled entry on top.
-  method MergeCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  method MergeCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     var hs := HistsUpTo(Alpha, 2) + HistsOfLen([EntryA, EntryB], 3);
-    var bad := [Entry(3, 0), Entry(0, 3)];
+    var bad := [Entry(3, 0), Entry(0, 3), Entry(0, 2)];
     cs := [];
     for ci := 0 to |cfgs| {
       for li := 0 to |hs| {
@@ -245,7 +262,9 @@ module Vectors {
   }
 
   // RESIGN (and LEAVE, which has the same ply rule): ply 0..L+2 in the sync window's second half and in a playing session.
-  method ResignCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  method ResignCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     cs := [];
     for ci := 0 to |cfgs| {
       for ph := 0 to 2 {
@@ -253,7 +272,7 @@ module Vectors {
         for L := 0 to 5 {
           var e := Fresh.(phase := phase, merged := true, mergedLen := L);
           for ply := 0 to L + 3 {
-            cs := cs + [Case("resign", cfgs[ci], Canon(L), e, Resign(ply))];
+            cs := cs + [Case("resign", cfgs[ci], CanonFor(cfgs[ci], L), e, Resign(ply))];
           }
         }
       }
@@ -262,19 +281,25 @@ module Vectors {
 
   // The phase table: the message that is fully valid in a playing session, in each phase.
   // `allowed` is whether the verdict is no violation.
-  method PhaseCases(cfgs: seq<Config>) returns (cs: seq<Case>) {
+  method PhaseCases(cfgs: seq<Config>, peer: Side) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
     cs := [];
     for ci := 0 to |cfgs| {
       var cfg := cfgs[ci];
-      // the length at which the peer (side 1) is on turn
-      var L := if |cfg.owner| == 2 && cfg.owner[0] == Peer then 2 else 3;
-      var hist := Canon(L);
+      // the smallest length of 2 or more at which the peer is on turn
+      var L := 2;
+      while L < 6 && OwnerOf(cfg, L) != peer
+        invariant 2 <= L <= 6
+        decreases 6 - L
+      { L := L + 1; }
+      var hist := CanonFor(cfg, L);
       for ph := 0 to 3 {
         var phase := if ph == 0 then Opened else if ph == 1 then Merged else Playing;
         var e := Fresh.(phase := phase, merged := true, mergedLen := L, hiAck := L, peerSync := hist, sync := hist);
         cs := cs + [Case("phase-sync", cfg, hist, e, Sync(hist))];
         cs := cs + [Case("phase-ack", cfg, hist, e, Ack(L))];
-        cs := cs + [Case("phase-move", cfg, hist, e, MoveMsg(L, Entry(0, 0)))];
+        cs := cs + [Case("phase-move", cfg, hist, e, MoveMsg(L, Entry(0, if (L % |cfg.owner|) as int == cfg.aiSeat then 2 else 0)))];
         cs := cs + [Case("phase-resign", cfg, hist, e, Resign(L))];
       }
     }
@@ -292,25 +317,32 @@ module Vectors {
   }
 
   function Line(id: nat, c: Case, r: Res): string {
-    "{\"id\":" + Itos(id) + ",\"op\":" + JStr(c.op) + ",\"owner\":" + JNats(c.cfg.owner) +
+    "{\"id\":" + Itos(id) + ",\"op\":" + JStr(c.op) + ",\"owner\":" + JNats(c.cfg.owner) + ",\"ai\":" + (if c.cfg.aiSeat < 0 then "-1" else Itos(c.cfg.aiSeat as nat)) +
     ",\"hist\":" + JHist(c.hist) + ",\"end\":" + JEndIn(c.e) + ",\"msg\":" + JMsg(c.m) + JRel(c) + ",\"res\":" + JRes(r, c.hist) + "}"
   }
 
-  // The output is one JSON document: {"schema":..., "groups":[{"rules":"FixedRules(TwoPlayers)", "me":0, "peer":1, "vectors":[...]}]}.
+  // The output is one JSON document: {"schema":..., "groups":[{"rules":"FixedRules(TwoPlayers)", "me":0, "peer":1, "vectors":[...]}, ...]}.
+  // The groups: TwoPlayers; AiSeat as the host (me 0, peer 1); AiSeat as the guest (me 1, peer 0).
+  datatype GroupSpec = GroupSpec(kind: Kind, me: Side, peer: Side)
+
   method Main() {
-    var kinds := [TwoPlayers];
+    var groups := [GroupSpec(TwoPlayers, 0, 1), GroupSpec(AiSeat, 0, 1), GroupSpec(AiSeat, 1, 0)];
     var id := 0;
     print "{\"schema\":\"dafny-node-vectors-v1\",\"groups\":[\n";
-    for ki := 0 to |kinds| {
-      var k := kinds[ki];
+    for ki := 0 to |groups| {
+      var k := groups[ki].kind;
+      var Me := groups[ki].me;
+      var Peer := groups[ki].peer;
       var cfgs := Configs(k);
       var r := FixedRules(k);
       var m1 := MoveCases(cfgs);
       var m2 := AckCases(cfgs);
-      var m3 := SyncCopyCases(cfgs);
+      // a SYNC after the first one does not read the seats, so only the first group has its vectors (AiSeat would repeat them)
+      var m3: seq<Case> := [];
+      if k == TwoPlayers { m3 := SyncCopyCases(cfgs); }
       var m4 := MergeCases(cfgs);
       var m5 := ResignCases(cfgs);
-      var m6 := PhaseCases(cfgs);
+      var m6 := PhaseCases(cfgs, Peer);
       var all := m1 + m2 + m3 + m4 + m5 + m6;
       print (if ki == 0 then "" else ",\n"), "{\"rules\":\"FixedRules(", KindName(k), ")\",\"me\":", Me, ",\"peer\":", Peer, ",\"vectors\":[\n";
       for i := 0 to |all| {
