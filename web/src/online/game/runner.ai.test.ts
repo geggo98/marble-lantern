@@ -10,7 +10,9 @@
  * ACK queue with the AI's moves, the RESIGN range, `challenge({ variant, seats, start })`, `#onChallenge` and `resume()` for three players.
  */
 import { describe, expect, it } from 'vitest';
+import { decodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
+import { PLAY_ON_WIN } from '../../../e2e/fixtures';
 import { parseMessage } from './codec';
 import { encodeLevels } from './levels';
 import { settle } from './testing/fakes';
@@ -450,6 +452,27 @@ describe('a game with an AI seat after a drop: the host keeps playing, the SYNC 
     expect(gv(fresh)).toMatchObject({ phase: 'playing' });
     expect(r.b.controller.state.history).toEqual(fresh.controller.state.history);
     expect(gv(r.b)!.levels).toEqual([0, 2]);
+  });
+});
+
+describe('the AI plays the last move of the game', () => {
+  it('a continued game one ply before the win of seat 2, which the AI plays: both sides end as `board` with the same history, the host sent END finished and no move waits for an ACK', async () => {
+    const all = decodeMoves(PLAY_ON_WIN.moves, 375);
+    const start = all.slice(0, PLAY_ON_WIN.plies - 1);
+    const r = await makeRig();
+    r.a.chooseMove.mockImplementation(async () => all[PLAY_ON_WIN.plies - 1]!);
+    await startAiGame(r, 0, 1, 2, start); // host seat 0, guest seat 1, AI seat 2: ply 131 is the AI's
+    await r.clock.advance(50);
+    expect(r.a.chooseMove).toHaveBeenCalledTimes(1);
+    expect(r.a.chooseMove.mock.calls[0]![1]).toEqual(start);
+    for (const s of [r.a, r.b]) {
+      expect(over(s)).toMatchObject({ reason: 'board', saved: true });
+      expect(s.controller.state.history).toEqual(all);
+      expect(s.controller.state.outcome).toEqual({ kind: 'win', winner: PLAY_ON_WIN.winner });
+      expect(gv(s)!.levels.slice(-2)).toEqual([3, 2]); // the start position is "not recorded", the AI's winning move has the level ai
+    }
+    expect(sentOfType(r.a, 'end')).toMatchObject([{ kind: 'finished', by: 0xff }]);
+    expect([...r.a.store.games.values()][0]).toMatchObject({ status: 'over', end: { reason: 'board' } });
   });
 });
 

@@ -517,7 +517,7 @@ export class Runner {
     if (w === 'refused') return this.#stopGame(g);
     if (this.#gone(g)) return;
     await this.#sendOwnMove(g, c.state.history.length - 1, move, 2);
-    if (this.#boardOver()) await this.#finishBoard(g);
+    if (this.#boardOver()) await this.#finishBoard(g); // the AI's move may end the game
     this.#emit();
     this.#kickAi(g);
   }
