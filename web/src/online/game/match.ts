@@ -60,8 +60,12 @@ const ALLOWED: Record<SessionPhase, readonly GameMessage['type'][]> = {
   playing: ['hello', 'sync', 'move', 'ack', 'resign', 'leave', 'reject', 'help'],
 };
 
-/** Whether the phase table lets the peer send this message now. Whether a copy is one is for the verdict of its message. */
-export function allowedInPhase(phase: SessionPhase, type: GameMessage['type']): boolean {
+/**
+ * Whether the phase table lets the peer send this message now. Whether a copy is one is for the verdict of its message. LINKED exists in games of three people
+ * only (`mesh`): there it is allowed in the phases that allow HELP; in any other game it is never allowed ("Invitation with two guests", rule 9).
+ */
+export function allowedInPhase(phase: SessionPhase, type: GameMessage['type'], mesh = false): boolean {
+  if (type === 'linked') return mesh && ALLOWED[phase].includes('help');
   return ALLOWED[phase].includes(type);
 }
 

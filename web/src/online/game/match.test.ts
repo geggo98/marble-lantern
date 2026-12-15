@@ -77,6 +77,11 @@ describe('allowedInPhase (the phase table of "Session protocol", with HELP and t
   it('LINKED is allowed in no phase of a game of two players', () => {
     for (const p of ['before-hello', 'after-hello', 'after-sync', 'playing'] as const) expect(allowedInPhase(p, 'linked')).toBe(false);
   });
+  it('LINKED is allowed in a game of three people in the phases that allow HELP (spec, "Invitation with two guests", rule 9), not before the HELLO', () => {
+    expect((['before-hello', 'after-hello', 'after-sync', 'playing'] as const).map((p) => allowedInPhase(p, 'linked', true))).toEqual([false, true, true, true]);
+    // the flag changes nothing for any other message
+    for (const t of all.filter((x) => x !== 'linked')) for (const p of ['before-hello', 'after-hello', 'after-sync', 'playing'] as const) expect(allowedInPhase(p, t, true)).toBe(allowedInPhase(p, t));
+  });
 });
 
 describe('moveVerdict (the MOVE table, first matching row; one link, so no held-move row)', () => {
