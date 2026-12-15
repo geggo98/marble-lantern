@@ -460,6 +460,12 @@ describe('game messages: malformed input is refused (criterion 6)', () => {
     expect(parseMessage(helloOf({ 21: '02' }), 375)).not.toBe(none);
   });
 
+  it('HELLO: no AI seat in a game of two, also when the sender seat is the host seat (the host\'s own HELLO)', () => {
+    // seat 0 is the host seat; the AI seat 1 differs from both, so only the player count refuses it
+    expect(parseMessage(helloOf({ 18: '02', 19: '00', 20: '00', 21: '01' }), 200)).toBe(none);
+    expect(parseMessage(helloOf({ 18: '02', 19: '00', 20: '00', 21: 'ff' }), 200)).not.toBe(none);
+  });
+
   it('HELLO: a non-0xFF AI seat equals neither the sender seat nor the host seat', () => {
     expect(parseMessage(helloOf({ 19: '02', 20: '00', 21: '02' }), 375)).toBe(none); // AI seat equals the sender's seat
     expect(parseMessage(helloOf({ 19: '01', 20: '02', 21: '02' }), 375)).toBe(none); // AI seat equals the host seat

@@ -138,6 +138,17 @@ describe('copies of ACK, SYNC and HELLO (criterion 41)', () => {
     expect(gv(s.a)).toMatchObject({ phase: 'playing' });
   });
 
+  it('a copy of HELLO and of SYNC after the SYNC does not move the session back: the ACK of the SYNC still settles it', async () => {
+    const s = await startScripted(0, false);
+    await s.send(peerHello(s.gameId, 0));
+    await s.send({ type: 'sync', moves: [], levels: [] });
+    await s.send(peerHello(s.gameId, 0));
+    await s.send({ type: 'sync', moves: [], levels: [] });
+    await s.send({ type: 'ack', n: 0 });
+    expect(gv(s.a)).toMatchObject({ phase: 'playing' });
+    expect(rejects(s)).toEqual([]);
+  });
+
   it('a second SYNC that is a prefix of the history but not the first one: no change, no answer', async () => {
     const s = await startScripted(1, false);
     await s.send(peerHello(s.gameId, 1));
@@ -164,6 +175,21 @@ describe('copies of ACK, SYNC and HELLO (criterion 41)', () => {
     await s.a.games.playLocal(firstLegal(s.a));
     await settle();
     await s.send({ type: 'sync', moves: [s.a.controller.state.history[0]!], levels: [0] });
+    await s.send({ type: 'reject', ply: 1, code: 'protocol' });
+    expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', commonPly: 1 });
+  });
+
+  it('the ACK of a SYNC raises the confirmed ply (source 2): the peer lacked the move, its ACK says that it has it', async () => {
+    // A hosts seat 0 and holds [m0]; the new session\'s SYNC of the peer is empty, A\'s SYNC carries m0, and the peer acknowledges with n = 1
+    const s = await startScripted(0);
+    await s.a.games.playLocal(firstLegal(s.a));
+    await settle();
+    s.link.initiator.set({ kind: 'closed', reason: 'lost' });
+    await s.nextLink();
+    await s.send(peerHello(s.gameId, 0));
+    await s.send({ type: 'sync', moves: [], levels: [] });
+    await s.send({ type: 'ack', n: 1 });
+    expect(gv(s.a)).toMatchObject({ phase: 'playing' });
     await s.send({ type: 'reject', ply: 1, code: 'protocol' });
     expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', commonPly: 1 });
   });
@@ -251,7 +277,7 @@ describe('copies of the game-ending messages and of the app signals (criterion 4
 
   it('a copy of START while its offer is awaited calls no second expectOffer; a START with another session ID does', async () => {
     const r = await makeRig();
-    r.a.online.autoOpen = false;
+    r.a.online.connect = () => new Promise(() => undefined); // the host\'s connect never gets through: the offer of the START is awaited, no session arrives
     await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
     await settle();
     await r.b.games.answer(r.b.peer, true);
@@ -265,6 +291,20 @@ describe('copies of the game-ending messages and of the app signals (criterion 4
     inject(r.b, { type: 'start', gameId: start.gameId, sessionId: new Uint8Array(16).fill(0x77) });
     await r.clock.advance(100);
     expect(r.b.online.expects).toHaveLength(2);
+  });
+
+  it('a RETRY without a running attempt starts one, also while the session is open: the guest knows that its session is dead', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    const gameId = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
+    await r.clock.advance(11_000);
+    const connects = r.a.online.connects.length;
+    const first = lastLink(r.a);
+    inject(r.a, { type: 'retry', gameId });
+    await r.clock.advance(2_500);
+    expect(first.initiator.closeCalls).toEqual(['normal']);
+    expect(r.a.online.connects.length).toBe(connects + 1);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing' });
   });
 
   it('a RETRY while an attempt runs starts none; after the attempt failed, a RETRY starts one', async () => {

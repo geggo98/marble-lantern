@@ -1424,6 +1424,7 @@ export class Runner {
       if (kind === 'auto') return;
       this.#closeSession(g, g.session, 'normal');
       this.#toWaitingIfPlaying(g);
+      if (g.attempting) return; // closing the session started the automatic attempt of the waiting game: that one is this attempt
     }
     // the budget of this side: at most 4 `room.open` in 60,000 ms over all links; an attempt over it waits for a free slot instead of failing the session
     const now = this.#d.clock.now();

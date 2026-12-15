@@ -172,6 +172,26 @@ describe('pendingHelp across a reload (criterion 36)', () => {
     expect(movesOf(sent).map((m) => [m.ply, m.help])).toEqual([[0, 2], [2, 0]]);
     expect(fresh.store.games.get(key)!.help).toBe(encodeLevels([2, 0, 0]));
   });
+
+  it('the levels of the moves that were made before the reload come back with the record', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.a.games.setHelpLevel('ai');
+    await r.a.games.playLocal(firstLegal(r.a)); // ply 0 with level 2
+    await r.clock.advance(5);
+    await r.b.games.playLocal(firstLegal(r.b)); // ply 1 with level 0
+    await r.clock.advance(5);
+    const key = [...r.a.store.games.keys()][0]!;
+    r.a.games.shutdown();
+    lastLink(r.a).drop();
+    const fresh = await makeSide('A', r.a.online, r.a.store, r.clock, 9);
+    await fresh.games.resume(key);
+    await r.clock.advance(2_500);
+    expect(gv(fresh)!.levels).toEqual([2, 0]);
+    await fresh.games.playLocal(firstLegal(fresh));
+    await r.clock.advance(5);
+    expect(fresh.store.games.get(key)!.help).toBe(encodeLevels([2, 0, 2])); // the move after the reload: the window was ai, set by the first move\'s level in force
+  });
 });
 
 describe('levels survive merges (criterion 45, the merge part)', () => {
@@ -234,6 +254,16 @@ describe('HELP (criterion 7)', () => {
     await r.a.games.setHelpLevel('ai'); // back to what was sent: nothing is left to send
     await r.clock.advance(2_000);
     expect(helpsOf(sentMessages(r, 'A'))).toEqual([2]);
+  });
+
+  it('no HELP goes out before the peer\'s HELLO passed; it goes out when it did', async () => {
+    const s = await startScripted(0, false);
+    await s.clock.advance(1_500);
+    await s.a.games.setHelpLevel('ai');
+    await s.clock.advance(100);
+    expect(s.received().filter((m) => m.type === 'help')).toEqual([]);
+    await s.send(peerHello(s.gameId, 0));
+    expect(s.received().filter((m) => m.type === 'help')).toEqual([{ type: 'help', help: 2 }]);
   });
 
   it('10 HELP within 5,000 ms on one session are accepted; the 11th ends the game with desync, protocol', async () => {
