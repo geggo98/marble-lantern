@@ -285,7 +285,7 @@ Each side runs this exchange on every session of the game, the first one include
 2. When the peer's HELLO arrives, the side checks it against its game: the same game ID, a role opposite to its own, the same host seat and the same variant. If any field differs, then it answers REJECT `mismatch` and ends the game with `desync`. If the game is not stored yet, a HELLO that passes starts it: the side stores the game ([Storage](#storage)) and puts its start position on the board, with `controller.newGame({ seats, variant })` for a new game and `controller.loadGame(start, { seats, variant })` for a continued one. The start position is the one of the CHALLENGE that the guest accepted and the host sent; the merge of step 3 then finds both histories equal.
 3. When the peer's SYNC arrives, the side merges ([Merge of histories](#merge-of-histories)) and sends ACK with the length of its history after the merge.
 4. When the peer's ACK arrives, its n must equal the length of the side's history after the merge. If it differs, then the side answers REJECT `protocol` and ends the game with `desync`. With a matching ACK the game is `playing`.
-5. If steps 1 to 4 have not finished 15,000 ms after the session became `open`, then the side closes the session with `close('normal')`. The game goes to `waiting-for-opponent` with the cause `lost`. If the peer's first HELLO has not passed yet, the game stays `starting` instead.
+5. If steps 1 to 4 have not finished 15,000 ms after the session became `open`, then the side closes the session with `close('normal')`. The game goes to `waiting-for-opponent` with the cause `lost`. If the peer's first HELLO has not passed yet, the game stays `starting` instead. In a game of three people the window of a link can pause while a side holds a SYNC before its start, for at most `START_WINDOW_MS`, 300,000 ms, on the peer's side ([help spec](2026-12-14-online-help-and-three-players.spec.md#merge-with-two-peers), item "The sync window") *(proposal)*. Every other missing ACK still closes the session at 15,000 ms.
 
 | Phase of the session on this side | Messages that the peer may send | Any other message |
 |---|---|---|
@@ -754,7 +754,7 @@ Limits: P4 itself still answers each accepted offer under the session ID that I 
 | Answer window of a challenge | 120,000 ms from its arrival, on the guest's clock; the host waits 130,000 ms from `sent`, on its own clock | owner decision R3 (from the arrival); the numbers: this spec *(proposal)* |
 | Start position of a continued challenge | 1 to `moveLimit` − 1 moves: at most 199 on 4 rows, 249 on 5 rows | this spec; `web/src/game/variant.ts` |
 | First passed HELLO after ACCEPT | 300,000 ms | this spec *(proposal)* |
-| HELLO, SYNC and ACK after the session opened | 15,000 ms | this spec *(proposal)* |
+| HELLO, SYNC and ACK after the session opened | 15,000 ms; in a game of three people paused while a side holds a SYNC before its start, on the peer's side for at most 300,000 ms | this spec *(proposal)*; the pause: help spec, "The sync window" *(proposal)* |
 | Move without ACK until `unconfirmed` | 10,000 ms | this spec *(proposal)* |
 | Automatic attempts of the host | at most one per 15,000 ms; in `waiting-for-opponent` during 600,000 ms after the phase began | this spec *(proposal)*; `RL_TURN` of the P3 spec |
 | Attempts on demand ("Reconnect", RETRY) | at most one per 2,000 ms | ADR 0006 (2 s between accepted offers) |
