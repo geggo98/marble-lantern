@@ -5,6 +5,8 @@ import { loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { pwaPlugin } from './tooling/pwa-plugin.ts'; // with extension: Vite's native config loader needs it
 import { buildPolicy, inlineScriptHashes, insertPolicyMeta } from './tooling/csp.ts';
+import { privacyValuesPlugin } from './tooling/privacy-values.ts';
+import { isValidSignalUrl } from './src/online/gate.ts'; // the same rule as the gate: a signal-URL build has a valid URL
 
 /**
  * The invite page of the online mode is built only when the build has a signal URL (docs/plans/2026-12-08-online-contacts.spec.md, "Join page"; ADR 0006,
@@ -50,13 +52,15 @@ export function appPageCspPlugin(signalUrl: string): Plugin {
 // GitHub Pages serves a project site under /<repo-name>/; the build sets BASE_PATH=/marble-lantern/.
   export default defineConfig(({ mode }) => {
     const signalUrl = process.env.VITE_ML_SIGNAL_URL ?? loadEnv(mode, process.cwd(), 'VITE_').VITE_ML_SIGNAL_URL ?? '';
+    const signalBuild = isValidSignalUrl(signalUrl);
   return {
     base: process.env.BASE_PATH ?? '/',
     // pwaPlugin runs on `vite build` only: it writes dist/sw.js with the precache manifest (docs/web-ui.md, "Installable app and offline cache").
     // java-wasmgc is the default engine (ADR 0003), so its files are precached; the other engines are cached on first use.
-    plugins: [react(), pwaPlugin({ precacheEngines: ['java-wasmgc'] }), joinPagePlugin(), appPageCspPlugin(signalUrl)],
+    plugins: [react(), privacyValuesPlugin(signalBuild ? {} : { warn: () => undefined }), pwaPlugin({ precacheEngines: ['java-wasmgc'] }), joinPagePlugin(), appPageCspPlugin(signalUrl)],
     // Compile-time constant: the offline (static) build never contains the Hilla client.
-    define: { __ONLINE__: 'false' },
+    // `__ML_SIGNAL__` is true only in a build with a valid signal URL: the shell of the online mode (web/src/online-shell/) hangs behind it, so an offline build holds none of it.
+    define: { __ONLINE__: 'false', __ML_SIGNAL__: JSON.stringify(signalBuild) },
     worker: { format: 'es' },
     build: {
       target: 'es2022',
