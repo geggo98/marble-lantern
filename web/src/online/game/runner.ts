@@ -426,7 +426,7 @@ export class Runner {
   /** "Continue from here" during a live game: `ai` is in force until the player's next local move. */
   async continueFromHere(): Promise<void> {
     const g = this.#game;
-    if (g && this.#active && g.phase !== 'over' && g.phase !== 'challenging') g.forcedAi = true; // a live game only; no other game inherits it
+    if (g && g.phase !== 'over' && g.phase !== 'challenging') g.forcedAi = true; // a live game only (a follower tab holds none); no other game inherits it
     return this.#levelChanged();
   }
 

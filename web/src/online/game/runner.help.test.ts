@@ -138,6 +138,53 @@ describe('the level of a move (criteria 3 and 4)', () => {
     expect(gv(r.a)!.seats.find((x) => x.who === 'local')!.help).toBe('none');
   });
 
+  it('"Continue from here" of the guest ends with its game too: the guest\'s next game starts with the guide level in HELLO, in the record and in the first MOVE', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.b.games.continueFromHere();
+    await settle();
+    await r.a.games.resign();
+    await r.clock.advance(10_500); // past the 10,000 ms between two prompts of one contact (P5 rate bound)
+    const first = r.a.online.links.length; // both instances share the links, B's end is the responder
+    await startGame(r, 0);
+    expect(gv(r.b)).toMatchObject({ phase: 'playing' });
+    await r.a.games.playLocal(firstLegal(r.a));
+    await r.clock.advance(5);
+    await r.b.games.playLocal(firstLegal(r.b));
+    await r.clock.advance(5);
+    const second = r.a.online.links.slice(first).flatMap((l) => l.responder.sent).map((b) => parseMessage(b, 375, 0)!);
+    expect(second.flatMap((m) => (m.type === 'hello' ? [m.help] : []))).toEqual([0]);
+    expect(movesOf(second).map((m) => m.help)).toEqual([0]);
+    expect(gv(r.b)!.seats.find((x) => x.who === 'local')!.help).toBe('none');
+  });
+
+  it('"Continue from here" after the game is over puts nothing in force: the own seat of the finished game keeps its level', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.b.games.resign();
+    await r.clock.advance(50);
+    expect(gv(r.a)).toMatchObject({ phase: 'over', reason: 'opponent-resigned' });
+    await r.a.games.continueFromHere();
+    await settle();
+    expect(gv(r.a)!.seats.find((x) => x.who === 'local')!.help).toBe('none');
+  });
+
+  it('"Continue from here" while the game waits for the opponent (a live game, not playing) puts ai in force: the view shows it and the next session\'s HELLO carries 0x02', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    r.a.online.peerReachable = false; // the drop lasts: no attempt finds the peer
+    lastLink(r.a).drop();
+    await settle();
+    expect(gv(r.a)).toMatchObject({ phase: 'waiting-for-opponent' });
+    await r.a.games.continueFromHere();
+    await settle();
+    expect(gv(r.a)!.seats.find((x) => x.who === 'local')!.help).toBe('ai');
+    r.a.online.peerReachable = true;
+    await r.clock.advance(15_000); // an automatic attempt opens a new session
+    const hellos = r.a.online.links.flatMap((l) => l.initiator.sent).map((b) => parseMessage(b, 375, 0)!).flatMap((m) => (m.type === 'hello' ? [m.help] : []));
+    expect(hellos).toEqual([0, 2]);
+  });
+
   it('"Continue from here" before any game is loaded, or while the own challenge waits for its answer, puts nothing in force: the game that starts later has the guide level', async () => {
     const r = await makeRig();
     await r.a.games.continueFromHere(); // no game at all
