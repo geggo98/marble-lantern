@@ -32,10 +32,18 @@ async function oneGame(seed: number): Promise<{ texts: Map<string, string[]>; by
     const roll = rand();
     const mover = r.a.controller.isHumanTurn() ? r.a : r.b.controller.isHumanTurn() ? r.b : null;
     if (r.a.controller.state.outcome) break;
-    if (roll < 0.7 && mover && mover.games.view().game?.phase !== 'over') {
+    if (roll < 0.5 && mover && mover.games.view().game?.phase !== 'over') {
       const legal = mover.controller.state.legal;
       if (legal.length) await mover.games.playLocal(legal[Math.floor(rand() * legal.length)]!).catch(() => undefined);
       await r.clock.advance(20);
+    } else if (roll < 0.65) {
+      // a level change: HELP, the level of the next move, `pendingHelp` in the record (criterion 14: HELP, HELLO, SYNC, END, `help`, the new view fields)
+      const who = rand() < 0.5 ? r.a : r.b;
+      await who.games.setHelpLevel((['none', 'targets', 'ai'] as const)[Math.floor(rand() * 3)]!);
+      await r.clock.advance(1_200);
+    } else if (roll < 0.72) {
+      (rand() < 0.5 ? r.a : r.b).games.rebuild();
+      await r.clock.advance(3_000);
     } else if (roll < 0.9) {
       r.a.online.links.at(-1)?.drop();
       await r.clock.advance(3_000);
@@ -102,6 +110,26 @@ describe('no secret and no address in any message (criterion 32)', () => {
     const ch = Uint8Array.from({ length: 16 }, (_, i) => 200 + i);
     expect(containsBytes(Uint8Array.from([1, 2, ...ch, 9]), ch)).toBe(true);
     expect(containsBytes(Uint8Array.from([1, 2, ...ch.slice(0, 15), 9]), ch)).toBe(false);
+  });
+
+  it('the generated games include HELP, levels above none in MOVE and the record, a rebuilt session and the new view fields (criterion 14)', async () => {
+    let helps = 0;
+    let marked = 0;
+    let rebuilt = 0;
+    let views = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const g = await oneGame(seed);
+      for (const m of g.bytes.get('message') ?? []) {
+        if (m[1] === 0x08) helps++;
+        if (m[1] === 0x03 && m[6]! > 0) marked++;
+      }
+      rebuilt += (g.starts.size > 1 ? 1 : 0);
+      views += (g.texts.get('view') ?? []).filter((v) => v.includes('"seats"') && v.includes('"levels"') && v.includes('"rebuildAt"')).length;
+    }
+    expect(helps).toBeGreaterThan(0);
+    expect(marked).toBeGreaterThan(0);
+    expect(rebuilt).toBeGreaterThan(0);
+    expect(views).toBeGreaterThan(0);
   });
 
   it('a game really has several signals, messages and views to scan, including a START', async () => {
