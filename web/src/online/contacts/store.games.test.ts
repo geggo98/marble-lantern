@@ -199,6 +199,9 @@ describe('records of a game with an AI seat (step 2)', () => {
     ['three players without an AI seat (a game of three people is step 3)', { ai: null }],
     ['two players with an AI seat', { players: 2, hostSeat: 0, ai: { seat: 1, strength: 2 } }],
     ['four players', { players: 4 as 3 }],
+    ['four players, no AI seat', { players: 4 as 3, ai: null }],
+    ['one player', { players: 1 as 2, hostSeat: 0, ai: null }],
+    ['the player count as text', { players: '3' as unknown as 3 }],
     ['a host seat that does not exist in a game of two', { players: 2, hostSeat: 2, ai: null }],
     ['a host seat 3', { hostSeat: 3 as 2 }],
     ['the AI on the host seat', { hostSeat: 1, ai: { seat: 1, strength: 3 } }],
@@ -226,6 +229,14 @@ describe('records of a game with an AI seat (step 2)', () => {
     expect(await s.putGame(ai({ kind: 'continued', startPly: 299, moves, help: helpFor(moves, 299) }))).toBe('stored');
     const m300 = encodeMoves(walk(300));
     await expect(s.putGame(ai({ id: gid(2), kind: 'continued', startPly: 300, moves: m300, help: helpFor(m300, 300) }))).rejects.toBeInstanceOf(RangeError);
+  });
+  it('forward only reads the moves of a game of three with its own bound: a running record of 250 moves grows to 251 (more than the 200 of two players)', async () => {
+    const s = await store();
+    const a = encodeMoves(walk(250));
+    const b = encodeMoves(walk(251));
+    expect(await s.putGame(ai({ moves: a, help: helpFor(a, 0) }))).toBe('stored');
+    expect(await s.putGame(ai({ moves: b, help: helpFor(b, 0), updatedAt: NOW + 1 }))).toBe('stored');
+    expect((await s.getGame(gid(1)))!.moves).toBe(b);
   });
   it('forward only: a running record keeps its player count, host seat and AI seat and strength; a changed one is refused', async () => {
     const s = await store();
