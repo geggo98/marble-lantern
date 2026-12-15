@@ -8,10 +8,12 @@
  * Limits: Chromium on Linux only; two browsers (a game of three has the AI on the host as its third seat); the engine is the fake engine of the harness page.
  */
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { lookup } from 'node:dns/promises';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Harness } from '../../harness/game.ts';
 import { Netem, Toxi, type PlayerId } from './clients.ts';
 import type { Fault, FaultContext } from './faults.ts';
+import { startPlayer, stopPlayer } from './docker.ts';
 
 type Seat = 0 | 1 | 2;
 
@@ -40,7 +42,14 @@ export interface Player {
   ctx: BrowserContext;
   page: Page | null;
   g: Remote | null;
+  /** The contact ID of the other player in a game of two (the only contact). */
   contactId: string | null;
+  /** The contact ID of each other player, by the other player's ID: filled by `pair` (a game of three people needs all three pairs). */
+  contacts: Partial<Record<PlayerId, string>>;
+  /** The fingerprint of this player's identity (base64url), as `boot` reports it. */
+  fp: string | null;
+  /** True while the container of this player is stopped (the scenario "a player is killed and restarted"). */
+  down: boolean;
   netem: Netem;
   console: string[];
 }
@@ -48,7 +57,31 @@ export interface Player {
 export async function connectPlayer(id: PlayerId): Promise<Player> {
   const browser = await chromium.connect(`ws://player-${id}:3000/`, { timeout: 60_000 });
   const ctx = await browser.newContext();
-  return { id, browser, ctx, page: null, g: null, contactId: null, netem: new Netem(`player-${id}`), console: [] };
+  return { id, browser, ctx, page: null, g: null, contactId: null, contacts: {}, fp: null, down: false, netem: new Netem(`player-${id}`), console: [] };
+}
+
+/**
+ * The persistent browser of a player container (player-main.mjs: a Chromium with a profile that survives `docker stop`), reached over the DevTools protocol on port 9222.
+ * Its default context is the profile, so the identity, the contacts and the stored games stay when the container is stopped and started again. The games of three people use it.
+ */
+export async function connectPersistentPlayer(id: PlayerId): Promise<Player> {
+  // the browser answers only for a Host header that is an IP address, so the name of the container is resolved here
+  const { address } = await lookup(`player-${id}`, { family: 4 });
+  const browser = await chromium.connectOverCDP(`http://${address}:9222`, { timeout: 60_000 });
+  const ctx = browser.contexts()[0];
+  if (ctx === undefined) throw new Error(`player ${id}: the persistent browser has no default context`);
+  for (const p of ctx.pages()) await p.close().catch(() => undefined); // pages of an earlier run
+  return { id, browser, ctx, page: null, g: null, contactId: null, contacts: {}, fp: null, down: false, netem: new Netem(`player-${id}`), console: [] };
+}
+
+/** Removes every stored item of the app origin from the profile of a persistent player: a run starts with no identity, no contact and no game. */
+export async function wipeProfile(p: Player): Promise<void> {
+  const page = await p.ctx.newPage();
+  await page.goto(HARNESS_URL);
+  const cdp = await p.ctx.newCDPSession(page);
+  await cdp.send('Storage.clearDataForOrigin', { origin: APP_ORIGIN, storageTypes: 'all' });
+  await cdp.detach();
+  await page.close();
 }
 
 /** A page load followed by the click on "Go online": the page starts offline, `boot` connects. */
@@ -63,7 +96,7 @@ export async function freshPage(p: Player): Promise<Remote> {
   await page.goto(HARNESS_URL);
   p.page = page;
   p.g = remote(page);
-  await p.g.boot(SIGNAL_URL);
+  p.fp = (await p.g.boot(SIGNAL_URL)).fp;
   return p.g;
 }
 
@@ -76,11 +109,14 @@ export async function until(what: string, timeoutMs: number, probe: () => Promis
   }
 }
 
-/** Pairing through the mailbox with the SAS codes, as web/e2e/online-transport.spec.ts does it; the codes are read from the other page, never computed. */
-export async function pair(a: Player, b: Player): Promise<void> {
+/**
+ * Pairing through the mailbox with the SAS codes, as web/e2e/online-transport.spec.ts does it; the codes are read from the other page, never computed.
+ * `names`: what each side calls the other; a game of three people needs three pairs, so each side names a contact by the other player's ID.
+ */
+export async function pair(a: Player, b: Player, names: { aCallsB: string; bCallsA: string } = { aCallsB: 'Bea', bCallsA: 'Anna' }): Promise<void> {
   const [ga, gb] = [await freshPage(a), await freshPage(b)];
-  const { id, link } = await ga.createInvite('Bea');
-  if ((await gb.answerInvite(link, 'Anna')) !== id) throw new Error('the invite ID of B differs from that of A');
+  const { id, link } = await ga.createInvite(names.aCallsB);
+  if ((await gb.answerInvite(link, names.bCallsA)) !== id) throw new Error('the invite ID of B differs from that of A');
   const phase = (g: Remote) => async () => (await g.pairingView(id))?.phase;
   await until('A shows the SAS screen', 90_000, async () => (await phase(ga)()) === 'comparing');
   await until('B shows the SAS screen', 90_000, async () => (await phase(gb)()) === 'comparing');
@@ -94,9 +130,20 @@ export async function pair(a: Player, b: Player): Promise<void> {
   const r2 = await ga.enterCode(id, codeB);
   if (r2 !== 'match') throw new Error(`A typed the code of B: ${r2}`);
   await until('both sides added the contact', 90_000, async () => (await phase(ga)()) === 'added' && (await phase(gb)()) === 'added');
-  a.contactId = (await ga.contacts())[0]!.id;
-  b.contactId = (await gb.contacts())[0]!.id;
+  const contactOf = async (g: Remote, name: string): Promise<string> => {
+    const c = (await g.contacts()).find((x) => x.name === name);
+    if (c === undefined) throw new Error(`no contact named ${name} after the pairing`);
+    return c.id;
+  };
+  a.contactId = a.contacts[b.id] = await contactOf(ga, names.aCallsB);
+  b.contactId = b.contacts[a.id] = await contactOf(gb, names.bCallsA);
   await Promise.all([ga.stopPairing(), gb.stopPairing()]);
+}
+
+/** The three pairs of a game of three people: a with b, a with c, b with c. Each side names a contact `Player <id of the other>`. */
+export async function pairAll(players: Player[]): Promise<void> {
+  const [a, b, c] = players as [Player, Player, Player];
+  for (const [x, y] of [[a, b], [a, c], [b, c]] as const) await pair(x, y, { aCallsB: `Player ${y.id}`, bCallsA: `Player ${x.id}` });
 }
 
 // ---- the scenario ----
@@ -127,6 +174,8 @@ export interface Outcome {
   fault: string | null;
   /** Set for a game of three with the AI seat (`ai-seat.spec.ts`), else null. */
   ai: (AiGame & { aiSeat: Seat; aiMoves: number }) | null;
+  /** Set for a game of three people (`three-player.spec.ts`): the guests on seat 1 and seat 2, and the victim of the fault; else null. */
+  mesh: { guests: [PlayerId, PlayerId]; victim: PlayerId } | null;
   /** What the AI driver of each side did (`asked`, `answered`): only the host has any. */
   aiStats: Record<string, { asked: number; answered: number }>;
   targetPlies: number;
@@ -154,10 +203,12 @@ export interface Outcome {
 export function stateText(v: View): string {
   const g = v.game;
   if (g === null) return 'no game';
-  if (g.phase === 'playing') return `playing(${g.turn},${g.path}${g.interrupted ? ',interrupted' : ''}${g.unconfirmed ? ',unconfirmed' : ''})`;
+  // a game of three people also names the phase of each link, in seat order of the co-players: down, syncing or playing
+  const links = Array.isArray(g.links) ? ` links[${(g.links as { seat: number; phase: string }[]).map((l) => `${l.seat}:${l.phase}`).join(' ')}]` : '';
+  if (g.phase === 'playing') return `playing(${g.turn},${g.path}${g.interrupted ? ',interrupted' : ''}${g.unconfirmed ? ',unconfirmed' : ''})${links}`;
   if (g.phase === 'over') return `over(${g.reason}${g.detail ? `/${g.detail}` : ''})`;
-  if (g.phase === 'waiting-for-opponent') return `waiting-for-opponent(${g.cause})`;
-  return String(g.phase);
+  if (g.phase === 'waiting-for-opponent') return `waiting-for-opponent(${g.cause})${links}`;
+  return `${String(g.phase)}${links}`;
 }
 const calm = (v: View): boolean => v.game?.phase === 'playing' && !v.game.interrupted && !v.game.unconfirmed;
 
@@ -179,16 +230,18 @@ async function snap(p: Player): Promise<Snap> {
 const sameHistory = (x: number[], y: number[]): boolean => x.length === y.length && x.every((m, i) => m === y[i]);
 
 export function classify(s: Snap[], target: number): Outcome['verdict'] {
-  const [a, b] = s as [Snap, Snap];
-  const equalHistories = sameHistory(a.history, b.history);
-  const calmBoth = calm(a.view) && calm(b.view);
-  const silentDivergence = !equalHistories && calmBoth;
-  const recovered = equalHistories && calmBoth && a.history.length >= target;
-  const detail = `A ${a.state}, ${a.history.length} plies; B ${b.state}, ${b.history.length} plies; histories ${equalHistories ? 'equal' : 'differ'}`;
+  // a player whose page shows no game (it was killed and has not resumed) takes no part in the comparison of histories
+  const live = s.filter((x) => x.view.game !== null);
+  const first = live[0] ?? s[0]!;
+  const equalHistories = live.every((x) => sameHistory(x.history, first.history));
+  const calmAll = s.every((x) => calm(x.view));
+  const silentDivergence = !equalHistories && live.every((x) => calm(x.view));
+  const recovered = equalHistories && calmAll && first.history.length >= target;
+  const detail = `${s.map((x) => `${x.player.toUpperCase()} ${x.state}, ${x.history.length} plies`).join('; ')}; histories ${equalHistories ? 'equal' : 'differ'}`;
   if (recovered) return { equalHistories, silentDivergence, recovered, class: 'recovered', detail };
   if (silentDivergence) return { equalHistories, silentDivergence, recovered, class: 'silent-divergence', detail };
   // the histories are equal but short, or a side shows a documented non-calm state
-  if (!calmBoth) return { equalHistories, silentDivergence, recovered, class: 'documented-state', detail };
+  if (!calmAll) return { equalHistories, silentDivergence, recovered, class: 'documented-state', detail };
   return { equalHistories, silentDivergence, recovered, class: 'stuck-calm', detail };
 }
 
@@ -225,7 +278,7 @@ export async function resetFaults(rig: Rig): Promise<void> {
 
 async function playOneEach(rig: Rig, note: (m: string) => void, count: { played: number }): Promise<void> {
   await Promise.all(
-    rig.players.map(async (p) => {
+    rig.players.filter((p) => !p.down).map(async (p) => {
       try {
         const m = await p.g!.playOne();
         if (m !== null) {
@@ -300,7 +353,29 @@ async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, not
  * One game with one fault (or none). Steps: fresh pages; challenge and accept; two moves without a fault; fault on for its window while the players keep
  * playing; fault off; play on until `targetPlies` plies stand on both sides or `recoverMs` ran out; snapshot; leave.
  */
-export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetPlies?: number; recoverMs?: number; ai?: AiGame; name?: string } = {}): Promise<Outcome> {
+/** What a game of three people adds to a scenario (three-player.spec.ts). */
+export interface MeshOptions {
+  /** The guests on seat 1 (the lead guest) and seat 2; the host, player a, is on seat 0. Default b, c. A function decides after the pairing, from what the players are (their fingerprints). */
+  guests?: [PlayerId, PlayerId] | ((rig: Rig) => [PlayerId, PlayerId]);
+  /** The player that a one-sided fault hits. Default: the host. */
+  victim?: PlayerId;
+  /** Wait this long for all three sides to play (default 150 s); with `tolerateNoStart` a game that does not start is reported as it stands, not thrown. */
+  startMs?: number;
+  tolerateNoStart?: boolean;
+  /** Runs once the pages are loaded and before the challenge: sets what the modified build of a player does (for example the glare). */
+  setup?: (rig: Rig, note: (m: string) => void) => Promise<void>;
+  /** Runs after the settled final state was taken and before the game is left: what the scenario does next (for example the game with the AI after a kill). Writes its facts. */
+  epilogue?: (rig: Rig, note: (m: string) => void, facts: Record<string, string>, final: Snap[]) => Promise<void>;
+}
+export interface ScenarioOptions {
+  targetPlies?: number;
+  recoverMs?: number;
+  ai?: AiGame;
+  name?: string;
+  mesh?: MeshOptions;
+}
+
+export async function runScenario(rig: Rig, fault: Fault | null, opts: ScenarioOptions = {}): Promise<Outcome> {
   const timeline: string[] = [];
   const t0 = Date.now();
   try {
@@ -316,47 +391,71 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   }
 }
 
-async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?: number; recoverMs?: number; ai?: AiGame; name?: string }, timeline: string[], t0: number): Promise<Outcome> {
+async function scenarioBody(rig: Rig, fault: Fault | null, opts: ScenarioOptions, timeline: string[], t0: number): Promise<Outcome> {
   const ai = opts.ai ?? null;
-  const targetPlies = opts.targetPlies ?? (ai ? 12 : 8);
+  const mesh = opts.mesh ?? null;
+  const targetPlies = opts.targetPlies ?? (ai || mesh ? 12 : 8);
   const recoverMs = opts.recoverMs ?? 120_000;
   const name = opts.name ?? fault?.name ?? 'baseline';
   const note = (m: string): void => {
     timeline.push(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${m}`);
   };
   const [pa, pb] = rig.players as [Player, Player];
+  const byId = (id: PlayerId): Player => rig.players.find((p) => p.id === id)!;
+  const guests = mesh ? (typeof mesh.guests === 'function' ? mesh.guests(rig) : (mesh.guests ?? ['b', 'c'])).map(byId) : [pb];
+  const victim = mesh?.victim !== undefined ? byId(mesh.victim) : pa;
   const count = { played: 0 };
   await resetFaults(rig);
   await Promise.all(rig.players.map((p) => freshPage(p)));
-  note('both pages loaded and online');
+  note(`${rig.players.length === 3 ? 'all three' : 'both'} pages loaded and online`);
 
   // the leftovers of an earlier scenario: a game that is still saved as running would block the challenge
   for (const p of rig.players) for (const r of await p.g!.listGames()) if (r.status === 'running') await p.g!.leave(r.id).catch(() => undefined);
+  await mesh?.setup?.(rig, note);
 
-  const seatsOf = ai ? ` of three, the guest on seat ${ai.guestSeat}, the AI (strength ${ai.strength}) on seat ${3 - ai.guestSeat}` : ' of two';
-  await until('A can challenge B (B is online)', 90_000, async () => (await pa.g!.challenge(pa.contactId!, 0, ai ?? undefined)) === 'sent', 2_000).catch(async () => {
-    note(`challenge result: ${await pa.g!.challenge(pa.contactId!, 0, ai ?? undefined)}`);
+  const seatsOf = ai ? ` of three, the guest on seat ${ai.guestSeat}, the AI (strength ${ai.strength}) on seat ${3 - ai.guestSeat}` : mesh ? ` of three people, ${guests[0]!.id.toUpperCase()} on seat 1 (lead guest) and ${guests[1]!.id.toUpperCase()} on seat 2` : ' of two';
+  const challenge = (): Promise<unknown> => (mesh ? pa.g!.challengeMesh(pa.contacts[guests[0]!.id]!, pa.contacts[guests[1]!.id]!) : pa.g!.challenge(pa.contactId!, 0, ai ?? undefined));
+  await until('A can challenge the guests (they are online)', 90_000, async () => (await challenge()) === 'sent', 2_000).catch(async () => {
+    note(`challenge result: ${await challenge()}`);
     throw new Error('the challenge was not sent');
   });
   note(`challenge sent (a game${seatsOf})`);
-  await until('B sees the challenge', 60_000, async () => ((await pb.g!.view()) as View).incoming.length > 0);
-  await pb.g!.answer(pb.contactId!, true);
-  note('B accepted');
-  await until('both sides play', 150_000, async () => {
-    const v = await Promise.all(rig.players.map(async (p) => (await p.g!.view()) as View));
-    return v.every((x) => x.game?.phase === 'playing');
-  });
-  note(`both sides playing (A ${stateText((await pa.g!.view()) as View)}, B ${stateText((await pb.g!.view()) as View)})`);
+  for (const g of guests) {
+    await until(`${g.id.toUpperCase()} sees the challenge`, 60_000, async () => ((await g.g!.view()) as View).incoming.length > 0);
+    await g.g!.answer(mesh ? g.contacts.a! : g.contactId!, true);
+    note(`${g.id.toUpperCase()} accepted`);
+  }
+  const allPhase = async (phase: string): Promise<boolean> => (await Promise.all(rig.players.map(async (p) => ((await p.g!.view()) as View).game?.phase === phase))).every(Boolean);
+  let started = true;
+  if (mesh?.tolerateNoStart) {
+    // the game may not start at all (a glare that the game layer cannot use); report what the sides show after `startMs`, or when every side ended
+    const end = Date.now() + (mesh.startMs ?? 150_000);
+    while (!(await allPhase('playing')) && !(await allPhase('over')) && Date.now() < end) await sleep(1_000);
+    started = await allPhase('playing');
+    if (!started) note(`the game did not start within ${Math.round(((mesh.startMs ?? 150_000) - Math.max(0, end - Date.now())) / 1000)} s: ${(await Promise.all(rig.players.map(async (p) => `${p.id.toUpperCase()} ${stateText((await p.g!.view()) as View)}`))).join(', ')}`);
+  } else {
+    await until('all sides play', mesh?.startMs ?? 150_000, async () => allPhase('playing'));
+  }
+  if (started) note(`all sides playing (${(await Promise.all(rig.players.map(async (p) => `${p.id.toUpperCase()} ${stateText((await p.g!.view()) as View)}`))).join(', ')})`);
 
-  const lengths = async (): Promise<number[]> => Promise.all(rig.players.map(async (p) => (await p.g!.history()).length));
+  const live = (): Player[] => rig.players.filter((p) => !p.down);
+  const lengths = async (): Promise<number[]> => Promise.all(live().map(async (p) => (await p.g!.history()).length));
   const agreeAt = (n: number) => async (): Promise<boolean> => {
-    const hs = await Promise.all(rig.players.map((p) => p.g!.history()));
+    const hs = await Promise.all(live().map((p) => p.g!.history()));
     return hs.every((h) => h.length >= n) && hs.slice(1).every((h) => sameHistory(h, hs[0]!));
+  };
+  // a move that a player could not play is worth a line, once per distinct text: `playOne` rejects when the game layer refuses the move
+  const seenErrors = new Set<string>();
+  const noteErrors = (m: string): void => {
+    if (m.includes('could not play') && !seenErrors.has(m.replace(/^\S+ /, ''))) {
+      seenErrors.add(m.replace(/^\S+ /, ''));
+      note(m);
+    }
   };
   const drive = async (what: string, timeoutMs: number, done: () => Promise<boolean>): Promise<boolean> => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
-      await playOneEach(rig, () => undefined, count);
+      await playOneEach(rig, noteErrors, count);
       if (await done()) return true;
       await sleep(300);
     }
@@ -364,8 +463,8 @@ async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?:
     return false;
   };
 
-  await drive('clean start', 60_000, agreeAt(2));
-  note(`two plies agreed without a fault (plies ${(await lengths()).join('/')})`);
+  if (started) await drive('clean start', 60_000, agreeAt(2));
+  if (started) note(`two plies agreed without a fault (plies ${(await lengths()).join('/')})`);
 
   let during: Snap[] | null = null;
   const facts: Record<string, string> = {};
@@ -375,11 +474,41 @@ async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?:
       netem: Object.fromEntries(rig.players.map((p) => [p.id, p.netem])),
       pages: Object.fromEntries(rig.players.map((p) => [p.id, p.g!])),
       players: rig.players.map((p) => p.id),
-      victim: pa.id,
+      victim: victim.id,
       facts,
       log: note,
+      contactOf: (of, peer) => byId(of).contacts[peer] ?? null,
+      kill: async (id) => {
+        const p = byId(id);
+        p.down = true; // the controller plays no more for this player, and its page is gone with the container
+        await stopPlayer(id);
+        note(`${id}: container stopped (docker stop)`);
+      },
+      restart: async (id) => {
+        const p = byId(id);
+        await startPlayer(id);
+        note(`${id}: container started (docker start), netem sidecar restarted`);
+        // the browser comes back with the same profile: connect again, wait until the forwarders and the browser answer, load a fresh page and go online
+        let again: Player | null = null;
+        await until(`${id} answers on the DevTools port`, 120_000, async () => {
+          try {
+            again = await connectPersistentPlayer(id);
+            return true;
+          } catch {
+            return false;
+          }
+        }, 1_000);
+        p.browser = again!.browser;
+        p.ctx = again!.ctx;
+        p.page = null;
+        p.netem = again!.netem;
+        await until(`${id} netem agent answers`, 60_000, async () => (await p.netem.clear().then(() => true, () => false)), 1_000);
+        ctx.pages[id] = await freshPage(p); // the proxy of the page that died with the container is replaced
+        p.down = false;
+        note(`${id}: page loaded and online again with the stored profile`);
+      },
     };
-    note(`fault ${fault.name} on for ${fault.windowMs / 1000} s: ${fault.meaning}`);
+    note(`fault ${fault.name} on for ${fault.windowMs / 1000} s${mesh ? ` (victim ${victim.id.toUpperCase()})` : ''}: ${fault.meaning}`);
     // `start` may take time (a fault that clicks and waits): the players keep playing meanwhile
     const started = fault.start(ctx);
     try {
@@ -389,23 +518,27 @@ async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?:
       await fault.stop(ctx);
     }
     note(`fault ${fault.name} off (plies ${(await lengths()).join('/')})`);
-    during = await Promise.all(rig.players.map(snap));
+    during = await Promise.all(live().map(snap));
   }
 
   // a game that is over on both sides cannot recover: stop waiting
   const bothOver = async (): Promise<boolean> => (await Promise.all(rig.players.map(async (p) => ((await p.g!.view()) as View).game?.phase === 'over'))).every(Boolean);
-  const ok = await drive('recovery', recoverMs, async () => (await agreeAt(targetPlies)()) || (await bothOver()));
+  const ok = await drive('recovery', started ? recoverMs : 0, async () => (await agreeAt(targetPlies)()) || (await bothOver()));
   note((await bothOver()) ? 'the game is over on both sides' : ok ? `${targetPlies} plies agreed on both sides` : 'the sides did not reach the target');
   // one more look after a quiet second, so that a state that is about to change is not mistaken for the final one
   await sleep(1_000);
-  if (ai) {
+  if (ai || mesh) {
     // The AI moves on its own after the drivers stop, and a message sent just before the fault ended can still be in a TCP retransmit timer. So wait until both sides are over,
     // or calm with equal histories for 2 s, for at most 20 s; a state that does not settle in that time is what the verdict then reports.
     const t1 = Date.now();
     let since = 0;
     for (;;) {
       const [v, h] = await Promise.all([Promise.all(rig.players.map(async (p) => (await p.g!.view()) as View)), Promise.all(rig.players.map((p) => p.g!.history()))]);
-      const settled = v.every((x) => x.game?.phase === 'over') || (v.every(calm) && h.slice(1).every((x) => sameHistory(x, h[0]!)));
+      // a player whose page shows no game (killed, not resumed) does not count
+      const inGame = v.map((x, i) => [x, h[i]!] as const).filter(([x]) => x.game !== null);
+      // in a game of three people a pause (every player in a game waits at a seat that nobody plays) is a settled state too
+      const paused = mesh !== null && inGame.every(([x]) => x.game?.phase === 'waiting-for-opponent') && inGame.slice(1).every(([, x]) => sameHistory(x, inGame[0]![1]));
+      const settled = paused || inGame.every(([x]) => x.game?.phase === 'over') || (inGame.every(([x]) => calm(x)) && inGame.slice(1).every(([, x]) => sameHistory(x, inGame[0]![1])));
       if (settled) since = since === 0 ? Date.now() : since;
       else since = 0;
       if (since !== 0 && Date.now() - since >= 2_000) break;
@@ -421,13 +554,14 @@ async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?:
   for (const p of rig.players) note(`final ${p.id}: ${final.find((s) => s.player === p.id)!.state}`);
   const verdict = classify(final, targetPlies);
   note(`verdict: ${verdict.class} (${verdict.detail})`);
-  note(`moves played by the two players: ${count.played}; histories hold ${final.map((f) => f.history.length).join(' and ')}`);
+  note(`moves played by the players: ${count.played}; histories hold ${final.map((f) => f.history.length).join(' and ')}`);
   const sent = Object.fromEntries(await Promise.all(rig.players.map(async (p) => [p.id, await p.g!.stats()] as const)));
   note(`messages sent: ${Object.entries(sent).map(([id, x]) => `${id} ${x.sent} (${x.copies} copies)`).join(', ')}`);
 
+  await mesh?.epilogue?.(rig, note, facts, final);
   const restart = fault?.proves === 'desync-restart' || fault?.proves === 'ai-forgery' ? await restartFromCommon(rig, final, Number(facts.forgedPly), note, count, fault.proves === 'ai-forgery') : null;
 
-  await pa.g!.leave().catch(() => undefined);
+  for (const p of mesh ? rig.players : [pa]) await p.g!.leave().catch(() => undefined); // in a game of three people one LEAVE ends the game of all; the others only clear a stored game
   await sleep(500);
   // the AI seat owns every ply whose number is the seat modulo three (spec, "Seat binding": the seat of a ply is the ply modulo the player count)
   const aiSeat = ai ? ((3 - ai.guestSeat) as Seat) : null;
@@ -435,7 +569,8 @@ async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?:
   const aiStats = Object.fromEntries(await Promise.all(rig.players.map(async (p) => [p.id, await p.g!.aiStats()] as const)));
   if (ai) note(`AI driver: ${Object.entries(aiStats).map(([id, x]) => `${id} asked ${x.asked}, answered ${x.answered}`).join('; ')}; the histories hold ${final.map((f) => aiMovesIn(f.history)).join(' and ')} AI moves`);
   const outcome: Outcome = {
-    scenario: name, fault: fault?.name ?? null, ai: ai && aiSeat !== null ? { ...ai, aiSeat, aiMoves: aiMovesIn(final[0]!.history) } : null, aiStats,
+    scenario: name, fault: fault?.name ?? null, ai: ai && aiSeat !== null ? { ...ai, aiSeat, aiMoves: aiMovesIn(final[0]!.history) } : null,
+    mesh: mesh ? { guests: [guests[0]!.id, guests[1]!.id], victim: victim.id } : null, aiStats,
     targetPlies, timeline, facts, played: count.played, sent, restart, during, final, verdict,
   };
   const dir = `/results/${rig.runId}`;

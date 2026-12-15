@@ -37,6 +37,17 @@ let duplicateEvery = 0;
 const sendStats = { sent: 0, copies: 0 };
 /** The newest session, not wrapped: `playForged` sends on it past the counters. */
 let lastSession: { send(b: Uint8Array): Promise<void> } | null = null;
+/** The newest session of each contact, not wrapped: a game of three people has two, and `equivocate` sends on one of them past the counters. */
+const sessionOf = new Map<string, { send(b: Uint8Array): Promise<void> }>();
+/** Contacts whose link this side silences: `mute` drops what this side sends and what it receives on that contact's sessions (`muteLink`); `dropSend` drops only what it sends. */
+const mute = new Set<string>();
+const dropSend = new Set<string>();
+/** How many messages the page dropped for `mute` and `dropSend`, outgoing and incoming. */
+const dropStats = { out: 0, in: 0 };
+/** The contact (the lead guest) whose next START this side also answers with a `connect` of its own on another session ID (`glareWith`, once): both guests connect to each other at once. */
+let glareWith: string | null = null;
+/** Sessions of the glare: what happened to each (`events` carries the same lines). */
+const glareLog: string[] = [];
 /** While true, `playOne` plays nothing: a fault that needs this side on turn and quiet (`forced-desync`) holds it. */
 let held = false;
 /** While true, `chooseMove` (the AI seat of a game that this side hosts) does not answer: the AI "thinks", so a test can act while the AI seat is on turn. */
@@ -59,12 +70,17 @@ window.addEventListener('unhandledrejection', (e) => errors.push(`rejection: ${S
 
 /** The online instance as the game layer sees it, with `send` of every session repeated `copies` times; everything else passes through. */
 function withCopies(o: OnlineCore): unknown {
-  const wrap = <S extends { send(b: Uint8Array): Promise<void> }>(s: S): S => {
+  const wrap = <S extends { contactId: string; send(b: Uint8Array): Promise<void>; onMessage(l: (b: Uint8Array) => void): () => void }>(s: S): S => {
     lastSession = s;
+    sessionOf.set(s.contactId, s);
     return new Proxy(s, {
       get(t, k) {
         if (k === 'send') {
           return async (b: Uint8Array): Promise<void> => {
+            if (mute.has(t.contactId) || dropSend.has(t.contactId)) {
+              dropStats.out++;
+              return;
+            }
             sendStats.sent++;
             const extra = Math.max(0, copies - 1) + (duplicateEvery > 0 && sendStats.sent % duplicateEvery === 0 ? 1 : 0);
             await t.send(b);
@@ -74,11 +90,19 @@ function withCopies(o: OnlineCore): unknown {
             }
           };
         }
+        if (k === 'onMessage') {
+          return (l: (b: Uint8Array) => void): (() => void) =>
+            t.onMessage((b) => {
+              if (mute.has(t.contactId)) dropStats.in++;
+              else l(b);
+            });
+        }
         const v = (t as Record<string | symbol, unknown>)[k];
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
   };
+  const connect = async (...a: Parameters<OnlineCore['connect']>) => wrap(await o.connect(...a));
   return {
     state: () => o.state(),
     subscribe: (l: Parameters<OnlineCore['subscribe']>[0]) => o.subscribe(l),
@@ -86,8 +110,30 @@ function withCopies(o: OnlineCore): unknown {
     probe: (c: string) => o.probe(c),
     sendAppSignal: (...a: Parameters<OnlineCore['sendAppSignal']>) => o.sendAppSignal(...a),
     onAppSignal: (l: Parameters<OnlineCore['onAppSignal']>[0]) => o.onAppSignal(l),
-    expectOffer: (...a: Parameters<OnlineCore['expectOffer']>) => o.expectOffer(...a),
-    connect: async (...a: Parameters<OnlineCore['connect']>) => wrap(await o.connect(...a)),
+    expectOffer: (...a: Parameters<OnlineCore['expectOffer']>) => {
+      o.expectOffer(...a);
+      if (glareWith !== null && a[0] === glareWith) {
+        // the modified guest: in the same moment it also connects to the lead guest, on a session ID of its own (the lead guest's session ID names a live session on both sides, which
+        // P4 drops; two different IDs are what a real glare looks like)
+        const [contactId] = a;
+        glareWith = null; // once: a collision of the two first attempts, not a standing attack
+        const own = crypto.getRandomValues(new Uint8Array(16));
+        glareLog.push(`${Date.now() - t0} ms: START honoured for ${contactId.slice(0, 6)}; also calling connect, own session ${[...own.slice(0, 4)].map((x) => x.toString(16).padStart(2, '0')).join('')}`);
+        void (async () => {
+          try {
+            const s = await connect(contactId, own);
+            note('glare', `own connect started (session ${s.state().kind})`);
+            s.onState((st) => {
+              glareLog.push(`${Date.now() - t0} ms: own session ${st.kind}${st.kind === 'closed' ? ` (${st.reason})` : st.kind === 'failed' ? ` (${st.cause})` : ''}`);
+              note('glare', `own session: ${st.kind}${st.kind === 'closed' ? ` ${st.reason}` : ''}`);
+            });
+          } catch (e) {
+            glareLog.push(`${Date.now() - t0} ms: own connect threw ${String(e).slice(0, 120)}`);
+          }
+        })();
+      }
+    },
+    connect,
     onIncomingSession: (l: (s: never) => void) => o.onIncomingSession((s) => l(wrap(s) as never)),
     retryNow: () => o.retryNow(),
   };
@@ -202,10 +248,32 @@ const G = {
   reconnect(): void {
     games.reconnect();
   },
-  /** "Rebuild connection" (R13): in every live phase. */
-  rebuild(): void {
-    games.rebuild();
+  /** "Rebuild connection" (R13): in every live phase. In a game of three people `contactId` names the link; without it every link. */
+  rebuild(contactId?: string): void {
+    games.rebuild(contactId);
   },
+  /** "Resume" of a suspended game (a click handler in the app); rejects when there is no such game. */
+  async resume(gameId: string): Promise<void> {
+    await games.resume(gameId);
+  },
+  /** A game of three people: this side on seat 0, `guestB` on seat 1 (the lead guest) and `guestC` on seat 2. */
+  challengeMesh: (guestB: string, guestC: string) =>
+    games.challenge({ variant: VARIANT, seats: [{ kind: 'me' }, { kind: 'contact', contactId: guestB }, { kind: 'contact', contactId: guestC }], start: [] }),
+  /** Any seating, as the dialog "Continue this game?" sends it: `seats` are `me`, a contact ID or `ai`; `start` is the start position. */
+  challengeSeats: (seats: readonly string[], start: readonly number[]) =>
+    games.challenge({ variant: VARIANT, seats: seats.map((x): SeatChoice => (x === 'me' ? { kind: 'me' } : x === 'ai' ? { kind: 'ai', strength: 2 } : { kind: 'contact', contactId: x })), start }),
+  /** Silences the link to a contact in both directions (`on`): nothing this side sends on it leaves, nothing it receives on it arrives. No close, no error: the middlebox case for one link. */
+  muteLink(contactId: string, on: boolean): void {
+    if (on) mute.add(contactId);
+    else mute.delete(contactId);
+  },
+  /** What `muteLink` dropped so far: messages not sent (`out`) and not delivered (`in`). */
+  dropStats: (): { out: number; in: number } => ({ ...dropStats }),
+  /** From now on this page, when it honours a START of that contact (the lead guest), also connects to it on a session ID of its own: both guests call `connect` at once (spec, "Glare on the guest link"); the link to the host stays honest. `null` ends it. */
+  setGlare(contactId: string | null): void {
+    glareWith = contactId;
+  },
+  glareLog: (): string[] => [...glareLog],
   /** The sender-side retry: from now on this side sends every game message `n` times (1 restores the normal behaviour). */
   setCopies(n: number): void {
     copies = n;
@@ -241,6 +309,28 @@ const G = {
     const ply = controller.state.history.length;
     await games.playLocal(genuine);
     await lastSession.send(encodeMessage({ type: 'move', ply, move: forged, help: 0 }));
+    return { ply, genuine, forged };
+  },
+  /**
+   * The test build of the equivocation (spec, "Merge with two peers", Limits): this side, on turn in a game of three people, plays its first legal move and sends it to every
+   * co-player but `towards`; to `towards` it sends its second legal move for the same ply instead. Both MOVEs come from the owner of the seat on the owner's link, so a receiver
+   * has no row of the MOVE table that rejects either. Returns null when it is not this side's turn in `playing`, or when there is no second legal move or no session to `towards`.
+   */
+  async equivocate(towards: string): Promise<{ ply: number; genuine: number; forged: number } | null> {
+    const g = games.view().game;
+    const raw = sessionOf.get(towards);
+    if (g === null || g.phase !== 'playing' || g.players !== 3 || g.turn !== 'local' || raw === undefined) return null;
+    if (controller.state.sideToMove !== g.localSeat) return null;
+    const [genuine, forged] = controller.state.legal;
+    if (genuine === undefined || forged === undefined) return null;
+    const ply = controller.state.history.length;
+    dropSend.add(towards);
+    try {
+      await games.playLocal(genuine);
+    } finally {
+      dropSend.delete(towards);
+    }
+    await raw.send(encodeMessage({ type: 'move', ply, move: forged, help: 0 }));
     return { ply, genuine, forged };
   },
   /**

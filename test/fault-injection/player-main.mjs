@@ -10,6 +10,8 @@
 import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { chromium } from '/opt/fi/node_modules/playwright/index.mjs';
 
 const { WEB_TARGET, SIGNAL_TARGET, PLAYER_IP, PLAYER_NAME } = process.env;
 for (const [k, v] of Object.entries({ WEB_TARGET, SIGNAL_TARGET, PLAYER_IP, PLAYER_NAME })) if (!v) throw new Error(`${k} is not set`);
@@ -62,12 +64,29 @@ server.on('upgrade', (req, client, head) => {
 });
 server.listen(8787, '127.0.0.1');
 
+// The persistent browser of the games of three people (three-player.spec.ts): one Chromium with a profile in /profile, which survives `docker stop` and `docker start` of this container
+// (the writable layer stays), so that a player that is killed and restarted still has its identity, its contacts and its stored games. The controller connects over the Chrome DevTools
+// Protocol (port 9222); the browser itself listens on loopback only, and the forwarder below carries port 9222 to it. The Playwright server below stays as it was for the other specs.
+const PROFILE = '/profile';
+mkdirSync(PROFILE, { recursive: true });
+for (const f of readdirSync(PROFILE, { withFileTypes: true }).filter((e) => /^Singleton/.test(e.name))) rmSync(`${PROFILE}/${f.name}`, { force: true }); // a lock of the killed process
+net
+  .createServer((client) => {
+    const up = net.connect(9223, '127.0.0.1');
+    track(client, up);
+    client.pipe(up);
+    up.pipe(client);
+  })
+  .listen(9222, '0.0.0.0');
+const persistent = await chromium.launchPersistentContext(PROFILE, { headless: true, args: ['--remote-debugging-port=9223', '--remote-debugging-address=127.0.0.1'] });
+
 // the Playwright server: the browser runs in this container, so its traffic leaves through this container's interface
 const child = spawn(process.execPath, ['/opt/fi/node_modules/playwright/cli.js', 'run-server', '--port', '3000', '--host', '0.0.0.0'], { stdio: 'inherit' });
-console.log(`player ${PLAYER_NAME}: forwarders on 127.0.0.1:8080 and :8787, Playwright server on :3000`);
+console.log(`player ${PLAYER_NAME}: forwarders on 127.0.0.1:8080 and :8787, Playwright server on :3000, persistent browser on :9222`);
 const stop = (sig) => () => {
   for (const s of open) s.destroy();
   child.kill(sig);
+  void persistent.close().catch(() => undefined);
 };
 process.on('SIGTERM', stop('SIGTERM'));
 process.on('SIGINT', stop('SIGINT'));

@@ -105,7 +105,7 @@ services:
     environment: { NETEM_PROBE_HOST: link-b }
     depends_on: [player-b]
 
-  # the third player exists only with `--three` (profile `three`); the three-player scenarios are stubs until the game supports three players
+  # the third player exists only with `--three` (profile `three`); `run.zsh three` and `run.zsh all` start it (the games of three people)
   player-c:
     <<: *player
     profiles: [three]
@@ -134,9 +134,13 @@ services:
       FI_RUN_ID: ${FI_RUN_ID:-local}
       FI_SCOPE: ${FI_SCOPE:-smoke}
       FI_FAULTS: ${FI_FAULTS:-}
+      FI_COMPOSE_PROJECT: stern-halma-fault-injection
     volumes:
       - ./controller:/opt/fi/controller:ro
       - ./results:/results
+      # The Docker socket, for the scenario "a player is killed and restarted" (docker stop and start of a player's container): controller/lib/docker.ts speaks the Engine API
+      # over it and allows only the containers player-X and netem-X of this project. Whoever holds the socket controls the Docker engine, so only the controller gets it.
+      - /var/run/docker.sock:/var/run/docker.sock
     networks: [ctl]
 
 networks:

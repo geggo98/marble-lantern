@@ -9,6 +9,8 @@
 #   run.zsh scenario NAME...        run the named faults only, in a game of two (names: see README.md)
 #   run.zsh ai [NAME...]            run the game of three with the AI seat (two browsers plus the host's AI): every AI scenario, or the named ones
 #                                   (lossy-5, blackhole-10s+rebuild, duplicate-20, forged-ai-move)
+#   run.zsh three [NAME...]         run the game of three people (three browsers a, b and c, a mesh of three sessions): every scenario, or the named ones
+#                                   (names: see controller/lib/mesh.ts, `MESH_SCENARIO_NAMES`); starts player c if it is not up
 #   run.zsh netem a|b|c apply PROFILE | clear | show | profiles    change the interface of one player by hand
 #   run.zsh status                  show the containers
 #
@@ -41,10 +43,12 @@ need_docker() {
 # a player's service names: a and b always, c with --three
 typeset -a ENV_SERVICES=(signal web toxiproxy player-a player-b netem-a netem-b)
 
+# $1: the scope of the run; `three` and `all` also need player c and its netem sidecar
 stack_up() {
-  local -a running
-  running=(${(f)"$(dc ps --status running --services 2>/dev/null)"})
-  local s; for s in $ENV_SERVICES; do (( ${running[(Ie)$s]} )) || return 1; done
+  local -a running need=($ENV_SERVICES)
+  [[ ${1:-} == (three|all) ]] && need+=(player-c netem-c)
+  running=(${(f)"$(dc --profile three ps --status running --services 2>/dev/null)"})
+  local s; for s in $need; do (( ${running[(Ie)$s]} )) || return 1; done
   return 0
 }
 
@@ -72,10 +76,17 @@ known_ai_scenarios() {
   perl -ne 'if (/AI_SCENARIO_NAMES = \[(.*?)\]/) { my $l = $1; print "$_\n" for $l =~ /\x27([^\x27]+)\x27/g }' $HERE/controller/lib/ai-seat.ts
 }
 
-# $1 scope (smoke, ai or all), $2 comma-separated fault names or empty
+# the names of the scenarios of three people, read from lib/mesh.ts (one line: MESH_SCENARIO_NAMES = ['a', 'b', ...] as const)
+known_mesh_scenarios() {
+  perl -ne 'if (/MESH_SCENARIO_NAMES = \[(.*?)\]/) { my $l = $1; print "$_\n" for $l =~ /\x27([^\x27]+)\x27/g }' $HERE/controller/lib/mesh.ts
+}
+
+# $1 scope (smoke, ai, three or all), $2 comma-separated fault names or empty
 run_controller() {
   need_docker
-  stack_up || cmd_up
+  if ! stack_up $1; then
+    if [[ $1 == (three|all) ]]; then cmd_up --three; else cmd_up; fi
+  fi
   local id; id=$(date -u +%Y%m%dT%H%M%SZ)
   print -r -- "run.zsh: run $id, scope $1${2:+, faults $2}" >&2
   local rc=0
@@ -119,6 +130,10 @@ case $cmd in
             (( ${#known_ai} )) || die "could not read the AI scenario names from controller/lib/ai-seat.ts" 2
             for n in "$@"; do (( ${known_ai[(Ie)$n]} )) || die "unknown AI scenario '$n' (known: ${(j:, :)known_ai})" 2; done
             run_controller ai "${(j:,:)@}" ;;
+  three)    local -a known_three=(${(f)"$(known_mesh_scenarios)"}) n
+            (( ${#known_three} )) || die "could not read the scenario names from controller/lib/mesh.ts" 2
+            for n in "$@"; do (( ${known_three[(Ie)$n]} )) || die "unknown scenario of three people '$n' (known: ${(j:, :)known_three})" 2; done
+            run_controller three "${(j:,:)@}" ;;
   netem)    cmd_netem "$@" ;;
   status)   need_docker; dc --profile three ps ;;
   -h|--help|help) usage ;;

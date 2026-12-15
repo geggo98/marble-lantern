@@ -18,6 +18,12 @@ export interface FaultContext {
   victim: PlayerId;
   /** The harness page of each player (`window.G`), for faults that act on the page and not on the wire. */
   pages: Partial<Record<PlayerId, Remote>>;
+  /** The contact ID that player `of` holds for player `peer`, or null (a game of three people: the pairing made all three pairs). */
+  contactOf(of: PlayerId, peer: PlayerId): string | null;
+  /** `docker stop` of a player's container (and its netem sidecar), through lib/docker.ts: the controller plays no more for that player until `restart`. */
+  kill(id: PlayerId): Promise<void>;
+  /** `docker start` of that container and a fresh page of its persistent browser, online again with the stored profile. */
+  restart(id: PlayerId): Promise<void>;
   /** What a fault measured while it ran, by name; the test reads it afterwards. */
   facts: Record<string, string>;
   log(line: string): void;
@@ -27,15 +33,17 @@ export interface Fault {
   name: string;
   /** What the fault does on the wire and which real-world case it stands for. */
   meaning: string;
-  layer: 'netem' | 'toxiproxy' | 'page';
+  layer: 'netem' | 'toxiproxy' | 'page' | 'docker';
   /**
    * What the scenario has to show beyond the two standard tests ("no silent divergence", "recovers and plays on"):
    * `no-double-processing`  both histories are equal and their length equals the number of moves the players played, and the fault really sent copies;
    * `desync-restart`       the game ends with `desync` on both sides, and a new game starts from the common position and plays on. The two standard tests do
    *                        not apply to such a fault (a desynced game does not recover), so only its own test runs.
    * `ai-forgery`           like `desync-restart` in a game of three with the AI seat; the new game seats the AI where the guest sat and the guest where the AI sat.
+   * `kill-restart`         a game of three people: one player's container is stopped and started; what the others show, what the restarted player shows, and the game with the AI afterwards.
+   * `equivocation`         a game of three people: a modified guest sends two different moves of one ply to its two co-players (spec, residual risk F1).
    */
-  proves?: 'no-double-processing' | 'desync-restart' | 'ai-forgery';
+  proves?: 'no-double-processing' | 'desync-restart' | 'ai-forgery' | 'kill-restart' | 'equivocation';
   /** How long the fault stays on while the players keep playing. */
   windowMs: number;
   start(ctx: FaultContext): Promise<void>;
@@ -336,12 +344,15 @@ export const FORGED_AI_MOVE: Fault = {
   },
 };
 
-/** The click of the victim on "Rebuild connection" (R13) and the check, 5 s later, whether the game left `playing`. Fact `leftPlaying`. */
-async function clickRebuild(ctx: FaultContext): Promise<void> {
+/**
+ * The click of the victim on "Rebuild connection" (R13) and the check, 5 s later, whether the game left `playing`. Fact `leftPlaying`.
+ * In a game of three people `contactId` names the link; without it every link of the victim is rebuilt.
+ */
+export async function clickRebuild(ctx: FaultContext, contactId?: string): Promise<void> {
   const g = ctx.pages[ctx.victim]!;
   const clickAt = await g.now();
-  await g.rebuild();
-  ctx.log(`${ctx.victim}: clicked "Rebuild connection" (page time ${clickAt} ms)`);
+  await g.rebuild(contactId);
+  ctx.log(`${ctx.victim}: clicked "Rebuild connection"${contactId === undefined ? '' : ' for one link'} (page time ${clickAt} ms)`);
   await sleep(5_000);
   const after = (await g.events()).filter((e) => e.kind === 'game' && e.at >= clickAt);
   const left = after.find((e) => !e.text.startsWith('playing'));

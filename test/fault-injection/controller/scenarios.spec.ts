@@ -13,6 +13,7 @@ import { Toxi } from './lib/clients.ts';
 import { ALL_FAULTS, faultByName } from './lib/faults.ts';
 import { applyExpectedFailure, expectedFailures } from './lib/expected.ts';
 import { allAiTitles } from './lib/ai-seat.ts';
+import { allMeshTitles } from './lib/mesh.ts';
 import { APP_ORIGIN, connectPlayer, pair, resetFaults, runScenario, type Outcome, type Player, type Rig, type Snap } from './lib/rig.ts';
 
 /** `smoke` runs these four (the first two are the pass-today scenarios; the last two carry the expected failures of R13); `all` runs every fault of lib/faults.ts. run.zsh sets FI_SCOPE. */
@@ -62,6 +63,7 @@ test('expected-failures.json names only tests that exist', () => {
     if (f.proves === 'no-double-processing') titles.add(`${f.name}: no double processing`);
   }
   for (const t of allAiTitles()) titles.add(t); // the tests of ai-seat.spec.ts
+  for (const t of allMeshTitles()) titles.add(t); // the tests of three-player.spec.ts
   for (const e of expectedFailures()) expect(titles, `unknown test in expected-failures.json: ${e.test}`).toContain(e.test);
 });
 

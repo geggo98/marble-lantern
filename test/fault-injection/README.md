@@ -1,6 +1,6 @@
 # Fault-injection suite for the online mode
 
-**TL;DR:** This suite runs the real signalling Worker (`signal/`, relay mode `ws`, under `wrangler dev`) and the built web app in Docker. It drives two Chromium players through pairing and an online game, and degrades the network between them with named faults. Run `test/fault-injection/run.zsh smoke` for a three-minute check after the first image build. It exits 0 when every test behaves as `test/fault-injection/controller/expected-failures.json` lists it. That list is empty since 2026-12-15: the R13 slice (a retry is harmless, "Rebuild connection" works in every live phase) and the R14 slice (a desynced game restarts from the common position) exist, and every scenario passes. A second set of scenarios plays a game of three, two browsers plus the host's AI (`run.zsh ai`). Limits: Chromium on Linux only, two browsers, a fake engine, no WebKit and no iPhone; a game of three browsers is not tested.
+**TL;DR:** This suite runs the real signalling Worker (`signal/`, relay mode `ws`, under `wrangler dev`) and the built web app in Docker. It drives two Chromium players through pairing and an online game, and degrades the network between them with named faults. Run `test/fault-injection/run.zsh smoke` for a three-minute check after the first image build. It exits 0 when every test behaves as `test/fault-injection/controller/expected-failures.json` lists it. The R13 slice (a retry is harmless, "Rebuild connection" works in every live phase) and the R14 slice (a desynced game restarts from the common position) exist, and every scenario of the game of two passes. A second set plays a game of three, two browsers plus the host's AI (`run.zsh ai`). A third set plays a game of three people, three browsers a, b and c (`run.zsh three`): wire faults, one silenced link, a player whose container is stopped and started, a glare on the guest link, and a forged move sent to two co-players (equivocation). The list of expected failures holds four tests since 2026-12-15, all from that third set: a stored game of three people does not exist yet, and a glare that the non-lead guest wins leaves the guest link dead (see "Game of three people"). Limits: Chromium on Linux only, a fake engine, no WebKit and no iPhone.
 
 ## What the suite does
 
@@ -11,7 +11,8 @@ player-a ── net-a ──┐                           ┌── web      sta
 player-b ── net-b ──┼── toxiproxy ── back ──────┤
 player-c ── net-c ──┘   (one proxy per player)  └── signal   wrangler dev --local, RELAY_MODE ws
      │  netem sidecar per player: `tc netem` on that player's interface
-controller ── ctl ── Playwright servers :3000, netem agents :9000, toxiproxy API :8474
+controller ── ctl ── Playwright servers :3000, persistent browsers :9222, netem agents :9000, toxiproxy API :8474
+           └── /var/run/docker.sock (only for `docker stop` and `start` of the player containers)
 ```
 
 Three layers cause faults:
@@ -35,12 +36,13 @@ Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to us
 
 | Command | What it does |
 |---|---|
-| `up [--three]` | Builds the images if needed and starts signal, web, toxiproxy, and players a and b (c with `--three`). |
+| `up [--three]` | Builds the images if needed and starts signal, web, toxiproxy, and players a and b (c with `--three`; `three` and `all` start c by themselves). |
 | `down` | Removes every container and network of the stack. |
 | `build` | Builds the images only. |
 | `smoke` | Runs the smoke scenarios (3.0 minutes of tests on 2026-12-15); starts the stack if it is not up. |
-| `all` | Runs every scenario of the game of two and of the game of three with the AI seat (14.2 minutes of tests on 2026-12-15, 47 passed and 10 stubs skipped). |
+| `all` | Runs every scenario: the game of two, the game of three with the AI seat and the game of three people (40.9 minutes of tests on 2026-12-15: 99 passed and 4 expected failures). |
 | `ai [NAME...]` | Runs the game of three with the AI seat: every AI scenario, or the named ones (`lossy-5`, `blackhole-10s+rebuild`, `duplicate-20`, `forged-ai-move`); 3.1 minutes on 2026-12-15. |
+| `three [NAME...]` | Runs the game of three people (three browsers): every scenario of `controller/lib/mesh.ts` (`MESH_SCENARIO_NAMES`), or the named ones. 26.9 minutes of tests on 2026-12-15: 52 passed, 4 expected failures. |
 | `scenario NAME...` | Runs the named faults only. |
 | `netem a\|b\|c apply PROFILE`, `clear`, `show`, `profiles` | Sets a netem profile by hand on one player, for example `run.zsh netem a apply lossy-5`. |
 | `status` | Shows the containers. |
@@ -129,9 +131,32 @@ The runner waits up to 20 s after the drivers stop until both sides are `over`, 
 
 **Check that the AI tests can fail.** On 2026-12-15 two lines in `web/src/online/game/match.ts` were changed temporarily and the image rebuilt: the answer to a copy of a MOVE (the `copy` row of `moveVerdict`) became REJECT `wrong-ply`, and the line `if (c.owner[seat] !== c.peer) return reject('not-your-turn')` was deleted. `AI seat, duplicate-20: recovers and plays on` then failed with `A over(desync/peer-reported), 7 plies; B over(desync/wrong-ply), 7 plies; histories equal`, the `no double processing` test with `the game was not cut short`, and `forged-ai-move` with `player a names the cause`. Both changes were reverted.
 
-### Three people
+### Game of three people
 
-`three-player.spec.ts` holds a stub for each wire-level fault that the AI scenarios do not cover and one for the mesh drop. Each stub skips with the reason that a game of three browsers does not exist yet (step 3 of the spec). The summary lists them. `run.zsh up --three` already starts player c with its own network, proxy and netem sidecar.
+The file `three-player.spec.ts` plays a game of three people with three browsers (step 3 of `docs/plans/2026-12-14-online-help-and-three-players.spec.md`): player a hosts on seat 0, player b is the lead guest on seat 1, player c is on seat 2, and the three sessions of the mesh run over the `ws` relay. Every pair of players is a contact of the other pair (`pairAll` pairs a-b, a-c and b-c with the SAS codes). The three players use the persistent browser of `player-main.mjs`, a Chromium with a profile in `/profile` that the controller reaches over the DevTools protocol (port 9222). The profile survives `docker stop`, so a player that is killed and restarted keeps its identity and its contacts; the controller wipes the profile of the app origin at the start of each run. Each scenario plays 12 plies; the seat of a ply is the ply modulo three, and every count comes from the controller. The controller never computes an expected value from the code under test.
+
+Tests per standard scenario: `no silent divergence`, `recovers and plays on`, and `no double processing, every seat shows the right players` (equal histories as long as the number of moves the three players played, the seats and the levels each side shows). Scenarios that click "Rebuild connection" also have `the click replaces the session at once`.
+
+| Scenario | What happens | Time of the first test |
+|---|---|---|
+| `lossy-5`, `jitter-300`, `reorder`, `dup-20` | The netem fault of the game of two on all three players. | 1.0 to 1.1 min |
+| `duplicate-20` | Every player sends every 5th game message twice for 20 s (R13). | 56 s |
+| `blackhole-10s+rebuild` | c loses its interface for 10 s (both its links); 1 s into it c clicks "Rebuild connection" for every link. | 1.1 min |
+| `link-blackhole-10s+rebuild` | One link only: the page of a silences its link to c in both directions for 10 s, with no close and no error (a netem fault would hit both links of a player). 1 s into it a rebuilds that link (`rebuild(contactId)`). | 59 s |
+| `flap` | The link of the lead guest b to the signalling service goes down and up every 5 s for 30 s. | 1.9 min |
+| `blackhole-10s`, `reset-signal`, `halfopen`, `asym`, `blackhole-10s+unconfirmed+rebuild` | The wire faults of the game of two with one victim (c, b, b, c, and a for the last). | 0.8 to 1.7 min |
+| `killed-and-restarted` | The container of c is stopped (`docker stop`, through the Docker socket) after 6 plies and started again 30 s later; the browser comes back with its profile. Then a ends the game by hand ("End game") and challenges b with the AI on seat 2 from the position. | 2.2 min |
+| `glare-lead-smaller`, `glare-lead-larger` | No wire fault. The guest on seat 2 is a modified build that also calls `connect` to the lead guest, on a session ID of its own, when it honours the lead guest's START (once): both guests connect at once. The controller picks the seats so that the lead guest's fingerprint is the smaller (`glare-lead-smaller`) or the larger of the two. | 48 s; 5.1 min |
+| `equivocation` | The modified lead guest b sends move 1 of ply L to a and move 2 of ply L to c. Nobody moves for 6 s. Then a rebuilds its link to c, and the new SYNC compares the two honest histories. | 59 s |
+| `equivocation-play-on` | As `equivocation`, but the three players play on for 12 s on the diverged boards before the compare. | 1.2 min |
+
+What the suite measured on 2026-12-15, against the HEAD of that day:
+
+- **The wire faults.** All of them pass the three standard tests. The three histories are equal and have as many plies as the players played; `lossy-5` reached 26 plies in its 30 s window with 43, 43 and 42 messages sent.
+- **One link, one player, rebuild.** After the click, the game leaves `playing` within 5 ms (`waiting-for-opponent`, cause `lost`), and all three sides play on to 12 plies after the window ends (`blackhole-10s+rebuild`, `link-blackhole-10s+rebuild`). The silenced link dropped 1 message (`{"out":0,"in":1}`): the click closes the session at once, so almost nothing is sent on it.
+- **A killed player.** The spec's table "A player drops" holds. After the kill at 6 plies, a and b played on to 8 plies, stopped there because ply 8 is on the turn of seat 2, and showed `waiting-for-opponent(lost)` with equal histories. No AI took over. After `docker start`, the browser of c came back with its identity and contacts, but `listGames()` returned `[]`, so there was nothing to resume: `killed-and-restarted: after Go online and Resume all three histories are equal` is an expected failure. Reason: the stored record of a game of three people is a later step (`web/src/online/game/mesh-game.ts:13`, criterion 32 of the spec). The route that the spec offers for the player who never comes back works: a left the game, b showed `over(opponent-left)`, a challenged b with the AI on seat 2 from the position of 8 plies, b accepted, and both played on to 15 plies with equal histories and the level `ai` (2) on every move of seat 2.
+- **Glare on the guest link.** When the lead guest's fingerprint is the smaller one (`glare-lead-smaller`), the modified guest's own session closes with `glare` within 4 ms and the game plays 12 plies. When the modified guest's fingerprint is the smaller one (`glare-lead-larger`), P4 keeps the modified guest's session (it opened 14.8 s into the run; that the lead guest's own session yielded is inferred from `transport/acceptance.ts:165-166`, not logged) and the game never starts: the guest link stays down on both guests for 300 s, the host shows `starting`, and at the start deadline the lead guest ends `not-started/start-failed` and the other two `not-started/opponent-cancelled`. Three expected failures hold this. The code path: `transport/index.ts:268` hands the responder session to the listeners; `game/mesh-game.ts:499-504` (`onIncomingSession`) returns false because the initiator of a link has no `expected` session ID, and `game/runner.ts:1477-1484` ignores the session without closing it; the live session then blocks the lead guest's next offer (`transport/acceptance.ts:144`, `liveWithContact`) and its next `connect` (`transport/index.ts:423`, 'too many sessions'). The spec says only that P4 keeps the smaller fingerprint's session ("The mesh", "Glare on the guest link"); it does not say that the game continues. No honest build calls `connect` on the guest link, so the case needs a modified guest, who could stop the game anyway by not answering.
+- **Equivocation.** The outcome is the one that the spec accepts as a residual risk ("Merge with two peers", Limits; finding F1). Both MOVEs passed every row of the MOVE table: nobody sent a REJECT and no side showed `over`. After the forged ply 7, a held move 11062 at index 7 and c held move 13622; a showed `playing` with seat 2 on turn, c showed `playing(local)`: two calm sides with different histories, which is what the spec says, until they compare. The compare (a clicks "Rebuild connection" for its link to c) took 8.8 s to end the game: `over(desync/conflict)` on a, b and c, common ply 7 on all three, as the spec says. In `equivocation-play-on`, c then played move 9519 on its own board at ply 8, a played 256, b played 7979; c rejected a's MOVE for ply 9 as illegal on its board (`over(desync/illegal-move)`), a ended with `conflict` and b with `peer-reported/illegal-move`, and the three sides computed different common plies: 0 on a and on c, 7 on b. The spec allows this ("Confirmed ply and common position", Limits: the common ply comes from compared histories only, and a and c never compared any); a restart "from the common position" starts from move 0 on a and c and from ply 7 on b. This is a divergence between the sides' common plies, not a failure of the statement of the residual risk. It is recorded, not hidden.
 
 ## Add a scenario
 
@@ -140,6 +165,8 @@ The runner waits up to 20 s after the drivers stop until both sides are `over`, 
 3. For another fault, add an object to `FAULTS` with `name`, `meaning`, `layer`, `windowMs`, `start(ctx)` and `stop(ctx)`. `ctx` gives the toxiproxy client (`ctx.toxi`), the netem agents (`ctx.netem`), the harness pages (`ctx.pages`), the victim, and `ctx.facts` for measurements. `stop` must undo everything `start` did, also when `start` failed.
 4. Run `run.zsh scenario name`. The controller sources are mounted, so no rebuild is needed; a change to `netem.zsh` needs none either. A change to `test/fault-injection/harness/game.ts` needs `run.zsh up` (it rebuilds the web image).
 5. If the new test fails for a known reason, add an entry to `test/fault-injection/controller/expected-failures.json`. Give the measurement and what must exist before the test can pass. Add the fault to `SMOKE_FAULTS` in `scenarios.spec.ts` only if it must run in the three-minute check. A fault can set `proves` (`no-double-processing`, `desync-restart` or `ai-forgery`) to get the extra test above. A scenario for the game with the AI seat: add the name to `AI_SCENARIO_NAMES` in `test/fault-injection/controller/lib/ai-seat.ts` (one line, `run.zsh` reads it) and, for a new fault, `aiFault` there; the harness page offers `aiHold` and `playForgedAi` for the AI. For a fault of the layer `page`, the harness page offers `setCopies`, `setDuplicateEvery`, `hold` (stops `playOne` of that side), `playForged` and `rebuild`.
+
+A scenario for the game of three people: add the name to `MESH_SCENARIO_NAMES` in `test/fault-injection/controller/lib/mesh.ts` (one line, `run.zsh` reads it) and a `case` to `meshScenario` there: a fault of `lib/faults.ts` or `lib/mesh.ts`, the victim, and what a modified build does (`setup`, `epilogue`). A scenario with its own assertions gets its tests in `three-player.spec.ts`; the standard three tests need nothing more. The harness page offers `challengeMesh`, `muteLink`, `setGlare`, `equivocate`, `resume` and `rebuild(contactId)` for the faults of the three players, and `FaultContext` offers `contactOf`, `kill` and `restart`.
 
 ## How it works, and why
 
@@ -150,18 +177,19 @@ The runner waits up to 20 s after the drivers stop until both sides are `over`, 
 
 ## Rules of this directory
 
-Origin of all three rules: the request that created this suite (2026-12-15), plus [the supply-chain policy](../../docs/supply-chain.md) for the second.
+Origin of all four rules: the request that created this suite (2026-12-15), plus [the supply-chain policy](../../docs/supply-chain.md) for the second.
 
 - **Run `tc` only inside the netem containers.** Rationale: a qdisc on the host's interface would degrade the developer's own network. Limits: `netem.zsh` runs on the host only to call `docker compose exec`; `run.zsh netem` does exactly that.
 - **Pin images by digest and install npm packages with `npm ci --ignore-scripts`.** Rationale: a tag moves and an install script runs code; both are the usual ways a changed upstream reaches a developer machine. Limits: the controller has its own `package.json` and `.npmrc` with the repository's age rule. Dependabot does not watch this directory yet, so update the digests and the exact versions by hand.
+- **The Docker socket goes into the controller only, and the controller uses it for four calls.** `controller/lib/docker.ts` stops, starts and restarts `player-X` and `netem-X` of this project and reads their state; the allow-list in that file names nothing else. Rationale: whoever holds the socket controls the Docker engine; the scenario `killed-and-restarted` needs `docker stop` and `docker start`, and the controller runs in a container without a Docker command. Limits: a stopped `player-X` takes its network namespace with it, so `netem-X` is restarted after it.
 - **No secrets, no personal data, no absolute paths in this directory.** Rationale: results and logs travel in tickets. Limits: `RL_PEPPER` of the Worker is random per start and is never written to a file; the player addresses `192.0.2.x` are documentation addresses.
 
 ## Limits
 
 - Chromium on Linux (Playwright 1.64.1, for the processor architecture that Docker provides). No Firefox, no WebKit, no iPhone: the iOS cases need real devices.
-- Two browsers. The third container starts with `--three`, but no scenario uses it. The AI seat is the third seat of the game of three; the AI is the fake engine.
+- Three browsers in the game of three people, two in the game of two. The AI seat is the third seat of the game of three with two browsers; the AI is the fake engine. The modified builds (forged AI move, forged move, equivocation, glare) are harness pages that send what an honest build would not; a real modified build could do more.
 - The engine is the fake engine of the unit tests. The suite finds protocol faults, not engine faults.
-- Faults hit the signalling link and the interface. Every measured game ran over the `ws` relay path. The direct path and the relay through Traversal Using Relays around Network Address Translation (TURN) are not exercised.
+- Faults hit the signalling link and the interface. A netem or toxiproxy fault hits every link of a player, because all of them run over the one `ws` connection of that player; `link-blackhole-10s+rebuild` silences one link at the page. Every measured game ran over the `ws` relay path. The direct path and the relay through Traversal Using Relays around Network Address Translation (TURN) are not exercised.
 - netem applies a profile per direction, so `lossy-5` costs a round trip about 10 % loss. The profile names say what is set, not what a user experiences.
 - The controller (`test/fault-injection/controller/`) is not type-checked; Playwright transpiles it. The harness page is, with the strict settings of `web/tsconfig.json`.
 - Timing depends on the host. The service delays every WebSocket upgrade by at least 3 s (connect delay), so a scenario that reconnects often is slow.
