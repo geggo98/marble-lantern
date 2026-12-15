@@ -6,8 +6,9 @@
 //          bytes, base64url without padding.
 // h:       the side the human plays (0 moves first). l: the strength level: an index into NODE_LEVELS (0 to 4) or a custom node budget (skill/level.ts).
 // j:       the jump rule, only "long" (omitted for the adjacent rule).  p: the player count, only "3" (omitted for two players).
-// s:       three players only, and then required: one character per seat, "h" a human and "e" an engine, e.g. "hhe" (hot-seat) or "hee";
-//          at least one and at most two humans. Two players keep h; three players have no h.
+// s:       three players only: one character per seat, "h" a human and "e" an engine, e.g. "hhe" (hot-seat) or "hee"; at least one and at
+//          most two humans. Two players keep h; three players have no h. Without s, p=3 is the address of an online game of three players: it
+//          names no seats, as a link of two players without h (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Part E").
 // r:       the ranking rule, only "full" (omitted for first-winner rules), and only with p=3: after a win the game goes on for the
 //          lower ranks (Play on for 2nd place). Without it the moves after a win are illegal, as before.
 // c:       the foreign-corner rule (docs/rules.md, "Foreign corners"), only "pass" (pass-through) or "open" (omitted for closed corners).
@@ -48,7 +49,7 @@ export interface GameLink {
   level?: number;
   /** Missing means the default variant (adjacent jumps, two players). */
   variant?: Variant;
-  /** Three players: who plays each seat. Always present for three players, never for two. */
+  /** Three players: who plays each seat. Missing for the address of an online game of three (`p=3` without `s`), and never for two players. */
   seats?: readonly ControllerSeat[];
 }
 
@@ -99,7 +100,7 @@ export function decodeMoves(payload: string, limit = moveLimit(DEFAULT_VARIANT))
 
 // ---- fragment ----
 
-/** The fragment including the leading "#". Three players need `seats` (and ignore `humanSide`); two players ignore `seats`. */
+/** The fragment including the leading "#". Three players write `s` when `seats` is given and ignore `humanSide`; two players ignore `seats`. */
 export function formatGameFragment(link: GameLink): string {
   if (link.seats?.includes('remote')) throw new GameUrlError('field', 'an online game has no link');
   const variant = variantOfLink(link);
@@ -108,8 +109,7 @@ export function formatGameFragment(link: GameLink): string {
   if (link.level !== undefined) out += `&l=${link.level}`;
   if (variant.jump === 'long') out += '&j=long';
   if (variant.players === 3) {
-    if (!link.seats) throw new GameUrlError('field', 'a three-player link needs its seats');
-    out += `&p=3&s=${formatSeats(link.seats, 3)}`;
+    out += link.seats ? `&p=3&s=${formatSeats(link.seats, 3)}` : '&p=3';
     if (rankingOf(variant) === 'full') out += '&r=full';
   } else if (rankingOf(variant) === 'full') {
     throw new GameUrlError('field', 'full ranking is for three players');
@@ -166,10 +166,11 @@ export function parseGameFragment(fragment: string): GameLink {
   }
   // the fields that belong together
   if (players === 3) {
-    if (seatText === null) throw new GameUrlError('field', 'a three-player link needs s=<seats>');
     if (link.humanSide !== undefined) throw new GameUrlError('field', 'h is for two players; three players use s');
-    if (!validSeatText(seatText, 3)) throw new GameUrlError('field', `bad seats "${seatText}"`);
-    link.seats = [...seatText].map((c): ControllerSeat => (c === 'h' ? 'human' : 'engine'));
+    if (seatText !== null) {
+      if (!validSeatText(seatText, 3)) throw new GameUrlError('field', `bad seats "${seatText}"`);
+      link.seats = [...seatText].map((c): ControllerSeat => (c === 'h' ? 'human' : 'engine'));
+    }
   } else if (seen.has('s')) {
     throw new GameUrlError('field', 's is for three players; two players use h');
   }
@@ -213,11 +214,11 @@ export function parseHash(hash: string): ParsedHash {
 // ---- online games and positions without seats (docs/plans/2026-12-10-online-game.spec.md, "Game URL and continuing a position") ----
 
 /**
- * The fragment of a game of two players whose seats the address does not say: an online game (its `remote` seat has no letter), a game of
- * two players on one device (hot seat), and any position that is handed on to be continued. It holds the moves and the variant and nothing
- * else: no `h`, `l`, `s`, `p` or `r`, and never an identity, a key or an address. Owner decision R4 of 2026-12-10.
+ * The fragment of a game whose seats the address does not say: an online game (its `remote` seats have no letter), a game of two players on
+ * one device (hot seat), and any position that is handed on to be continued. It holds the moves and the variant and nothing else: no `h`, `l`,
+ * `s` or `r`, and never an identity, a key or an address; `p=3` stands for a game of three players. Owner decision R4 of 2026-12-10, and the
+ * spec docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Part E".
  */
 export function formatOnlineFragment(game: { moves: readonly number[]; variant: Variant }): string {
-  if (game.variant.players !== 2) throw new GameUrlError('field', 'an online game has two players');
   return formatGameFragment({ moves: game.moves, variant: game.variant });
 }

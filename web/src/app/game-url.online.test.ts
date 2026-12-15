@@ -36,8 +36,29 @@ describe('formatOnlineFragment', () => {
     expect('humanSide' in link || 'level' in link || 'seats' in link).toBe(false);
     expect(parseHash(formatOnlineFragment({ moves: MOVES, variant: base }))).toEqual({ kind: 'game', link: { moves: MOVES } });
   });
-  it('refuses a game of three players: an online game has two players', () => {
-    expect(() => formatOnlineFragment({ moves: [], variant: { jump: 'adjacent', players: 3 } })).toThrow(GameUrlError);
+  // criterion 21 (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Part E"): `#g=v1.<history>&p=3` with the variant fields and without `s`, `h`, `l`, `r`
+  it.each<[string, Variant, string]>([
+    ['three players', { jump: 'adjacent', players: 3 }, '#g=v1.AgvAAA&p=3'],
+    ['three players with long hops, pass-through corners and five rows', { jump: 'long', players: 3, camps: 'pass-through', rows: 5 }, '#g=v1.AgvAAA&j=long&p=3&c=pass&t=5'],
+    ['three players with open corners', { jump: 'adjacent', players: 3, camps: 'open' }, '#g=v1.AgvAAA&p=3&c=open'],
+  ])('writes a game of %s with moves and variant only, and never s, h, l or r', (_n, variant, expected) => {
+    const fragment = formatOnlineFragment({ moves: MOVES, variant });
+    expect(fragment).toBe(expected);
+    expect(fragment).not.toMatch(/&[hlsr]=/);
+  });
+  it('the address of a game of three parses back to the same moves and variant, with no humanSide, level or seats', () => {
+    const variant: Variant = { jump: 'long', players: 3, camps: 'open', rows: 5 };
+    const link = parseGameFragment(formatOnlineFragment({ moves: MOVES, variant }));
+    expect(link).toEqual({ moves: MOVES, variant });
+    expect('humanSide' in link || 'level' in link || 'seats' in link).toBe(false);
+    expect(parseHash('#g=v1.AgvAAA&p=3')).toEqual({ kind: 'game', link: { moves: MOVES, variant: { jump: 'adjacent', players: 3 } } });
+  });
+  it('a game of three keeps its move bound: 300 moves on 4 rows parse, 301 are broken; 375 and 376 on 5 rows', () => {
+    const many = (n: number): number[] => Array.from({ length: n }, () => makeMove(1, 2));
+    expect(parseGameFragment(formatOnlineFragment({ moves: many(300), variant: { jump: 'adjacent', players: 3 } })).moves).toHaveLength(300);
+    expect(() => parseGameFragment(formatOnlineFragment({ moves: many(301), variant: { jump: 'adjacent', players: 3 } }))).toThrow(GameUrlError);
+    expect(parseGameFragment(formatOnlineFragment({ moves: many(375), variant: { jump: 'adjacent', players: 3, rows: 5 } })).moves).toHaveLength(375);
+    expect(() => parseGameFragment(formatOnlineFragment({ moves: many(376), variant: { jump: 'adjacent', players: 3, rows: 5 } }))).toThrow(GameUrlError);
   });
 });
 

@@ -88,10 +88,10 @@ describe('three players', () => {
     }
   });
 
-  it('s is required with p=3, p=3 with s, and a link without level or moves is fine', () => {
+  it('p=3 with s names the seats; p=3 without s is the address of an online game of three (no seats, as a link of two players without h); s without p=3 is broken', () => {
     expect(parseGameFragment('#g=v1.&p=3&s=hhe')).toEqual({ moves: [], variant: THREE, seats: ['human', 'human', 'engine'] });
-    expect(isBroken('#g=v1.&p=3')).toBe(true);
-    expect(isBroken('#g=v1.&p=3&l=2')).toBe(true);
+    expect(parseGameFragment('#g=v1.&p=3')).toEqual({ moves: [], variant: THREE });
+    expect(parseGameFragment('#g=v1.&p=3&l=2')).toEqual({ moves: [], variant: THREE, level: 2 });
     expect(isBroken('#g=v1.&s=hhe')).toBe(true); // s without p=3: two players use h
   });
 
@@ -112,8 +112,8 @@ describe('three players', () => {
     expect(isBroken('#g=v1.&p=3&s=hee&h=2')).toBe(true);
   });
 
-  it('refuses to write a three-player link without valid seats', () => {
-    expect(() => formatGameFragment({ moves: [], variant: THREE })).toThrow(/seats/);
+  it('writes a three-player link without seats as the address of an online game (spec "Part E"), and refuses invalid seats', () => {
+    expect(formatGameFragment({ moves: [], variant: THREE })).toBe('#g=v1.&p=3');
     expect(() => formatGameFragment({ moves: [], variant: THREE, seats: ['human', 'engine'] })).toThrow(/seats/);
     expect(() => formatGameFragment({ moves: [], variant: THREE, seats: ['human', 'human', 'human'] })).toThrow(/seats/);
   });

@@ -66,8 +66,9 @@ describe('r=full', () => {
     expect(() => formatGameFragment({ moves: [], humanSide: 1, variant: { jump: 'adjacent', players: 2, ranking: 'full' } })).toThrow(/three players/);
   });
 
-  it('is a broken link without the three-player fields it belongs to', () => {
-    expect(parseHash(`#g=v1.${encodeMoves([])}&r=full&p=3`)).toEqual({ kind: 'broken', reason: 'field' });
+  it('is a broken link without the player count it belongs to', () => {
+    expect(parseHash(`#g=v1.${encodeMoves([])}&r=full`)).toEqual({ kind: 'broken', reason: 'field' });
+    expect(parseHash(`#g=v1.${encodeMoves([])}&r=full&s=hee`)).toEqual({ kind: 'broken', reason: 'field' });
   });
 
   it('a link without r reads as before', () => {
