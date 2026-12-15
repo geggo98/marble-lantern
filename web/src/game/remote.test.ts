@@ -266,6 +266,17 @@ describe('GameController.end (criterion 4)', () => {
     expect(game.state.outcome).toEqual({ kind: 'resigned', side: 1 });
   });
 
+  it('after end, no seat is on turn: a remote move of the seat that would have been on turn is refused as out of turn, not as an illegal move', async () => {
+    const { game } = await remoteGame(0); // the remote seat 0 is on turn
+    const move = game.state.legal[0]!;
+    expect(game.isRemoteSeatOnTurn(0)).toBe(true);
+    game.end({ kind: 'stopped' });
+    expect(game.isRemoteSeatOnTurn(0)).toBe(false);
+    await expect(game.play(move, { remote: 0 })).rejects.not.toBeInstanceOf(IllegalMoveError);
+    await expect(game.play(move, { remote: 0 })).rejects.toThrow(Error);
+    expect(game.state.history).toEqual([]);
+  });
+
   it('end(stopped) sets the outcome and notifies the listeners', async () => {
     const { game } = await remoteGame(1);
     const seen: unknown[] = [];
