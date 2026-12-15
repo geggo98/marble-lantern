@@ -80,7 +80,6 @@ export interface MeshParams {
 }
 
 type MPhase = 'challenging' | 'starting' | 'started' | 'over';
-const STORED_REASONS: ReadonlySet<string> = new Set(['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error']);
 
 interface MLink {
   seat: Seat;
@@ -1487,8 +1486,8 @@ export class MeshGame {
       }
     }
     for (const c of spec.cancel ?? []) for (const to of c.to) work.push(this.#env.sendSignal(to, { type: 'cancel', gameId: this.gameId, reason: c.reason }));
-    // the record of a game that started ends with the reason of the end; a game that never started has none
-    if (wasStored && STORED_REASONS.has(spec.reason)) work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now() }));
+    // the record of a game that started ends with the reason of the end (a game that started never ends as `not-started`); a game that never started has none
+    if (wasStored) work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now() }));
     await Promise.all(work);
     this.#env.refreshSuspended();
     if (wasStored) this.#env.sweep();
