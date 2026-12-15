@@ -4,7 +4,7 @@
 // (takeOver) instead of "Reconnect".
 import { describe, expect, it } from 'vitest';
 import type { Activation } from '../gate.ts';
-import type { ConnectionState } from '../transport/index.ts';
+import type { ConnectionState } from '../gate.ts';
 import { stripViewOf } from './strip-state';
 import type { StripId } from './strip-state';
 

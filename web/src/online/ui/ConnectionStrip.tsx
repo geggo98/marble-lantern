@@ -9,7 +9,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Activation } from '../gate.ts';
-import type { ConnectionState } from '../transport/index.ts';
+import type { ConnectionState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
 import { Ico, Lantern, Ring } from './icons';
 import { stripViewOf } from './strip-state';

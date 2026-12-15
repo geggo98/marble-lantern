@@ -21,6 +21,8 @@ import type { ContactsStore } from './contacts/store.ts';
 import type { OnlineCore } from './transport/index.ts';
 
 export { isValidSignalUrl };
+/** The types of the transport that the screens need: only the gate imports `transport/` (rule `transport-import-outside-gate` of `transport/static.test.ts`), so it hands them on. */
+export type { ConnectionState, OnlineCore, OnlineState, PresenceState } from './transport/index.ts';
 
 /** The activation state of this tab (spec "Activation per page load and per tab"); in memory only. */
 export type Activation =

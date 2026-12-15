@@ -1,0 +1,8 @@
+/**
+ * The entry of the network tier (UI spec, "Loading the tiers", item 3): it imports the pairing runner and the online game statically, so that they load together, once, after an activation click.
+ * Nothing of the local tier imports this file statically; `load-network.ts` loads it with `import()` after `openOnline()` returned `ready`. The screens of flows 3 to 8 join it with later slices.
+ */
+export { createPairing } from '../contacts/pairing-runner.ts';
+export type { Pairing } from '../contacts/pairing-runner.ts';
+export { createOnlineGames } from '../game/index.ts';
+export type { OnlineGames, OnlineGamesDeps } from '../game/index.ts';

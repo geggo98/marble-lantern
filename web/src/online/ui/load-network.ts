@@ -1,0 +1,102 @@
+/**
+ * The only dynamic `import()` of the network tier outside `gate.ts`, and the only caller of `openOnline()`: every activation click calls `goOnline()`.
+ *
+ * Origin: UI spec docs/plans/2026-12-15-online-ui.spec.md, "Loading the tiers", item 2, and criterion 85; owner decision D8 (offline is the default; only an explicit click connects).
+ * `goOnline()` calls `openOnline()` before its first `await`, so the call stays in the task of the click. After `ready` it loads `network-entry.ts` and creates the instances of this
+ * activation: one pairing and, when the app has registered its game host, one games instance. They end when the tab is `offline-default` again.
+ * Limits: the games instance needs the controller and the engine hooks of the app (`GameHost`); until the game screen of slice 3 or 4 registers one, `session().games` is `null`.
+ */
+import { activation, leaveOnline, onActivation, openOnline } from '../gate.ts';
+import type { OpenOnlineResult } from '../gate.ts';
+import type { OnlineGames, OnlineGamesDeps, Pairing } from './network-entry.ts';
+import type { ContactsStore } from '../contacts/store.ts';
+import type { OnlineCore } from '../gate.ts';
+
+/** What the app lends the online game: its controller and the hooks of the engine (the rest of `OnlineGamesDeps` comes from the session). */
+export type GameHost = Omit<OnlineGamesDeps, 'online' | 'store'>;
+
+export interface NetworkSession {
+  online: OnlineCore;
+  store: ContactsStore;
+  pairing: Pairing;
+  games: OnlineGames | null;
+}
+export type GoOnlineResult = Exclude<OpenOnlineResult, { kind: 'ready' }> | { kind: 'ready'; session: NetworkSession };
+
+let current: NetworkSession | null = null;
+/** The session being created for one `ready` instance: a second click while it loads gets the same one. */
+let creating: { online: OnlineCore; promise: Promise<NetworkSession | null> } | null = null;
+let host: GameHost | null = null;
+let watching = false;
+const listeners = new Set<(s: NetworkSession | null) => void>();
+
+const notify = (): void => {
+  for (const l of [...listeners]) l(current);
+};
+
+export function session(): NetworkSession | null {
+  return current;
+}
+export function onSession(listener: (s: NetworkSession | null) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+/** The app lends its game host here (the game screen of a later slice does); `null` takes it back. */
+export function setGameHost(h: GameHost | null): void {
+  host = h;
+}
+
+function dispose(): void {
+  const s = current;
+  current = null;
+  creating = null;
+  if (s) {
+    s.pairing.close();
+    s.games?.shutdown();
+    notify();
+  }
+}
+
+function watch(): void {
+  if (watching) return;
+  watching = true;
+  onActivation((a) => {
+    if (a.kind === 'offline-default') dispose();
+  });
+}
+
+async function create(online: OnlineCore, store: ContactsStore): Promise<NetworkSession | null> {
+  const net = await import('./network-entry.ts');
+  if (activation().kind !== 'online') return null; // the tab went offline while the tier loaded: nothing is created
+  const pairing = net.createPairing({ store, mailbox: online.mailbox });
+  const games = host ? await net.createOnlineGames({ ...host, online, store }) : null;
+  if (activation().kind !== 'online') {
+    pairing.close();
+    games?.shutdown();
+    return null;
+  }
+  const s: NetworkSession = { online, store, pairing, games };
+  current = s;
+  notify();
+  return s;
+}
+
+/** "Go online" and every other activation click: the only call of `openOnline()`. */
+export function goOnline(): Promise<GoOnlineResult> {
+  const opened = openOnline(); // in the task of the click, before the first await
+  watch();
+  return (async (): Promise<GoOnlineResult> => {
+    const r = await opened;
+    if (r.kind !== 'ready') return r;
+    if (current?.online === r.online) return { kind: 'ready', session: current };
+    if (creating?.online !== r.online) creating = { online: r.online, promise: create(r.online, r.store) };
+    const s = await creating.promise;
+    return s ? { kind: 'ready', session: s } : { kind: 'cancelled' };
+  })();
+}
+
+/** "Go offline": the games stop first, then the connections close and the tab returns to offline. */
+export function goOffline(): void {
+  current?.games?.shutdown();
+  leaveOnline();
+}

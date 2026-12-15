@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { i18n } from '../../i18n/i18n';
 import type { Activation } from '../gate.ts';
-import type { ConnectionState } from '../transport/index.ts';
+import type { ConnectionState } from '../gate.ts';
 import { click, mount, tick, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { ConnectionStrip } from './ConnectionStrip';

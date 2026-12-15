@@ -1,0 +1,166 @@
+// The loader of the network tier (UI spec, "Loading the tiers", item 2; criterion 85; owner decision D8).
+// Oracle: spec item 2: "`goOnline()` calls `openOnline()` of `gate.ts` before its first `await`, so the call stays in the task of the click. When `openOnline()` returns `ready`, `goOnline()` imports
+// `network-entry.ts` and creates the instances of this activation: one `createPairing({ store, mailbox: online.mailbox })` and one `createOnlineGames(deps)`. Any other result of `openOnline()` loads
+// nothing and resolves unchanged. When `onActivation()` reports `offline-default` again, `load-network.ts` disposes the pairing and the games and `session()` returns `null`."
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Activation, OpenOnlineResult } from '../gate.ts';
+
+const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], order: [] as string[] }));
+let activationNow: Activation = { kind: 'offline-default', leaderGone: false };
+let activationListener: ((a: Activation) => void) | null = null;
+let openResult: Promise<OpenOnlineResult>;
+vi.mock('../gate.ts', () => ({
+  // as the gate: `activating` at once, `online` when the instance is ready (unless the tab left meanwhile)
+  openOnline: vi.fn(() => {
+    calls.opened++;
+    calls.order.push('openOnline');
+    activationNow = { kind: 'activating' };
+    return openResult.then((r) => {
+      if (r.kind === 'ready' && activationNow.kind === 'activating') activationNow = { kind: 'online' };
+      return r;
+    });
+  }),
+  leaveOnline: vi.fn(() => calls.order.push('leaveOnline')),
+  activation: () => activationNow,
+  onActivation: (l: (a: Activation) => void) => ((activationListener = l), () => (activationListener = null)),
+}));
+/** The network tier as a double that counts its loads; registered again after every `vi.resetModules()`. */
+const mockEntry = (): void => void vi.doMock('./network-entry.ts', () => {
+  calls.entryLoaded++;
+  return {
+    createPairing: vi.fn((d: { mailbox: unknown }) => {
+      const p = { id: calls.pairings.length, mailbox: d.mailbox, close: vi.fn(() => calls.order.push('pairing.close')), resetIdentity: vi.fn() };
+      calls.pairings.push(p);
+      return p;
+    }),
+    createOnlineGames: vi.fn(async (d: { online: unknown }) => {
+      const g = { id: calls.games.length, online: d.online, shutdown: vi.fn(() => calls.order.push('games.shutdown')), leave: vi.fn(async () => undefined) };
+      calls.games.push(g);
+      return g;
+    }),
+  };
+});
+
+const online = { mailbox: { fake: 'mailbox' } } as never;
+const store = { fake: 'store' } as never;
+const ready: OpenOnlineResult = { kind: 'ready', online, store };
+
+async function fresh() {
+  vi.resetModules();
+  mockEntry();
+  return import('./load-network');
+}
+beforeEach(() => {
+  calls.opened = 0;
+  calls.entryLoaded = 0;
+  calls.pairings = [];
+  calls.games = [];
+  calls.order = [];
+  activationNow = { kind: 'offline-default', leaderGone: false };
+  activationListener = null;
+  openResult = Promise.resolve(ready);
+});
+const host = { controller: {} as never, ensureVariant: async () => true, checkPosition: async () => 'playable' as const, chooseMove: async () => 0 };
+
+describe('goOnline (criterion 85)', () => {
+  it('calls openOnline() in the task of the click: before its first await', async () => {
+    const { goOnline } = await fresh();
+    const p = goOnline();
+    expect(calls.opened).toBe(1); // synchronously, before any microtask ran
+    expect(calls.entryLoaded).toBe(0);
+    await p;
+  });
+  it.each([{ kind: 'consent-required' }, { kind: 'not-configured' }, { kind: 'cancelled' }] as OpenOnlineResult[])('a result "%s" loads no chunk of the network tier and comes back unchanged', async (r) => {
+    openResult = Promise.resolve(r);
+    const { goOnline, session } = await fresh();
+    await expect(goOnline()).resolves.toEqual(r);
+    expect(calls.entryLoaded).toBe(0);
+    expect(calls.pairings).toHaveLength(0);
+    expect(session()).toBeNull();
+  });
+  it('after "ready" it loads the network tier once and creates one pairing with the mailbox of the instance', async () => {
+    const { goOnline, session, setGameHost } = await fresh();
+    setGameHost(null);
+    const r = await goOnline();
+    expect(r.kind).toBe('ready');
+    expect(calls.entryLoaded).toBe(1);
+    expect(calls.pairings).toHaveLength(1);
+    expect((calls.pairings[0] as { mailbox: unknown }).mailbox).toBe((online as { mailbox: unknown }).mailbox);
+    expect(session()).not.toBeNull();
+    expect(session()!.online).toBe(online);
+    expect(session()!.store).toBe(store);
+  });
+  it('creates one games instance when the app has registered its game host, and none without (the games need the controller of the app)', async () => {
+    const a = await fresh();
+    a.setGameHost(null);
+    await a.goOnline();
+    expect(calls.games).toHaveLength(0);
+    expect(a.session()!.games).toBeNull();
+    activationListener?.({ kind: 'offline-default', leaderGone: false });
+    calls.pairings = [];
+    const b = await fresh();
+    b.setGameHost(host);
+    await b.goOnline();
+    expect(calls.games).toHaveLength(1);
+    expect((calls.games[0] as { online: unknown }).online).toBe(online);
+    expect(b.session()!.games).toBe(calls.games[0]);
+  });
+  it('a second click while the first runs, and a click after "ready", give the same session: one pairing and one games instance per activation', async () => {
+    const { goOnline, setGameHost, session } = await fresh();
+    setGameHost(host);
+    const [r1, r2] = await Promise.all([goOnline(), goOnline()]);
+    const r3 = await goOnline();
+    expect(calls.pairings).toHaveLength(1);
+    expect(calls.games).toHaveLength(1);
+    for (const r of [r1, r2, r3]) expect(r.kind === 'ready' && r.session).toBe(session());
+  });
+  it('tells the listeners of onSession about the session and about its end', async () => {
+    const { goOnline, onSession } = await fresh();
+    const seen: unknown[] = [];
+    onSession((s) => seen.push(s?.online ?? null));
+    await goOnline();
+    activationNow = { kind: 'offline-default', leaderGone: false };
+    activationListener?.(activationNow);
+    expect(seen).toEqual([online, null]);
+  });
+});
+
+describe('the end of an activation', () => {
+  it('disposes the pairing and the games when the tab returns to offline-default, and session() is null; the next click creates a new set', async () => {
+    const { goOnline, session, setGameHost } = await fresh();
+    setGameHost(host);
+    await goOnline();
+    const first = session();
+    activationNow = { kind: 'offline-default', leaderGone: false };
+    activationListener?.(activationNow);
+    expect((calls.pairings[0] as { close: () => void }).close).toHaveBeenCalledTimes(1);
+    expect((calls.games[0] as { shutdown: () => void }).shutdown).toHaveBeenCalledTimes(1);
+    expect(session()).toBeNull();
+    await goOnline();
+    expect(calls.pairings).toHaveLength(2);
+    expect(calls.games).toHaveLength(2);
+    expect(session()).not.toBe(first);
+  });
+  it('an activation that ended while the network tier was loading creates nothing', async () => {
+    const { goOnline, session } = await fresh();
+    const pending = goOnline();
+    activationNow = { kind: 'offline-default', leaderGone: false }; // the tab went offline again meanwhile
+    const r = await pending;
+    expect(r.kind).toBe('cancelled');
+    expect(calls.pairings).toHaveLength(0);
+    expect(session()).toBeNull();
+  });
+  it('goOffline() stops the games before it leaves, so that no game is left without its connection', async () => {
+    const { goOnline, goOffline, setGameHost } = await fresh();
+    setGameHost(host);
+    await goOnline();
+    calls.order = [];
+    goOffline();
+    expect(calls.order).toEqual(['games.shutdown', 'leaveOnline']);
+  });
+  it('goOffline() without a session only leaves', async () => {
+    const { goOffline } = await fresh();
+    goOffline();
+    expect(calls.order).toEqual(['leaveOnline']);
+  });
+});

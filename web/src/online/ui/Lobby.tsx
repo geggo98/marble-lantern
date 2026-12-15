@@ -6,7 +6,7 @@
  * another tab offers no "Challenge"; a line above its list says why.
  */
 import { useOnlineT } from '../i18n/index';
-import type { PresenceState } from '../transport/index.ts';
+import type { PresenceState } from '../gate.ts';
 import { hrefOf } from '../../online-shell/routes';
 import { Ico } from './icons';
 import { PresenceTag } from './PresenceTag';

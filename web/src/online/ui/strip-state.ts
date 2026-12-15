@@ -9,7 +9,7 @@
  */
 import type { Activation } from '../gate.ts';
 import type { OnlineKey } from '../i18n/index';
-import type { ConnectionState } from '../transport/index.ts';
+import type { ConnectionState } from '../gate.ts';
 
 export type StripId = 'offline' | 'leader-gone' | 'connecting' | 'wait' | 'online' | 'online-lobby' | 'follower' | 'lost' | 'unreachable' | 'idle' | 'traffic' | 'delay' | 'relay-limit' | 'replaced';
 export type StripAction = 'go-online' | 'go-offline' | 'reconnect' | 'play-here' | 'connect-this-tab';
