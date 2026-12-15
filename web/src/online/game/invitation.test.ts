@@ -122,6 +122,9 @@ describe('RoomBudget: at most 4 room.open per 60,000 ms for a side (spec "Rate l
     expect(b.slotAt(11)).toBe(60_000); // the oldest spend, 0, is the one that counts: 0, 1, 3 and 10 are in the window
     b.refund(99); // no spend with this time: nothing changes
     expect(b.size).toBe(4);
+    b.refund(0); // the oldest spend: the slot is free again and the next slot is the one of the spend after it
+    expect(b.size).toBe(3);
+    expect(b.slotAt(11)).toBe(11);
   });
   it('holds at most `max` stamps', () => {
     const b = new RoomBudget(4, 60_000);
