@@ -414,6 +414,92 @@ describe('a START or RETRY for a game of three that is over gets one END (P5 "Re
   });
 });
 
+describe('END as a reply in a game of three people (spec "Ending a three-player game", item "END as a reply in a game of three people"; P5 "END as a reply")', () => {
+  /**
+   * Oracle: "END as a reply in a game of three people": P5 "END as a reply" also answers for a record with `opponent-resigned` (kind `resigned`) or `opponent-left` (kind `left`),
+   * with the stored `by`; P5: "at most one per contact in 10,000 ms", answered to each START or RETRY of a game that is over; a record of a game of two people with those reasons gets
+   * no reply. B is on seat 1 and ends the game, A (seat 0) and C (seat 2) end as `opponent-*` with `by` 1.
+   * Contribution: the reply for `opponent-*` in `#replyEnd` of the runner, for the game that is still loaded (the runner hands START and RETRY to the over game) and for the record alone.
+   */
+  type End = Extract<import('./types').AppSignal, { type: 'end' }>;
+  const endsTo = (s: MeshSide, to: Name): End[] => signalsToOf(s, to, 'end') as End[];
+  /** B ends the game with `how`; A has the game over as `opponent-left` or `opponent-resigned` with `by` 1. */
+  async function bEnds(how: 'leave' | 'resign'): Promise<{ r: MeshRig; gameId: Uint8Array; m0: number }> {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    const gameId = (signalsToOf(r.a, 'B', 'challenge')[0] as { gameId: Uint8Array }).gameId;
+    if (how === 'leave') await r.b.games.leave();
+    else await r.b.games.resign();
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: how === 'leave' ? 'opponent-left' : 'opponent-resigned', by: 1 });
+    return { r, gameId, m0 };
+  }
+  const ask = async (s: MeshSide, kind: 'start' | 'retry', gameId: Uint8Array, from: Name | 'D' = 'C'): Promise<void> => {
+    injectSignal(s, from, kind === 'start' ? { type: 'start', gameId, sessionId: new Uint8Array(16).fill(7) } : { type: 'retry', gameId });
+    await settle();
+  };
+
+  describe.each([['loaded', false], ['record only', true]] as const)('the game of A is %s', (_n, restart) => {
+    it.each([
+      ['leave', 'start', 'left'], ['leave', 'retry', 'left'], ['resign', 'start', 'resigned'], ['resign', 'retry', 'resigned'],
+    ] as const)('B ends it with %s: a %s of C gets one END `%s` with `by` 1 and the history, although A did not end the game itself', async (how, kind, endKind) => {
+      const { r, gameId, m0 } = await bEnds(how);
+      const side = restart ? await restartSide(r, 'A') : r.a;
+      const before = endsTo(side, 'C').length;
+      await ask(side, kind, gameId);
+      expect(endsTo(side, 'C').length).toBe(before + 1);
+      expect(endsTo(side, 'C').at(-1)).toMatchObject({ kind: endKind, by: 1, moves: [m0] });
+    });
+  });
+
+  it('a side that missed the END reaches `over` by the reply: C, which got no END of B or of A, ends as opponent-left with `by` 1 after its RETRY to A', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await play(r.a);
+    const gameId = (signalsToOf(r.a, 'B', 'challenge')[0] as { gameId: Uint8Array }).gameId;
+    r.c.online.reachable = false; // the signals of the others do not reach C
+    for (const l of r.net.links) if ((l.from === 'C' || l.to === 'C') && l.initiator.isLive) l.drop();
+    await settle();
+    await r.b.games.leave();
+    await settle();
+    expect(view(r.c)!.phase).not.toBe('over');
+    r.c.online.reachable = true;
+    // the END that A relayed to C is lost: C asks A, which answers from its record
+    const c = r.c;
+    const ends = endsTo(r.a, 'C').length;
+    await ask(r.a, 'retry', gameId);
+    expect(endsTo(r.a, 'C').length).toBe(ends + 1);
+    injectSignal(c, 'A', endsTo(r.a, 'C').at(-1)!);
+    await settle();
+    expect(view(c)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 1 });
+  });
+
+  it.each([[9_999, false], [10_000, true]] as const)('a second START %i ms after the first gets no END before 10,000 ms and one at 10,000 ms: %s', async (gap, answered) => {
+    const { r, gameId } = await bEnds('leave');
+    await ask(r.a, 'start', gameId);
+    const n = endsTo(r.a, 'C').length;
+    await r.clock.advance(gap);
+    await ask(r.a, 'start', gameId);
+    expect(endsTo(r.a, 'C').length - n).toBe(answered ? 1 : 0);
+  });
+
+  it('the limit counts per contact: B, which asks within the 10,000 ms of C\'s question, gets its own END', async () => {
+    const { r, gameId } = await bEnds('resign');
+    await ask(r.a, 'start', gameId, 'C');
+    const n = endsTo(r.a, 'B').length;
+    await ask(r.a, 'start', gameId, 'B');
+    expect(endsTo(r.a, 'B').length).toBe(n + 1);
+  });
+
+  it('a contact that is no player of the game gets nothing', async () => {
+    const { r, gameId } = await bEnds('leave');
+    const sent = r.a.online.sent.length;
+    await ask(r.a, 'start', gameId, 'D');
+    expect(r.a.online.sent.length).toBe(sent);
+  });
+});
+
 describe('a contact of the game is renamed or gone', () => {
   it('a renamed co-player: the next write holds the new label in its seat, and the other seat keeps its label', async () => {
     const r = await makeMeshRig();

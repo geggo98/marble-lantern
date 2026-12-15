@@ -1189,8 +1189,10 @@ export class Runner {
         case 'cancel':
           return mesh.onCancel(contactId);
         case 'start':
+          if (mesh.phase === 'over') return this.#replyEnd(contactId, s.gameId); // a game that is over answers a START or RETRY with its END, loaded or not
           return mesh.onStart(contactId, s.sessionId);
         case 'retry':
+          if (mesh.phase === 'over') return this.#replyEnd(contactId, s.gameId);
           return mesh.onRetry(contactId);
         case 'end':
           return mesh.onEnd(contactId, s);
@@ -1404,12 +1406,15 @@ export class Runner {
     const rec = await this.#d.store.getGame(base64urlEncode(gameId));
     if (!rec || rec.status !== 'over' || !rec.contactIds.includes(contactId) || !rec.end) return;
     const kinds: Partial<Record<StoredEndReason, EndKind>> = { board: 'finished', resigned: 'resigned', left: 'left', 'local-error': 'left', desync: 'desync' };
-    const kind = kinds[rec.end.reason];
-    if (kind === undefined) return; // opponent-resigned, opponent-left: the peer itself ended that game
+    // "END as a reply in a game of three people": a record with opponent-resigned or opponent-left answers with the stored `by`, because the side that ended the game may not be the one that
+    // asks. The record of a game of two people (or with the AI seat) holds none: the peer itself ended that game, and gets no reply.
+    const ended = rec.end.reason === 'opponent-resigned' || rec.end.reason === 'opponent-left';
+    const kind = ended ? (rec.end.by === undefined ? undefined : rec.end.reason === 'opponent-resigned' ? 'resigned' : 'left') : kinds[rec.end.reason];
+    if (kind === undefined) return;
     if (!this.#rates.take(contactId, 'end-reply', this.#d.clock.now())) return;
     const moves = decodeMoves(rec.moves, moveLimit(toVariant(rec.variant, rec.players)));
     await this.#sendSignal(contactId, {
-      type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : localSeatOfRecord(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
+      type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : (rec.end.by ?? localSeatOfRecord(rec)), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
     });
   }
 

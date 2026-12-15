@@ -1512,7 +1512,10 @@ export class MeshGame {
     }
     for (const c of spec.cancel ?? []) for (const to of c.to) work.push(this.#env.sendSignal(to, { type: 'cancel', gameId: this.gameId, reason: c.reason }));
     // the record of a game that started ends with the reason of the end (a game that started never ends as `not-started`); a game that never started has none
-    if (wasStored) work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now() }));
+    if (wasStored) {
+      const kept = spec.reason === 'opponent-resigned' || spec.reason === 'opponent-left'; // the seat that ended the game stays with the record: a later START or RETRY gets it in the END
+      work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now(), ...(kept ? { by: spec.by as 0 | 1 | 2 } : {}) }));
+    }
     await Promise.all(work);
     this.#env.refreshSuspended();
     if (wasStored) this.#env.sweep();
