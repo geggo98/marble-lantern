@@ -45,7 +45,7 @@ Status on 2026-12-15, on the branch of the online mode.
 | Signalling service | P3 | built and tested in local workerd (the Workers runtime): 800 of 800 tests on 2026-12-15; never deployed |
 | Transport: one WebSocket per installation, one WebRTC connection per pair, the relay | P4 | built and tested, `web/src/online/transport/`; the relay on real phones is not tested |
 | The online game: games of two, help disclosure, the AI seat, games of three people, retries and restart | P5 and the [help spec](plans/2026-12-14-online-help-and-three-players.spec.md), steps 1 to 3 | built and tested, `web/src/online/game/`; a machine-checked model in [`docs/verification/online-mesh/`](verification/online-mesh/README.md); the [fault-injection suite](#the-fault-injection-suite) passed every scenario on 2026-12-15 |
-| Screens: consent, lobby, contacts, challenge, play screen, settings, saved games | P6 | designed (148 states in [`web/design/online/`](../web/design/online/README.md)), not built. The app has no online screen, so no person can play an online game yet |
+| Screens: consent, lobby, contacts, challenge, play screen, settings, saved games | P6 | designed (148 states in [`web/design/online/`](../web/design/online/README.md), signed off by the owner on 2026-12-15) and specified in seven slices ([P6 spec](plans/2026-12-15-online-ui.spec.md)), not built. The app has no online screen, so no person can play an online game yet |
 | Deployment of the service and of a build with the online mode, the checks on the edge | P7 | not done; the GitHub Pages build contains no online code |
 | This document, the [privacy notice page text](online-privacy-page.md) | P8 | first versions |
 
@@ -130,7 +130,7 @@ Origin: owner decision R11 of 2026-12-14 (one seat may be an AI); the mesh, the 
 
 Phones lose connections, and middleboxes can leave a side unsure what arrived. Two owner decisions of 2026-12-14 shape how a game survives that.
 
-- **A retry never counts twice (R13).** Any side may send any message again at any time. A copy with the same ply and content gets its ACK again or changes nothing. Only other content at the same ply is a conflict. "Rebuild connection" replaces the session in every live phase, and the new session settles the state. Bounds stop a flood: at most 4 new sessions per 60 seconds per side, and more than 10 received copies in 5 seconds end the game.
+- **A retry never counts twice (R13).** Any side may send any message again at any time. A copy with the same ply and content gets its ACK again or changes nothing. Only other content at the same ply is a conflict. "Rebuild connection" replaces the session in every live phase, and the new session settles the state. Bounds stop a flood: at most 4 new sessions per 60 seconds per side, and more than 10 received copies in 5 seconds end the game. While the board synchronises, the game shows "Sync", and while a rebuild waits for its budget, "Sync paused", without a countdown (owner's request of 2026-12-15; [P6 spec](plans/2026-12-15-online-ui.spec.md#the-sync-indicator), planned).
 - **A desynced game can restart (R14).** When the histories of two sides disagree, the game ends with the reason `desync` and a cause, for example "The move lists differ after ply 12". The result card offers "Continue from the common position", the default, and "Continue from my position". The common position is the longest move history that every honest side has confirmed. The button opens "Continue this game?" at that position; from there the player can challenge the same contacts again, with new seats or with the AI on the faulty seat. The new game has a new game ID, and the old one stays saved with its reason.
 
 Limit: in a game of three people, a faulty side can send different moves of one ply to the two others. The two honest boards then differ until those two compare histories, and the game ends with `desync`; the design accepts this as a residual risk.
@@ -141,7 +141,7 @@ Origin: owner decisions R13 and R14 of 2026-12-14; [help spec](plans/2026-12-14-
 
 - **What is kept.** The app stores each online game in the online database on the device, with every move, the variant, the seats, the help level of every move, how it ended, and the contact's name.
 - **How long.** A finished game stays 90 days after its end, at most 200 games. When the device runs short of storage, the oldest go first, but the 20 newest stay. A running game is never deleted this way.
-- **What the player can do (planned).** The list of finished games offers "Open", "Copy link" and "Delete" for each game, and "Delete all finished games". "Open" shows the game's address in the tab, which opens "Continue this game?" with a step control over every ply.
+- **What the player can do (planned).** The list of finished games offers "Open", "Copy link" and "Delete" for each game, and "Delete all finished games". "Open" shows the game's address in the tab, which opens "Continue this game?" with a step control over every ply. The P6 spec proposes that the list reads only the device, so it works without "Go online" and also while the online mode is off with the data kept, and that "Delete" can be undone instead of asking first ([P6 spec](plans/2026-12-15-online-ui.spec.md#saved-games-without-the-online-mode)).
 - **Deleting a contact.** The app asks each time whether the saved games with that contact go too, with "Keep the games" preselected. Kept games keep the contact's name as a label.
 
 Origin: owner decisions R6 and R8 of 2026-12-10; [P5 spec](plans/2026-12-10-online-game.spec.md#retention-of-saved-games), where 90 days, 200 games and the floor of 20 are proposals. The store is built in `web/src/online/contacts/store.ts`; the list is planned (P6).
@@ -242,6 +242,7 @@ It needs Docker (the context `orbstack`, or the one that `FI_DOCKER_CONTEXT` nam
 | [contacts spec](plans/2026-12-08-online-contacts.spec.md) | P2: contacts, invites, join page, storage |
 | [transport spec](plans/2026-12-08-online-transport.spec.md) | P4: connection, sessions, relay, reconnect |
 | [online game spec](plans/2026-12-10-online-game.spec.md) | P5: the game of two, its messages, storage and draft texts |
+| [P6 spec](plans/2026-12-15-online-ui.spec.md) | P6: every screen state mapped to a component, the sync indicator, saved games without the network, acceptance criteria and slices |
 | [help and three players spec](plans/2026-12-14-online-help-and-three-players.spec.md) | help disclosure, the AI seat, games of three people, retries and restart |
 | [formal model](verification/online-mesh/README.md) | Dafny model and proofs of the game protocol for two and three players |
 | [signalling security argument](online-signalling-security-argument.md), [abuse and client security argument](online-abuse-and-client-security-argument.md) | how far the service and the client keep their bounds |
