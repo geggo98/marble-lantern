@@ -516,7 +516,7 @@ export class Runner {
 
   async playLocal(move: number): Promise<void> {
     this.#requireActive();
-    if (this.#mesh?.live) throw new Error('no game to move in: the moves of a game of three people are not built yet');
+    if (this.#mesh?.live) return this.#mesh.playLocal(move);
     const g = this.#game;
     if (!g || (g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to move in');
     return this.#serial(g, async () => {
@@ -761,6 +761,7 @@ export class Runner {
    * challenges with it; `challenge` draws a new game ID, and this game stays stored as it ended.
    */
   restartOffer(from: 'common' | 'mine'): { contactId: string; variant: OnlineVariant; hostSeat: Seat; seats: SeatChoice[]; start: number[]; ply: number } | null {
+    if (this.#mesh?.phase === 'over') return this.#mesh.restartOffer(from);
     const g = this.#game;
     const c = g ? this.#commonPlyOf(g) : null;
     if (!g || g.phase !== 'over' || c === null || g.finalMoves === null) return null;

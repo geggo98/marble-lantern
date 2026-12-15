@@ -282,4 +282,31 @@ export function injectSignal(to: MeshSide, from: Name | 'D', sig: AppSignal): vo
   to.online.deliver(from, { type, sessionId: new Uint8Array(16), sentAt: to.online.clock.now(), payload });
 }
 
+/** The end that `from` holds of the latest session of the pair `from`, `to`. */
+export function endOf(r: MeshRig, from: Name, to: Name): FakeSession {
+  const l = [...r.net.links].reverse().find((x) => (x.from === from && x.to === to) || (x.from === to && x.to === from))!;
+  return l.from === from ? l.initiator : l.responder;
+}
+
+/** The link object of the latest session of the pair. */
+export function linkOf(r: MeshRig, a: Name, b: Name): MeshLink {
+  return [...r.net.links].reverse().find((x) => (x.from === a && x.to === b) || (x.from === b && x.to === a))!;
+}
+
+/** The moves of a side's controller. */
+export const historyOf = (s: MeshSide): number[] => [...s.controller.state.history];
+
+/**
+ * A side that this test plays by hand towards `to`: `from` sends START as the initiator of the link would, and connects. The real P5 instance of `from` is stopped before
+ * (`from.games.shutdown()`), so the returned end is the only voice of `from`. Returns the session end that belongs to `from`.
+ */
+export async function scriptedLink(r: MeshRig, from: Name, to: Name, gameId: Uint8Array): Promise<FakeSession> {
+  const sessionId = Uint8Array.from({ length: 16 }, (_, i) => (i === 0 ? 0xee : i === 15 ? r.net.links.length + 1 : 0x77));
+  injectSignal(r[to.toLowerCase() as 'a' | 'b' | 'c'], from, { type: 'start', gameId, sessionId });
+  await settle();
+  const s = await r[from.toLowerCase() as 'a' | 'b' | 'c'].online.connect(ID[to], sessionId);
+  await settle();
+  return s;
+}
+
 export { encodeMessage, settle };

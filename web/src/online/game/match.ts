@@ -230,3 +230,12 @@ export function heldVerdict(c: { held: { ply: number; move: number; level: Store
   if (h.ply === length) return c.owner[seatOfPly(c.owner, h.ply)] !== c.peer ? { kind: 'reject', code: 'not-your-turn', detail: 'not-your-turn' } : { kind: 'apply' };
   return { kind: 'keep' };
 }
+
+/**
+ * The confirmed ply of a co-player in a game of three people, after a desync: source 3 only, the longest prefix of this side's history that a SYNC or END history of the
+ * co-player was compared to hold, at least the start ply and at most this side's length (`ContentConfirmed` of Mesh.dfy; finding F1: an ACK or the co-player's own moves
+ * name a length, not content, so they cannot count when a co-player may have sent different moves to the two others).
+ */
+export function meshConfirmedPly(c: { start: number; length: number; compared: number }): number {
+  return Math.min(c.length, Math.max(c.start, c.compared));
+}

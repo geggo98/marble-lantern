@@ -302,11 +302,11 @@ describe('HELLO and LINKED on a link', () => {
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
 
-  it('a MOVE in this build is a protocol violation: no honest side moves yet', async () => {
+  it('a MOVE of a seat that is not on turn is refused: REJECT `not your turn` (spec, "Moves and ACKs with two peers"; since step 3b the table decides, not the start)', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
-    await sendOn(r, 'B', 'A', { type: 'move', ply: 0, move: 1, help: 0 });
-    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+    await sendOn(r, 'B', 'A', { type: 'move', ply: 0, move: 1, help: 0 }); // ply 0 is A's own seat
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'not-your-turn' });
   });
 
   it('a LINKED comes again on a later session: both sides send it after the peer\'s HELLO of that session', async () => {
@@ -320,13 +320,7 @@ describe('HELLO and LINKED on a link', () => {
   });
 });
 
-describe('playLocal, resign and leave of a game of three in this build', () => {
-  it('a move is rejected: the moves of a game of three people are not built yet', async () => {
-    const r = await makeMeshRig();
-    await startMeshGame(r);
-    await expect(r.a.games.playLocal(r.a.controller.state.legal[0]!)).rejects.toThrow();
-  });
-
+describe('resign and leave of a game of three', () => {
   it('leave before the start sends CANCEL withdrawn to both co-players; after the start LEAVE on both sessions and END left to both', async () => {
     const r = await makeMeshRig();
     r.net.blocked.add('BC');

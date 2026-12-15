@@ -7,12 +7,13 @@
  * (the budget of `room.open`); the decisions of the start sit in `mesh-start.ts` (the model's tables) and those of the topology in `mesh.ts`.
  * Rationale: the runner of one link keeps one session, one ACK queue and one peer in every function. A game of three people has two of each, so its state
  * is kept per link here, and all of its work goes through one chain, as the runner's does: signals and messages of all links are handled one at a time.
- * Limits (step 3a of the spec, "Stages"): this build starts the game and brings its links to `playing`; it plays no move. `playLocal` rejects, a MOVE of a
- * co-player is a protocol violation, and every history is the start position. The merge with two peers, the held move, the ACK per link, `pendingHelp`, the
- * common position and the stored record of a game of three people (spec, "Storage for three players", criterion 32) belong to the next steps: the game is put on
- * the controller when it starts, and nothing is written to the store. A game that ends is gone; no suspended game of three exists yet.
+ * Limits (steps 3a and 3b of the spec, "Stages"): the game starts, plays its moves (the ACK queue per link, the held move, the duplicate rows, the sync window, the merge
+ * with two peers, RESIGN and LEAVE from L - 2 to L + 2, the relayed END, the common position after a desync) and ends. The stored record of a game of three people (spec,
+ * "Storage for three players", criterion 32) belongs to the next step: the game is put on the controller when it starts, and nothing is written to the store, so
+ * `pendingHelp` lives in memory only. A game that ends is gone; no suspended game of three exists yet.
  */
 import { base64urlEncode } from '../../app/game-url';
+import { IllegalMoveError } from '../../game/game';
 import type { GameController } from '../../game/game';
 import type { HelpLevel } from '../../game/hints-policy';
 import { moveLimit, variantKey, withCamps, withRows } from '../../game/variant';
@@ -22,13 +23,13 @@ import { encodeMessage, parseMessage } from './codec.ts';
 import type { Ids } from './ids.ts';
 import {
   ANSWER_WINDOW_MS, AUTO_WINDOW_MS, DEMAND_ATTEMPT_MS, FLOOD_GRACE_MS, FLOOD_MAX, FLOOD_WINDOW_MS, HELP_SEND_MS, HOST_ANSWER_WAIT_MS, MAX_QUEUED_MESSAGES,
-  RETRY_MS, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, ArrivalWindow, answerCounts,
+  RETRY_MS, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, ArrivalWindow, answerCounts,
 } from './invitation.ts';
 import type { RateStamps, RoomBudget } from './invitation.ts';
 import { MESH_GUEST_AUTO_MS, MESH_HOST_AUTO_MS, honoursRetryFrom, honoursStartFrom, linkPlan, meshAcceptedPly, meshPhase, pickAutoLink } from './mesh.ts';
 import type { LinkStatus } from './mesh.ts';
-import { ackVerdict, allowedInPhase, relateHistories, syncCopyVerdict } from './match.ts';
-import type { History, SessionPhase } from './match.ts';
+import { allowedInPhase, commonPly, commonPrefix, entryVerdict, heldVerdict, meshAckVerdict, meshConfirmedPly, meshMoveVerdict, relateHistories, syncCopyVerdict } from './match.ts';
+import type { History, SeatOwners, SessionPhase } from './match.ts';
 import { canDeadline, canSendLinked, canStart, freshNode, onCancel, onEnd, onLinked, withHello, withSent } from './mesh-start.ts';
 import type { StartNode } from './mesh-start.ts';
 import { NO_SEAT } from './types.ts';
@@ -91,6 +92,14 @@ interface MLink {
   peerSync: History | null;
   mergedLen: number;
   hiAck: number;
+  /** The plies of the MOVEs sent on this session that wait for an ACK, oldest first ("ACK per link"). */
+  ackQ: number[];
+  /** The one MOVE of this session that arrived one ply early ("A held move waits"). */
+  held: { ply: number; move: number; level: StoredLevel } | null;
+  /** Source 3 of the confirmed ply of this co-player: the longest common prefix of a SYNC or END history of it with this side's, in this game. */
+  compared: number;
+  /** The oldest entry of the ACK queue has waited 10,000 ms. */
+  unconfirmed: boolean;
   /** LINKED went out on, and arrived on, this session. */
   linkedSent: boolean;
   linkedGot: boolean;
@@ -133,6 +142,8 @@ interface MEndSpec {
 }
 
 const HELP_NAMES: readonly HelpLevel[] = ['none', 'targets', 'ai'];
+/** Every seat of a game of three people belongs to its own side: the model's `Mesh` with the seats [0, 1, 2]. */
+const OWNERS: SeatOwners = [0, 1, 2];
 const hexOf = (b: Bytes): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
 /** The variant of the rules engine for a game of three people: ranking `first`. */
@@ -160,6 +171,14 @@ export class MeshGame {
   readonly #accepted = new Set<string>();
   #lastAutoAt: number | null = null;
   #forcedAi = false;
+  /** The level of each move of the history, 3 for the moves of the start position. */
+  readonly #levels: StoredLevel[];
+  /** The highest help level since the last local move (spec, "The level of a move"); in memory only until the store step. */
+  #pendingHelp: LevelCode = 0;
+  /** The history at the end, for the common position after a desync. */
+  #finalMoves: number[] | null = null;
+  /** The seat of the link on which this side found the violation that ended the game, or `null`. */
+  #faulty: Seat | null = null;
   readonly #opened = new WeakSet<PeerSessionLike>();
 
   constructor(env: MeshEnv, p: MeshParams, phase: 'challenging' | 'starting') {
@@ -171,6 +190,7 @@ export class MeshGame {
     this.hostSeat = p.hostSeat;
     this.localSeat = p.localSeat;
     this.#start = [...p.start];
+    this.#levels = this.#start.map((): StoredLevel => 3);
     this.phase = phase;
     const plan = linkPlan(p.localSeat, p.hostSeat);
     this.#links = plan.map((l) => {
@@ -184,7 +204,7 @@ export class MeshGame {
     return {
       seat, contactId, label, initiator, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, offs: [], expected: null, path: 'direct',
       interrupted: false, graceUntil: 0, queued: 0, helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS),
-      peerSync: null, mergedLen: 0, hiAck: 0, linkedSent: false, linkedGot: false, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
+      peerSync: null, mergedLen: 0, hiAck: 0, ackQ: [], held: null, compared: 0, unconfirmed: false, linkedSent: false, linkedGot: false, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
       attempting: false, lastAttemptAt: null, lastAutoAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStartSession: null,
       rebuildAt: null, rebuildWanted: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null,
     };
@@ -364,8 +384,11 @@ export class MeshGame {
     this.#coPlayerEnded(l, 'cancel');
   }
 
-  /** Applies the effect of a CANCEL, END, LEAVE or RESIGN of co-player `l` on a game that is `starting` or `started` (the model's `OnRecv`). */
-  #coPlayerEnded(l: MLink, kind: 'cancel' | 'left' | 'resigned' | 'desync'): void {
+  /**
+   * Applies the effect of a CANCEL, END, LEAVE or RESIGN of co-player `l` on a game that is `starting` or `started` (the model's `OnRecv`). The other co-player gets an END
+   * with the same kind and the seat `by` of whoever ended the game: `l` itself for a message of its session, the `by` of a received END for a relayed one.
+   */
+  #coPlayerEnded(l: MLink, kind: 'cancel' | 'left' | 'resigned' | 'desync', by: number = l.seat): void {
     const after = kind === 'cancel' ? onCancel(this.#node) : onEnd(this.#node);
     this.#node = after;
     if (after.phase === 'not-started') {
@@ -374,25 +397,46 @@ export class MeshGame {
     }
     if (after.phase !== 'over') return;
     const other = this.#links.find((x) => x !== l)!;
-    const end = { by: l.seat, to: [other.seat] as readonly Seat[] };
-    if (kind === 'resigned') void this.#endGame({ reason: 'opponent-resigned', by: l.seat, end: { kind: 'resigned', ...end }, controller: { kind: 'resigned', side: l.seat } });
-    else if (kind === 'desync') void this.#endGame({ reason: 'desync', detail: 'peer-reported', by: l.seat, cause: null, end: { kind: 'desync', ...end }, controller: { kind: 'stopped' } });
-    else void this.#endGame({ reason: 'opponent-left', by: l.seat, end: { kind: 'left', ...end }, controller: { kind: 'stopped' } });
+    const end = { by, to: [other.seat] as readonly Seat[] };
+    if (kind === 'resigned') void this.#endGame({ reason: 'opponent-resigned', by, end: { kind: 'resigned', ...end }, controller: { kind: 'resigned', side: by as Seat } });
+    else if (kind === 'desync') void this.#endGame({ reason: 'desync', detail: 'peer-reported', by, cause: null, end: { kind: 'desync', ...end }, controller: { kind: 'stopped' } });
+    else void this.#endGame({ reason: 'opponent-left', by, end: { kind: 'left', ...end }, controller: { kind: 'stopped' } });
   }
 
+  /**
+   * An END of a co-player (app signal). A live game merges its history, then ends for all three with the kind and `by` of the END, and relays it to the other co-player
+   * unchanged ("END to all"). After a `desync`, the history of a later END still raises that co-player's confirmed ply and changes nothing else.
+   */
   async onEnd(contactId: string, e: Extract<AppSignal, { type: 'end' }>): Promise<void> {
     const l = this.#link(contactId);
-    if (!l || this.phase === 'over' || this.phase === 'challenging') return;
+    if (!l || this.phase === 'challenging') return;
     if (e.moves.length > moveLimit(meshVariant(this.variant)) || e.levels.some((x, i) => x === 3 && i >= this.#start.length)) return;
     if (e.by !== NO_SEAT && e.by >= 3) return; // defensive: `parseSignal` drops such an END before it gets here (a mutant of this line survives by that)
+    if (this.phase === 'over') {
+      // spec, "Confirmed ply and common position": the END after the end only raises the sender's confirmed ply
+      if (this.#over?.reason === 'desync' && this.#finalMoves !== null) {
+        const local: History = { moves: this.#finalMoves, levels: this.#levels.slice(0, this.#finalMoves.length) };
+        const common = commonPrefix(local, { moves: e.moves, levels: e.levels });
+        if (common > l.compared) {
+          l.compared = common;
+          this.#env.emit();
+        }
+      }
+      return;
+    }
     if (this.phase === 'starting') {
       this.#coPlayerEnded(l, 'cancel');
       return;
     }
-    // this build holds no move beyond the start position: an END whose history is another one cannot be merged yet
-    if (e.moves.length !== this.#start.length || e.moves.some((m, i) => m !== this.#start[i])) return;
-    if (e.kind === 'finished') return;
-    this.#coPlayerEnded(l, e.kind);
+    await this.#serial(async () => {
+      if (this.phase === 'over') return;
+      if ((await this.#merge(l, { moves: e.moves, levels: e.levels })) !== 'ok' || this.#gone()) return;
+      if (e.kind === 'finished') {
+        if (this.#boardOver()) return this.#finishBoard(false);
+        return this.#endGame({ reason: 'desync', detail: 'rules', cause: 'rules', by: null, controller: { kind: 'stopped' } });
+      }
+      this.#coPlayerEnded(l, e.kind, e.by);
+    });
   }
 
   // ---- START and RETRY ----
@@ -465,6 +509,9 @@ export class MeshGame {
     l.hiAck = 0;
     l.peerSync = null;
     l.mergedLen = 0;
+    l.ackQ = [];
+    l.held = null;
+    l.unconfirmed = false;
     l.helpSent = null;
     l.helpSentAt = null;
     l.helpWin = new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS);
@@ -487,6 +534,10 @@ export class MeshGame {
     const s = l.session;
     l.session = null;
     l.peerFresh = false; // the peer's level is the last one that it reported, until the HELLO of the next session
+    l.ackQ = []; // a MOVE that waited for an ACK is settled by the SYNC of the next session
+    l.held = null; // a held MOVE waits at most until the end of its session
+    l.unconfirmed = false;
+    this.#untimer(`unconfirmed:${l.seat}`);
     this.#untimer(`sync:${l.seat}`);
     this.#untimer(`help:${l.seat}`);
     if (s && close) void s.close('normal').catch(() => undefined);
@@ -774,10 +825,10 @@ export class MeshGame {
       case 'linked':
         return this.#onLinked(l);
       case 'move':
-        return this.#violation(l, 'protocol', 'protocol'); // no move is played in this build
+        return this.#onMove(l, s, m);
       case 'resign':
       case 'leave':
-        if (!meshAcceptedPly(m.ply, this.#start.length)) return this.#violation(l, 'protocol', 'protocol');
+        if (!meshAcceptedPly(m.ply, this.#levels.length)) return this.#violation(l, 'protocol', 'protocol');
         return this.#coPlayerEnded(l, m.type === 'resign' ? 'resigned' : 'left');
       case 'reject':
         return this.#endGame({ reason: 'desync', detail: 'peer-reported', by: l.seat, cause: m.code, controller: { kind: 'stopped' } });
@@ -858,38 +909,108 @@ export class MeshGame {
     if (l.sessionPhase !== 'after-hello') {
       // a SYNC after the peer's first one on this session: the first one again gets its ACK again; anything else is compared with the history
       if (this.#copyFlood(l)) return this.#violation(l, 'protocol', 'protocol');
+      l.compared = Math.max(l.compared, commonPrefix(local, peer));
       const v = syncCopyVerdict({ first: l.peerSync ?? local, local, incoming: peer, mergedLen: l.mergedLen });
       if (v.kind === 'violation') return this.#violation(l, v.code, v.code);
       if (v.kind === 'ack') await this.#send(l, s, { type: 'ack', n: v.n });
       return;
     }
-    // this build holds no move beyond the start position, so an honest SYNC holds exactly the start position
-    const rel = relateHistories(local, peer, moveLimit(meshVariant(this.variant)));
-    if (rel.kind === 'conflict') return this.#violation(l, 'conflict', 'conflict');
-    if (rel.kind !== 'equal') return this.#violation(l, 'protocol', 'protocol');
+    if ((await this.#merge(l, peer)) !== 'ok' || l.session !== s || this.phase === 'over') return;
     l.sessionPhase = 'after-sync';
     l.peerSync = peer;
-    l.mergedLen = local.moves.length;
+    l.mergedLen = this.#levels.length; // counted before a held MOVE that the merge releases (finding F9)
     await this.#send(l, s, { type: 'ack', n: l.mergedLen });
+    await this.#releaseHeld();
+    if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+  }
+
+  /**
+   * Merges the history of a SYNC or END of the co-player on `l` into the controller (spec, "Merge with two peers"). Each added move names its seat, and the owner's own
+   * seat, a level of the AI seat that is not `ai` and an illegal move are conflicts. A conflict, or a history over the move limit, ends the game here.
+   */
+  async #merge(l: MLink, peer: History): Promise<'ok' | 'ended'> {
+    const c = this.#env.controller;
+    const rel = relateHistories(this.#hist(), peer, moveLimit(meshVariant(this.variant)));
+    if (rel.kind === 'too-long') {
+      await this.#violation(l, 'protocol', 'protocol');
+      return 'ended';
+    }
+    l.compared = Math.max(l.compared, rel.common); // source 3 of the confirmed ply: what this comparison showed the co-player to hold
+    if (rel.kind === 'conflict') {
+      await this.#violation(l, 'conflict', 'conflict');
+      return 'ended';
+    }
+    if (rel.kind === 'peer-ahead') {
+      for (const [i, move] of rel.extension.moves.entries()) {
+        const ply = c.state.history.length;
+        const verdict = entryVerdict({ ply, level: rel.extension.levels[i]!, owner: OWNERS, me: this.localSeat, aiSeat: NO_SEAT });
+        if (verdict !== 'ok') {
+          await this.#violation(l, verdict, verdict);
+          return 'ended';
+        }
+        try {
+          await c.play(move, { remote: (ply % 3) as Seat });
+        } catch (e) {
+          if (e instanceof IllegalMoveError) await this.#violation(l, 'conflict', 'conflict');
+          else await this.#localError();
+          return 'ended';
+        }
+        if (c.state.error) {
+          await this.#localError();
+          return 'ended';
+        }
+        if (this.phase === 'over') return 'ended';
+        this.#levels.push(rel.extension.levels[i]!);
+      }
+    }
+    return 'ok';
   }
 
   async #onAck(l: MLink, n: number): Promise<void> {
-    const v = ackVerdict({ phase: l.sessionPhase === 'after-sync' ? 'after-sync' : 'playing', n, mergedLen: l.mergedLen, hiAck: l.hiAck, queue: [] });
+    const v = meshAckVerdict({
+      phase: l.sessionPhase === 'after-sync' ? 'after-sync' : 'playing', n, mergedLen: l.mergedLen, hiAck: l.hiAck, queue: l.ackQ, owner: OWNERS, me: this.localSeat, peer: l.seat,
+    });
     switch (v.kind) {
       case 'violation':
-      case 'confirmed':
-        return this.#violation(l, 'protocol', 'protocol'); // no move of this side waits for an ACK in this build
+        return this.#violation(l, 'protocol', 'protocol');
+      case 'close': {
+        // a wrong ACK in the sync window ends the session, not the game; the SYNC of the next session compares the histories (finding F7)
+        const s = l.session;
+        if (s) this.#closeSession(l, s, 'normal');
+        this.#linkDown(l, 'lost', true, null);
+        return;
+      }
       case 'copy':
         if (this.#copyFlood(l)) return this.#violation(l, 'protocol', 'protocol');
+        return;
+      case 'confirmed':
+        l.ackQ.shift();
+        l.hiAck = Math.max(l.hiAck, n);
+        if (l.ackQ.length === 0) {
+          l.unconfirmed = false;
+          this.#untimer(`unconfirmed:${l.seat}`);
+        } else this.#armUnconfirmed(l);
+        this.#env.emit();
         return;
       case 'settled':
         l.sessionPhase = 'playing';
         l.hiAck = n;
+        l.ackQ = []; // the peer's ACK of this side's SYNC settles every move before n
         this.#untimer(`sync:${l.seat}`);
         this.#linkUp(l);
         this.#queueHelp(l);
         this.#env.emit();
     }
+  }
+
+  /** The oldest entry of the ACK queue of a link has waited 10,000 ms: that co-player's ACK is late ("unconfirmed" per co-player). */
+  #armUnconfirmed(l: MLink): void {
+    this.#timer(`unconfirmed:${l.seat}`, UNCONFIRMED_MS, () => {
+      if (l.ackQ.length > 0 && l.session) {
+        l.unconfirmed = true;
+        this.#env.emit();
+      }
+    });
   }
 
   #copyFlood(l: MLink): boolean {
@@ -951,15 +1072,144 @@ export class MeshGame {
     void this.#send(l, s, { type: 'help', help: level });
   }
 
+  // ---- moves ----
+
+  /** The phase that follows from the link phases ("Phases and the view for three"). */
+  #gamePhase(): ReturnType<typeof meshPhase> {
+    return meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
+  }
+
+  /**
+   * The local player's move. It goes to every link whose session is `playing` as one MOVE with the ply and the level of the move, and waits in the ACK queue of that link;
+   * a link without a session gets it with the SYNC of its next session. Allowed while the game plays or waits and the local seat is on turn, never between this side's
+   * SYNC and the peer's ACK.
+   */
+  async playLocal(move: number): Promise<void> {
+    const ok = (): boolean => this.phase === 'started' && (this.#gamePhase() === 'playing' || this.#gamePhase() === 'waiting');
+    if (!ok()) throw new Error('no game to move in');
+    return this.#serial(async () => {
+      if (!ok()) throw new Error('no game to move in');
+      const c = this.#env.controller;
+      // the level of the move: the highest level in force since the previous local move (spec, "The level of a move")
+      const level = Math.max(this.#pendingHelp, this.#levelInForce()) as LevelCode;
+      await c.play(move); // IllegalMoveError and a wrong turn reject here and change nothing
+      if (c.state.error) return this.#localError();
+      if (this.phase === 'over') return;
+      const ply = c.state.history.length - 1;
+      this.#levels.push(level);
+      // the window of the next move starts with the level in force right after this one, not with `none`; "Continue from here" ends with the move
+      this.#forcedAi = false;
+      this.#pendingHelp = this.#levelInForce();
+      for (const l of this.#links) await this.#sendOwnMove(l, ply, move, level);
+      for (const l of this.#links) this.#queueHelp(l); // the level in force may have fallen back with the move
+      await this.#releaseHeld();
+      if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+      this.#env.emit();
+    });
+  }
+
+  /** One MOVE on a link whose session plays; it waits in the ACK queue unless the move ended the board. */
+  async #sendOwnMove(l: MLink, ply: number, move: number, level: LevelCode): Promise<void> {
+    const s = l.session;
+    if (!s || l.sessionPhase !== 'playing') return;
+    await this.#send(l, s, { type: 'move', ply, move, help: level });
+    if (this.#boardOver()) return;
+    l.ackQ.push(ply);
+    if (l.ackQ.length === 1) this.#armUnconfirmed(l);
+  }
+
+  /** A MOVE of a co-player: the first matching row of the table of "Moves and ACKs with two peers" (`meshMoveVerdict`) decides. */
+  async #onMove(l: MLink, s: PeerSessionLike, m: Extract<GameMessage, { type: 'move' }>): Promise<void> {
+    const v = meshMoveVerdict({ ply: m.ply, move: m.move, level: m.help, local: this.#hist(), owner: OWNERS, me: this.localSeat, peer: l.seat, held: l.held });
+    switch (v.kind) {
+      case 'reject':
+        return this.#violation(l, v.code, v.detail);
+      case 'copy':
+        // a ply that this side has, from its owner: the same ACK again, nothing else changes (R13)
+        if (this.#copyFlood(l)) return this.#violation(l, 'protocol', 'protocol');
+        await this.#send(l, s, { type: 'ack', n: v.ack });
+        return;
+      case 'held-copy':
+        if (this.#copyFlood(l)) return this.#violation(l, 'protocol', 'protocol');
+        return;
+      case 'hold':
+        l.held = { ply: m.ply, move: m.move, level: m.help };
+        return;
+      case 'apply':
+        if ((await this.#applyRemote(l, s, m.move, m.help)) === 'ok') {
+          await this.#releaseHeld();
+          if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+          this.#env.emit();
+        }
+    }
+  }
+
+  /** Plays the move of the seat bound to `l` on the controller, stores its level and acknowledges it with the new length. */
+  async #applyRemote(l: MLink, s: PeerSessionLike, move: number, level: StoredLevel): Promise<'ok' | 'ended'> {
+    const c = this.#env.controller;
+    try {
+      await c.play(move, { remote: l.seat });
+    } catch (e) {
+      await (e instanceof IllegalMoveError ? this.#violation(l, 'illegal-move', 'illegal-move') : this.#localError());
+      return 'ended';
+    }
+    if (c.state.error) {
+      await this.#localError();
+      return 'ended';
+    }
+    if (this.phase === 'over') return 'ended';
+    this.#levels.push(level);
+    await this.#send(l, s, { type: 'ack', n: c.state.history.length });
+    return 'ok';
+  }
+
+  /**
+   * The held MOVE, after this side's history grew by a MOVE, a local move or a merge (`heldVerdict`, `Release` of Node.dfy): a ply below the length is compared like a
+   * duplicate, the ply at the length is applied, and one ahead stays held. Each release sends its one ACK on the link that held it.
+   */
+  async #releaseHeld(): Promise<void> {
+    for (let again = true; again && this.phase === 'started'; ) {
+      again = false;
+      for (const l of this.#links) {
+        const held = l.held;
+        const s = l.session;
+        if (!held || !s) continue;
+        const v = heldVerdict({ held, local: this.#hist(), owner: OWNERS, peer: l.seat });
+        if (v.kind === 'keep') continue;
+        l.held = null;
+        if (v.kind === 'reject') return this.#violation(l, v.code, v.detail);
+        if (v.kind === 'ack') await this.#send(l, s, { type: 'ack', n: v.n });
+        else if ((await this.#applyRemote(l, s, held.move, held.level)) !== 'ok') return;
+        again = true;
+      }
+    }
+  }
+
+  /** The board reports an outcome: END `finished` to both co-players (also after a final MOVE or its ACK); `sendEnd` false when a co-player told us. */
+  #finishBoard(sendEnd: boolean): Promise<void> {
+    return this.#endGame({ reason: 'board', ...(sendEnd ? { end: { kind: 'finished' as const, by: NO_SEAT, to: this.#links.map((x) => x.seat) } } : {}), controller: null });
+  }
+
   // ---- the controller ----
 
   #seats(): ('human' | 'remote')[] {
     return Array.from({ length: 3 }, (_, i) => (i === this.localSeat ? 'human' : 'remote'));
   }
 
-  /** The history of the game: the start position (this build plays no move), with the level "not recorded" for each move of it. */
+  /** The history of the game with one level per move: "not recorded" (3) for the moves of the start position. */
   #hist(): History {
-    return { moves: [...this.#start], levels: this.#start.map((): StoredLevel => 3) };
+    const moves = this.#started() ? [...this.#env.controller.state.history] : [...this.#start];
+    return { moves, levels: this.#levels.slice(0, moves.length) };
+  }
+
+  /** The controller holds this game: from its start until the end. */
+  #started(): boolean {
+    return this.#held;
+  }
+
+  #boardOver(): boolean {
+    const o = this.#env.controller.state.outcome;
+    return o !== null && o.kind !== 'resigned' && o.kind !== 'stopped';
   }
 
   /** The app put another game on the controller: this game ends, and the co-players learn it. */
@@ -979,15 +1229,16 @@ export class MeshGame {
 
   /** The co-player broke a rule: REJECT with the code on its session, END `desync` to both, and the game is over. */
   #violation(l: MLink, code: RejectCode, detail: OverDetail): Promise<void> {
+    if (this.phase !== 'over') this.#faulty = l.seat;
     return this.#endGame({
-      reason: 'desync', detail, by: this.localSeat, cause: code, message: { m: { type: 'reject', ply: this.#start.length, code }, only: l },
+      reason: 'desync', detail, by: this.localSeat, cause: code, message: { m: { type: 'reject', ply: this.#levels.length, code }, only: l },
       end: { kind: 'desync', by: this.localSeat, to: this.#links.map((x) => x.seat) }, controller: { kind: 'stopped' },
     });
   }
 
   #leaveSpec(reason: 'left' | 'local-error'): MEndSpec {
     return {
-      reason, by: this.localSeat, message: { m: { type: 'leave', ply: this.#start.length } }, end: { kind: 'left', by: this.localSeat, to: this.#links.map((x) => x.seat) },
+      reason, by: this.localSeat, message: { m: { type: 'leave', ply: this.#levels.length } }, end: { kind: 'left', by: this.localSeat, to: this.#links.map((x) => x.seat) },
       closeReason: 'player-left', controller: { kind: 'stopped' },
     };
   }
@@ -1005,7 +1256,7 @@ export class MeshGame {
   async resign(): Promise<void> {
     if (this.phase !== 'started') throw new Error('no game to resign');
     await this.#endGame({
-      reason: 'resigned', by: this.localSeat, message: { m: { type: 'resign', ply: this.#start.length } },
+      reason: 'resigned', by: this.localSeat, message: { m: { type: 'resign', ply: this.#levels.length } },
       end: { kind: 'resigned', by: this.localSeat, to: this.#links.map((x) => x.seat) }, controller: { kind: 'resigned', side: this.localSeat },
     });
   }
@@ -1022,6 +1273,7 @@ export class MeshGame {
     const c = this.#env.controller;
     const wasStarted = this.#held;
     const sessions = this.#links.map((l) => ({ l, s: l.session, sent: l.syncSent }));
+    this.#finalMoves = [...this.#hist().moves]; // the common position of a desync is a prefix of it
     this.phase = 'over';
     this.#node = { ...this.#node, phase: this.#node.phase === 'starting' ? 'not-started' : 'over' };
     this.#over = { reason: spec.reason, detail: spec.detail ?? null, by: spec.by ?? null, cause: spec.cause ?? null };
@@ -1150,7 +1402,7 @@ export class MeshGame {
       return {
         seat: l.seat, contactId: l.contactId, phase: status, session: l.sessionState && l.session ? l.sessionState : null,
         cause: status === 'down' && this.phase === 'started' ? l.cause : null, since: status === 'down' ? l.since : null, auto: l.auto, relayBusy: l.relayBusy,
-        path: l.session ? l.path : null, interrupted: l.interrupted, rebuildAt: l.rebuildAt,
+        path: l.session ? l.path : null, interrupted: l.interrupted, unconfirmed: l.unconfirmed, rebuildAt: l.rebuildAt,
       };
     });
   }
@@ -1169,14 +1421,14 @@ export class MeshGame {
     const base = {
       contactId: this.role === 'guest' ? this.#linkOfSeat(this.hostSeat).contactId : first.contactId, gameId: this.idText, role: this.role, variant: { ...this.variant }, players: 3 as const,
       localSeat: this.localSeat, hostSeat: this.hostSeat, kind: this.#start.length === 0 ? ('new' as const) : ('continued' as const), startPly: this.#start.length,
-      seats: this.#seatViews(), levels: this.#start.map((): StoredLevel => 3), rebuildAt: this.#links.reduce<number | null>((m, l) => (l.rebuildAt === null ? m : m === null ? l.rebuildAt : Math.min(m, l.rebuildAt)), null),
+      seats: this.#seatViews(), levels: [...this.#levels], rebuildAt: this.#links.reduce<number | null>((m, l) => (l.rebuildAt === null ? m : m === null ? l.rebuildAt : Math.min(m, l.rebuildAt)), null),
       links: this.#linkViews(),
     };
     switch (this.phase) {
       case 'challenging':
         return { ...base, phase: 'challenging', answerBy: this.#sentAt + ANSWER_WINDOW_MS };
       case 'over':
-        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: false, by: this.#over!.by, commonPly: null, cause: this.#over!.cause };
+        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: false, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
       default: {
         const phase = meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
         if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#links.find((l) => l.relayBusy !== null)?.relayBusy ?? null };
@@ -1187,7 +1439,7 @@ export class MeshGame {
         }
         const c = this.#env.controller;
         const path = this.#links[0]!.path;
-        return { ...base, phase: 'playing', turn: c.isHumanTurn() ? 'local' : (c.state.sideToMove as Seat), path, interrupted: this.#links.some((l) => l.interrupted), unconfirmed: false };
+        return { ...base, phase: 'playing', turn: c.isHumanTurn() ? 'local' : (c.state.sideToMove as Seat), path, interrupted: this.#links.some((l) => l.interrupted), unconfirmed: this.#links.some((l) => l.unconfirmed) };
       }
     }
   }
@@ -1204,6 +1456,31 @@ export class MeshGame {
       i === this.localSeat ? { kind: 'me' } : i === missing ? { kind: 'ai', strength } : { kind: 'contact', contactId: this.#linkOfSeat(i as Seat).contactId }
     ));
     return { variant: { ...this.variant }, seats, start: [...this.#start] };
+  }
+
+  /**
+   * The common ply c of a game that ended with `desync` (spec, "Confirmed ply and common position"): the smallest confirmed ply over both co-players, each from source 3 only,
+   * the histories that this side compared in this game. `null` for every other end.
+   */
+  #commonPly(): number | null {
+    if (this.#over?.reason !== 'desync' || this.#finalMoves === null) return null;
+    const length = this.#finalMoves.length;
+    return commonPly(this.#links.map((l) => meshConfirmedPly({ start: this.#start.length, length, compared: l.compared })));
+  }
+
+  /**
+   * After a desync: the position of a new game, from the common ply or from this side's own history, with the AI on the seat of the link on which this side found the
+   * violation (spec, "Restarting a desynced game"; none preselected when it learned the desync from a REJECT or an END). The caller challenges with it.
+   */
+  restartOffer(from: 'common' | 'mine', strength = 2): { contactId: string; variant: OnlineVariant; hostSeat: Seat; seats: SeatChoice[]; start: number[]; ply: number } | null {
+    const c = this.#commonPly();
+    if (this.phase !== 'over' || c === null || this.#finalMoves === null) return null;
+    const ply = from === 'common' ? c : this.#finalMoves.length;
+    const seats = Array.from({ length: 3 }, (_, i): SeatChoice => (
+      i === this.localSeat ? { kind: 'me' } : i === this.#faulty ? { kind: 'ai', strength } : { kind: 'contact', contactId: this.#linkOfSeat(i as Seat).contactId }
+    ));
+    const kept = this.#links.find((l) => l.seat !== this.#faulty)!;
+    return { contactId: kept.contactId, variant: { ...this.variant }, hostSeat: this.localSeat, seats, start: this.#finalMoves.slice(0, ply), ply };
   }
 
   /** The seat of a contact's link, for the runner's dispatch. */

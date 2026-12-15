@@ -283,16 +283,15 @@ describe('the game on the controller and the level of a co-player', () => {
     expect(view(r.a)!.seats.map((s) => s.lastKnown)).toEqual([false, true, false]);
   });
 
-  it('an END of a game with a start position and extra moves is not applied', async () => {
+  it('an END of a game with a start position is merged first: its extension adds the move of the seat that sent it, then the end applies (P5 spec, "Receiving END")', async () => {
     const r = await makeMeshRig();
-    const first = await r.a.engine.legalMoves([], { jump: 'adjacent', players: 3, rows: 4, camps: 'closed' } as never);
-    const { gameId } = await startMeshGame(r, { start: [first[0]!] });
-    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [first[0]!, first[1]!], levels: [3, 0] });
-    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [], levels: [] }); // a prefix of the start position is no history of this game either
+    const variant = { jump: 'adjacent', players: 3, rows: 4, camps: 'closed' } as never;
+    const first = (await r.a.engine.legalMoves([], variant))[0]!;
+    const second = (await r.a.engine.legalMoves([first], variant))[0]!;
+    const { gameId } = await startMeshGame(r, { start: [first] });
+    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [first, second], levels: [3, 0] }); // ply 1 is seat 1's, B's own move
     await settle();
-    expect(view(r.a)!.phase).toBe('playing');
-    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [first[0]!], levels: [3] });
-    await settle();
-    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 1 });
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 1, levels: [3, 0] });
+    expect([...r.a.controller.state.history]).toEqual([first, second]);
   });
 });

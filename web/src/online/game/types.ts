@@ -168,6 +168,8 @@ export interface LinkView {
   relayBusy: RelayLine | null;
   path: 'direct' | 'relay' | 'ws' | null;
   interrupted: boolean;
+  /** The oldest MOVE that this side sent on this link has waited 10,000 ms for its ACK. */
+  unconfirmed: boolean;
   /** The time at which a "Rebuild connection" of this link that waits for the `room.open` budget may start, or `null`. */
   rebuildAt: number | null;
 }

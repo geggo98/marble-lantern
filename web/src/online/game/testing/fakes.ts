@@ -66,6 +66,10 @@ export class FakeSession {
   peer!: FakeSession;
   /** While set, `send` resolves only after it: P4's `send` waits for `seal` (async crypto) and the wire; the record is handed over in call order at once. */
   sendGate: Promise<void> | null = null;
+  /** While set, what this end sends is recorded in `sent` and kept here instead of reaching the peer: `deliverWithheld` hands it over later, in order. */
+  withheld: Uint8Array[] | null = null;
+  /** While true, what this end sends is recorded in `sent` and never reaches the peer (the records vanish on the wire). */
+  lose = false;
   #stateListeners = new Set<StateListener>();
   #messageListeners = new Set<(b: Uint8Array) => void>();
   constructor(
@@ -92,10 +96,26 @@ export class FakeSession {
     if (body.length > 16_365) throw new Error('too large');
     this.sent.push(Uint8Array.from(body));
     const to = this.peer;
+    if (this.lose) return;
+    if (this.withheld) {
+      this.withheld.push(Uint8Array.from(body));
+      return;
+    }
     queueMicrotask(() => {
       if (to.state_.kind === 'open' || to.state_.kind === 'interrupted') for (const l of [...to.#messageListeners]) l(Uint8Array.from(body));
     });
     if (this.sendGate) await this.sendGate;
+  }
+  /** Hands the withheld records to the peer, in order, and stops withholding. */
+  deliverWithheld(): void {
+    const held = this.withheld ?? [];
+    this.withheld = null;
+    const to = this.peer;
+    for (const body of held) {
+      queueMicrotask(() => {
+        if (to.state_.kind === 'open' || to.state_.kind === 'interrupted') for (const l of [...to.#messageListeners]) l(Uint8Array.from(body));
+      });
+    }
   }
   async close(reason: 'normal' | 'player-left'): Promise<void> {
     this.closeCalls.push(reason);

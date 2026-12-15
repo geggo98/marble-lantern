@@ -180,15 +180,18 @@ describe('the bounds of one link', () => {
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'peer-reported', by: 2, cause: 'conflict' });
   });
 
-  it('an END with another history, a seat above 2 or the kind finished is not applied; one of the game\'s own applies and is relayed once', async () => {
+  it('an END with a seat above 2 is not applied; a `finished` END without a board outcome ends the game with `desync`, `rules`; one of the game\'s own applies and is relayed once', async () => {
     const r = await makeMeshRig();
     const { gameId } = await startMeshGame(r);
     const { injectSignal } = await import('./testing/mesh-fakes');
-    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [3], levels: [0] });
     injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 3, moves: [], levels: [] });
-    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'finished', by: 0xff, moves: [], levels: [] });
     await settle();
     expect(view(r.a)!.phase).toBe('playing');
+    const f = await makeMeshRig();
+    const g = await startMeshGame(f);
+    injectSignal(f.a, 'B', { type: 'end', gameId: g.gameId, kind: 'finished', by: 0xff, moves: [], levels: [] }); // P5 spec, "Receiving END": a board outcome is needed
+    await settle();
+    expect(view(f.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'rules' });
     injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'desync', by: 1, moves: [], levels: [] });
     await settle();
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'peer-reported', by: 1 });
