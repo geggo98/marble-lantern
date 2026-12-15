@@ -438,6 +438,53 @@ describe('finding 5: at most 4 `room.open` per 60,000 ms for a side over all its
     expect(overBudget(r.c.online.expects.map((e) => e.acceptedAt))).toEqual([]);
   });
 
+  // The boundary of the window: a spend counts for 60,000 ms (spec, "Rate limits for retries"), so the slot of the oldest spend at time t is free at t + 60,000, and not at t + 59,999.
+  describe.each([[59_999, false], [60_000, true]] as const)('a START %i ms after the oldest of 4 spends in the window', (after, honoured) => {
+    it(`is honoured at once: ${honoured}; otherwise it waits and is honoured 1 ms later`, async () => {
+      const r = await makeMeshRig();
+      const { gameId } = await startMeshGame(r);
+      r.c.online.reachable = false;
+      await r.clock.advance(61_000); // the two spends of the start are out of the window
+      const t1 = r.clock.now();
+      const start = async (from: Name, i: number): Promise<void> => {
+        injectSignal(r.c, from, { type: 'start', gameId, sessionId: new Uint8Array(16).fill(0xe0 + i) });
+        await settle();
+      };
+      await start('A', 0);
+      await r.clock.advance(1_000);
+      await start('B', 1);
+      await r.clock.advance(1_100);
+      await start('A', 2);
+      await r.clock.advance(1_000);
+      await start('B', 3);
+      const before = r.c.online.expects.length;
+      await r.clock.advance(t1 + after - r.clock.now());
+      await start('A', 4);
+      expect(r.c.online.expects.length - before).toBe(honoured ? 1 : 0);
+      await r.clock.advance(1);
+      expect(r.c.online.expects.length - before).toBe(1);
+    });
+  });
+
+  describe.each([[59_999, false], [60_000, true]] as const)('an attempt on demand %i ms after the oldest of 4 spends in the window', (after, goes) => {
+    it(`goes at once: ${goes}; otherwise it waits and goes 1 ms later`, async () => {
+      const r = await makeMeshRig();
+      await startMeshGame(r); // two spends at t0
+      const t0 = r.clock.now() - 2_500;
+      r.a.games.rebuild(ID.B);
+      await r.clock.advance(2_500);
+      r.a.games.rebuild(ID.B);
+      await r.clock.advance(2_500);
+      expect(r.a.online.connects).toHaveLength(4);
+      await r.clock.advance(t0 + after - r.clock.now());
+      r.a.games.rebuild(ID.B);
+      await settle();
+      expect(r.a.online.connects.length - 4).toBe(goes ? 1 : 0);
+      await r.clock.advance(1);
+      expect(r.a.online.connects.length - 4).toBe(1);
+    });
+  });
+
   it('an attempt whose probe finds the contact offline spends no slot: a rebuild every 2,100 ms is tried 6 times in 60,000 ms', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
