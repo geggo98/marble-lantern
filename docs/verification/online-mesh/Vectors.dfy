@@ -12,10 +12,12 @@
 //
 // Rule set: `FixedRules(kind)`. The groups are TwoPlayers (this side is side 0, the peer side 1) and
 // AiSeat from both ends of its link: the host (this side 0, the peer 1) and the guest (this side 1,
-// the peer 0). To add Mesh, give `Configs` the configs of that kind and add its groups to `Main`;
-// the rows that a kind does not have (held move, sync window tolerance) then show up in the
-// verdicts of the kind. The held `Release` step is not a `Receive` and has no vector yet (neither
-// TwoPlayers nor AiSeat holds a move). AiSeat has three configs, one for each seat as the guest's:
+// the peer 0). With the program argument `mesh` the document holds the six groups of Mesh instead,
+// one for each ordered pair (this side, peer) of the three sides, with the seats [0, 1, 2] (seat i
+// belongs to side i): the rows that only a mesh has (the held move, the tolerance of the sync window,
+// a wrong ACK that ends the session, no row 3, RESIGN from L - 2 to L + 2) show up in its verdicts.
+// The held `Release` step is not a `Receive`: its vectors have the op `release` and run `Release`
+// of Node.dfy. AiSeat has three configs, one for each seat as the guest's:
 // guest on seat 0 with the AI on seat 1, guest on 1 with the AI on 2, guest on 2 with the AI on 0;
 // the host owns the other two seats.
 //
@@ -131,7 +133,8 @@ module Vectors {
     case TwoPlayers => [Config(TwoPlayers, [0, 1], -1, 0, Legal), Config(TwoPlayers, [1, 0], -1, 0, Legal)]
     // side 0 is the host, side 1 the guest; the AI seat belongs to the host
     case AiSeat => [Config(AiSeat, [1, 0, 0], 1, 0, Legal), Config(AiSeat, [0, 1, 0], 2, 0, Legal), Config(AiSeat, [0, 0, 1], 0, 0, Legal)]
-    case Mesh => []
+    // three sides; side i plays seat i, so a ply belongs to the side `ply % 3`
+    case Mesh => [Config(Mesh, [0, 1, 2], -1, 0, Legal)]
   }
 
   // The entries of a history: a move and a level. A and B differ in the move, A and C in the level.
@@ -166,6 +169,8 @@ module Vectors {
 
   // The ack queues: plies of the MOVEs sent on this link that wait for an ACK, oldest first.
   const Queues: seq<seq<nat>> := [[], [0], [0, 1]]
+  // A mesh has no row 3, so one non-empty queue shows it.
+  function QueuesFor(k: Kind): seq<seq<nat>> { if k == Mesh then [[], [0, 1]] else Queues }
 
   // The entries of an incoming MOVE: moves 0 and 1 are legal, 3 is not; levels 0, 1 and 2 are well formed, 3 is not.
   const MoveDomain: seq<Entry> := [Entry(0, 0), Entry(0, 1), Entry(0, 2), Entry(0, 3), Entry(1, 0), Entry(1, 1), Entry(1, 2), Entry(1, 3),
@@ -178,12 +183,14 @@ module Vectors {
   {
     cs := [];
     for ci := 0 to |cfgs| {
-      var heldStates := if cfgs[ci].kind == TwoPlayers then 2 else 1;
+      var heldStates := if cfgs[ci].kind == TwoPlayers then 2 else if cfgs[ci].kind == Mesh then 3 else 1;
+      var qs := QueuesFor(cfgs[ci].kind);
       for L := 0 to 5 {
-        for qi := 0 to |Queues| {
+        for qi := 0 to |qs| {
           for hi := 0 to heldStates {
-            var held := if hi == 0 then None else Some(Held(L + 1, Entry(0, 0)));
-            var e := Fresh.(phase := Playing, ackQ := Queues[qi], held := held);
+            // none, a held MOVE (0, 0), a held MOVE (1, 0) one ply ahead of the history
+            var held := if hi == 0 then None else Some(Held(L + 1, if hi == 1 then Entry(0, 0) else Entry(1, 0)));
+            var e := Fresh.(phase := Playing, ackQ := qs[qi], held := held);
             for ply := 0 to L + 3 {
               for mi := 0 to |MoveDomain| {
                 cs := cs + [Case("move", cfgs[ci], CanonFor(cfgs[ci], L), e, MoveMsg(ply, MoveDomain[mi]))];
@@ -208,9 +215,10 @@ module Vectors {
         }
       }
       for hiAck := 0 to 5 {
-        for qi := 0 to |Queues| {
+        var qs := QueuesFor(cfgs[ci].kind);
+        for qi := 0 to |qs| {
           for n := 0 to 6 {
-            var e := Fresh.(phase := Playing, merged := true, mergedLen := 0, hiAck := hiAck, ackQ := Queues[qi]);
+            var e := Fresh.(phase := Playing, merged := true, mergedLen := 0, hiAck := hiAck, ackQ := qs[qi]);
             cs := cs + [Case("ack-playing", cfgs[ci], CanonFor(cfgs[ci], 4), e, Ack(n))];
           }
         }
@@ -279,6 +287,24 @@ module Vectors {
     }
   }
 
+  // The held MOVE after this side's history grew (`Release`): a held MOVE of ply 0..L+2 over the history of L plies, with each entry of the
+  // MOVE domain. The message of the case is the held MOVE itself, for the reader of the vector.
+  method ReleaseCases(cfgs: seq<Config>) returns (cs: seq<Case>)
+    requires forall c :: c in cfgs ==> WF(c)
+  {
+    cs := [];
+    for ci := 0 to |cfgs| {
+      for L := 0 to 5 {
+        for ply := 0 to L + 3 {
+          for mi := 0 to |MoveDomain| {
+            var e := Fresh.(phase := Playing, held := Some(Held(ply, MoveDomain[mi])));
+            cs := cs + [Case("release", cfgs[ci], CanonFor(cfgs[ci], L), e, MoveMsg(ply, MoveDomain[mi]))];
+          }
+        }
+      }
+    }
+  }
+
   // The phase table: the message that is fully valid in a playing session, in each phase.
   // `allowed` is whether the verdict is no violation.
   method PhaseCases(cfgs: seq<Config>, peer: Side) returns (cs: seq<Case>)
@@ -322,11 +348,14 @@ module Vectors {
   }
 
   // The output is one JSON document: {"schema":..., "groups":[{"rules":"FixedRules(TwoPlayers)", "me":0, "peer":1, "vectors":[...]}, ...]}.
-  // The groups: TwoPlayers; AiSeat as the host (me 0, peer 1); AiSeat as the guest (me 1, peer 0).
+  // The groups: TwoPlayers; AiSeat as the host (me 0, peer 1); AiSeat as the guest (me 1, peer 0). With the program argument `mesh`: the six ordered pairs of Mesh.
   datatype GroupSpec = GroupSpec(kind: Kind, me: Side, peer: Side)
 
-  method Main() {
-    var groups := [GroupSpec(TwoPlayers, 0, 1), GroupSpec(AiSeat, 0, 1), GroupSpec(AiSeat, 1, 0)];
+  method Main(args: seq<string>) {
+    var mesh := |args| > 1 && args[1] == "mesh";
+    var groups := if mesh
+      then [GroupSpec(Mesh, 0, 1), GroupSpec(Mesh, 0, 2), GroupSpec(Mesh, 1, 0), GroupSpec(Mesh, 1, 2), GroupSpec(Mesh, 2, 0), GroupSpec(Mesh, 2, 1)]
+      else [GroupSpec(TwoPlayers, 0, 1), GroupSpec(AiSeat, 0, 1), GroupSpec(AiSeat, 1, 0)];
     var id := 0;
     print "{\"schema\":\"dafny-node-vectors-v1\",\"groups\":[\n";
     for ki := 0 to |groups| {
@@ -339,16 +368,18 @@ module Vectors {
       var m2 := AckCases(cfgs);
       // a SYNC after the first one does not read the seats, so only the first group has its vectors (AiSeat would repeat them)
       var m3: seq<Case> := [];
-      if k == TwoPlayers { m3 := SyncCopyCases(cfgs); }
+      if k == TwoPlayers { m3 := SyncCopyCases(cfgs); }  // (Mesh would repeat them for every group, so it has none)
       var m4 := MergeCases(cfgs);
       var m5 := ResignCases(cfgs);
       var m6 := PhaseCases(cfgs, Peer);
-      var all := m1 + m2 + m3 + m4 + m5 + m6;
+      var m7: seq<Case> := [];
+      if k == Mesh { m7 := ReleaseCases(cfgs); }
+      var all := m1 + m2 + m3 + m4 + m5 + m6 + m7;
       print (if ki == 0 then "" else ",\n"), "{\"rules\":\"FixedRules(", KindName(k), ")\",\"me\":", Me, ",\"peer\":", Peer, ",\"vectors\":[\n";
       for i := 0 to |all| {
         var c := all[i];
         expect WF(c.cfg) && InSession(c.e.phase), "driver built a case outside the model's preconditions";
-        var res := Receive(c.cfg, r, Me, Peer, c.hist, c.e, c.m);
+        var res := if c.op == "release" then Release(c.cfg, Me, Peer, c.hist, c.e) else Receive(c.cfg, r, Me, Peer, c.hist, c.e, c.m);
         print (if i == 0 then "" else ",\n"), Line(id, c, res);
         id := id + 1;
       }

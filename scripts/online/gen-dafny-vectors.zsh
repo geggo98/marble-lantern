@@ -6,7 +6,8 @@
 # which runs, in a scratch copy of the model files:
 #     nix shell nixpkgs#dafny -c dafny run --no-verify Vectors.dfy
 #
-# Writes web/src/online/game/testing/dafny-vectors.json (or FILE): one JSON document, one vector per line. The driver
+# Writes web/src/online/game/testing/dafny-vectors.json (or FILE): one JSON document, one vector per line, and next to it, with the program argument
+# `mesh`, dafny-mesh-vectors.json (the six ordered pairs of sides of `FixedRules(Mesh)`; with `--out FILE` it is FILE with `-mesh` before `.json`). The driver
 # docs/verification/online-mesh/Vectors.dfy enumerates small states of one link end exhaustively (plies 0..4, both turn owners,
 # held move absent or present, ack queue of up to two plies, histories of up to three entries), sends each state one message
 # through `Receive` of Node.dfy with the rule set `FixedRules(TwoPlayers)` and prints state, message and verdict. The file
@@ -44,22 +45,27 @@ version=$(nix shell nixpkgs#dafny -c dafny --version | perl -ne 'print $1 if /^(
 [[ -n $version ]] || { print -u2 "error: no Dafny version"; exit 1 }
 sha=$(cd $model && cat Vectors.dfy Node.dfy Rules.dfy | shasum -a 256 | perl -ne 'print $1 if /^([0-9a-f]{64})/')
 
-print -u2 "dafny $version: running Vectors.dfy"
-( cd $tmp && nix shell nixpkgs#dafny -c dafny run --no-verify Vectors.dfy > run.out )
+# One document for each argument list: none (two players, the AI seat) and `mesh` (three sides).
+local mesh_flag target counts
+for mesh_flag in '' mesh; do
+  target=$out
+  [[ -n $mesh_flag ]] && target=${out:r}-mesh.${out:e}
+  print -u2 "dafny $version: running Vectors.dfy $mesh_flag"
+  ( cd $tmp && nix shell nixpkgs#dafny -c dafny run --no-verify Vectors.dfy $mesh_flag > run.out )
 
-# The run prints a note ("Dafny program verifier did not attempt verification") before the document.
-perl -0777 -ne 'print $1 if /(\{"schema".*\}\n)\z/s' $tmp/run.out > $tmp/doc.json
-perl -0pi -e 's/^\{"schema":"dafny-node-vectors-v1",/{"schema":"dafny-node-vectors-v1","generator":{"script":"scripts\/online\/gen-dafny-vectors.zsh","dafny":"'$version'","inputsSha256":"'$sha'"},/' $tmp/doc.json
+  # The run prints a note ("Dafny program verifier did not attempt verification") before the document.
+  perl -0777 -ne 'print $1 if /(\{"schema".*\}\n)\z/s' $tmp/run.out > $tmp/doc.json
+  perl -0pi -e 's/^\{"schema":"dafny-node-vectors-v1",/{"schema":"dafny-node-vectors-v1","generator":{"script":"scripts\/online\/gen-dafny-vectors.zsh","dafny":"'$version'","inputsSha256":"'$sha'"},/' $tmp/doc.json
 
-# Check: the document parses, and the count of vectors is the count of "id" fields, and is not 0.
-local counts
-counts=$(perl -MJSON::PP -0777 -e '
-  my $d = decode_json(<STDIN>); my $n = 0; my %ids;
-  for my $g (@{ $d->{groups} }) { for my $v (@{ $g->{vectors} }) { $n++; $ids{ $v->{id} }++ } }
-  die "no vectors\n" if $n == 0; die "duplicate ids\n" if keys(%ids) != $n;
-  print "$n vectors in ", scalar(@{ $d->{groups} }), " group(s)\n";' < $tmp/doc.json)
-print -u2 $counts
+  # Check: the document parses, and the count of vectors is the count of "id" fields, and is not 0.
+  counts=$(perl -MJSON::PP -0777 -e '
+    my $d = decode_json(<STDIN>); my $n = 0; my %ids;
+    for my $g (@{ $d->{groups} }) { for my $v (@{ $g->{vectors} }) { $n++; $ids{ $v->{id} }++ } }
+    die "no vectors\n" if $n == 0; die "duplicate ids\n" if keys(%ids) != $n;
+    print "$n vectors in ", scalar(@{ $d->{groups} }), " group(s)\n";' < $tmp/doc.json)
+  print -u2 $counts
 
-mkdir -p -- ${out:h}
-cp -- $tmp/doc.json $out.tmp.$$ && mv -- $out.tmp.$$ $out
-print -u2 "wrote $out"
+  mkdir -p -- ${target:h}
+  cp -- $tmp/doc.json $target.tmp.$$ && mv -- $target.tmp.$$ $target
+  print -u2 "wrote $target"
+done
