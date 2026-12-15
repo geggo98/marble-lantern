@@ -8,13 +8,14 @@ Origin: the project owner's global setup already sets `min-release-age=14` and `
 
 | Area | Rule | Where it is set |
 |---|---|---|
-| npm in `web/`, `app/`, `signal/`, `signal/spike-teavm/worker/` and the repository root | `min-release-age=14` (days) and `ignore-scripts=true` | `.npmrc` in each of the five directories |
-| npm versions | Every version in `package.json` is exact (no `^`, `~`, `latest`); `package-lock.json` is committed | `web/package.json`, `app/package.json`, `signal/package.json`, `signal/spike-teavm/worker/package.json` |
+| npm in `web/`, `app/`, `signal/`, `signal/spike-teavm/worker/`, `test/fault-injection/controller/` and the repository root | `min-release-age=14` (days) and `ignore-scripts=true` | `.npmrc` in each of the six directories |
+| npm versions | Every version in `package.json` is exact (no `^`, `~`, `latest`); `package-lock.json` is committed | `web/package.json`, `app/package.json`, `signal/package.json`, `signal/spike-teavm/worker/package.json`, `test/fault-injection/controller/package.json` |
 | uv scripts | Each script with a PEP 723 header has `exclude-newer = "2026-11-01T00:00:00Z"` under `[tool.uv]` and a lock file next to it (`<script>.lock`, from `uv lock --script`) | `scripts/offline/pack-tables.py`, `scripts/cloud/spot-retry.py`, `cpp/scripts/book-nn.py`, `book-aws.py`, `bench-nn-mac.py` |
-| Dependabot | `cooldown.default-days: 14` for GitHub Actions, npm `/web`, npm `/app` and npm `/signal`; no entry for `signal/spike-teavm/worker/`, whose pinned versions are the evidence of ADR 0004 and which is never deployed | `.github/dependabot.yml` |
+| Dependabot | `cooldown.default-days: 14` for GitHub Actions, npm `/web`, npm `/app` and npm `/signal`; no entry for `signal/spike-teavm/worker/`, whose pinned versions are the evidence of ADR 0004 and which is never deployed; no entry for `test/fault-injection/controller/` either, so its one dev dependency `@playwright/test` is updated by hand | `.github/dependabot.yml` |
 | GitHub Actions | Pinned to a commit SHA with a `# vX.Y.Z` comment | `.github/workflows/*.yml` |
+| Docker images of the fault-injection suite | Every base image and service image is pinned by digest; npm in the images runs as `npm ci --ignore-scripts`; no Dependabot entry, so the digests are updated by hand | `test/fault-injection/Dockerfile`, `test/fault-injection/compose.yaml` |
 
-The rows name `signal/` since 2026-12-09 (decided by delegation 2026-12-09, revisit after the first tests; finding R3-4 of [the abuse argument](online-abuse-and-client-security-argument.md)). The Dependabot entry for `/signal` exists since commit `a25ccd4`, and the test `web/tooling/dependabot-signal.test.ts` guards it.
+The rows name `signal/` since 2026-12-09 (decided by delegation 2026-12-09, revisit after the first tests; finding R3-4 of [the abuse argument](online-abuse-and-client-security-argument.md)). The Dependabot entry for `/signal` exists since commit `a25ccd4`, and the test `web/tooling/dependabot-signal.test.ts` guards it. The rows name `test/fault-injection/` since 2026-12-15: the fault-injection suite of the online mode added the directory `test/fault-injection/controller/` with its own `.npmrc`, `package.json` and lock file, and images pinned by digest ([its README](../test/fault-injection/README.md), section "Rules of this directory"). The other new packages of the online mode (the three `@noble` packages `curves`, `hashes` and `post-quantum` as runtime dependencies, `fake-indexeddb` and `uqr` as dev dependencies) live in `web/package.json`, which the rows already cover.
 
 Limits:
 
