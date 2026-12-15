@@ -9,7 +9,7 @@ The revision of 2026-12-09 builds in the owner's decisions D9 to D12 ([Changes o
 - **Connect delay.** `hello` names a wait of 3 s to 60 s before the client may send its first billed frame; the wait grows with the number of recent upgrades. A frame sent earlier ends the connection.
 - **Ended connections.** The Worker closes a connection that holds no token after 60 s without a frame, one that holds tokens after 30 minutes without a billed frame, and one that sends more than 1,000,000 bytes of frames other than relayed game records in 600 s.
 
-Since commit `454ceac` of 2026-12-10 the Worker follows the revision of 2026-12-09. The commit that brings this revision of 2026-12-10 sets the committed configuration and its test to the relay mode `ws` ([Code that must still follow](#code-that-must-still-follow)). [Security goals a to e](#security-goals-a-to-e-measurable-bounds) states the bounds that the security review checks; values that a revision derived carry the mark *(proposal)*. [Checks for phase P7](#checks-for-phase-p7) lists what only the Cloudflare edge can show.
+Since commit `454ceac` of 2026-12-10 the Worker follows the revision of 2026-12-09. Commit `b862acf`, which brought this revision of 2026-12-10, set the committed configuration and its test to the relay mode `ws` ([Code that must still follow](#code-that-must-still-follow)). [Security goals a to e](#security-goals-a-to-e-measurable-bounds) states the bounds that the security review checks; values that a revision derived carry the mark *(proposal)*. [Checks for phase P7](#checks-for-phase-p7) lists what only the Cloudflare edge can show.
 
 ## Terms
 
@@ -701,7 +701,7 @@ Origin: the owner's decision R1 of 2026-12-10 and ADR 0008, rules 1 to 3. Ration
 
 Since commit `454ceac` of 2026-12-10 the Worker follows this spec as revised on 2026-12-09: `relay` and `wait` in `hello`, the connect delay, the long idle timeout, the traffic limit, the credential window with `turn_busy`, the revoke, the check of `RELAY_MODE`, `room.open`, `app` and the room and day budgets. On 2026-12-10, `devenv shell -- npx vitest run` in `signal/` passed 800 of 800 tests in 42 files; criteria 51 to 64 have tests, among them `signal/test/workers/relay-mode.test.ts` and `signal/test/workers/rooms.test.ts`.
 
-The commit that brings this revision of 2026-12-10 also makes the code follow the decision R1. `signal/wrangler.jsonc` holds `"RELAY_MODE": "ws"` instead of `"turn"`. Under criterion 49, `signal/test/pure/committed-defaults.test.ts` asserts `ws` for `vars.RELAY_MODE` instead of `turn` and takes its expected value from row `RELAY_MODE` of [Decided](#decided). On 2026-12-10, `devenv shell -- npx vitest run test/pure/committed-defaults.test.ts` in `signal/` passed 4 of 4 tests. So this section lists no open item before the first `wrangler deploy` from `signal/`.
+Commit `b862acf` of 2026-12-10, which brought this revision, also made the code follow the decision R1. `signal/wrangler.jsonc` holds `"RELAY_MODE": "ws"` instead of `"turn"`. Under criterion 49, `signal/test/pure/committed-defaults.test.ts` asserts `ws` for `vars.RELAY_MODE` instead of `turn` and takes its expected value from row `RELAY_MODE` of [Decided](#decided). On 2026-12-10, `devenv shell -- npx vitest run test/pure/committed-defaults.test.ts` in `signal/` passed 4 of 4 tests. So this section lists no open item before the first `wrangler deploy` from `signal/`.
 
 ## Checks for phase P7
 
