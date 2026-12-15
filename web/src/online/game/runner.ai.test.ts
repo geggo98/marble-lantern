@@ -453,6 +453,52 @@ describe('a game with an AI seat after a drop: the host keeps playing, the SYNC 
   });
 });
 
+describe('a desync in a game with an AI seat: the common position and the offer of a new game (R14, spec "Restarting a desynced game")', () => {
+  async function desynced(acks: number[]): Promise<Scripted> {
+    const s = await startScripted(0, true, { guestSeat: 2 }); // host seat 0, AI seat 1, guest seat 2
+    await s.a.games.playLocal(firstLegal(s.a)); // ply 0, the AI answers at ply 1
+    await s.clock.advance(5);
+    for (const n of acks) await s.send({ type: 'ack', n });
+    await s.send({ type: 'reject', ply: 2, code: 'illegal-move' });
+    expect(over(s.a)).toMatchObject({ reason: 'desync', by: 2, cause: 'illegal-move' });
+    return s;
+  }
+
+  it('the common ply is the largest ACK of the guest: both moves acknowledged give 2, only the host move gives 1; the offer keeps the seats and starts from that ply', async () => {
+    const both = await desynced([1, 2]);
+    expect(over(both.a).commonPly).toBe(2);
+    const offer = both.a.games.restartOffer('common')!;
+    expect(offer).toMatchObject({ ply: 2, hostSeat: 0, contactId: both.a.peer });
+    expect(offer.start).toEqual([...both.a.controller.state.history]);
+    expect(offer.seats).toEqual([{ kind: 'me' }, { kind: 'ai', strength: 2 }, { kind: 'contact', contactId: both.a.peer }]);
+    expect(offer.address).toMatch(/&p=3$/);
+    expect(offer.address).not.toMatch(/&[hlsr]=/);
+    const one = await desynced([1]);
+    expect(over(one.a).commonPly).toBe(1);
+    expect(one.a.games.restartOffer('common')).toMatchObject({ ply: 1 });
+    expect(one.a.games.restartOffer('common')!.start).toEqual([one.a.controller.state.history[0]]);
+    expect(one.a.games.restartOffer('mine')).toMatchObject({ ply: 2 });
+  });
+
+  it('the offer of a guest that found the desync: it is the host of the new game on its own seat 2, the contact on seat 1, the AI where it was on seat 0; a leave gives no offer', async () => {
+    const s = await startScriptedHost(1, 2); // host seat 1, guest seat 2, AI seat 0
+    await s.send({ type: 'move', ply: 0, move: s.b.controller.state.legal[0]!, help: 2 });
+    await s.send({ type: 'move', ply: 1, move: s.b.controller.state.legal[0]!, help: 1 });
+    await s.send({ type: 'move', ply: 2, move: s.b.controller.state.legal[0]!, help: 0 }); // the guest's own seat: not your turn
+    expect(over(s.b)).toMatchObject({ reason: 'desync', by: 2, cause: 'not-your-turn' });
+    const offer = s.b.games.restartOffer('mine')!;
+    expect(offer).toMatchObject({ ply: 2, hostSeat: 2, contactId: s.b.peer });
+    expect(offer.seats).toEqual([{ kind: 'ai', strength: 2 }, { kind: 'contact', contactId: s.b.peer }, { kind: 'me' }]);
+    // the common position counts the host's own moves, and the AI's, as the host's: both are the host's side of the link, so ply 2 is confirmed
+    expect(over(s.b).commonPly).toBe(2);
+    const r = await makeRig();
+    await startAiGame(r, 0, 2, 3);
+    await r.b.games.leave();
+    await r.clock.advance(5);
+    expect(r.b.games.restartOffer('common')).toBeNull();
+  });
+});
+
 describe('a guest that reloads in a game with an AI seat', () => {
   it('resume() takes its seat from the record (neither the host seat nor the AI seat); the host starts the session again and both go on', async () => {
     const r = await makeRig();
