@@ -1,7 +1,7 @@
 // Between the game URL and the game setup: pure functions, no DOM, no engine.
 import type { GameState } from '../game/game';
 import type { GameSetup, Seat } from '../game/setup';
-import { controllerSeats, humanVsEngine, remoteSeatsOf, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
+import { controllerSeats, humanVsEngine, humanVsTwoEngines, remoteSeatsOf, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
 import type { Side } from '../game/board-state';
 import { DEFAULT_VARIANT, campsOf, isDefault, rowsOf } from '../game/variant';
 import type { UrlSnapshot } from './game-nav';
@@ -13,7 +13,9 @@ export function setupFromLink(link: GameLink, fallback: { humanSide: Side; level
   const level = link.level ?? fallback.level;
   const variant = variantOfLink(link);
   if (variant.players === 3) {
-    const seats = (link.seats ?? []).map((kind): Seat => (kind === 'human' ? { kind } : { kind, level }));
+    // A link without `s` is the address of an online game of three (spec "Part E"): it names no seats and opens "Continue this game?". The
+    // setup behind that dialog is a placeholder with the three seats the controller needs: one human and two engines.
+    const seats = link.seats ? link.seats.map((kind): Seat => (kind === 'human' ? { kind } : { kind, level })) : humanVsTwoEngines(0, level).seats;
     return { variant, seats };
   }
   return withBoardRows(withForeignCamps(humanVsEngine(link.humanSide ?? fallback.humanSide, level, variant.jump), campsOf(variant)), rowsOf(variant));
