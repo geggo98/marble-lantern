@@ -126,6 +126,15 @@ interface MLink {
   /** LINKED went out on, and arrived on, this session. */
   linkedSent: boolean;
   linkedGot: boolean;
+  /** The time at which the sync window of this session ends, while it runs (15,000 ms from the open session). */
+  syncDue: number;
+  /** The number of moves in the SYNC that this side handed to this session. */
+  sentLen: number;
+  /**
+   * The sync window is paused (owner decision of 2026-12-15). `hold`: this side holds the peer's SYNC until its start, and `left` ms of the window remain. `peer`: this side's SYNC carries
+   * moves that the peer's SYNC lacks, so the peer may hold it; the window gives way to one of 300,000 ms, the longest that a side holds a SYNC.
+   */
+  syncPause: { kind: 'hold'; left: number } | { kind: 'peer' } | null;
   // waiting: the link has no session
   cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden';
   since: number | null;
@@ -243,7 +252,7 @@ export class MeshGame {
     return {
       seat, contactId, label, initiator, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, offs: [], expected: null, path: 'direct',
       interrupted: false, graceUntil: 0, queued: 0, helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS),
-      peerSync: null, mergedLen: 0, hiAck: 0, ackQ: [], held: null, waiting: [], compared: 0, unconfirmed: false, linkedSent: false, linkedGot: false, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
+      peerSync: null, mergedLen: 0, hiAck: 0, ackQ: [], held: null, waiting: [], compared: 0, unconfirmed: false, linkedSent: false, linkedGot: false, syncDue: 0, sentLen: 0, syncPause: null, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
       attempting: false, lastAttemptAt: null, lastAutoAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStartSession: null,
       rebuildAt: null, rebuildWanted: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null,
     };
@@ -583,6 +592,9 @@ export class MeshGame {
     l.queued = 0;
     l.linkedSent = false;
     l.linkedGot = false;
+    l.syncDue = 0;
+    l.sentLen = 0;
+    l.syncPause = null;
     l.offs.push(
       s.onState((st) => this.#onSessionState(l, s, st)),
       s.onMessage((body) => this.#onMessage(l, s, body)),
@@ -600,6 +612,7 @@ export class MeshGame {
     l.held = null; // a held MOVE waits at most until the end of its session
     l.waiting = []; // so does a MOVE that waits for the start: the SYNC of the next session brings it again
     l.unconfirmed = false;
+    l.syncPause = null;
     this.#untimer(`unconfirmed:${l.seat}`);
     this.#untimer(`sync:${l.seat}`);
     this.#untimer(`help:${l.seat}`);
@@ -645,11 +658,8 @@ export class MeshGame {
 
   #beginSync(l: MLink, s: PeerSessionLike): void {
     l.syncSent = false;
-    this.#timer(`sync:${l.seat}`, SYNC_WINDOW_MS, () => {
-      if (l.session !== s || l.sessionPhase === 'playing') return;
-      this.#closeSession(l, s, 'normal');
-      this.#linkDown(l, 'lost', true, null);
-    });
+    l.syncDue = this.#env.clock.now() + SYNC_WINDOW_MS;
+    this.#timer(`sync:${l.seat}`, SYNC_WINDOW_MS, () => this.#syncExpired(l, s));
     this.#env.emit();
     // In the chain of the game: HELLO and SYNC are handed over back to back, and no answer to the peer's HELLO or SYNC goes before the own SYNC (P4 orders the
     // records by call order, and `send` resolves only after the record is sealed).
@@ -657,12 +667,51 @@ export class MeshGame {
       if (this.phase === 'over' || l.session !== s) return;
       const h = this.#hist();
       l.syncSent = true;
+      l.sentLen = h.moves.length;
       const help = this.#levelInForce();
       l.helpSent = help;
       l.helpSentAt = this.#env.clock.now(); // the HELLO carries the level and counts as the first HELP of the session
       void this.#send(l, s, { type: 'hello', gameId: this.gameId, players: 3, seat: this.localSeat, hostSeat: this.hostSeat, aiSeat: NO_SEAT, variant: this.variant, help });
       void this.#send(l, s, { type: 'sync', moves: [...h.moves], levels: [...h.levels] });
     }).catch(() => undefined);
+  }
+
+  /** The sync window of a session ran out before the peer's ACK: the session ends, the link waits. */
+  #syncExpired(l: MLink, s: PeerSessionLike): void {
+    if (l.session !== s || l.sessionPhase === 'playing') return;
+    this.#closeSession(l, s, 'normal');
+    this.#linkDown(l, 'lost', true, null);
+  }
+
+  /** This side holds the peer's SYNC until its start (rule 9): the sync window of the link stands still, with what is left of it. */
+  #holdSync(l: MLink): void {
+    if (l.syncPause !== null) return;
+    l.syncPause = { kind: 'hold', left: Math.max(0, l.syncDue - this.#env.clock.now()) };
+    this.#untimer(`sync:${l.seat}`);
+    this.#env.emit();
+  }
+
+  /**
+   * The peer's SYNC is merged and this side's SYNC carries moves that it lacks: a peer that has not started holds it until its start (rule 9) and cannot say so. The window of 15,000 ms
+   * gives way to the start window, the longest that a side holds a SYNC.
+   */
+  #waitForPeerStart(l: MLink, s: PeerSessionLike): void {
+    if (l.syncPause !== null) return;
+    l.syncPause = { kind: 'peer' };
+    this.#timer(`sync:${l.seat}`, START_WINDOW_MS, () => this.#syncExpired(l, s));
+    this.#env.emit();
+  }
+
+  /** This side started and handled the SYNC that it held: the window runs on with the time that was left, unless the link plays by now. */
+  #resumeSync(l: MLink, s: PeerSessionLike): void {
+    const p = l.syncPause;
+    if (p === null || p.kind !== 'hold') return;
+    l.syncPause = null;
+    if (l.session === s && l.sessionPhase !== 'playing') {
+      l.syncDue = this.#env.clock.now() + p.left;
+      this.#timer(`sync:${l.seat}`, p.left, () => this.#syncExpired(l, s));
+    }
+    this.#env.emit();
   }
 
   /** How a session ends decides what follows. */
@@ -1001,6 +1050,7 @@ export class MeshGame {
         if (!s || l.session !== s || this.phase !== 'started') break;
         await this.#dispatch(l, s, m);
       }
+      if (s) this.#resumeSync(l, s);
     }
   }
 
@@ -1019,11 +1069,13 @@ export class MeshGame {
     // rule 9: nothing is applied before this side has started (the controller holds no game yet); a SYNC with moves that this side lacks waits like a MOVE
     if (this.phase === 'starting' && relateHistories(local, peer, moveLimit(meshVariant(this.variant))).kind === 'peer-ahead') {
       l.waiting.push(m);
+      this.#holdSync(l);
       return;
     }
     if ((await this.#merge(l, peer)) !== 'ok' || l.session !== s || this.phase === 'over') return;
     l.sessionPhase = 'after-sync';
     l.peerSync = peer;
+    if (l.sentLen > peer.moves.length) this.#waitForPeerStart(l, s);
     l.mergedLen = this.#levels.length; // counted before a held MOVE that the merge releases (finding F9)
     await this.#send(l, s, { type: 'ack', n: l.mergedLen });
     await this.#releaseHeld();
@@ -1106,6 +1158,7 @@ export class MeshGame {
         l.hiAck = n;
         l.ackQ = []; // the peer's ACK of this side's SYNC settles every move before n
         this.#untimer(`sync:${l.seat}`);
+        l.syncPause = null;
         this.#linkUp(l);
         this.#queueHelp(l);
         this.#env.emit();
@@ -1637,7 +1690,7 @@ export class MeshGame {
       return {
         seat: l.seat, contactId: l.contactId, phase: status, session: l.sessionState && l.session ? l.sessionState : null,
         cause: status === 'down' && this.phase === 'started' ? l.cause : null, since: status === 'down' ? l.since : null, auto: l.auto, relayBusy: l.relayBusy,
-        path: l.session ? l.path : null, interrupted: l.interrupted, unconfirmed: l.unconfirmed, rebuildAt: l.rebuildAt,
+        path: l.session ? l.path : null, interrupted: l.interrupted, unconfirmed: l.unconfirmed, rebuildAt: l.rebuildAt, syncPaused: status === 'syncing' && l.syncPause !== null,
       };
     });
   }

@@ -172,6 +172,8 @@ export interface LinkView {
   unconfirmed: boolean;
   /** The time at which a "Rebuild connection" of this link that waits for the `room.open` budget may start, or `null`. */
   rebuildAt: number | null;
+  /** The link is `syncing` and its sync window of 15,000 ms stands still, because a side holds a SYNC until its start: the view shows "sync paused" instead of a timer. */
+  syncPaused: boolean;
 }
 
 interface GameBase {
