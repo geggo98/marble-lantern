@@ -37,6 +37,8 @@ describe('the host: two probes, two CHALLENGEs (rules 1 and 2)', () => {
     const v = gameOf(r.a)!;
     expect(v.phase).toBe('challenging');
     expect([v.players, v.localSeat, v.hostSeat, v.role]).toEqual([3, 0, 0, 'host']);
+    // the guests' windows are 120,000 ms from the arrival; the view names the end of the window that counts from the time the service took the CHALLENGEs (rule 2)
+    if (v.phase === 'challenging') expect(v.answerBy).toBe(r.clock.now() + 120_000);
   });
 
   it('the host may sit on any seat: the guests take the others in order', async () => {

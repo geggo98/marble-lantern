@@ -262,6 +262,7 @@ describe('the game on the controller and the level of a co-player', () => {
     const first = await r.a.engine.legalMoves([], { jump: 'adjacent', players: 3, rows: 4, camps: 'closed' } as never);
     const { gameId } = await startMeshGame(r, { start: [first[0]!] });
     injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [first[0]!, first[1]!], levels: [3, 0] });
+    injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [], levels: [] }); // a prefix of the start position is no history of this game either
     await settle();
     expect(view(r.a)!.phase).toBe('playing');
     injectSignal(r.a, 'B', { type: 'end', gameId, kind: 'left', by: 1, moves: [first[0]!], levels: [3] });
