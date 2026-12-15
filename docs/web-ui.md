@@ -11,6 +11,7 @@ The browser engines can also score moves ([analysis API](#analysis-api)). The UI
 The app also plays game variants: the long-hop jump rule, games with three players, with a human or an engine on each seat, and two board sizes, 4 or 5 rows per house ([game variants](#game-variants)). The start dialog offers the board size and the game mode, and a collapsed panel with the rules that can be adjusted ([rules panel](#rules-panel)), with 5 rows as the default for every new game ([start dialog](#start-dialog)); a game that already exists keeps its size; a game link also starts a variant ([starting a variant](#starting-a-variant)).
 Two more browser engines play with a neural network instead of alpha-beta search: `net-wasm` computes the network on the CPU, `net-webgpu` on the GPU ([net engines](#net-engines)). The networks they load are described in [models](models.md).
 The static site can be installed as an app and plays offline after one visit ([installable app and offline cache](#installable-app-and-offline-cache)).
+Playing with contacts, browser to browser, is a separate opt-in feature, which its specs and ADRs also call the online mode; [online play with contacts](online-mode.md) describes it. In this document an "online game" is such a game, and "online mode" in section [the two modes](#the-two-modes) is the server build.
 
 ## Contents
 
@@ -116,25 +117,43 @@ Code: `web/src/app/game-url.ts` (encode, decode and parse, pure functions withou
 #g=v1.<payload>&h=<side>&l=<level>&j=long
 #g=v1.<payload>&l=<level>&p=3&s=<seats>
 #g=v1.<payload>&h=<side>&l=<level>&t=5
+#g=v1.<payload>
+#g=v1.<payload>&p=3
 ```
 
-The first line is a game of the default variant (adjacent jumps, two players). The second line is a two-player game with the long-hop rule. The third line is a three-player game; adding `&j=long` gives the long-hop rule there too. The fourth line is a two-player game on the board with 5 rows.
+The first line is a game of the default variant (adjacent jumps, two players). The second line is a two-player game with the long-hop rule. The third line is a three-player game; adding `&j=long` gives the long-hop rule there too. The fourth line is a two-player game on the board with 5 rows. The last two lines are addresses without seats: an online game or a game of two players on one device, and an online game of three players ([addresses without seats](#addresses-without-seats)).
 
 - `g=v1.` is the version prefix.
 - `h=0` or `h=1` is the side the human plays. Side 0 moves first. The dialogs call side 0 Blue and side 1 Amber.
 - `l=<n>` is the level. A number 0 to 4 is an index into the five preset levels (1,000, 5,000, 20,000, 100,000 and 500,000 nodes). A number 10 to 5,000,000 is a custom level, the node budget itself, which the button "Match engine to my strength" sets (see [skill estimate](#skill-estimate)); `l=7300` means 7,300 nodes per move. The numbers 5 to 9 and everything else are invalid.
 - `j=long` selects the long-hop jump rule. A link with the adjacent rule has no `j`; the encoder never writes `j=adjacent`.
 - `p=3` selects three players. A two-player link has no `p`; the encoder never writes `p=2`.
-- `s=<seats>` says who plays each seat: one character per seat in playing order, `h` for a human and `e` for an engine. It is required with `p=3` and not allowed without it. A three-player link has one or two `h`, for example `hee` (one human against two engines) or `hhe` (hot-seat). A two-player link keeps `h=<side>`; a three-player link has no `h`, because `s` already names the human seats.
+- `s=<seats>` says who plays each seat: one character per seat in playing order, `h` for a human and `e` for an engine. It is not allowed without `p=3`. With `p=3` it is optional: a three-player link without `s` is the address of an online game of three players. A three-player link has one or two `h`, for example `hee` (one human against two engines) or `hhe` (hot-seat). A two-player link keeps `h=<side>`; a three-player link has no `h`, because `s` already names the human seats.
 
-`h` and `l` are optional for the parser. The app writes both for two players and only `l` for three players. An empty game at the default strength is `#g=v1.&h=0&l=2`. A three-player game with one human on seat 0 is `#g=v1.&l=2&p=3&s=hee`.
+`h` and `l` are optional for the parser. The app writes both for two players and only `l` for three players, except in an address without seats, which has neither. An empty game at the default strength is `#g=v1.&h=0&l=2`. A three-player game with one human on seat 0 is `#g=v1.&l=2&p=3&s=hee`.
 
 - `c=pass` or `c=open` selects the foreign-corner rule `pass-through` or `open` ([rules](rules.md#foreign-corners)). A game with closed foreign corners has no `c`; the encoder never writes `c=closed`. `c` may appear with every player count and jump rule and comes last, as in `#g=v1.<payload>&h=0&l=2&c=open`. These are broken links with the reason `field` (`GameUrlReason` in `web/src/app/game-url.ts`): `c=closed`, `c=pass-through`, `c=OPEN`, an empty `c=` and a repeated `c`. Code: `web/src/app/game-url.ts`; tests: `web/src/app/game-url.camps.test.ts`. Origin: the owner's decision of 2026-11-20 to make the rule selectable. Rationale: the moves of such a game are illegal under closed corners, so a link without the rule would be a broken link.
 - `r=full` selects the ranking rule "full ranking": after the first win the other seats play on for 2nd place (see [rules](rules.md#playing-on-for-second-place)). It follows the seats, as in `#g=v1.<payload>&l=2&p=3&s=hee&r=full`. A game under first-winner rules has no `r`. `full` is the only value, and only with `p=3`. These are broken links with the reason `field`: `r=full` with two players, `r=first`, an empty `r=`, `r=FULL`, `r=1`, and a repeated `r`. The encoder `formatGameFragment` throws `GameUrlError('field')` for a two-player variant with full ranking. With `r=full` the moves after a win are legal, because the engine replays the history under full ranking; without it they stay illegal. A link gets `r=full` from the [rules panel](#rules-panel) of the start dialog (three-player modes) or from the button "Play on for 2nd place" (see [Board and play screen for three seats](#board-and-play-screen-for-three-seats)). Code: `web/src/app/game-url.ts`; tests: `web/src/app/game-url.ranking.test.ts`. Origin: the owner's wish of 2026-11-19, "when an engine wins in the 3-player game: an option to play on for second place".
 
 - `t=5` selects the board with 5 rows ([rules](rules.md#board-size-triangle-rows)). A game on 4 rows has no `t`; the encoder never writes `t=4`. `t` may appear with every other field and comes last, as in `#g=v1.<payload>&l=2&p=3&s=hee&t=5`. These are broken links with the reason `field`: `t=4`, `t=6`, an empty `t=`, a repeated `t`, `t=5x` and the upper-case key `T=5`. The payload is the same as on 4 rows, because both boards have the same 121 cells. Code: `web/src/app/game-url.ts`; tests: `web/src/app/game-url.rows.test.ts`. Origin: the owner's request of 2026-11-20 for the 5-row board. Rationale: the moves of a 5-row game are illegal on 4 rows (the start position differs), so a link without the size would be a broken link. The letter `t` stands for triangle; `r` was already taken by the ranking rule.
 
-Origin: a decision of the project owner when the game variants were added. Rationale: a link written before the variants has none of the new fields, so it keeps its meaning, and the new fields appear only where they differ from the default. Limit: the format has no field for a network player.
+Origin: a decision of the project owner when the game variants were added. Rationale: a link written before the variants has none of the new fields, so it keeps its meaning, and the new fields appear only where they differ from the default. Limit: the format has no field for a network player; an online game writes an address without seats.
+
+#### Addresses without seats
+
+Some games have no engine seat and no single person to name, so their address holds only the moves and the variant: `#g=v1.<payload>`, followed by `j`, `c`, `t` and, for three players, `p=3`, as in any link. `h`, `l`, `s` and `r` never occur.
+
+| Game | Address | Its history entries |
+|---|---|---|
+| online game of two players | `#g=v1.<payload>` and the variant fields | one entry for the whole game ([history](#history)) |
+| online game of three players, with three people or with an AI seat | `#g=v1.<payload>&p=3` and the variant fields | one entry for the whole game |
+| two players on one device (`hotSeat(variant)` in `web/src/game/setup.ts`) | `#g=v1.<payload>` and the variant fields | one entry per move |
+
+- **Nothing else.** The address never holds a game ID, a contact, a name, a key, a token, a network address or the help level of a move. The seat kind `remote`, the seat of a co-player in an online game, has no letter: `formatGameFragment` throws for a setup with a `remote` seat, and `urlSnapshotOf` in `web/src/app/link-setup.ts` writes the address without seats instead.
+- **Opening one.** A two-player link without `h` and a three-player link without `s` always open "Continue this game?" ([start dialog](#start-dialog)), also when this tab wrote the address before a reload. A three-player link without `s` gets a placeholder setup behind the dialog, one human and two engines (`setupFromLink`), until the person chooses how to continue.
+- **Ranking.** An online game is played under first-winner rules, so `r=full` never occurs.
+
+Code: `formatOnlineFragment` in `web/src/app/game-url.ts`, `urlSnapshotOf` in `web/src/app/link-setup.ts`, `decideContinuation` in `web/src/game/continuation.ts`; tests: `web/src/app/game-url.online.test.ts` and `web/src/app/online-url.test.ts`. Origin: owner decision R4 of 2026-12-10 ("online games are also encoded in the game URL"; "the seat 'remote' is not written into a URL: opening a link asks how to continue"); the form for three players is a proposal of the [help spec](plans/2026-12-14-online-help-and-three-players.spec.md), "Part E", built in commit `00618fe`. Rationale: a link without seats cannot claim that the person who opens it played one of the seats, so the app asks; the same address serves a reload, a shared link and a lesson. Limit: the browser keeps the address of an online game in its history, and "Delete all online data" cannot remove it there ([online mode](online-mode.md#privacy-in-plain-words)).
 
 The payload holds the moves from the start position. Each move is 14 bits: 7 bits for the from-cell and 7 bits for the to-cell, cells 0 to 120. The moves form one big-endian bit stream, zero-padded to whole bytes and encoded as base64url without padding (alphabet `A-Z`, `a-z`, `0-9`, `-`, `_`). 4 moves take 7 bytes, 5 moves take 9 bytes.
 
@@ -159,6 +178,11 @@ The app writes one history entry per full turn:
 | The first state of a page | `replaceState`, no extra entry |
 | Engine-versus-engine demo (two engines play each other; the play screen button "Engine vs. engine") | nothing |
 | "Play on for 2nd place" | `pushState`: a new entry with the same moves and `r=full`. Back returns to the won position with its result card and its button |
+| An online game loads | `pushState`: one entry with the [address without seats](#addresses-without-seats) |
+| A move in an online game, own or a co-player's | `replaceState`: the game keeps its one entry |
+| A move in a game of two players on one device | `pushState`, as in hot-seat |
+
+**Online games.** An online game has one history entry, not one per move (`GameUrlSync.observe` in `web/src/app/game-nav.ts`, `seatless: 'online'`). While the game is live, Back and Forward must not change the loaded game, because Back would put an earlier position on the board, a takeback that the co-players never agreed to. After the game is over, its entry holds the whole history, and Back and Forward work as in a local game. Status on 2026-12-15: the entry rule is built; how the app brings the browser back to the entry of a live game is phase P6 of the online mode, which has not wired the online game into the play screen. Origin: owner decision R4 of 2026-12-10 and the [P5 spec](plans/2026-12-10-online-game.spec.md#interplay-with-the-offline-default-and-the-app-shell), rule 2. Rationale: one entry keeps the address current for a reload and for "Copy link" without a takeback. Limit: the browser history keeps the address after the game, outside the online database ([addresses without seats](#addresses-without-seats)).
 
 Back loads the previous entry: it cancels a running search (the engine terminates its Web Worker and starts a new one, see [the engine interface](#the-engine-interface)) and loads that position without a dialog. Forward does the same in the other direction. The app marks its own entries in `history.state`. An address that the user typed or pasted has no marker, so it opens the "Continue this game?" dialog instead.
 
@@ -174,7 +198,7 @@ The parser is strict. It requires:
 - every cell between 0 and 120
 - at most as many moves as the variant allows: 200 for two players, 300 for three, and 250 and 375 with `t=5` (the player count and the board size come from `p` and `t`, which may come after the payload)
 - `h` 0 or 1, and only for two players; `l` 0 to 4 or 10 to 5,000,000, without leading zeros; the fields in any order, with `h` and `l` optional
-- `j` only as `j=long`; `p` only as `p=3`; `c` only as `c=pass` or `c=open`; `t` only as `t=5`; `s` as three characters from `h` and `e` with one or two `h`, required with `p=3` and not allowed without it
+- `j` only as `j=long`; `p` only as `p=3`; `c` only as `c=pass` or `c=open`; `t` only as `t=5`; `s` as three characters from `h` and `e` with one or two `h`, optional with `p=3` and not allowed without it
 - no unknown fields and no repeated fields
 
 Anything else is a broken link, which the app reports and never repairs. Rationale: a repaired link could show a game that nobody sent, and the canonical payload gives each move list exactly one text.
@@ -206,9 +230,20 @@ The buttons depend on the mode. They stand in a footer that sticks to the bottom
 
 **Modal behaviour.** The dialog uses `useDialog` (`web/src/ui/useDialog.ts`), like the menu ([small screens and touch](#small-screens-and-touch)): focus moves in, Tab stays inside, focus returns. The radios are native radio inputs, so a group is one Tab stop and the arrow keys change the choice. `useDialog` therefore skips an unchecked radio of a group with a checked one when it finds the first and last element of the Tab loop; otherwise the loop would end on an element that Tab never reaches. Each option and button is at least 44 px high. On a phone 320 px wide the dialog panel scrolls inside (`max-height: 92dvh`), and the page does not scroll.
 
-**A game link** opens "Continue this game?" instead, also when it is pasted into the address bar while a game runs. It shows the ply of the position and the side to move, names the jump rule for a long-hop link ("Jump rule: Long hop"), the foreign-corner rule when it is not closed ("Foreign triangles: Open", `data-testid="link-camps"`) and the board size of the link, 4 or 5 rows ("Board size: 5 rows", `data-testid="link-rows"`), and offers to continue as the side to move, to continue as the other side, or to start a new game. While a game runs, it also offers to keep the current game; Escape does the same. A three-player link continues at once without this dialog, because it names its seats ([starting a variant](#starting-a-variant)).
+**A game link** opens "Continue this game?" instead, also when it is pasted into the address bar while a game runs. It shows the ply of the position and the side to move, names the jump rule for a long-hop link ("Jump rule: Long hop"), the foreign-corner rule when it is not closed ("Foreign triangles: Open", `data-testid="link-camps"`) and the board size of the link, 4 or 5 rows ("Board size: 5 rows", `data-testid="link-rows"`), and offers to continue as the side to move, to continue as the other side, or to start a new game. While a game runs, it also offers to keep the current game; Escape does the same. A three-player link with `s` continues at once without this dialog, because it names its seats ([starting a variant](#starting-a-variant)). Every two-player link opens the dialog, with or without `h`. A three-player link without `s`, the address of an online game of three, opens the dialog too; until phase P6 builds its seat choices, the dialog offers only "Start a new game" and, while a game runs, "Keep my current game" for it (`decideContinuation` in `web/src/game/continuation.ts`, `continuesAtOnce` in `web/src/app/App.tsx`).
 
-A seat of a `GameSetup` can also be `network`. Network seats are planned; the dialog does not offer them and the game controller cannot play them yet.
+**Continuing any position (planned, phase P6).** The dialog becomes the place for every continuation of a link, of a finished online game and of a saved online game ([P5 spec](plans/2026-12-10-online-game.spec.md#continuing-a-position)). It keeps its lines and buttons and adds:
+
+- a step control, "Ply [k] of [n]" with Back and Forward ("Halbzug [k] von [n]", "Zurück", "Vor"), which shows each position of the history; a position with an outcome cannot be chosen, and the default is the last position without one (`choosablePlies` and `defaultStartPly` in `web/src/game/continuation.ts`);
+- "Two players on this device" ("Zu zweit an diesem Gerät"), a new local game with two human seats (`hotSeat(variant)`), whose address has no seats;
+- "Challenge a contact" ("Einen Kontakt herausfordern"), only while the online mode is on in this tab: a challenge in which the person is the host; for a start ply of 1 or more the challenge is marked as continued and carries the start position;
+- "Continue from here" ("Ab hier weiterspielen") on the play screen and on each saved online game opens the same dialog. During a live online game it opens a new tab, so the live game stays loaded and connected, and it counts as AI help until the person's next move ([guide levels](#guide-levels)).
+
+The variant stays that of the source, because its moves may be illegal under another. The pure side of the dialog is built (`decideContinuation`, `continueFrom` and `addressAt` in `web/src/game/continuation.ts`); the dialog itself has none of these controls on 2026-12-15. Origin: owner decisions R4 and R5 of 2026-12-10. Rationale: one dialog answers "what would you have done here?" for every source, and a continuation copies moves and never writes into its source.
+
+**Saved online games (planned, phase P6).** The list of finished online games offers for each game "Open", which shows its address without seats in this tab and so opens "Continue this game?" with the step control over every ply, "Copy link", and "Delete"; above the list stands "Delete all finished games". The online database keeps a finished game with all its moves for 90 days, at most 200, the oldest first also when the device runs short of storage ([online mode](online-mode.md#saved-games)). The store is built (`web/src/online/contacts/store.ts`); the list is not.
+
+A seat of a `GameSetup` can also be `remote`: the seat of a co-player in an online game, whose moves arrive over the network, and in a game of three also the AI seat that the host's app computes. `humanVsRemote(humanSeat, variant)` in `web/src/game/setup.ts` builds such a setup, and the controller applies a move of that seat only through `play(move, { remote: seat })`. The start dialog does not offer it; an online game starts from a challenge ([online mode](online-mode.md)). The seat kind `neural-network` exists in `setup.ts`, and the controller does not play it yet.
 
 ### Rules panel
 
@@ -264,8 +299,10 @@ The app plays two jump rules, two player counts, three foreign-corner rules and 
 | `humanVsEngine(side, level, jump = 'adjacent')` | two players, one human, one engine |
 | `hotSeatVsEngine(level, engineSeat = 2, jump = 'adjacent')` | three players, two humans on the same device, the engine on `engineSeat` |
 | `humanVsTwoEngines(humanSeat, level, jump = 'adjacent')` | three players, one human, two engines |
+| `hotSeat(variant)` | two players, two humans on the same device, no engine; its address has no seats ([addresses without seats](#addresses-without-seats)) |
+| `humanVsRemote(humanSeat, variant)` | an online game of two or three players: one human, every other seat `remote` |
 
-`engineVsEngine(level, jump)` builds the two-player demo. Functions that read a setup: `humanSeatsOf`, `engineSeatsOf`, `humanSeatOf` (the one human seat, or `null`), `humanSideOf` (two players only), `isDemo`, `isHotSeat`, `levelOf`, `variantOf` and `isSupported`. Functions that change a setup: `withLevel`, `withHumanSeat(setup, seat)` and `withAllEngines`. `controllerSeats(setup)` returns the list of `'human' | 'engine'` that the game controller takes; it refuses `network` seats.
+`engineVsEngine(level, jump)` builds the two-player demo. Functions that read a setup: `humanSeatsOf`, `engineSeatsOf`, `humanSeatOf` (the one human seat, or `null`), `humanSideOf` (two players only), `isDemo`, `isHotSeat`, `levelOf`, `variantOf` and `isSupported`. Functions that change a setup: `withLevel`, `withHumanSeat(setup, seat)` and `withAllEngines`. `controllerSeats(setup)` returns the list of `'human' | 'engine' | 'remote'` that the game controller takes; it accepts `remote` seats only beside exactly one human seat with no engine seat, and it refuses `neural-network` seats.
 
 ### Game controller
 
@@ -293,7 +330,7 @@ The app plays two jump rules, two player counts, three foreign-corner rules and 
 A variant game starts in one of three ways:
 
 - **From the [start dialog](#start-dialog).** It offers every variant and game mode.
-- **From a game link.** `#g=v1.&p=3&s=hee` starts a three-player game with the human on seat 0 at once, without a dialog, because the link names the seats. A two-player long-hop link (`...&j=long`) opens the usual "Continue this game?" dialog and keeps the long-hop rule. A link whose moves are illegal under its variant is a broken link.
+- **From a game link.** `#g=v1.&p=3&s=hee` starts a three-player game with the human on seat 0 at once, without a dialog, because the link names the seats. `#g=v1.&p=3` names no seats and opens "Continue this game?" ([addresses without seats](#addresses-without-seats)). A two-player long-hop link (`...&j=long`) opens the usual "Continue this game?" dialog and keeps the long-hop rule. A link whose moves are illegal under its variant is a broken link.
 - **From the `initialSetup` property of the `App` component** (`web/src/app/App.tsx`). It takes a `GameSetup` and starts that game as soon as an engine is ready, without the start dialog. A game link in the address takes precedence. Tests use it.
 
 During a variant game, "New game" opens the start dialog, the swap button is shown only when `canSwap` is true (at most one human seat), and the engine-versus-engine demo makes every seat an engine.
@@ -320,8 +357,17 @@ Code: `web/src/ui/seat-view.ts` (marble and name of each seat, pure functions), 
 | two players | unchanged: the person amber, the engine blue; in the demo seat 1 is amber |
 | three players, one person | the person amber; the engines blue and pearl, in seat order |
 | hot-seat, and the three-player demo ("Engine vs. engine" pressed in a three-player game, so all three seats are engines) | seat 0 amber, seat 1 blue, seat 2 pearl |
+| online game of three players, with three people or with an AI seat (planned, phase P6) | the local person amber; the two co-players, the AI seat included, blue and pearl, in seat order |
 
 Rationale: the one person always finds their own pieces in amber, as in the two-player game. In hot-seat the marble follows the seat, so each of the two people keeps one marble through the game.
+
+**Online games of three (planned, phase P6).** The help spec adds three things to this screen ([help spec](plans/2026-12-14-online-help-and-three-players.spec.md), "What each side shows"):
+
+- **Badges.** The seats card shows next to each name, the person's own included, the help level in force: "No help", "Targets" or "AI help" ("Ohne Hilfe", "Zielfelder", "KI-Hilfe"). While the link to a co-player is down, that badge shows the last level received, marked "last known". The AI seat shows "AI player" with its strength instead of a level. A polite live region announces a co-player's change once.
+- **The AI mark in the move list.** Every move made at the help level `ai` gets the mark "AI" ("KI") after its move text, with the accessible name "made with AI help"; moves at `targets` or `none` get no mark. The moves of a continued game's start position show as the start position. The same marks appear in a saved game, and the result card counts each person's moves with AI help.
+- **The marbles** of the row above.
+
+The same badges and marks apply to an online game of two players. Status on 2026-12-15: the levels travel and are stored with each move (`web/src/online/game/levels.ts`), but `Panels.tsx` and `seat-view.ts` show no badge and no mark yet. Origin: owner decisions R11 and R12 of 2026-12-14; the badge on the own name, the marks on `ai` moves only and the marbles are proposals of the help spec. Rationale: the person sees what the co-players read about them, before it surprises anyone.
 
 **No board rotation.** In a two-player game the board turns so that the person's corner is at the bottom. A three-player game never turns the board. Rationale: in hot-seat two people share one board, so no orientation suits both. Limit: the game with one person against two engines is not turned either; no reason was recorded for that case.
 
