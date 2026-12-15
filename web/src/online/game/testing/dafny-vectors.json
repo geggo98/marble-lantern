@@ -1,4 +1,4 @@
-{"schema":"dafny-node-vectors-v1","generator":{"script":"scripts/online/gen-dafny-vectors.zsh","dafny":"4.11.0","inputsSha256":"badc0e4bd9166018318aad935ecc1e73cbd95e74019ae03adf7dc4d89c3a9356"},"groups":[
+{"schema":"dafny-node-vectors-v1","generator":{"script":"scripts/online/gen-dafny-vectors.zsh","dafny":"4.11.0","inputsSha256":"065429b1b58127deded02137bc70e9f05c9cae0c250d5983595c763b671564ad"},"groups":[
 {"rules":"FixedRules(TwoPlayers)","me":0,"peer":1,"vectors":[
 {"id":0,"op":"move","owner":[0,1],"ai":-1,"hist":[],"end":{"phase":"playing"},"msg":{"t":"move","ply":0,"m":0,"l":0},"res":{"bad":"NotYourTurn","phase":"gone"}},
 {"id":1,"op":"move","owner":[0,1],"ai":-1,"hist":[],"end":{"phase":"playing"},"msg":{"t":"move","ply":0,"m":0,"l":1},"res":{"bad":"NotYourTurn","phase":"gone"}},
