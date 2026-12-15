@@ -123,6 +123,8 @@ interface Loaded {
   unconfirmed: boolean;
   directOnce: boolean;
   attempting: boolean;
+  /** The host's engine is choosing the move of the AI seat (`chooseMove` has not answered yet). */
+  aiBusy: boolean;
   // levels (spec, "The level of a move"): one per move of the history; 3 "not recorded" for the moves of the start position
   levels: StoredLevel[];
   /** The highest help level since the last local move: the window of the next local move. Stored with the game. */
@@ -438,23 +440,85 @@ export class Runner {
       if (w === 'failed') return this.#localError(g);
       if (w === 'refused') return this.#stopGame(g);
       if (this.#gone(g)) return;
-      if (g.phase === 'playing' && g.session) {
-        await this.#send(g, g.session, { type: 'move', ply, move, help: level });
-        g.knownLen = ply + 1;
-        if (!this.#boardOver()) {
-          g.ackQ.push(ply);
-          this.#timer(g, 'unconfirmed', UNCONFIRMED_MS, () => {
-            if (g.ackQ.length > 0 && g.phase === 'playing') {
-              g.unconfirmed = true;
-              this.#emit();
-            }
-          });
-        }
-      }
+      await this.#sendOwnMove(g, ply, move, level);
       this.#queueHelp(g); // the level in force may have fallen back with the move
       if (this.#boardOver()) await this.#finishBoard(g);
       this.#emit();
+      this.#kickAi(g); // the AI seat may be on turn now
     });
+  }
+
+  /** The MOVE of a move that this side owns and has stored: the local player's, or the AI's on the host. It waits in the ACK queue of the link until the peer acknowledges it. */
+  async #sendOwnMove(g: Loaded, ply: number, move: number, level: LevelCode): Promise<void> {
+    if (g.phase !== 'playing' || !g.session) return;
+    await this.#send(g, g.session, { type: 'move', ply, move, help: level });
+    g.knownLen = ply + 1;
+    if (this.#boardOver()) return;
+    g.ackQ.push(ply);
+    this.#timer(g, 'unconfirmed', UNCONFIRMED_MS, () => {
+      if (g.ackQ.length > 0 && g.phase === 'playing') {
+        g.unconfirmed = true;
+        this.#emit();
+      }
+    });
+  }
+
+  // ---- the AI seat (spec, Part C) ----
+
+  /**
+   * The host asks the app shell for the move of the AI seat when the AI seat is on turn, no message of the peer waits for handling and the link is `playing` or waits;
+   * never between this side's SYNC and the peer's ACK (phase `syncing`). The check runs in the chain of the game, so every message that arrived before it has been
+   * handled. The engine thinks outside the chain: the peer's messages are handled meanwhile.
+   */
+  #kickAi(g: Loaded): void {
+    if (g.role !== 'host' || g.aiSeat === NO_SEAT || g.aiBusy) return;
+    void this.#serial(g, async () => {
+      if (!this.#aiReady(g) || g.queued > 0) return;
+      g.aiBusy = true;
+      const history = [...this.#d.controller.state.history];
+      let move = -1;
+      let failed = false;
+      void (async () => {
+        try {
+          move = await this.#d.chooseMove(toVariant(g.variant, g.players), history, g.aiStrength);
+        } catch {
+          failed = true;
+        }
+        await this.#serial(g, () => this.#applyAi(g, history.length, move, failed));
+      })();
+    }).catch(() => undefined);
+  }
+
+  #aiReady(g: Loaded): boolean {
+    return (
+      !g.aiBusy && !this.#dead && this.#active && this.#game === g && (g.phase === 'playing' || g.phase === 'waiting') && g.held && this.#holds(g) &&
+      this.#d.controller.isRemoteSeatOnTurn(g.aiSeat as Seat)
+    );
+  }
+
+  /** The answer of the engine. If the history or the phase changed while it thought, the answer is dropped and the host asks again. */
+  async #applyAi(g: Loaded, length: number, move: number, failed: boolean): Promise<void> {
+    g.aiBusy = false;
+    if (this.#gone(g)) return;
+    if (failed) return this.#localError(g); // a failure of the host's engine ends the game: LEAVE and END
+    const c = this.#d.controller;
+    if (!this.#aiReady(g) || c.state.history.length !== length) return this.#kickAi(g);
+    try {
+      await c.play(move, { remote: g.aiSeat as Seat });
+    } catch {
+      return this.#localError(g); // an illegal move of its own engine is a failure of the host's engine too
+    }
+    if (c.state.error) return this.#localError(g);
+    if (this.#gone(g)) return;
+    g.levels.push(2); // every move of the AI seat has the level ai; `pendingHelp` stays as it is
+    const w = await this.#persist(g, 'running');
+    if (w === 'failed') return this.#localError(g);
+    if (w === 'refused') return this.#stopGame(g);
+    if (this.#gone(g)) return;
+    await this.#sendOwnMove(g, c.state.history.length - 1, move, 2);
+    if (this.#boardOver()) await this.#finishBoard(g);
+    this.#emit();
+    this.#kickAi(g);
   }
 
   /**
@@ -648,6 +712,7 @@ export class Runner {
     this.#emit();
     this.#enterWaitingTimers(g);
     if (g.role === 'guest') this.#sendRetry(g);
+    this.#kickAi(g); // the AI seat may be on turn: the host moves for it while the link waits
   }
 
   relayChoice(choice: 'try-later' | 'direct-once'): void {
@@ -731,7 +796,7 @@ export class Runner {
       owner: Array.from({ length: seating.players }, (_, i): 0 | 1 => (i === seating.hostSeat || i === seating.aiSeat ? 0 : 1)),
       me: role === 'host' ? 0 : 1, peer: role === 'host' ? 1 : 0, phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
-      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false,
+      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false, aiBusy: false,
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, forcedAi: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
       helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
       compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
@@ -1567,7 +1632,10 @@ export class Runner {
     }
     g.queued++;
     const run = g.chain.then(() => this.#handle(g, s, body));
-    g.chain = run.then(() => undefined, () => undefined).then(() => void g.queued--);
+    g.chain = run.then(() => undefined, () => undefined).then(() => {
+      g.queued--;
+      this.#kickAi(g); // a check of the AI seat that found a message waiting is made again when the last one is handled
+    });
   }
 
   /** A copy that arrives: at most 10 within 5,000 ms on one session, outside the grace after an interruption (spec, "Rate limits for retries"). True when over the bound. */
@@ -1701,6 +1769,7 @@ export class Runner {
         this.#untimer(g, 'sync');
         this.#queueHelp(g);
         this.#emit();
+        this.#kickAi(g); // the link plays: the AI seat may be on turn
         return;
       case 'confirmed':
         g.ackQ.shift();
@@ -1743,6 +1812,7 @@ export class Runner {
     await this.#send(g, s, { type: 'ack', n: c.state.history.length });
     if (this.#boardOver()) await this.#finishBoard(g);
     this.#emit();
+    this.#kickAi(g); // after the ACK of the move: the AI seat may be on turn now
   }
 
   // ---- HELP (spec, "When HELP and the levels travel") ----

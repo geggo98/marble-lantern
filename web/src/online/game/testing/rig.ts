@@ -112,6 +112,17 @@ function expect_(v: unknown): { toBe(x: unknown): void } {
   return { toBe: (x) => { if (v !== x) throw new Error(`challenge returned ${String(v)}, not ${String(x)}`); } };
 }
 
+/**
+ * A hosts a game of three with the AI and B is the guest: A challenges B at `hostSeat`, B on `guestSeat` and the AI on the remaining seat; B accepts and both sync.
+ * Both reach `playing` when the first session has opened.
+ */
+export async function startAiGame(r: Rig, hostSeat: Seat, guestSeat: Seat, strength = 2, start: readonly number[] = []): Promise<void> {
+  expect_(await r.a.games.challenge({ variant: CLOSED4, seats: aiSeats(r.a.peer, hostSeat, guestSeat, strength), start })).toBe('sent');
+  await settle();
+  await r.b.games.answer(r.b.peer, true);
+  await r.clock.advance(2_500);
+}
+
 export const phaseOf = (s: Side): string | null => s.games.view().game?.phase ?? null;
 
 /** A legal move of the seat on turn. */
@@ -120,6 +131,16 @@ export const firstLegal = (s: Side): number => s.controller.state.legal[0]!;
 
 /** The levels of a history with no help: 3 "not recorded" for the first `startPly` moves, 0 for the others. */
 export const zeros = (moves: readonly number[], startPly = 0): StoredLevel[] => moves.map((_, i): StoredLevel => (i < startPly ? 3 : 0));
+
+/** The HELLO of the guest of a game of three with the AI that A hosts: the guest's seat, the host's seat and the AI seat (spec, "Game messages"). */
+export const aiHello = (gameId: Uint8Array, hostSeat: Seat, guestSeat: Seat, variant: OnlineVariant = CLOSED4, help: LevelCode = 0): GameMessage => ({
+  type: 'hello', gameId, players: 3, seat: guestSeat, hostSeat, aiSeat: 3 - hostSeat - guestSeat, variant, help,
+});
+
+/** The HELLO of the host of a game of three with the AI, as a scripted host sends it: its own seat, the AI on the remaining seat. */
+export const hostHello = (gameId: Uint8Array, hostSeat: Seat, guestSeat: Seat, variant: OnlineVariant = CLOSED4, help: LevelCode = 0): GameMessage => ({
+  type: 'hello', gameId, players: 3, seat: hostSeat, hostSeat, aiSeat: 3 - hostSeat - guestSeat, variant, help,
+});
 
 /** The HELLO of the guest of a game that A hosts at `hostSeat`: seat `1 - hostSeat`, no AI seat (spec, "Game messages"). */
 export const peerHello = (gameId: Uint8Array, hostSeat: 0 | 1, variant: OnlineVariant = CLOSED4, help: LevelCode = 0): GameMessage => ({
@@ -166,6 +187,8 @@ export interface Scripted {
   sendRaw(bytes: Uint8Array): Promise<void>;
   /** The game messages that A sent on the first session, parsed. */
   received(): GameMessage[];
+  /** Sends a game message on a given session of A (see `nextLink`). */
+  sendOn(link: Link, m: GameMessage): Promise<void>;
 }
 
 
@@ -173,13 +196,14 @@ export interface Scripted {
  * A (P5 instance) challenges the scripted peer, which ACCEPTs; the first session opens, the peer sends HELLO and an empty SYNC and ACKs A's
  * empty SYNC: A is `playing`. The host seat is A's; the peer plays the other seat.
  */
-export async function startScripted(hostSeat: 0 | 1 = 0, handshake = true): Promise<Scripted> {
+export async function startScripted(hostSeat: Seat = 0, handshake = true, ai?: { guestSeat: Seat; strength?: number }): Promise<Scripted> {
   const clock = new FakeClock();
   const { a: onA, b: onB } = pairOnline(clock);
   onB.expectAll = true;
   const storeA = new MemoryStore(FP_A, [{ id: onA.peerId, fp: FP_B }]);
   const a = await makeSide('A', onA, storeA, clock, 1);
-  expect_(await a.games.challenge({ variant: CLOSED4, seats: twoSeats(a.peer, hostSeat), start: [] })).toBe('sent');
+  const seats = ai ? aiSeats(a.peer, hostSeat, ai.guestSeat, ai.strength ?? 2) : twoSeats(a.peer, hostSeat as 0 | 1);
+  expect_(await a.games.challenge({ variant: CLOSED4, seats, start: [] })).toBe('sent');
   await settle();
   const gameId = (sentSignals(a)[0] as { gameId: Uint8Array }).gameId;
   inject(a, { type: 'accept', gameId });
@@ -195,10 +219,73 @@ export async function startScripted(hostSeat: 0 | 1 = 0, handshake = true): Prom
     },
     send: async (m) => { await script.link.responder.send(encodeMessage(m)); await settle(); },
     sendRaw: async (bytes) => { await script.link.responder.send(bytes); await settle(); },
-    received: () => script.link.initiator.sent.map((b) => parseMessage(b, 250, 0)!),
+    received: () => script.link.initiator.sent.map((b) => parseMessage(b, 375, 0)!),
+    sendOn: async (link, m) => { await link.responder.send(encodeMessage(m)); await settle(); },
   };
   if (handshake) {
-    await script.send(peerHello(gameId, hostSeat, CLOSED4));
+    await script.send(ai ? aiHello(gameId, hostSeat, ai.guestSeat) : peerHello(gameId, hostSeat as 0 | 1, CLOSED4));
+    await script.send({ type: 'sync', moves: [], levels: [] });
+    await script.send({ type: 'ack', n: 0 });
+    await clock.advance(10);
+  }
+  return script;
+}
+
+
+// ---- a scripted host, for the tests of a guest against a hostile host ----
+
+export interface ScriptedHost {
+  clock: FakeClock;
+  /** The guest under test. */
+  b: Side;
+  /** The scripted host's node. */
+  a: FakeOnline;
+  gameId: Uint8Array;
+  readonly link: Link;
+  /** Sends a game message as the scripted host, on the newest session. */
+  send(m: GameMessage): Promise<void>;
+  /** The game messages that the guest sent on the newest session, parsed. */
+  received(): GameMessage[];
+  /** After a drop: a new session, as the host starts it (START with a new session ID, then `connect`). */
+  nextSession(): Promise<void>;
+}
+
+/**
+ * B is the guest of a game of three with the AI that a scripted host starts: the CHALLENGE (host on `hostSeat`, B on `guestSeat`, the AI on the remaining seat) arrives,
+ * B accepts, START arrives and the scripted host connects. With `handshake`, the host sends HELLO and an empty SYNC, and ACKs the guest's empty SYNC: B is `playing`.
+ */
+export async function startScriptedHost(hostSeat: Seat, guestSeat: Seat, handshake = true, strength = 2): Promise<ScriptedHost> {
+  const clock = new FakeClock();
+  const { a: onA, b: onB } = pairOnline(clock);
+  const storeB = new MemoryStore(FP_B, [{ id: onB.peerId, fp: FP_A }]);
+  const b = await makeSide('B', onB, storeB, clock, 2);
+  const gameId = Uint8Array.from({ length: 16 }, (_, i) => 0x70 + i);
+  const sessionId = Uint8Array.from({ length: 16 }, (_, i) => 0x55 + i);
+  inject(b, { type: 'challenge', gameId, variant: CLOSED4, players: 3, hostSeat, yourSeat: guestSeat, third: { kind: 'ai', strength }, start: [] });
+  await clock.advance(50);
+  await b.games.answer(b.peer, true);
+  inject(b, { type: 'start', gameId, sessionId });
+  await clock.advance(50);
+  await onA.connect(onA.peerId, sessionId);
+  await clock.advance(50);
+  const script: ScriptedHost = {
+    clock, b, a: onA, gameId,
+    get link() { return onA.links.at(-1)!; },
+    send: async (m) => { await script.link.initiator.send(encodeMessage(m)); await settle(); },
+    received: () => script.link.responder.sent.map((x) => parseMessage(x, 375, 0)!),
+    nextSession: async () => {
+      const sid = Uint8Array.from({ length: 16 }, (_, i) => 0x90 + sessions + i);
+      sessions++;
+      await clock.advance(2_500); // past the 2,000 ms between two honoured STARTs
+      inject(b, { type: 'start', gameId, sessionId: sid });
+      await clock.advance(50);
+      await onA.connect(onA.peerId, sid);
+      await clock.advance(50);
+    },
+  };
+  let sessions = 0;
+  if (handshake) {
+    await script.send(hostHello(gameId, hostSeat, guestSeat));
     await script.send({ type: 'sync', moves: [], levels: [] });
     await script.send({ type: 'ack', n: 0 });
     await clock.advance(10);
