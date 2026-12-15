@@ -283,3 +283,30 @@ describe('the sync window (criterion 37; finding F7)', () => {
     expect(view(q.r.c)!.links!.find((l) => l.seat === 0)!.phase).toBe('playing');
   });
 });
+
+describe('a copy of SYNC on a session of the mesh (criterion 41; finding F3)', () => {
+  it('the SYNC of the session as first sent gets the first ACK\'s n again and changes nothing', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const first = endOf(r, 'B', 'C').sent[1]!; // HELLO, then the SYNC
+    void endOf(r, 'B', 'C').send(first);
+    await settle();
+    // the ACK of the SYNC has n = 0 (C's history after the merge); it is sent again
+    const all = r.c.online.sessions.filter((x) => r.c.online.nameOf(x.contactId) === 'B').flatMap((x) => x.sent.map((b) => parseMessage(b, 375, 0)!)).filter((m) => m.type === 'ack');
+    expect(all).toEqual([{ type: 'ack', n: 0 }, { type: 'ack', n: 0 }]);
+    expect(view(r.c)!.phase).toBe('playing');
+    expect(historyOf(r.c)).toEqual([]);
+  });
+
+  it('a SYNC that carries a move of the third side that this side has not received is a protocol violation: a side must send the SYNC of the session as first sent, never its current history', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    endOf(r, 'A', 'C').withheld = []; // A's move 0 does not reach C
+    const m0 = await play(r.a);
+    expect(historyOf(r.b)).toEqual([m0]);
+    // B sends its SYNC again with its history of the moment: [m0], a move that C lacks and that no MOVE can bring (no forwarding)
+    void endOf(r, 'B', 'C').send(encodeMessage({ type: 'sync', moves: [m0], levels: [0] }));
+    await settle();
+    expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+});
