@@ -72,7 +72,7 @@ A player can play only with contacts. Pairing makes a contact, and it needs both
 4. Each device shows a 6-digit code. Each player types the code of the other player's device. A contact exists only after both devices have checked the code. There is no way to skip this step and no "verified" badge.
 5. Each player gives the contact a name. The name stays on the device; the service never learns it.
 
-The contact is stored on the device only: its fingerprint, its public keys, the name and a secret that the pair shares. There is no account and no server-side contact list. While a player's app is online, the player's contacts see that, and the player sees which contacts are online; presence always works both ways. "Show me online only in the lobby" limits it to the time the lobby is open. "Hide from this contact" hides both from each other and also stops games between the two.
+The contact is stored on the device only: its fingerprint, its public keys, the name and a secret that the pair shares. There is no account and no server-side contact list. While a player's app is online, the player's contacts see that, and the player sees which contacts are online; presence always works both ways. "Show me online only in the lobby" limits the connection: the app connects only while the lobby or a pairing screen is open or a game runs, and only then do contacts see the player online ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#what-the-app-shows-when), row S13). "Hide from this contact" hides both from each other and also stops games between the two.
 
 Origin: [ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md), sections "Invite link", "Pairing over the mailbox" and "SAS comparison" (owner decision 4: the code comparison is required for every pairing); [contacts spec](plans/2026-12-08-online-contacts.spec.md).
 
@@ -163,10 +163,17 @@ The full texts are W-CONSENT, W-DETAILS and the [privacy notice page](online-pri
 | The service sees | It does not see |
 |---|---|
 | each client's IP address, at Cloudflare's edge; the Worker reads it only to compute a 16-byte keyed hash (the IP pseudonym) for rate limits and stores the IP address nowhere | names of players or contacts |
-| presence tokens: 16-byte values that only two contacts can compute, for one day | who is a contact of whom, beyond the tokens that one connection holds |
+| presence tokens: 16-byte values that only two contacts can compute, for one day. Two connections on one token show that two installations are a contact pair and online at the same time ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md#non-goals), "Non-goals") | the other side of a token while only one side is online |
 | one connection ID per installation and day | moves, help levels, the challenge and its answer: all of these are encrypted |
 | encrypted setup messages and pairing data; the mailbox of a pairing for at most 49 hours | the keys or the 6-digit codes |
 | in relay mode `ws`, the encrypted game records it passes on, their size and timing, and the bytes per pair per room and per day | the content of a relayed game |
+
+How long the service keeps what it sees, in relay mode `ws`, read in the code of 2026-12-15:
+
+- **The IP pseudonym** lives in memory while a connection from that address lives. Cloudflare's rate-limit counters hold it up to 60 seconds after the last counted request (inferred from their 60-second windows, not confirmed by Cloudflare).
+- **A presence token and the connection ID** live in memory until the connection ends.
+- **A relayed pair** leaves a room record in memory. The record holds the pair's presence token of that day, the bytes relayed in the room and on that day, and the IP pseudonym of the connection that opened the room. It stays after both players have gone, with no time limit in the code. It goes when the Durable Object leaves memory after a quiet time, restarts or is deployed again, or when the table of 10,000 records needs its place.
+- **The spec differs.** The [signalling spec](plans/2026-12-06-signal-worker.spec.md#relay-mode-and-the-websocket-relay) keeps the day count only until 00:00 UTC (Coordinated Universal Time). Its "Privacy constraints" keep the pseudonym no longer than the connection and the counters. The code follows neither rule yet ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#data-inventory), rows D3, D4 and D18).
 
 The Worker writes no log of its own (`observability.enabled = false`, no `console` call). Whether that setting turns off every log on the Cloudflare edge is check P7-1, which has not run. Cloudflare's point-in-time recovery can restore a deleted mailbox for up to 30 days. The Cloudflare firewall shows the operator the IP addresses of blocked requests for up to 31 days. Details: [`signal/README.md`](../signal/README.md#privacy-invariants), sections "Privacy invariants" and "Data location", and [ADR 0007](adr/0007-online-consent-and-privacy-notice.md#data-inventory), "Data inventory".
 
