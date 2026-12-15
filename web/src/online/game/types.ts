@@ -150,6 +150,28 @@ export interface SeatView {
   lastKnown: boolean;
 }
 
+/**
+ * One link of a game of three people: the connection of this side to one co-player (spec, "Phases and the view for three"). `phase`: `down` has no session,
+ * `syncing` has one that has not reached the peer's ACK, `playing` has one that has.
+ */
+export interface LinkView {
+  seat: Seat;
+  contactId: string;
+  phase: 'down' | 'syncing' | 'playing';
+  /** The session as the transport reports it, or `null` while the link has none. */
+  session: SessionState | null;
+  /** Why a link that has no session waits; `null` while it has one or before the game started. */
+  cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden' | null;
+  since: number | null;
+  /** True while this side keeps making automatic attempts for the link (the initiator) or waits for them (the other end). */
+  auto: boolean;
+  relayBusy: RelayLine | null;
+  path: 'direct' | 'relay' | 'ws' | null;
+  interrupted: boolean;
+  /** The time at which a "Rebuild connection" of this link that waits for the `room.open` budget may start, or `null`. */
+  rebuildAt: number | null;
+}
+
 interface GameBase {
   contactId: string;
   gameId: string;
@@ -168,6 +190,8 @@ interface GameBase {
   levels: readonly StoredLevel[];
   /** The time at which a "Rebuild connection" that waits for the `room.open` budget may start, or `null`. */
   rebuildAt: number | null;
+  /** One entry per link, in seat order of the co-players: only in a game of three people (a game of two players or with an AI seat has one link and no list yet). */
+  links?: LinkView[];
 }
 export type GameView = GameBase &
   (
@@ -194,8 +218,16 @@ export interface OnlineGamesView {
   /** At most one per contact; only challenges whose start position passed rule 13. `answerBy` = `arrivedAt` + 120,000 ms (rule 5). */
   incoming: {
     contactId: string; gameId: string; variant: OnlineVariant; players: 2 | 3; hostSeat: Seat;
-    /** The receiver's seat, and the third seat: none (two players) or the AI with its strength. */
-    seat: Seat; third: { kind: 'none' } | { kind: 'ai'; strength: number };
+    /**
+     * The receiver's seat, and the third seat: none (two players), the AI with its strength, or the co-guest of a game of three people (`contactId`: the base64url of its
+     * fingerprint, `name`: that contact's name, or `null` when it is no contact of this side).
+     */
+    seat: Seat; third: { kind: 'none' } | { kind: 'ai'; strength: number } | { kind: 'person'; contactId: string; name: string | null };
+    /**
+     * Why the player cannot accept now (spec, "Invitation with two guests", rule 3): the co-guest is no contact, or this side hides its presence from the co-guest.
+     * The prompt shows with "Accept" disabled; the game answers nothing by itself. `null`: the player can accept.
+     */
+    blocked: 'not-a-contact' | 'hidden' | null;
     kind: 'new' | 'continued'; start: readonly number[]; arrivedAt: number; answerBy: number;
   }[];
   game: GameView | null;

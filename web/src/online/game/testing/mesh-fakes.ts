@@ -1,0 +1,282 @@
+/**
+ * Fakes and a rig for the tests of a game of three people: three sides, each with the app's `GameController` on the fake engine, a `MemoryStore`, a `MeshOnline`
+ * and an instance of P5, over one fake clock. Written from the P4 spec, "Public API" and "Sessions at a time" (one session per contact, three in total), never from
+ * the code under test. Do not import it from production code.
+ */
+import { vi } from 'vitest';
+import type { WorkerEngine } from '../../../engines/client';
+import type { GameController } from '../../../game/game';
+import type { Variant } from '../../../game/variant';
+import { encodeMessage, encodeSignal, parseMessage, parseSignal } from '../codec';
+import { createOnlineGames } from '../index';
+import type { OnlineGames } from '../index';
+import { contactIdOfFingerprint } from '../mesh';
+import type { AppSignal, ConnectionState, GameMessage, OnlineVariant, Seat, SeatChoice, SendOutcome } from '../types';
+import { FakeClock, FakeSession, MemoryStore, hexOf, settle } from './fakes';
+import type { Link } from './fakes';
+import { CLOSED4, makeController, seqIds } from './rig';
+
+export type Name = 'A' | 'B' | 'C';
+const NAMES: readonly Name[] = ['A', 'B', 'C'];
+/** The identity fingerprint of each side; the contact ID of a side is its base64url, the same on every side that knows it. `D` is a contact that plays no game. */
+export const FP: Record<Name | 'D', Uint8Array> = { A: new Uint8Array(32).fill(1), B: new Uint8Array(32).fill(2), C: new Uint8Array(32).fill(3), D: new Uint8Array(32).fill(4) };
+export const ID: Record<Name | 'D', string> = { A: contactIdOfFingerprint(FP.A), B: contactIdOfFingerprint(FP.B), C: contactIdOfFingerprint(FP.C), D: contactIdOfFingerprint(FP.D) };
+
+export interface MeshLink extends Link {
+  /** The side that called `connect`, and the side that expected the offer. */
+  from: Name;
+  to: Name;
+}
+
+/** One side's P4 instance, with a contact for each other side. */
+export class MeshOnline {
+  connection: ConnectionState = { kind: 'online' };
+  /** The other sides can reach this one (probe, app signals, sessions). */
+  reachable = true;
+  autoOpen = true;
+  readonly sent: { to: Name; type: number; sessionId: Uint8Array; payload: string; at: number }[] = [];
+  readonly probes: { to: Name; at: number }[] = [];
+  readonly expects: { from: Name; sessionId: Uint8Array; acceptedAt: number; directOnce: boolean | undefined }[] = [];
+  readonly connects: { to: Name; sessionId: Uint8Array; at: number }[] = [];
+  /** Every `connect` that was refused, with the reason that the real P4 gives. */
+  readonly refused: { to: Name; reason: string }[] = [];
+  readonly links: MeshLink[] = [];
+  /** The sessions of this side's end, live or not. */
+  readonly sessions: FakeSession[] = [];
+  /** The app signals that this side received, in order. */
+  readonly received: { from: Name | 'D'; type: number }[] = [];
+  /** App signal types that this side's service takes and never delivers. */
+  readonly dropTypes = new Set<number>();
+  retryNowCalls = 0;
+  needHeld = 0;
+  #stateListeners = new Set<(s: never) => void>();
+  #appListeners = new Set<(contactId: string, m: { type: number; sessionId: Uint8Array; sentAt: number; payload: string }) => void>();
+  #incomingListeners = new Set<(s: never) => void>();
+  constructor(readonly clock: FakeClock, readonly name: Name, readonly net: MeshNet) {}
+
+  state(): { connection: ConnectionState } {
+    return { connection: this.connection };
+  }
+  subscribe(l: (s: never) => void): () => void {
+    this.#stateListeners.add(l);
+    return () => this.#stateListeners.delete(l);
+  }
+  setConnection(c: ConnectionState): void {
+    this.connection = c;
+    for (const l of [...this.#stateListeners]) l(this.state() as never);
+  }
+  need(): () => void {
+    this.needHeld++;
+    let released = false;
+    return () => {
+      if (!released) {
+        released = true;
+        this.needHeld--;
+      }
+    };
+  }
+  /** The side that a contact ID of this side names. */
+  nameOf(contactId: string): Name {
+    const n = NAMES.find((x) => ID[x] === contactId && x !== this.name);
+    if (!n) throw new Error(`unknown contact ${contactId}`);
+    return n;
+  }
+  async probe(contactId: string): Promise<'online' | 'offline'> {
+    const to = this.nameOf(contactId);
+    this.probes.push({ to, at: this.clock.now() });
+    const peer = this.net.node(to);
+    return peer.reachable && peer.connection.kind === 'online' ? 'online' : 'offline';
+  }
+  async sendAppSignal(contactId: string, type: number, sessionId: Uint8Array, payload: string): Promise<SendOutcome> {
+    const to = this.nameOf(contactId);
+    this.sent.push({ to, type, sessionId: Uint8Array.from(sessionId), payload, at: this.clock.now() });
+    if (this.connection.kind !== 'online') return 'not-connected';
+    const peer = this.net.node(to);
+    if (!peer.reachable || peer.connection.kind !== 'online') return 'offline';
+    // a signal of a dropped type is handed to the service and never arrives
+    if (!this.dropTypes.has(type)) queueMicrotask(() => peer.deliver(this.name, { type, sessionId: Uint8Array.from(sessionId), sentAt: this.clock.now(), payload }));
+    return 'sent';
+  }
+  onAppSignal(l: (contactId: string, m: { type: number; sessionId: Uint8Array; sentAt: number; payload: string }) => void): () => void {
+    this.#appListeners.add(l);
+    return () => this.#appListeners.delete(l);
+  }
+  /** An app signal arrives from `from`. */
+  deliver(from: Name | 'D', m: { type: number; sessionId: Uint8Array; sentAt: number; payload: string }): void {
+    this.received.push({ from, type: m.type });
+    for (const l of [...this.#appListeners]) l(ID[from], m);
+  }
+  expectOffer(contactId: string, sessionId: Uint8Array, acceptedAt: number, opts?: { directOnce?: boolean }): void {
+    this.expects.push({ from: this.nameOf(contactId), sessionId: Uint8Array.from(sessionId), acceptedAt, directOnce: opts?.directOnce });
+  }
+  get liveSessions(): number {
+    return this.sessions.filter((s) => s.isLive).length;
+  }
+  async connect(contactId: string, sessionId: Uint8Array): Promise<FakeSession> {
+    const to = this.nameOf(contactId);
+    // the P4 bounds (spec, "Sessions at a time"): one session per contact and three in total
+    if (this.sessions.some((s) => s.isLive && s.contactId === contactId) || this.liveSessions >= 3) {
+      this.refused.push({ to, reason: 'too many sessions' });
+      throw new RangeError('too many sessions');
+    }
+    this.connects.push({ to, sessionId: Uint8Array.from(sessionId), at: this.clock.now() });
+    const peer = this.net.node(to);
+    const initiator = new FakeSession(contactId, 'initiator', sessionId);
+    const responder = new FakeSession(ID[this.name], 'responder', sessionId);
+    initiator.peer = responder;
+    responder.peer = initiator;
+    this.sessions.push(initiator);
+    const link: MeshLink = {
+      from: this.name, to, initiator, responder,
+      drop: () => {
+        initiator.isLive && initiator.set({ kind: 'closed', reason: 'lost' });
+        responder.isLive && responder.set({ kind: 'closed', reason: 'lost' });
+      },
+      fail: (cause, relayLine) => {
+        const s = relayLine ? ({ kind: 'failed', cause, relayLine } as const) : ({ kind: 'failed', cause } as const);
+        initiator.isLive && initiator.set(s);
+        responder.isLive && responder.set(s);
+      },
+      open: (path = 'direct') => {
+        if (initiator.isLive) initiator.set({ kind: 'open', path });
+        if (responder.isLive) responder.set({ kind: 'open', path });
+      },
+    };
+    this.links.push(link);
+    this.net.links.push(link);
+    const expected = peer.expects.some((e) => e.from === this.name && hexOf(e.sessionId) === hexOf(sessionId));
+    if (!expected || !peer.reachable || peer.liveSessions >= 3 || this.net.blocked.has([this.name, to].sort().join(''))) {
+      queueMicrotask(() => link.fail('no-path'));
+      return initiator;
+    }
+    peer.sessions.push(responder);
+    queueMicrotask(() => {
+      for (const l of [...peer.#incomingListeners]) l(responder as never);
+      initiator.set({ kind: 'handshake' });
+      responder.set({ kind: 'handshake' });
+      if (this.autoOpen) queueMicrotask(() => link.open());
+    });
+    return initiator;
+  }
+  onIncomingSession(l: (s: never) => void): () => void {
+    this.#incomingListeners.add(l);
+    return () => this.#incomingListeners.delete(l);
+  }
+  retryNow(): void {
+    this.retryNowCalls++;
+  }
+}
+
+export class MeshNet {
+  readonly links: MeshLink[] = [];
+  /** Pairs of sides (`BC`) whose sessions never get a path: `connect` between them fails with `no-path`. */
+  readonly blocked = new Set<string>();
+  readonly nodes = new Map<Name, MeshOnline>();
+  node(name: Name): MeshOnline {
+    return this.nodes.get(name)!;
+  }
+}
+
+export interface MeshSide {
+  name: Name;
+  online: MeshOnline;
+  store: MemoryStore;
+  controller: GameController;
+  engine: WorkerEngine;
+  games: OnlineGames;
+  ids: ReturnType<typeof seqIds>;
+  ensureVariant: ReturnType<typeof vi.fn<(v: Variant) => Promise<boolean>>>;
+  checkPosition: ReturnType<typeof vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>>;
+  views: ReturnType<OnlineGames['view']>[];
+  /** The contact ID under which this side knows another. */
+  id(of: Name | 'D'): string;
+}
+
+export interface MeshRig {
+  clock: FakeClock;
+  net: MeshNet;
+  a: MeshSide;
+  b: MeshSide;
+  c: MeshSide;
+}
+
+async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: number, knows: Name[]): Promise<MeshSide> {
+  const online = new MeshOnline(clock, name, net);
+  net.nodes.set(name, online);
+  const store = new MemoryStore(FP[name], [...knows.map((k) => ({ id: ID[k], fp: FP[k], name: `Contact ${k}` })), { id: ID.D, fp: FP.D, name: 'Contact D' }]);
+  const { controller, engine } = await makeController();
+  const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
+  const checkPosition = vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>(async () => 'playable');
+  const ids = seqIds(seed);
+  const chooseMove = vi.fn<(v: Variant, history: readonly number[], strength: number) => Promise<number>>(async (v, history) => (await engine.legalMoves(history, v))[0]!);
+  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null });
+  const side: MeshSide = { name, online, store, controller, engine, games, ids, ensureVariant, checkPosition, views: [], id: (of) => ID[of] };
+  games.subscribe((v) => side.views.push(v));
+  return side;
+}
+
+/** Three sides that are contacts of each other, over one fake clock. */
+export async function makeMeshRig(): Promise<MeshRig> {
+  const clock = new FakeClock();
+  const net = new MeshNet();
+  const a = await makeMeshSide('A', net, clock, 1, ['B', 'C']);
+  const b = await makeMeshSide('B', net, clock, 2, ['A', 'C']);
+  const c = await makeMeshSide('C', net, clock, 3, ['A', 'B']);
+  return { clock, net, a, b, c };
+}
+
+/** The seats of a game of three people that `host` hosts at `hostSeat`, with `first` on the lower and `second` on the higher of the other two seats. */
+export function threeSeats(first: string, second: string, hostSeat: Seat): SeatChoice[] {
+  const rest = [first, second];
+  return [0, 1, 2].map((i): SeatChoice => (i === hostSeat ? { kind: 'me' } : { kind: 'contact', contactId: rest.shift()! }));
+}
+
+export interface Started {
+  gameId: Uint8Array;
+}
+
+/** A hosts the game at seat 0, B sits on seat 1 and C on seat 2. Both guests accept; with `settleStart` the links open and the game starts. */
+export async function startMeshGame(r: MeshRig, opts: { hostSeat?: Seat; variant?: OnlineVariant; accept?: boolean; start?: readonly number[] } = {}): Promise<Started> {
+  const hostSeat = opts.hostSeat ?? 0;
+  const out = await r.a.games.challenge({ variant: opts.variant ?? CLOSED4, seats: threeSeats(r.a.id('B'), r.a.id('C'), hostSeat), start: opts.start ?? [] });
+  if (out !== 'sent') throw new Error(`challenge returned ${out}`);
+  await settle();
+  const first = parseSentChallenge(r.a.online.sent[0]!);
+  if (opts.accept !== false) {
+    await r.b.games.answer(r.b.id('A'), true);
+    await r.c.games.answer(r.c.id('A'), true);
+    await r.clock.advance(2_500);
+  }
+  return { gameId: first.gameId };
+}
+
+export function parseSentChallenge(rec: { type: number; payload: string }): Extract<AppSignal, { type: 'challenge' }> {
+  const p = parseSignal(rec.type, rec.payload);
+  if (p.kind !== 'ok' || p.signal.type !== 'challenge') throw new Error('not a challenge');
+  return p.signal;
+}
+
+/** The app signals that a side sent, parsed again, with the side that they went to. */
+export function signalsOf(s: MeshSide): { to: Name; signal: AppSignal }[] {
+  return s.online.sent.map((r) => {
+    const p = parseSignal(r.type, r.payload);
+    if (p.kind !== 'ok') throw new Error(`a signal that the parser refuses: type ${r.type}`);
+    return { to: r.to, signal: p.signal };
+  });
+}
+export const signalsToOf = (s: MeshSide, to: Name, type: AppSignal['type']): AppSignal[] => signalsOf(s).filter((x) => x.to === to && x.signal.type === type).map((x) => x.signal);
+
+/** The game messages that a side sent on its sessions, parsed, with the side that they went to. */
+export function messagesOf(s: MeshSide, to?: Name): GameMessage[] {
+  return s.online.sessions
+    .filter((x) => to === undefined || s.online.nameOf(x.contactId) === to)
+    .flatMap((x) => x.sent.map((b) => parseMessage(b, 375, 0)!));
+}
+
+/** An app signal arrives at `to` as if `from` sent it. */
+export function injectSignal(to: MeshSide, from: Name | 'D', sig: AppSignal): void {
+  const { type, payload } = encodeSignal(sig);
+  to.online.deliver(from, { type, sessionId: new Uint8Array(16), sentAt: to.online.clock.now(), payload });
+}
+
+export { encodeMessage, settle };

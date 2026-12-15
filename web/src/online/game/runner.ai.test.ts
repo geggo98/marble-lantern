@@ -682,7 +682,7 @@ describe('a challenge with the AI seat (criterion 16, accept side, and the API f
     expect(r.b.ensureVariant.mock.calls[0]![0]).toMatchObject({ players: 3 });
   });
 
-  it('a seat list that cannot be right throws; two contacts are a game of three people (step 3): unsupported and nothing is sent', async () => {
+  it('a seat list that cannot be right throws; a second guest that is no contact is not-contacts and nothing is sent', async () => {
     const r = await makeRig();
     const me = { kind: 'me' } as const;
     const contact = { kind: 'contact', contactId: r.a.peer } as const;
@@ -693,7 +693,8 @@ describe('a challenge with the AI seat (criterion 16, accept side, and the API f
     await expect(r.a.games.challenge({ variant: CLOSED4, seats: [me, contact, { kind: 'ai', strength: 5 }], start: [] })).rejects.toThrow(RangeError);
     await expect(r.a.games.challenge({ variant: CLOSED4, seats: [me, contact, { kind: 'ai', strength: -1 }], start: [] })).rejects.toThrow(RangeError);
     await expect(r.a.games.challenge({ variant: CLOSED4, seats: [me, contact, { kind: 'ai', strength: 2.5 }], start: [] })).rejects.toThrow(RangeError);
-    expect(await r.a.games.challenge({ variant: CLOSED4, seats: [me, contact, { kind: 'contact', contactId: 'other' }], start: [] })).toBe('unsupported');
+    // two contacts make a game of three people (step 3a); a guest that is no contact of this side is `not-contacts`, and nothing is sent
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: [me, contact, { kind: 'contact', contactId: 'other' }], start: [] })).toBe('not-contacts');
     expect(r.a.online.sent).toHaveLength(0);
   });
 

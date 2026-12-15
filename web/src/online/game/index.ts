@@ -26,10 +26,10 @@ export interface OnlineGames {
   subscribe(listener: (v: OnlineGamesView) => void): () => void;
   /**
    * `seats`: one entry per seat, in seat order: exactly one `me`, one `{ kind: 'contact', contactId }`, and in a game of three the `{ kind: 'ai', strength }` (0 to 4) on the
-   * third seat. Two contacts make a game of three people (step 3): `unsupported`. `start`: [] for a new game, the start position (1 to moveLimit - 1 moves of the variant with
-   * its player count) for a continued one.
+   * third seat. Two contacts make a game of three people: both are probed first (`offline` if one is, and nothing is sent) and each is challenged; `not-contacts` when one of them
+   * is no contact of this side. `start`: [] for a new game, the start position (1 to moveLimit - 1 moves of the variant with its player count) for a continued one.
    */
-  challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'>;
+  challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported' | 'not-contacts'>;
   /** Sends CANCEL `withdrawn`; the game ends as not-started, `cancelled`. */
   cancelChallenge(): void;
   answer(contactId: string, accept: boolean): Promise<void>;
@@ -39,13 +39,13 @@ export interface OnlineGames {
   resign(): Promise<void>;
   /** The loaded game, or a suspended one; resolves within 1,000 ms. During `challenging` or `starting`: CANCEL `withdrawn`. */
   leave(gameId?: string): Promise<void>;
-  /** "Reconnect"; only from a click handler. */
-  reconnect(): void;
+  /** "Reconnect"; only from a click handler. In a game of three people `contactId` names the link; without it every link without a session. */
+  reconnect(contactId?: string): void;
   /**
    * "Rebuild connection" (R13): in `starting` after the first START, `syncing`, `playing` and `waiting-for-opponent`. Closes the session; the host starts a new
    * attempt, the guest sends RETRY; the SYNC of the new session settles the state. Over the budget of 4 `room.open` per 60 s the attempt waits (`rebuildAt`).
    */
-  rebuild(): void;
+  rebuild(contactId?: string): void;
   /**
    * The play screen reports the help level that its guide level shows (`helpLevelOf`), at every change and when it mounts. The promise resolves
    * after the raise is stored: engine output may appear only then (spec, "The level of a move"). Without a loaded game it only remembers the level.
@@ -58,6 +58,12 @@ export interface OnlineGames {
    * arguments of `challenge` and as the game address that the dialog "Continue this game?" works on. `null` unless the loaded game is over with `desync`.
    */
   restartOffer(from: 'common' | 'mine'): RestartOffer | null;
+  /**
+   * "Play with the AI instead of [name]" (spec, "Invitation with two guests", rule 6): after the host's game of three people ended as not-started because one guest declined or
+   * did not answer, the same game with the AI (strength 0 to 4, default 2) on that guest's seat, as the arguments of `challenge`. The guest that accepted must accept again.
+   * `null` for any other game.
+   */
+  aiOffer(strength?: number): { variant: OnlineVariant; seats: SeatChoice[]; start: number[] } | null;
   /** A suspended game; only from a click handler. */
   resume(gameId: string): Promise<void>;
   /** The answer to W-RELAY-BUSY. */
@@ -150,14 +156,15 @@ export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGa
     playLocal: (m) => runner.playLocal(m),
     resign: () => runner.resign(),
     leave: (g) => runner.leave(g),
-    reconnect: () => runner.reconnect(),
-    rebuild: () => runner.rebuild(),
+    reconnect: (c) => runner.reconnect(c),
+    rebuild: (c) => runner.rebuild(c),
     setHelpLevel: (l) => runner.setHelpLevel(l),
     continueFromHere: () => runner.continueFromHere(),
     restartOffer: (from) => {
       const o = runner.restartOffer(from);
       return o && { ...o, address: gameAddress({ moves: encodeMoves(o.start), variant: o.variant, players: o.seats.length as 2 | 3 }) };
     },
+    aiOffer: (strength) => runner.aiOffer(strength),
     resume: (g) => runner.resume(g),
     relayChoice: (c) => runner.relayChoice(c),
     listGames: () => runner.listGames(),

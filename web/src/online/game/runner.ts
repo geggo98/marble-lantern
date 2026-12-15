@@ -26,6 +26,9 @@ import {
   RoomBudget, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
 } from './invitation.ts';
 import { acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, entryVerdict, moveVerdict, relateHistories, syncCopyVerdict } from './match.ts';
+import { MeshGame } from './mesh-game.ts';
+import type { MeshEnv } from './mesh-game.ts';
+import { contactIdOfFingerprint, planMeshSeats } from './mesh.ts';
 import type { History, SeatOwners, SessionPhase } from './match.ts';
 import { NO_SEAT } from './types.ts';
 import type {
@@ -36,7 +39,8 @@ import type {
 /** The store of P2 with the games extension; only the calls that P5 makes. */
 export interface RunnerStore extends GameStorePort {
   identity(): Promise<{ fp: Bytes }>;
-  contacts(): Promise<{ id: string; fp: Bytes; name: string }[]>;
+  /** `hidePresence`: "Hide my presence from this contact" (a game of three people cannot connect to a co-guest that this side hides from). */
+  contacts(): Promise<{ id: string; fp: Bytes; name: string; hidePresence?: boolean }[]>;
   onChange(listener: (what: 'consent' | 'settings' | 'identity' | 'contacts' | 'pairings' | 'deleted') => void): () => void;
 }
 
@@ -170,7 +174,13 @@ interface Loaded {
 /** Who sits where in a game: the host's seat, the guest's, and the AI seat of a game of three (`NO_SEAT` for none). */
 interface Seating { players: 2 | 3; hostSeat: Seat; guestSeat: Seat; aiSeat: number; aiStrength: number }
 
-interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; seating: Seating; start: number[]; arrivedAt: number; cancel: () => void }
+interface Incoming {
+  contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; seating: Seating; start: number[]; arrivedAt: number; cancel: () => void;
+  /** The co-guest of a game of three people, or null: the contact ID is the base64url of the fingerprint that the CHALLENGE names; `name` is that contact's name when it is one. */
+  co: { contactId: string; name: string | null } | null;
+  /** Why the player cannot accept (spec, "Invitation with two guests", rule 3). */
+  blocked: 'not-a-contact' | 'hidden' | null;
+}
 
 interface EndSpec {
   reason: OverReason;
@@ -217,10 +227,17 @@ export class Runner {
   #guide: LevelCode = 0;
   /** The `room.open` calls of this side: at most 4 in 60,000 ms over all links (spec, "Rate limits for retries"). */
   #budget = new RoomBudget(ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS);
+  /** The loaded game of three people (step 3), or null; it and `#game` are never both live (`#busy` counts both). */
+  #mesh: MeshGame | null = null;
+  readonly #meshEnv: MeshEnv;
 
   constructor(deps: RunnerDeps) {
     this.#d = deps;
     this.#active = deps.online.state().connection.kind !== 'follower';
+    this.#meshEnv = {
+      online: deps.online, controller: deps.controller, clock: deps.clock, ids: deps.ids, budget: this.#budget, rates: this.#rates,
+      sendSignal: (contactId, signal) => this.#sendSignal(contactId, signal), guide: () => this.#guide, emit: () => this.#emit(), alive: () => this.#active && !this.#dead,
+    };
   }
 
   /** Starts listening and lists the suspended games; called once. */
@@ -261,10 +278,11 @@ export class Runner {
       connection: this.#d.online.state().connection,
       incoming: [...this.#incoming.values()].map((i) => ({
         contactId: i.contactId, gameId: i.idText, variant: i.variant, players: i.seating.players, hostSeat: i.seating.hostSeat, seat: i.seating.guestSeat,
-        third: i.seating.aiSeat === NO_SEAT ? ({ kind: 'none' } as const) : ({ kind: 'ai', strength: i.seating.aiStrength } as const),
+        third: i.co ? ({ kind: 'person', contactId: i.co.contactId, name: i.co.name } as const) : i.seating.aiSeat === NO_SEAT ? ({ kind: 'none' } as const) : ({ kind: 'ai', strength: i.seating.aiStrength } as const),
+        blocked: i.blocked,
         kind: i.start.length === 0 ? ('new' as const) : ('continued' as const), start: [...i.start], arrivedAt: i.arrivedAt, answerBy: i.arrivedAt + ANSWER_WINDOW_MS,
       })),
-      game: g ? this.#viewOf(g) : null,
+      game: this.#mesh ? this.#mesh.view() : g ? this.#viewOf(g) : null,
       suspended: this.#suspended.map((s) => ({ ...s })),
     };
   }
@@ -317,8 +335,9 @@ export class Runner {
 
   // ---- public operations ----
 
-  async challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'> {
+  async challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported' | 'not-contacts'> {
     this.#requireActive();
+    if (offer.seats.length === 3 && offer.seats.filter((x) => x.kind === 'contact').length === 2) return this.#challengeMesh(offer);
     const plan = this.#planSeats(offer.seats);
     if (plan === 'unsupported') return 'unsupported';
     const { contactId, seating } = plan;
@@ -339,6 +358,7 @@ export class Runner {
     const gameId = this.#d.ids.newGameId();
     const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, seating, 'challenging', start, await this.#labelOf(contactId));
     g.sentAt = now; // provisional, until the service has handed the CHALLENGE over
+    this.#mesh = null;
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#emit();
@@ -363,8 +383,47 @@ export class Runner {
   }
 
   /**
+   * A game of three people (spec, "Invitation with two guests", rules 1 and 2): both guests must be contacts, both are probed before anything is sent, and each gets
+   * a CHALLENGE with its seat and the other guest's fingerprint. `not-contacts` when a guest is no contact of this side.
+   */
+  async #challengeMesh(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported' | 'not-contacts'> {
+    const plan = planMeshSeats(offer.seats);
+    if (this.#busy() || this.#outgoing()) return 'busy';
+    const variant = toVariant(offer.variant, 3);
+    const start = [...offer.start];
+    if (start.length > moveLimit(variant) - 1) return 'unsupported';
+    const contacts = await this.#d.store.contacts();
+    const guests = plan.guests.map((g) => ({ ...g, contact: contacts.find((c) => c.id === g.contactId) }));
+    if (guests.some((g) => !g.contact)) return 'not-contacts';
+    if (!(await this.#d.ensureVariant(variant))) return 'unsupported';
+    // rule 13: only a position that the engine replays and that is not over goes out
+    if (start.length > 0 && (await this.#d.checkPosition(variant, start)) !== 'playable') return 'unsupported';
+    this.#requireActive();
+    if (this.#busy() || this.#outgoing()) return 'busy';
+    // rule 1: both guests are probed; if one is offline, nothing is sent
+    const probes = await Promise.all(guests.map((g) => this.#d.online.probe(g.contactId)));
+    if (probes.includes('offline')) return 'offline';
+    if (this.#dead || this.#busy() || this.#outgoing()) return 'busy';
+    await this.#endSuspendedGames();
+    const mesh = new MeshGame(
+      this.#meshEnv,
+      { gameId: this.#d.ids.newGameId(), variant: offer.variant, role: 'host', hostSeat: plan.hostSeat, localSeat: plan.hostSeat, peers: guests.map((g) => ({ seat: g.seat, contactId: g.contactId, label: g.contact!.name })), start },
+      'challenging',
+    );
+    this.#game = null;
+    this.#mesh = mesh;
+    this.#emit();
+    const out = await mesh.sendChallenges(offer.variant, new Map(guests.map((g) => [g.contactId, g.contact!.fp])));
+    if (out !== 'sent' && this.#mesh === mesh) {
+      this.#mesh = null;
+      this.#emit();
+    }
+    return out;
+  }
+
+  /**
    * The seats of an offer (spec, "Seats and what the host decides"): exactly one `me`, one contact, and in a game of three the AI on the third seat. A game with two
-   * contacts is a game of three people (step 3): `unsupported`. Any other shape is a call of the app that cannot be right and throws.
+   * contacts is a game of three people and goes to `#challengeMesh` before. Any other shape is a call of the app that cannot be right and throws.
    */
   #planSeats(seats: readonly SeatChoice[]): { contactId: string; seating: Seating } | 'unsupported' {
     const players = seats.length;
@@ -372,7 +431,6 @@ export class Runner {
     const contacts = seats.flatMap((s, i) => (s.kind === 'contact' ? [i] : []));
     const ais = seats.flatMap((s, i) => (s.kind === 'ai' ? [i] : []));
     if ((players !== 2 && players !== 3) || me.length !== 1) throw new RangeError('an offer has two or three seats and exactly one is `me`');
-    if (contacts.length === 2 && players === 3) return 'unsupported';
     if (contacts.length !== 1 || ais.length !== players - 2) throw new RangeError('an offer has one contact, and in a game of three the AI on the third seat');
     const contact = seats[contacts[0]!] as Extract<SeatChoice, { kind: 'contact' }>;
     const ai = ais.length === 1 ? (seats[ais[0]!] as Extract<SeatChoice, { kind: 'ai' }>) : null;
@@ -384,6 +442,7 @@ export class Runner {
   }
 
   cancelChallenge(): void {
+    if (this.#mesh?.phase === 'challenging' && this.#active) return this.#mesh.cancelChallenge();
     const g = this.#game;
     if (!this.#active || !g || g.phase !== 'challenging') return;
     void this.#endGame(g, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
@@ -393,12 +452,14 @@ export class Runner {
     this.#requireActive();
     const inc = this.#incoming.get(contactId);
     if (!inc) return;
+    if (accept && inc.blocked !== null) return; // "Accept" is disabled: the prompt stays until the player declines or the window ends (rule 3)
     this.#removeIncoming(contactId);
     this.#emit();
     if (!accept) {
       await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'declined' });
       return;
     }
+    if (inc.co) return this.#answerMesh(contactId, inc);
     if (this.#busy()) {
       await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'busy' });
       return;
@@ -412,6 +473,7 @@ export class Runner {
     const own = this.#game;
     if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
     const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.seating, 'starting', inc.start, await this.#labelOf(contactId));
+    this.#mesh = null;
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
@@ -419,8 +481,42 @@ export class Runner {
     await this.#sendSignal(contactId, { type: 'accept', gameId: inc.gameId });
   }
 
+  /** The guest's player accepted a game of three people: the game starts its two links; the host's START and the lead guest's follow (spec, "The mesh"). */
+  async #answerMesh(contactId: string, inc: Incoming): Promise<void> {
+    if (this.#busy()) {
+      await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'busy' });
+      return;
+    }
+    if (!(await this.#d.ensureVariant(toVariant(inc.variant, 3)))) {
+      await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'unsupported' });
+      return;
+    }
+    this.#requireActive();
+    await this.#endSuspendedGames();
+    if (this.#mesh?.phase === 'challenging') this.#mesh.cancelChallenge();
+    const own = this.#game;
+    if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
+    const label = await this.#labelOf(contactId);
+    const coLabel = inc.co!.name ?? '?';
+    const g = new MeshGame(
+      this.#meshEnv,
+      {
+        gameId: inc.gameId, variant: inc.variant, role: 'guest', hostSeat: inc.seating.hostSeat, localSeat: inc.seating.guestSeat,
+        peers: [{ seat: inc.seating.hostSeat, contactId, label }, { seat: (3 - inc.seating.hostSeat - inc.seating.guestSeat) as Seat, contactId: inc.co!.contactId, label: coLabel }],
+        start: inc.start,
+      },
+      'starting',
+    );
+    this.#game = null;
+    this.#mesh = g;
+    g.beginAsGuest();
+    this.#emit();
+    await this.#sendSignal(contactId, { type: 'accept', gameId: inc.gameId });
+  }
+
   async playLocal(move: number): Promise<void> {
     this.#requireActive();
+    if (this.#mesh?.live) throw new Error('no game to move in: the moves of a game of three people are not built yet');
     const g = this.#game;
     if (!g || (g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to move in');
     return this.#serial(g, async () => {
@@ -534,6 +630,10 @@ export class Runner {
 
   /** "Continue from here" during a live game: `ai` is in force until the player's next local move. */
   async continueFromHere(): Promise<void> {
+    if (this.#mesh?.live) {
+      this.#mesh.continueFromHere();
+      return;
+    }
     const g = this.#game;
     if (g && g.phase !== 'over' && g.phase !== 'challenging') g.forcedAi = true; // a live game only (a follower tab holds none); no other game inherits it
     return this.#levelChanged();
@@ -545,6 +645,10 @@ export class Runner {
   }
 
   async #levelChanged(): Promise<void> {
+    if (this.#active && this.#mesh?.live) {
+      this.#mesh.levelChanged();
+      return;
+    }
     const g = this.#game;
     if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') {
       this.#emit();
@@ -569,6 +673,7 @@ export class Runner {
 
   async resign(): Promise<void> {
     this.#requireActive();
+    if (this.#mesh?.live) return this.#mesh.resign();
     const g = this.#game;
     if (!g || (g.phase !== 'syncing' && g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to resign');
     await this.#endGame(g, {
@@ -583,7 +688,9 @@ export class Runner {
   async leave(gameId?: string): Promise<void> {
     if (!this.#active) return;
     const g = this.#game;
+    const mesh = this.#mesh;
     const work = (async (): Promise<void> => {
+      if (mesh?.live && (gameId === undefined || gameId === mesh.idText)) return mesh.leave();
       if (gameId !== undefined && (!g || g.idText !== gameId)) return this.#leaveSuspended(gameId);
       if (!g) return;
       if (g.phase === 'over') return;
@@ -603,7 +710,11 @@ export class Runner {
     await Promise.race([work, this.#sleep(LEAVE_WAIT_MS)]);
   }
 
-  reconnect(): void {
+  reconnect(contactId?: string): void {
+    if (this.#active && this.#mesh?.live) {
+      if (['waiting', 'unreachable', 'ended'].includes(this.#d.online.state().connection.kind)) this.#d.online.retryNow();
+      return this.#mesh.reconnect(contactId);
+    }
     const g = this.#game;
     if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') return;
     if (['waiting', 'unreachable', 'ended'].includes(this.#d.online.state().connection.kind)) this.#d.online.retryNow();
@@ -617,7 +728,11 @@ export class Runner {
    * `connect`), the guest sends RETRY. The new session's SYNC settles the state; nothing is sent again, and nothing stored changes. Over the
    * `room.open` budget the attempt waits (`rebuildAt` in the view); a further click while it waits adds nothing.
    */
-  rebuild(): void {
+  rebuild(contactId?: string): void {
+    if (this.#active && this.#mesh?.live) {
+      if (['waiting', 'unreachable', 'ended'].includes(this.#d.online.state().connection.kind)) this.#d.online.retryNow();
+      return this.#mesh.rebuild(contactId);
+    }
     const g = this.#game;
     if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') return;
     if (g.phase === 'starting' && !this.#hasStarted(g)) return;
@@ -657,6 +772,14 @@ export class Runner {
     return { contactId: g.contactId, variant: { ...g.variant }, hostSeat: g.localSeat, seats, start: g.finalMoves.slice(0, ply), ply };
   }
 
+  /**
+   * After a game of three people ended because one guest declined or did not answer (spec, "Invitation with two guests", rule 6): the offer of the same game with the
+   * AI on that guest's seat, as the arguments of `challenge`. `null` unless the loaded game is such a game.
+   */
+  aiOffer(strength = 2): { variant: OnlineVariant; seats: SeatChoice[]; start: number[] } | null {
+    return this.#mesh?.aiOffer(strength) ?? null;
+  }
+
   /** The first START of the game was sent (host) or honoured (guest). */
   #hasStarted(g: Loaded): boolean {
     return g.role === 'host' ? g.lastAttemptAt !== null || g.session !== null : g.lastStartHonouredAt !== null || g.session !== null || g.expected !== null;
@@ -667,6 +790,7 @@ export class Runner {
     const rec = await this.#d.store.getGame(gameId);
     if (!rec || rec.status !== 'running' || rec.contactId === null) throw new Error('no suspended game');
     if (this.#busy()) throw new Error('another game is loaded');
+    this.#mesh = null; // a game of three people that is over makes room
     const variant = toVariant(rec.variant, rec.players);
     if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
     this.#requireActive();
@@ -717,6 +841,7 @@ export class Runner {
   }
 
   relayChoice(choice: 'try-later' | 'direct-once'): void {
+    if (this.#active && this.#mesh?.live) return this.#mesh.relayChoice(choice);
     const g = this.#game;
     if (!this.#active || !g || (g.phase !== 'starting' && g.phase !== 'waiting')) return;
     g.relayBusy = null;
@@ -769,12 +894,12 @@ export class Runner {
   }
 
   #outgoing(): boolean {
-    return this.#game?.phase === 'challenging';
+    return this.#game?.phase === 'challenging' || this.#mesh?.phase === 'challenging';
   }
 
   #busy(): boolean {
     const g = this.#game;
-    return g !== null && g.phase !== 'over' && g.phase !== 'challenging';
+    return (g !== null && g.phase !== 'over' && g.phase !== 'challenging') || (this.#mesh?.busy ?? false);
   }
 
   /** The name of the contact for the label of a record; a placeholder only if the contact is gone from the store already. */
@@ -827,6 +952,7 @@ export class Runner {
 
   /** The app put another game on the controller: this game stops as a suspended game and leaves the controller alone (spec "Interplay", rule 4). */
   #onController(): void {
+    this.#mesh?.onController();
     const g = this.#game;
     if (this.#dead || !g || !g.held || g.phase === 'over') return;
     if (!this.#holds(g)) this.#stopGame(g);
@@ -848,6 +974,7 @@ export class Runner {
 
   #teardown(): void {
     const g = this.#game;
+    this.#mesh?.silence();
     for (const i of this.#incoming.values()) i.cancel();
     this.#incoming.clear();
     if (!g) return;
@@ -892,6 +1019,7 @@ export class Runner {
     const follower = kind === 'follower';
     if (follower && this.#active) {
       this.#active = false;
+      this.#mesh?.silence(); // a game of three people has no stored record yet, so the game ends here (step 3a)
       const g = this.#game;
       if (g) {
         // the game stops here and is a suspended game for the new leader: it stays `running` in the store
@@ -917,9 +1045,17 @@ export class Runner {
   async #onStoreChange(what: string): Promise<void> {
     const g = this.#game;
     if (this.#dead || !this.#active) return;
+    const mesh = this.#mesh;
     if (what === 'identity' || what === 'deleted') {
       if (g && g.phase !== 'over' && g.phase !== 'challenging') await this.#endLeft(g);
+      if (mesh?.live) await mesh.leave();
       return;
+    }
+    if (what === 'contacts') {
+      const contacts = await this.#d.store.contacts();
+      // a game of three people cannot go on without one of its contacts
+      if (mesh?.live && !mesh.contactIds.every((id) => contacts.some((c) => c.id === id))) await mesh.contactGone();
+      await this.#refreshBlocked(contacts);
     }
     if (what === 'contacts' && g && g.phase !== 'over') {
       const contacts = await this.#d.store.contacts();
@@ -998,10 +1134,26 @@ export class Runner {
       return;
     }
     const s = parsed.signal;
+    // the signals of a game of three people go to its game; a contact that is no co-player never reaches it
+    const mesh = this.#mesh;
+    if (mesh && s.type !== 'challenge' && mesh.involves(contactId, s.gameId)) {
+      switch (s.type) {
+        case 'accept':
+          return mesh.onAccept(contactId);
+        case 'decline':
+          return mesh.onDecline(contactId, s.reason);
+        case 'cancel':
+          return mesh.onCancel(contactId);
+        case 'start':
+          return mesh.onStart(contactId, s.sessionId);
+        case 'retry':
+          return mesh.onRetry(contactId);
+        case 'end':
+          return mesh.onEnd(contactId, s);
+      }
+    }
     switch (s.type) {
       case 'challenge':
-        // a game of three with the AI is step 2; a game of three people (a person on the third seat) is step 3: no prompt, DECLINE `unsupported`
-        if (s.players === 3 && s.third.kind !== 'ai') return this.#declineThreePlayers(contactId, s.gameId);
         return this.#onChallenge(contactId, s, arrivedAt);
       case 'accept':
         return this.#onAccept(contactId, s.gameId);
@@ -1018,11 +1170,6 @@ export class Runner {
     }
   }
 
-  /** A CHALLENGE for three people (a person on the third seat): no prompt, no record; one DECLINE `unsupported` per contact in 10,000 ms (criterion 17). */
-  async #declineThreePlayers(contactId: string, gameId: Bytes): Promise<void> {
-    if (this.#rates.take(contactId, 'decline-three', this.#d.clock.now())) await this.#sendSignal(contactId, { type: 'decline', gameId, reason: 'unsupported' });
-  }
-
   #own(contactId: string, gameId: Bytes): Loaded | null {
     const g = this.#game;
     return g && g.contactId === contactId && hexOf(g.gameId) === hexOf(gameId) ? g : null;
@@ -1031,7 +1178,20 @@ export class Runner {
   async #onChallenge(contactId: string, c: Extract<AppSignal, { type: 'challenge' }>, arrivedAt: number): Promise<void> {
     const now = this.#d.clock.now();
     const idText = base64urlEncode(c.gameId);
-    if (this.#game?.idText === idText || (await this.#d.store.getGame(idText))) return; // a game of that ID exists: a replay
+    if (this.#game?.idText === idText || this.#mesh?.idText === idText || (await this.#d.store.getGame(idText))) return; // a game of that ID exists: a replay
+    // a game of three people: the co-guest is named by its fingerprint, which is neither this side's nor the host's (spec, "The CHALLENGE": the receiver drops the signal otherwise)
+    let co: Incoming['co'] = null;
+    let blocked: Incoming['blocked'] = null;
+    if (c.third.kind === 'person') {
+      const [identity, contacts] = await Promise.all([this.#d.store.identity(), this.#d.store.contacts()]);
+      const same = (a: Bytes, b: Bytes): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+      const host = contacts.find((x) => x.id === contactId);
+      if (same(c.third.fingerprint, identity.fp) || (host && same(c.third.fingerprint, host.fp))) return;
+      const coId = contactIdOfFingerprint(c.third.fingerprint);
+      const known = contacts.find((x) => x.id === coId);
+      co = { contactId: coId, name: known?.name ?? null };
+      blocked = known === undefined ? 'not-a-contact' : known.hidePresence === true ? 'hidden' : null;
+    }
     // a copy of a CHALLENGE that is listed already: the first one stays, and its answer window counts from its own arrival (spec, "Retries without double processing")
     if (this.#incoming.get(contactId)?.idText === idText) return;
     if (this.#busy()) {
@@ -1041,13 +1201,14 @@ export class Runner {
     // glare, for every pair of kinds: the side with the smaller fingerprint keeps its own challenge; the other yields, but only once it
     // knows that it will list the peer's challenge (spec rule 9), so the checks below run before the own challenge is withdrawn
     const own = this.#game;
-    let yields: Loaded | null = null;
-    if (own && own.phase === 'challenging' && own.contactId === contactId) {
+    const ownMesh = this.#mesh;
+    let yields: Loaded | MeshGame | null = null;
+    if ((own && own.phase === 'challenging' && own.contactId === contactId) || (ownMesh && ownMesh.phase === 'challenging' && ownMesh.hasContact(contactId))) {
       const [identity, contacts] = await Promise.all([this.#d.store.identity(), this.#d.store.contacts()]);
       const peer = contacts.find((x) => x.id === contactId);
       if (!peer || keepsOwnChallenge(identity.fp, peer.fp)) return;
-      if (this.#game !== own || own.phase !== 'challenging') return;
-      yields = own;
+      yields = own && own.phase === 'challenging' && own.contactId === contactId ? own : ownMesh;
+      if (yields === own ? this.#game !== own || own!.phase !== 'challenging' : this.#mesh !== ownMesh || ownMesh!.phase !== 'challenging') return;
     }
     if (this.#busy()) return;
     const existing = this.#incoming.get(contactId);
@@ -1063,9 +1224,12 @@ export class Runner {
     if (c.start.length > 0 && (await this.#d.checkPosition(variant, c.start)) !== 'playable') return unsupported();
     if (!this.#active || this.#dead || this.#busy()) return;
     if (yields) {
-      if (this.#game !== yields || yields.phase !== 'challenging') return; // the own challenge was answered or ended while the checks ran
+      const stillOut = yields instanceof MeshGame ? this.#mesh === yields && yields.phase === 'challenging' : this.#game === yields && yields.phase === 'challenging';
+      if (!stillOut) return; // the own challenge was answered or ended while the checks ran
       if (arrivedAt + ANSWER_WINDOW_MS - this.#d.clock.now() <= 0) return;
-      await this.#endGame(yields, { reason: 'not-started', detail: 'crossed', cancel: 'withdrawn', controller: null });
+      // the host that yields withdraws its whole game (rule 7): CANCEL to both guests
+      if (yields instanceof MeshGame) yields.cancelChallenge('crossed');
+      else await this.#endGame(yields, { reason: 'not-started', detail: 'crossed', cancel: 'withdrawn', controller: null });
       if (this.#busy()) return;
     }
     // rule 5 and owner decision R3: the window counts from the ARRIVAL; what the checks took is gone from it
@@ -1073,22 +1237,41 @@ export class Runner {
     if (left <= 0) return;
     this.#incoming.get(contactId)?.cancel();
     const cancel = this.#d.clock.setTimer(left, () => {
-      if (this.#incoming.get(contactId)?.idText === idText) {
+      const inc = this.#incoming.get(contactId);
+      if (inc?.idText === idText) {
         this.#incoming.delete(contactId);
         this.#emit();
+        // a prompt that could not be accepted ends like a refusal, so the host cannot tell a missing contact from a decline (rule 3)
+        if (inc.blocked !== null) void this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'declined' });
       }
     });
     const seating: Seating = {
       players: c.players, hostSeat: c.hostSeat, guestSeat: c.yourSeat,
       aiSeat: c.third.kind === 'ai' ? 3 - c.hostSeat - c.yourSeat : NO_SEAT, aiStrength: c.third.kind === 'ai' ? c.third.strength : 0,
     };
-    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, seating, start: c.start, arrivedAt, cancel });
+    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, seating, start: c.start, arrivedAt, cancel, co, blocked });
     this.#emit();
   }
 
   #removeIncoming(contactId: string): void {
     this.#incoming.get(contactId)?.cancel();
     this.#incoming.delete(contactId);
+  }
+
+  /** The contacts changed: a prompt of three people may be acceptable now (the player turned off the hiding, or paired with the co-guest), or no longer. */
+  async #refreshBlocked(contacts: { id: string; name: string; hidePresence?: boolean }[]): Promise<void> {
+    let changed = false;
+    for (const inc of this.#incoming.values()) {
+      if (!inc.co) continue;
+      const known = contacts.find((x) => x.id === inc.co!.contactId);
+      const blocked: Incoming['blocked'] = known === undefined ? 'not-a-contact' : known.hidePresence === true ? 'hidden' : null;
+      if (blocked !== inc.blocked || (known?.name ?? null) !== inc.co.name) {
+        inc.blocked = blocked;
+        inc.co = { contactId: inc.co.contactId, name: known?.name ?? null };
+        changed = true;
+      }
+    }
+    if (changed) this.#emit();
   }
 
   async #onAccept(contactId: string, gameId: Bytes): Promise<void> {
@@ -1291,6 +1474,7 @@ export class Runner {
   // ---- sessions ----
 
   #onIncomingSession(s: PeerSessionLike): void {
+    if (this.#active && this.#mesh?.onIncomingSession(s)) return;
     const g = this.#game;
     if (!this.#active || !g || g.role !== 'guest' || g.phase === 'over' || g.phase === 'challenging') return;
     if (s.contactId !== g.contactId || g.expected === null || hexOf(s.sessionId) !== g.expected) return;

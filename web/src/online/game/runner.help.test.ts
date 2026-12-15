@@ -592,45 +592,9 @@ describe('the levels in END, the record and the view', () => {
   });
 });
 
-// Criterion 17 said: before step 2 ships, a CHALLENGE with three players gets DECLINE `unsupported`. Step 2 ships the third seat that the AI plays; a person on
-// the third seat (a game of three people) stays `unsupported` until step 3 (spec, "Stages").
-describe('a CHALLENGE for three people (criterion 17; the third seat is a person)', () => {
-  const three = (gameId: Uint8Array) => ({
-    type: 'challenge' as const, gameId, variant: CLOSED4, players: 3 as const, hostSeat: 0 as const, yourSeat: 1 as const, third: { kind: 'person' as const, fingerprint: new Uint8Array(32).fill(0xaa) }, start: [],
-  });
-  it('gets DECLINE unsupported and no prompt, no stored game, no need for the network', async () => {
-    const r = await makeRig();
-    const id = new Uint8Array(16).fill(3);
-    inject(r.b, three(id));
-    await settle();
-    expect(r.b.games.view().incoming).toEqual([]);
-    expect(sentOfType(r.b, 'decline')).toMatchObject([{ reason: 'unsupported', gameId: id }]);
-    expect(r.b.store.games.size).toBe(0);
-    expect(r.b.ensureVariant).not.toHaveBeenCalled();
-  });
-  it('is declined also while a game runs, and a challenge for two players is still listed', async () => {
-    const r = await makeRig();
-    await startGame(r, 0);
-    inject(r.b, three(new Uint8Array(16).fill(4)));
-    await settle();
-    expect(sentOfType(r.b, 'decline')).toMatchObject([{ reason: 'unsupported' }]);
-    const q = await makeRig();
-    inject(q.b, challengeSig(new Uint8Array(16).fill(5), CLOSED4, 0, []));
-    await settle();
-    expect(q.b.games.view().incoming).toHaveLength(1);
-    expect(sentOfType(q.b, 'decline')).toHaveLength(0);
-  });
-  it('one DECLINE per contact in 10,000 ms', async () => {
-    const r = await makeRig();
-    inject(r.b, three(new Uint8Array(16).fill(6)));
-    inject(r.b, three(new Uint8Array(16).fill(7)));
-    await settle();
-    expect(sentOfType(r.b, 'decline')).toHaveLength(1);
-    await r.clock.advance(10_000);
-    inject(r.b, three(new Uint8Array(16).fill(8)));
-    await settle();
-    expect(sentOfType(r.b, 'decline')).toHaveLength(2);
-  });
+// Criterion 17 said: before step 2 ships, a CHALLENGE with three players gets DECLINE `unsupported`. Step 2 shipped the AI seat; step 3a ships the person on
+// the third seat, so that answer is gone: a three-person CHALLENGE gets a prompt (mesh-game.invitation.test.ts). What stays here is the layout of the CHALLENGE.
+describe('the layout of a CHALLENGE (criterion 16)', () => {
   it('a CHALLENGE for two players goes out in the final layout: 60 bytes, players 2, third seat none', async () => {
     const r = await makeRig();
     await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 1), start: [] });
