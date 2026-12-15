@@ -1,10 +1,4 @@
 {
-  "comment": "Tests that are expected to FAIL because the product does not do something yet, each with the measurement. Empty from the R13/R14 slice (2026-12-15) until three-player.spec.ts ran the same day: its entry is a finding about the game of three people (no stored record to resume). A listed test runs with test.fail(): it is reported as EXPECTED-FAIL while it fails and as UNEXPECTED-PASS (a red run) once it passes, so the entry must then be deleted. An entry has the fields `test` (the title exactly as in the spec file), `reason` (with the measurement) and `until` (what has to exist).",
-  "entries": [
-    {
-      "test": "killed-and-restarted, three people: after Go online and Resume all three histories are equal",
-      "reason": "The stored record of a game of three people does not exist yet (game/mesh-game.ts:13: \"The stored record of a game of three people ... belongs to the next step ... no suspended game of three exists yet\"; criterion 32 of the spec). Measured 2026-12-15: after `docker stop` and `docker start` of player c, its browser came back with the same profile (identity and contacts), `listGames()` returned [], the page showed no game, and `resume` had nothing to resume. The other two stayed in `waiting-for-opponent(lost)` at 8 plies, on the turn of seat 2, with the histories equal, as the spec's table \"A player drops\" says; they reconnected to c's new instance every 15 to 30 s without a game to answer.",
-      "until": "step 3c of the spec: the stored record of a game of three people (criterion 32) and `resume` for it (criteria 29 and 31, MT2)"
-    }
-  ]
+  "comment": "Tests that are expected to FAIL because the product does not do something yet, each with the measurement. Empty since 2026-12-15, when the stored record of a game of three people and its `resume` made `killed-and-restarted` pass (real run 20261215T103945Z: the restarted player c listed its stored game, `resume()` resolved, all three histories were equal at 12 plies). A listed test runs with test.fail(): it is reported as EXPECTED-FAIL while it fails and as UNEXPECTED-PASS (a red run) once it passes, so the entry must then be deleted. An entry has the fields `test` (the title exactly as in the spec file), `reason` (with the measurement) and `until` (what has to exist).",
+  "entries": []
 }

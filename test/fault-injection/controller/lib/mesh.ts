@@ -285,7 +285,10 @@ export function meshScenario(name: MeshScenarioName): MeshScenario {
     case 'link-blackhole-10s+rebuild':
       return { name, meaning: LINK_BLACKHOLE.meaning, fault: LINK_BLACKHOLE, options: { victim: 'a' }, rebuild: true };
     case 'killed-and-restarted':
-      return { name, meaning: KILL_RESTART.meaning, fault: KILL_RESTART, options: { victim: 'c', recoverMs: 30_000, epilogue: continueWithAi } };
+      // after "Resume" the links come back by RETRY and by the automatic attempts: a RETRY that arrives while the lead guest's own attempt for C runs starts none (spec, "Retries without double
+      // processing"), so that link waits for the end of that attempt (15,000 ms) and the next automatic one (the lead guest makes one per 30,000 ms): measured 2026-12-15, 24 s in one run and
+      // more than 30 s in the next. 60,000 ms covers that wait with a margin.
+      return { name, meaning: KILL_RESTART.meaning, fault: KILL_RESTART, options: { victim: 'c', recoverMs: 60_000, epilogue: continueWithAi } };
     case 'equivocation':
       return { name, meaning: EQUIVOCATION.meaning, fault: EQUIVOCATION, options: { victim: 'b', recoverMs: 30_000 } };
     case 'equivocation-play-on':

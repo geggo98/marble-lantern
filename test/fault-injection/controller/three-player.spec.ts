@@ -141,7 +141,7 @@ for (const name of RUN) {
       expect(k.plies.a, 'the others stand at the first such length from the kill on').toBeGreaterThanOrEqual(killedAt);
       expect(k.plies.a, 'and no later than three plies after it').toBeLessThanOrEqual(killedAt + 3);
       for (const p of ['a', 'b'] as const) expect(k.states[p], `player ${p} waits for the dead seat`).toMatch(/^waiting-for-opponent\(lost\)/);
-      for (const f of o.final.filter((x) => x.player !== 'c')) expect(f.history.length % 3, `player ${f.player}: still at the turn of seat 2 at the end`).toBe(2);
+      // what the others show at the end of the scenario is the business of the next test: after "Resume" the game goes on, so the history is no longer at the turn of seat 2
     });
     test(meshTitles.killResume, async ({}, info) => {
       applyExpectedFailure(info, test.fail);
