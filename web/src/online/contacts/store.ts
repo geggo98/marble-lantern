@@ -18,7 +18,7 @@ import {
 import { decodeLevels } from '../game/levels.ts';
 import { forwardOk } from './forward.ts';
 import { MIGRATIONS } from './migrations.ts';
-import { b64url, validContact, validGame, validPairing, type OnlineGameRecord, type PairingRecord } from './records.ts';
+import { b64url, contactIdsOf, validContact, validGame, validPairing, type OnlineGameRecord, type PairingRecord, type StoredSeat } from './records.ts';
 import { decodeStoredMoves, gameMoveLimit } from './records.ts';
 
 export const DB_NAME = 'marble-lantern-online';
@@ -308,18 +308,30 @@ export async function openStore(clock: Clock = systemClock, options: { onBlocked
 
 // ------------------------------------------------------------------------------------------------ the store
 
-/** The record without its contact; a running game ends as `left`, because nobody can resume it. */
-function detach(value: Record<string, unknown>, now: number): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...value, contactId: null };
+/**
+ * The record without the contact `only` (every contact when it is omitted): the seat's `contactId` becomes `null`, its label stays, and `contactIds` loses the ID. A running
+ * game ends as `left`, because nobody can resume it without all its contacts. A record of another layout is left as it is.
+ */
+function detach(value: Record<string, unknown>, now: number, only?: string): Record<string, unknown> {
+  if (!Array.isArray(value.seats)) return value;
+  const seats = (value.seats as StoredSeat[]).map((x) => (x.kind === 'contact' && (only === undefined || x.contactId === only) ? { ...x, contactId: null } : x));
+  const next: Record<string, unknown> = { ...value, seats, contactIds: contactIdsOf(seats) };
   if (next.status === 'running') Object.assign(next, { status: 'over', end: { reason: 'left', at: now }, updatedAt: now });
   return next;
+}
+
+/** A seat of a running game stays the same seat: its kind, its strength and its contact; a contact may go (`null`), and a label may change (a renamed contact). */
+function sameSeat(a: StoredSeat, b: StoredSeat): boolean {
+  if (a.kind === 'contact') return b.kind === 'contact' && (b.contactId === a.contactId || b.contactId === null);
+  if (a.kind === 'ai') return b.kind === 'ai' && b.strength === a.strength;
+  return b.kind === 'local';
 }
 
 /** The forward-only rule: a running record is replaced by the same game with the same moves or more; an over record never changes. */
 function extendsGame(stored: OnlineGameRecord, next: OnlineGameRecord): boolean {
   if (stored.status === 'over') return false;
   const same =
-    stored.role === next.role && stored.players === next.players && stored.hostSeat === next.hostSeat && stored.ai?.seat === next.ai?.seat && stored.ai?.strength === next.ai?.strength && stored.kind === next.kind && stored.startPly === next.startPly && stored.createdAt === next.createdAt &&
+    stored.role === next.role && stored.players === next.players && stored.hostSeat === next.hostSeat && stored.seats.length === next.seats.length && stored.seats.every((x, i) => sameSeat(x, next.seats[i]!)) && stored.kind === next.kind && stored.startPly === next.startPly && stored.createdAt === next.createdAt &&
     stored.variant.jump === next.variant.jump && stored.variant.rows === next.variant.rows && stored.variant.camps === next.variant.camps;
   if (!same) return false;
   const limit = gameMoveLimit(stored.variant, stored.players);
@@ -544,12 +556,12 @@ class Store implements ContactsStore {
     await guarded<void>(this.conn(), ['contacts', 'offerCounts', 'games'], (tx, ctl) => {
       tx.objectStore('contacts').delete(id);
       tx.objectStore('offerCounts').delete(id);
-      const cur = tx.objectStore('games').index('byContact').openCursor(IDBKeyRange.only(id));
+      const cur = tx.objectStore('games').index('byContacts').openCursor(IDBKeyRange.only(id));
       cur.onsuccess = () => {
         const c = cur.result;
         if (!c) return ctl.done(undefined);
         if (opts.games === 'delete') c.delete();
-        else c.update(detach(c.value, now));
+        else c.update(detach(c.value, now, id));
         c.continue();
       };
     });
@@ -597,13 +609,13 @@ class Store implements ContactsStore {
   private putGameOnce(next: OnlineGameRecord): Promise<'stored' | 'refused'> {
     return guarded<'stored' | 'refused'>(this.conn(), ['games', 'contacts'], (tx, ctl) => {
       const games = tx.objectStore('games');
-      // P5 spec, "Storage": a record never names a contact that is gone (the deletion may come from another tab); the same transaction decides.
+      // P5 spec, "Storage": a record never names a contact that is gone, whichever of its contacts it is (the deletion may come from another tab); the same transaction decides.
       // The count is requested first: the requests of a transaction finish in the order they were made, so its result is there in `r.onsuccess`.
-      const known = next.contactId === null ? null : tx.objectStore('contacts').count(next.contactId);
+      const known = next.contactIds.map((id) => tx.objectStore('contacts').count(id));
       const r = games.getAll();
       r.onsuccess = () => {
         try {
-          if (known !== null && known.result === 0) return ctl.done('refused'); // the contact is gone: the record must not come back
+          if (known.some((k) => k.result === 0)) return ctl.done('refused'); // a contact is gone: the record must not come back
           const raw = r.result as { id?: unknown }[];
           const all = validAll(raw);
           const stored = all.find((g) => g.id === next.id) ?? null;

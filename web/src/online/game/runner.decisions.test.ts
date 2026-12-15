@@ -42,12 +42,12 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     expect(game(r.b)).toMatchObject({ turn: 'local' });
   });
 
-  it('is stored with kind continued, the start ply, every move and the contact\'s name as the label', async () => {
+  it('is stored with kind continued, the start ply, every move and the contact\'s name as the label of its seat', async () => {
     const r = await makeRig();
     await startGame(r, 0, CLOSED4, MOVES30);
     const rec = [...r.a.store.games.values()][0]!;
-    expect(rec).toMatchObject({ kind: 'continued', startPly: 30, moves: encodeMoves(MOVES30), status: 'running', contactId: r.a.peer, label: `Contact ${r.a.peer}`, role: 'host' });
-    expect(Object.keys(rec).sort()).toEqual(['ai', 'contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'players', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(rec).toMatchObject({ kind: 'continued', startPly: 30, moves: encodeMoves(MOVES30), status: 'running', seats: [{ kind: 'local' }, { kind: 'contact', contactId: r.a.peer, label: `Contact ${r.a.peer}` }], contactIds: [r.a.peer], role: 'host' });
+    expect(Object.keys(rec).sort()).toEqual(['contactIds', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'moves', 'pendingHelp', 'players', 'role', 'seats', 'startPly', 'status', 'updatedAt', 'variant']);
     // the start position has no levels: every move of it is 3 "not recorded" (spec, "The level of a move"); 30 moves: 8 bytes of 2-bit levels, all 0xFF but the last 2 levels
     expect(rec.help).toBe(encodeLevels(new Array<StoredLevel>(30).fill(3)));
     const guest = [...r.b.store.games.values()][0]!;

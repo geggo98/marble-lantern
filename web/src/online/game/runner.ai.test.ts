@@ -418,8 +418,9 @@ describe('a game with an AI seat after a drop: the host keeps playing, the SYNC 
     await r.clock.advance(5);
     const recA = [...r.a.store.games.values()][0]!;
     const recB = [...r.b.store.games.values()][0]!;
-    expect(recA).toMatchObject({ players: 3, hostSeat: 0, role: 'host', ai: { seat: 1, strength: 4 }, status: 'running' });
-    expect(recB).toMatchObject({ players: 3, hostSeat: 0, role: 'guest', ai: { seat: 1, strength: 4 }, status: 'running' });
+    // spec, "Storage for three players": one entry per seat, the AI seat with its strength; `contactIds` lists the one contact
+    expect(recA).toMatchObject({ players: 3, hostSeat: 0, role: 'host', seats: [{ kind: 'local' }, { kind: 'ai', strength: 4 }, { kind: 'contact', contactId: r.a.peer }], contactIds: [r.a.peer], status: 'running' });
+    expect(recB).toMatchObject({ players: 3, hostSeat: 0, role: 'guest', seats: [{ kind: 'contact', contactId: r.b.peer }, { kind: 'ai', strength: 4 }, { kind: 'local' }], contactIds: [r.b.peer], status: 'running' });
     expect(recA.moves).toBe(recB.moves);
     expect(recA.help).toBe(recB.help);
     expect(recA.help).toBe(encodeLevels([0, 2]));

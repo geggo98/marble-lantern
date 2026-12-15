@@ -30,6 +30,8 @@ import { MeshGame } from './mesh-game.ts';
 import type { MeshEnv } from './mesh-game.ts';
 import { contactIdOfFingerprint, planMeshSeats } from './mesh.ts';
 import type { History, SeatOwners, SessionPhase } from './match.ts';
+import { aiOfRecord, localSeatOfRecord } from '../contacts/records.ts';
+import type { StoredSeat } from '../contacts/records.ts';
 import { NO_SEAT } from './types.ts';
 import type {
   AppSignal, CancelReason, DesyncCause, EndKind, GameMessage, GameStorePort, GameView, LevelCode, OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant,
@@ -789,7 +791,8 @@ export class Runner {
   async resume(gameId: string): Promise<void> {
     this.#requireActive();
     const rec = await this.#d.store.getGame(gameId);
-    if (!rec || rec.status !== 'running' || rec.contactId === null) throw new Error('no suspended game');
+    const own = rec ? contactOfRecord(rec) : null;
+    if (!rec || rec.status !== 'running' || own === null || own.contactId === null) throw new Error('no suspended game');
     if (this.#busy()) throw new Error('another game is loaded');
     this.#mesh = null; // a game of three people that is over makes room
     const variant = toVariant(rec.variant, rec.players);
@@ -802,7 +805,7 @@ export class Runner {
     } catch {
       /* a damaged text: the game ends as `local-error` below */
     }
-    const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, seatingOf(rec), 'waiting', stored?.slice(0, rec.startPly) ?? [], rec.label);
+    const g = this.#newLoaded(own.contactId, gameBytes, rec.role, rec.variant, seatingOf(rec), 'waiting', stored?.slice(0, rec.startPly) ?? [], own.label);
     // the levels and the window of the next local move come back with the record (spec, "The level of a move": the window starts at `resume()`)
     g.levels = (stored !== null ? decodeLevels(rec.help, stored.length) : null) ?? [];
     g.pendingHelp = Math.max(rec.pendingHelp, g.pendingHelp) as LevelCode;
@@ -1039,7 +1042,10 @@ export class Runner {
     const list = await this.#d.store.listGames();
     if (this.#dead) return;
     const loaded = this.#game?.idText;
-    this.#suspended = list.flatMap((r) => (r.status === 'running' && r.id !== loaded && r.contactId !== null ? [{ contactId: r.contactId, gameId: r.id, updatedAt: r.updatedAt }] : []));
+    this.#suspended = list.flatMap((r) => {
+      const c = contactOfRecord(r);
+      return r.status === 'running' && r.id !== loaded && c !== null && c.contactId !== null ? [{ contactId: c.contactId, gameId: r.id, updatedAt: r.updatedAt }] : [];
+    });
     this.#emit();
   }
 
@@ -1079,7 +1085,7 @@ export class Runner {
     const rec = await this.#d.store.getGame(gameId);
     if (!rec || rec.status !== 'running') return;
     const now = this.#d.clock.now();
-    if (rec.contactId === null) return;
+    if (rec.contactIds.length === 0) return;
     try {
       await this.#d.store.putGame({ ...rec, status: 'over', end: { reason: 'left', at: now }, updatedAt: now });
     } catch {
@@ -1088,9 +1094,12 @@ export class Runner {
     this.#suspended = this.#suspended.filter((s) => s.gameId !== gameId);
     this.#emit();
     const moves = decodeMoves(rec.moves, moveLimit(toVariant(rec.variant, rec.players)));
-    await this.#sendSignal(rec.contactId, {
-      type: 'end', gameId: base64urlDecodeBytes(rec.id), kind: 'left', by: localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
-    });
+    // every contact of the game learns that it ended: the one of a game of two, both of a game of three people
+    for (const contactId of rec.contactIds) {
+      await this.#sendSignal(contactId, {
+        type: 'end', gameId: base64urlDecodeBytes(rec.id), kind: 'left', by: localSeatOfRecord(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
+      });
+    }
   }
 
   // ---- sending ----
@@ -1359,14 +1368,14 @@ export class Runner {
   /** START or RETRY for a game that is over in the store: one END, at most one per contact in 10,000 ms. */
   async #replyEnd(contactId: string, gameId: Bytes): Promise<void> {
     const rec = await this.#d.store.getGame(base64urlEncode(gameId));
-    if (!rec || rec.status !== 'over' || rec.contactId !== contactId || !rec.end) return;
+    if (!rec || rec.status !== 'over' || !rec.contactIds.includes(contactId) || !rec.end) return;
     const kinds: Partial<Record<StoredEndReason, EndKind>> = { board: 'finished', resigned: 'resigned', left: 'left', 'local-error': 'left', desync: 'desync' };
     const kind = kinds[rec.end.reason];
     if (kind === undefined) return; // opponent-resigned, opponent-left: the peer itself ended that game
     if (!this.#rates.take(contactId, 'end-reply', this.#d.clock.now())) return;
     const moves = decodeMoves(rec.moves, moveLimit(toVariant(rec.variant, rec.players)));
     await this.#sendSignal(contactId, {
-      type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
+      type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : localSeatOfRecord(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
     });
   }
 
@@ -2156,9 +2165,11 @@ export class Runner {
     if (holds && g.levels.length !== moves.length) return 'failed';
     const text = holds || !g.confirmed ? encodeMoves(moves) : g.confirmed.text;
     const help = holds || !g.confirmed ? encodeLevels(g.levels) : g.confirmed.help;
+    const seats = Array.from({ length: g.players }, (_, i): StoredSeat => (
+      i === g.localSeat ? { kind: 'local' } : i === g.aiSeat ? { kind: 'ai', strength: g.aiStrength } : { kind: 'contact', contactId: g.contactId, label: g.label }
+    ));
     const record: OnlineGameRecord = {
-      id: g.idText, contactId: g.contactId, label: g.label, role: g.role, players: g.players, hostSeat: g.hostSeat,
-      ai: g.aiSeat === NO_SEAT ? null : { seat: g.aiSeat as Seat, strength: g.aiStrength }, variant: { ...g.variant },
+      id: g.idText, role: g.role, players: g.players, hostSeat: g.hostSeat, seats, contactIds: [g.contactId], variant: { ...g.variant },
       kind: g.start.length === 0 ? 'new' : 'continued', startPly: g.start.length,
       moves: text, help, pendingHelp: g.pendingHelp, status, end, createdAt: g.createdAt, updatedAt: now,
     };
@@ -2181,17 +2192,18 @@ export class Runner {
   }
 }
 
-/** Who sits where in a stored game: the guest's seat is the one that is neither the host's nor the AI's. */
-function seatingOf(rec: Pick<OnlineGameRecord, 'players' | 'hostSeat' | 'ai'>): Seating {
-  const aiSeat = rec.ai ? rec.ai.seat : NO_SEAT;
-  const guestSeat = ([0, 1, 2] as const).find((seat) => seat < rec.players && seat !== rec.hostSeat && seat !== aiSeat)!;
-  return { players: rec.players, hostSeat: rec.hostSeat, guestSeat, aiSeat, aiStrength: rec.ai ? rec.ai.strength : 0 };
+/** The contact of a stored game with one contact (two players, or an AI seat): its ID (`null` after the deletion) and the label; `null` for a game of three people, which has two. */
+function contactOfRecord(rec: Pick<OnlineGameRecord, 'seats'>): { contactId: string | null; label: string } | null {
+  const contacts = rec.seats.flatMap((x) => (x.kind === 'contact' ? [x] : []));
+  return contacts.length === 1 ? { contactId: contacts[0]!.contactId, label: contacts[0]!.label } : null;
 }
 
-/** The seat of this side in a stored game: the host seat for the host, the guest's seat for the guest. */
-function localSeatOf(rec: Pick<OnlineGameRecord, 'role' | 'players' | 'hostSeat' | 'ai'>): Seat {
-  const seating = seatingOf(rec);
-  return rec.role === 'host' ? seating.hostSeat : seating.guestSeat;
+/** Who sits where in a stored game with one contact: the guest's seat is the one that is neither the host's nor the AI's. */
+function seatingOf(rec: Pick<OnlineGameRecord, 'players' | 'hostSeat' | 'seats'>): Seating {
+  const ai = aiOfRecord(rec);
+  const aiSeat = ai ? ai.seat : NO_SEAT;
+  const guestSeat = ([0, 1, 2] as const).find((seat) => seat < rec.players && seat !== rec.hostSeat && seat !== aiSeat)!;
+  return { players: rec.players, hostSeat: rec.hostSeat, guestSeat, aiSeat, aiStrength: ai ? ai.strength : 0 };
 }
 
 function base64urlDecodeBytes(text: string): Bytes {

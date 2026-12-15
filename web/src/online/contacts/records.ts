@@ -84,24 +84,27 @@ export function readableCapA(value: unknown): Uint8Array | null {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ online games (P5 spec, "Storage")
+// ------------------------------------------------------------------------------------------------ online games (P5 spec, "Storage"; step 3: "Storage for three players")
 
 export type StoredEndReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error';
 
+/** One seat of a stored game: this side, a contact (the ID is `null` after "Keep the games" or a reset of the identity; the label stays), or the AI seat of the host. */
+export type StoredSeat = { kind: 'local' } | { kind: 'contact'; contactId: string | null; label: string } | { kind: 'ai'; strength: number };
+
 /**
- * One online game, with every move of it (P5 spec, "Storage"). It holds no session ID, channel ID, key, pair secret, token, SDP text,
- * candidate or address: only the opponent's contact ID while the contact exists, and the name that the player typed as `label`.
+ * One online game, with every move of it (P5 spec, "Storage", and "Storage for three players"). It holds no session ID, channel ID, key, pair secret, token, SDP text,
+ * candidate or address: only the contact IDs while the contacts exist, and the names that the player typed as labels.
  */
 export interface OnlineGameRecord {
   id: string; // base64url(gameId), 22 characters
-  contactId: string | null; // 43 characters while the contact exists; null after "Keep the games" or a reset of the identity
-  label: string; // the contact's name at the last write, not empty
   role: 'host' | 'guest';
-  /** The player count: 2, or 3 with an AI seat (a game of three people ships with step 3). */
+  /** The player count: 2, or 3 (with an AI seat, or with two contacts). */
   players: 2 | 3;
   hostSeat: 0 | 1 | 2;
-  /** The AI seat of a game of three players and its strength (0 to 4); `null` in a game of two. Step 3 replaces it by the seats of the record (spec, "Storage for three players"). */
-  ai: { seat: 0 | 1 | 2; strength: number } | null;
+  /** One entry per seat: this side, a contact, or the AI seat (a game of three with one contact). */
+  seats: StoredSeat[];
+  /** The contact IDs of `seats` that are not `null`, in seat order: the key of the index `byContacts`. */
+  contactIds: string[];
   variant: OnlineVariant;
   kind: 'new' | 'continued';
   startPly: number; // 0 for a new game; 1 to moveLimit - 1 for a continued one
@@ -116,12 +119,26 @@ export interface OnlineGameRecord {
   updatedAt: number;
 }
 
-const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'players', 'hostSeat', 'ai', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
+const GAME_KEYS: readonly string[] = ['id', 'role', 'players', 'hostSeat', 'seats', 'contactIds', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
 const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error'];
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isContactId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
 
 /** `moveLimit` of a game of this variant with its player count: 200 or 250 for two players, 300 or 375 for three (web/src/game/variant.ts). */
 export const gameMoveLimit = (v: OnlineVariant, players: 2 | 3 = 2): number => (players === 3 ? (v.rows === 5 ? 375 : 300) : v.rows === 5 ? 250 : 200);
+
+/** The contact IDs of the seats that name one, in seat order. */
+export const contactIdsOf = (seats: readonly StoredSeat[]): string[] => seats.flatMap((x) => (x.kind === 'contact' && x.contactId !== null ? [x.contactId] : []));
+
+/** The seat of this side. */
+export const localSeatOfRecord = (rec: Pick<OnlineGameRecord, 'seats'>): 0 | 1 | 2 => rec.seats.findIndex((x) => x.kind === 'local') as 0 | 1 | 2;
+
+/** The AI seat of the record and its strength, or `null`. */
+export function aiOfRecord(rec: Pick<OnlineGameRecord, 'seats'>): { seat: 0 | 1 | 2; strength: number } | null {
+  const seat = rec.seats.findIndex((x) => x.kind === 'ai');
+  const x = rec.seats[seat];
+  return x?.kind === 'ai' ? { seat: seat as 0 | 1 | 2, strength: x.strength } : null;
+}
 
 /**
  * The moves of a stored text: canonical base64url, a whole number of 14-bit moves, at most `limit`, every cell 0 to 120, zero padding. Throws RangeError.
@@ -136,6 +153,35 @@ export function decodeStoredMoves(text: string, limit: number): number[] {
   return unpackMoves(bytes, count);
 }
 
+/** The seats of a record: one per player, exactly one of them this side, the AI never on the host's seat; a contact seat carries a contact ID or `null`, and a label. Null for any other shape. */
+function validSeats(value: unknown, players: 2 | 3, role: 'host' | 'guest', hostSeat: number): StoredSeat[] | null {
+  if (!Array.isArray(value) || value.length !== players) return null;
+  const seats: StoredSeat[] = [];
+  for (const raw of value as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const x = raw as Record<string, unknown>;
+    const keys = Object.keys(x).length;
+    if (x.kind === 'local') {
+      if (keys !== 1) return null;
+      seats.push({ kind: 'local' });
+    } else if (x.kind === 'contact') {
+      if (keys !== 3 || (x.contactId !== null && !isContactId(x.contactId)) || typeof x.label !== 'string' || x.label.length === 0) return null;
+      seats.push({ kind: 'contact', contactId: x.contactId, label: x.label });
+    } else if (x.kind === 'ai') {
+      if (keys !== 2 || typeof x.strength !== 'number' || !Number.isInteger(x.strength) || x.strength < 0 || x.strength > 4) return null;
+      seats.push({ kind: 'ai', strength: x.strength });
+    } else {
+      return null;
+    }
+  }
+  const count = (k: StoredSeat['kind']): number => seats.filter((x) => x.kind === k).length;
+  if (count('local') !== 1 || count('contact') + count('ai') !== players - 1 || count('contact') < 1) return null;
+  // the host sits on `hostSeat`: this side for the host, a contact for the guest; the AI seat belongs to the host, so it is never the host's own
+  const atHost = seats[hostSeat]!;
+  if (role === 'host' ? atHost.kind !== 'local' : atHost.kind !== 'contact') return null;
+  return seats;
+}
+
 /** The record as a clean copy with exactly the fields of `OnlineGameRecord`, or null when a field fails its type or range. Never throws. */
 export function validGame(value: unknown): OnlineGameRecord | null {
   try {
@@ -143,24 +189,16 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     const v = value as Record<string, unknown>;
     if (Object.keys(v).length !== GAME_KEYS.length || !GAME_KEYS.every((k) => k in v)) return null;
     if (typeof v.id !== 'string' || v.id.length !== 22 || base64urlDecode(v.id)?.length !== 16) return null;
-    if (v.contactId !== null && (typeof v.contactId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(v.contactId))) return null;
-    if (typeof v.label !== 'string' || v.label.length === 0) return null;
     if (v.role !== 'host' && v.role !== 'guest') return null;
     if (v.players !== 2 && v.players !== 3) return null;
     const players = v.players;
     if (v.hostSeat !== 0 && v.hostSeat !== 1 && v.hostSeat !== 2) return null;
     if (v.hostSeat >= players) return null;
-    // two players: no AI seat; three players: the AI seat, not the host's, with a strength of 0 to 4 (a game of three people is step 3)
-    let ai: OnlineGameRecord['ai'] = null;
-    if (players === 3) {
-      const a = v.ai as Record<string, unknown> | null;
-      if (typeof a !== 'object' || a === null || Object.keys(a).length !== 2) return null;
-      if (a.seat !== 0 && a.seat !== 1 && a.seat !== 2) return null;
-      if (a.seat === v.hostSeat || typeof a.strength !== 'number' || !Number.isInteger(a.strength) || a.strength < 0 || a.strength > 4) return null;
-      ai = { seat: a.seat, strength: a.strength };
-    } else if (v.ai !== null) {
-      return null;
-    }
+    const seats = validSeats(v.seats, players, v.role, v.hostSeat);
+    if (seats === null) return null;
+    // the index field is the list of the contact IDs of the seats, in seat order
+    const ids = contactIdsOf(seats);
+    if (!Array.isArray(v.contactIds) || v.contactIds.length !== ids.length || !ids.every((x, i) => (v.contactIds as unknown[])[i] === x)) return null;
     const vr = v.variant as Record<string, unknown> | null;
     if (typeof vr !== 'object' || vr === null || Object.keys(vr).length !== 3) return null;
     if ((vr.jump !== 'adjacent' && vr.jump !== 'long') || (vr.rows !== 4 && vr.rows !== 5)) return null;
@@ -190,7 +228,7 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     }
     if (!isTime(v.createdAt) || !isTime(v.updatedAt)) return null;
     return {
-      id: v.id, contactId: v.contactId, label: v.label, role: v.role, players, hostSeat: v.hostSeat, ai, variant, kind: v.kind, startPly: v.startPly,
+      id: v.id, role: v.role, players, hostSeat: v.hostSeat, seats, contactIds: ids, variant, kind: v.kind, startPly: v.startPly,
       moves: v.moves, help: v.help, pendingHelp: v.pendingHelp, status: v.status, end, createdAt: v.createdAt, updatedAt: v.updatedAt,
     };
   } catch {

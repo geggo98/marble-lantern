@@ -444,7 +444,7 @@ describe('criterion 9: migrations and versions', () => {
     expect((await s.health()).state).toBe('ok');
     expect(await rawGet('contacts', c.id)).toEqual(c);
     const db = await rawOpen();
-    expect(db.version).toBe(3); // the code's two steps and this test's third
+    expect(db.version).toBe(4); // the code's three steps and this test's fourth
     db.close();
     vi.doUnmock('./migrations.ts');
     vi.resetModules();

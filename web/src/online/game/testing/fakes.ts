@@ -351,8 +351,10 @@ export class MemoryStore implements GameStorePort {
       if (running && record.status === 'running') return 'refused';
     } else {
       if (stored.status === 'over') return 'refused';
-      // the game itself is the same (spec, "Storage": forward only): player count, host seat and AI seat stay
-      if (stored.players !== record.players || stored.hostSeat !== record.hostSeat || stored.ai?.seat !== record.ai?.seat || stored.ai?.strength !== record.ai?.strength) return 'refused';
+      // the game itself is the same (spec, "Storage for three players": forward only): player count, host seat, and each seat's kind, strength and contact (a contact may go, a label may change)
+      const sameSeat = (a: OnlineGameRecord['seats'][number], b: OnlineGameRecord['seats'][number]): boolean =>
+        a.kind === 'contact' ? b.kind === 'contact' && (b.contactId === a.contactId || b.contactId === null) : a.kind === 'ai' ? b.kind === 'ai' && b.strength === a.strength : b.kind === 'local';
+      if (stored.players !== record.players || stored.hostSeat !== record.hostSeat || !stored.seats.every((x, i) => sameSeat(x, record.seats[i]!))) return 'refused';
       const a = decodeMoves(stored.moves, 375);
       const b = decodeMoves(record.moves, 375);
       if (b.length < a.length || a.some((m, i) => b[i] !== m)) return 'refused';

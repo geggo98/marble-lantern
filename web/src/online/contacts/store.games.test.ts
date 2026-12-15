@@ -47,49 +47,58 @@ function helpFor(moves: string, startPly: number, level: StoredLevel = 0): strin
   return encodeLevels(Array.from({ length: n }, (_, i): StoredLevel => (i < startPly ? 3 : level)));
 }
 
+type Seat = OnlineGameRecord['seats'][number];
+const LOCAL: Seat = { kind: 'local' };
+const contactSeat = (contactId: string | null, label = 'Ada'): Seat => ({ kind: 'contact', contactId, label });
+/** The seats of a game of two, the host on seat 0 and the contact on seat 1, with the index field of the record. */
+const withContact = (contactId: string | null, label = 'Ada'): Pick<OnlineGameRecord, 'seats' | 'contactIds'> => ({ seats: [LOCAL, contactSeat(contactId, label)], contactIds: contactId === null ? [] : [contactId] });
+
 function rec(n: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord {
   const moves = over.moves ?? encodeMoves(MOVES.slice(0, 2));
   const startPly = over.startPly ?? 0;
   return {
-    id: gid(n), contactId: contact.id, label: 'Ada', role: 'host', players: 2, hostSeat: 0, ai: null, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
+    id: gid(n), role: 'host', players: 2, hostSeat: 0, ...withContact(contact.id), variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
     kind: 'new', startPly: 0, moves, help: helpFor(moves, startPly), pendingHelp: 0, status: 'running', end: null, createdAt: NOW - 1000, updatedAt: NOW, ...over,
   };
 }
 const saved = (n: number, endAt: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord =>
   rec(n, { status: 'over', end: { reason: 'board', at: endAt }, updatedAt: endAt, ...over });
 
-describe('criterion 30: migration step 2', () => {
-  it('a version-1 database with a record in every store opens as version 2 with `games` and `byContact`, and keeps every record', async () => {
+/** A database at version `version` with a record in every store, built by hand as the earlier steps made it. */
+async function legacyDatabase(version: 1 | 2, c = contactOf(2)): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const r = indexedDB.open(DB_NAME, version);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      db.createObjectStore('meta');
+      db.createObjectStore('contacts', { keyPath: 'id' });
+      db.createObjectStore('pairings', { keyPath: 'id' });
+      db.createObjectStore('seen', { keyPath: 'id' }).createIndex('byTime', 'acceptedAt');
+      db.createObjectStore('offerCounts', { keyPath: 'contactId' });
+      if (version === 2) db.createObjectStore('games', { keyPath: 'id' }).createIndex('byContact', 'contactId');
+      const tx = r.transaction!;
+      tx.objectStore('meta').put({ consentVersion: CONSENT_VERSION, textRevision: TEXT_REVISION, language: 'en', acceptedAt: 1, withdrawnAt: null }, 'consent');
+      tx.objectStore('meta').put({ onlineMode: true, hideIp: false, lobbyOnly: false, relayNoticeShown: false }, 'settings');
+      tx.objectStore('contacts').put(c);
+      tx.objectStore('seen').put({ id: 'abc', acceptedAt: 5 });
+      tx.objectStore('offerCounts').put({ contactId: c.id, day: 1, count: 2 });
+    };
+    r.onsuccess = () => { r.result.close(); resolve(); };
+    r.onerror = () => reject(r.error);
+  });
+}
+
+describe('criterion 30 and 32: migrations', () => {
+  it('a version-1 database with a record in every store opens with `games` and `byContacts`, and keeps every record', async () => {
     const c = contactOf(2);
-    await new Promise<void>((resolve, reject) => {
-      const r = indexedDB.open(DB_NAME, 1);
-      r.onupgradeneeded = () => {
-        const db = r.result;
-        db.createObjectStore('meta');
-        db.createObjectStore('contacts', { keyPath: 'id' });
-        db.createObjectStore('pairings', { keyPath: 'id' });
-        db.createObjectStore('seen', { keyPath: 'id' }).createIndex('byTime', 'acceptedAt');
-        db.createObjectStore('offerCounts', { keyPath: 'contactId' });
-        const tx = r.transaction!;
-        tx.objectStore('meta').put({ consentVersion: CONSENT_VERSION, textRevision: TEXT_REVISION, language: 'en', acceptedAt: 1, withdrawnAt: null }, 'consent');
-        tx.objectStore('meta').put({ onlineMode: true, hideIp: false, lobbyOnly: false, relayNoticeShown: false }, 'settings');
-        tx.objectStore('contacts').put(c);
-        tx.objectStore('seen').put({ id: 'abc', acceptedAt: 5 });
-        tx.objectStore('offerCounts').put({ contactId: c.id, day: 1, count: 2 });
-      };
-      r.onsuccess = () => { r.result.close(); resolve(); };
-      r.onerror = () => reject(r.error);
-    });
+    await legacyDatabase(1, c);
     const s = await openStore();
     open.push(s);
     const db = await rawOpen();
     try {
-      expect(db.version).toBe(2);
+      expect(db.version).toBe(3);
       expect([...db.objectStoreNames].sort()).toEqual(['contacts', 'games', 'meta', 'offerCounts', 'pairings', 'seen']);
-      const g = db.transaction('games').objectStore('games');
-      expect(g.keyPath).toBe('id');
-      expect(g.index('byContact').keyPath).toBe('contactId');
-      expect(g.index('byContact').unique).toBe(false);
+      expect(db.transaction('games').objectStore('games').keyPath).toBe('id');
     } finally {
       db.close();
     }
@@ -97,6 +106,31 @@ describe('criterion 30: migration step 2', () => {
     expect(await rawGet('seen', 'abc')).toEqual({ id: 'abc', acceptedAt: 5 });
     expect(await rawGet('offerCounts', c.id)).toEqual({ contactId: c.id, day: 1, count: 2 });
     expect(await s.listGames()).toEqual([]);
+  });
+  it('step 3 (criterion 32): a version-2 database keeps every record, loses the index `byContact` and gets `byContacts` on `contactIds`, multi-entry and not unique', async () => {
+    const c = contactOf(2);
+    await legacyDatabase(2, c);
+    // a record of the layout of step 2 (one contact, an AI field): the migration neither changes nor deletes it
+    const old = { id: gid(9), contactId: c.id, label: 'Ada', role: 'host', players: 2, hostSeat: 0, ai: null };
+    await rawPut('games', old);
+    const s = await openStore();
+    open.push(s);
+    const db = await rawOpen();
+    try {
+      expect(db.version).toBe(3);
+      const g = db.transaction('games').objectStore('games');
+      expect([...g.indexNames]).toEqual(['byContacts']);
+      expect(g.index('byContacts').keyPath).toBe('contactIds');
+      expect(g.index('byContacts').multiEntry).toBe(true);
+      expect(g.index('byContacts').unique).toBe(false);
+    } finally {
+      db.close();
+    }
+    expect(await rawAll('games')).toEqual([old]);
+    expect(await rawGet('contacts', c.id)).toEqual(c);
+    expect(await rawGet('offerCounts', c.id)).toEqual({ contactId: c.id, day: 1, count: 2 });
+    expect(await s.listGames()).toEqual([]); // the old layout is skipped as invalid (spec, "Storage for three players", Limits)
+    expect(s.skippedGames()).toBe(1);
   });
 });
 
@@ -106,7 +140,7 @@ describe('records: what is stored', () => {
     expect(await s.putGame(rec(1))).toBe('stored');
     const raw = await rawGet<Record<string, unknown>>('games', gid(1));
     expect(raw).toEqual(rec(1));
-    expect(Object.keys(raw!).sort()).toEqual(['ai', 'contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'players', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(Object.keys(raw!).sort()).toEqual(['contactIds', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'moves', 'pendingHelp', 'players', 'role', 'seats', 'startPly', 'status', 'updatedAt', 'variant']);
     expect(await s.getGame(gid(1))).toEqual(rec(1));
   });
   it('refuses to write a record with a field of an identity, key, session or address: the call rejects and nothing is stored', async () => {
@@ -123,8 +157,8 @@ describe('records: what is stored', () => {
     ['moves shorter than the start ply', { kind: 'continued', startPly: 3 }],
     ['a running game with an end', { end: { reason: 'left', at: 1 } }],
     ['an over game without an end', { status: 'over' }],
-    ['an empty label', { label: '' }],
-    ['a contact ID of the wrong length', { contactId: 'short' }],
+    ['an empty label', { seats: [LOCAL, contactSeat(contact.id, '')] }],
+    ['a contact ID of the wrong length', { seats: [LOCAL, contactSeat('short')], contactIds: ['short'] }],
     ['more moves than the variant allows', { moves: encodeMoves(Array.from({ length: 201 }, () => cell(1, 2))) }],
   ])('refuses %s', async (_name, change) => {
     const s = await store();
@@ -161,17 +195,26 @@ describe('records: what is stored', () => {
     expect(await s.listGames()).toEqual([]);
     expect(s.skippedGames()).toBe(1);
   });
-  it('a record of the layout before step 2 (no players, no ai) is skipped as invalid', async () => {
+  it('a record of the layout before step 3 (one contactId and label, an `ai` field, no seats) is skipped as invalid', async () => {
     const s = await store();
-    const { players: _p, ai: _a, ...old } = rec(3);
-    await rawPut('games', old);
+    const { seats: _s, contactIds: _c, ...rest } = rec(3);
+    await rawPut('games', { ...rest, contactId: contact.id, label: 'Ada', ai: null });
     expect(await s.listGames()).toEqual([]);
     expect(s.skippedGames()).toBe(1);
+  });
+  it('a record without `seats` or without `contactIds` is skipped as invalid (spec: "Validation requires the new keys")', async () => {
+    const s = await store();
+    const { seats: _s, ...noSeats } = rec(3);
+    const { contactIds: _c, ...noIndex } = rec(4);
+    await rawPut('games', noSeats);
+    await rawPut('games', noIndex);
+    expect(await s.listGames()).toEqual([]);
+    expect(s.skippedGames()).toBe(2);
   });
   it('accepts a continued game at start ply 1 and 199 (ON points of 1 to moveLimit - 1) and a null contact', async () => {
     const s = await store();
     expect(await s.putGame(rec(1, { kind: 'continued', startPly: 1 }))).toBe('stored');
-    expect(await s.putGame(saved(2, NOW, { kind: 'continued', startPly: 199, moves: encodeMoves(Array.from({ length: 199 }, () => cell(1, 2))), contactId: null }))).toBe('stored');
+    expect(await s.putGame(saved(2, NOW, { kind: 'continued', startPly: 199, moves: encodeMoves(Array.from({ length: 199 }, () => cell(1, 2))), ...withContact(null) }))).toBe('stored');
   });
   it('listGames gives newest updatedAt first and skips and counts an invalid record', async () => {
     const s = await store();
@@ -185,30 +228,34 @@ describe('records: what is stored', () => {
 });
 
 // Games with an AI seat (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Storage for three players": `players`, `hostSeat` 0 to 2, the move bound
-// of the variant with its player count; the AI seat as `ai` until step 3 replaces the record's seats). Three players: 300 moves on 4 rows, 375 on 5.
+// of the variant with its player count, and the AI seat as an entry of `seats`). Three players: 300 moves on 4 rows, 375 on 5.
 describe('records of a game with an AI seat (step 2)', () => {
-  const ai = (over: Partial<OnlineGameRecord> = {}): OnlineGameRecord => rec(1, { players: 3, hostSeat: 0, ai: { seat: 2, strength: 3 }, ...over });
+  const AI = (strength: number): Seat => ({ kind: 'ai', strength });
+  const seatsOf = (...seats: Seat[]): Pick<OnlineGameRecord, 'seats' | 'contactIds'> => ({
+    seats, contactIds: seats.flatMap((x) => (x.kind === 'contact' && x.contactId !== null ? [x.contactId] : [])),
+  });
+  const ai = (over: Partial<OnlineGameRecord> = {}): OnlineGameRecord => rec(1, { players: 3, hostSeat: 0, ...seatsOf(LOCAL, contactSeat(contact.id), AI(3)), ...over });
   const walk = (n: number): number[] => Array.from({ length: n }, () => cell(1, 2));
   it('stores and returns a game of three players with its AI seat and strength', async () => {
     const s = await store();
     expect(await s.putGame(ai())).toBe('stored');
     expect(await s.getGame(gid(1))).toEqual(ai());
-    expect(await s.putGame(saved(2, NOW, { role: 'guest', players: 3, hostSeat: 2, ai: { seat: 0, strength: 0 } }))).toBe('stored'); // one running record at a time
+    expect(await s.putGame(saved(2, NOW, { role: 'guest', players: 3, hostSeat: 2, ...seatsOf(AI(0), LOCAL, contactSeat(contact.id)) }))).toBe('stored'); // one running record at a time
   });
   it.each<[string, Partial<OnlineGameRecord>]>([
-    ['three players without an AI seat (a game of three people is step 3)', { ai: null }],
-    ['two players with an AI seat', { players: 2, hostSeat: 0, ai: { seat: 1, strength: 2 } }],
+    ['three players with two local seats', seatsOf(LOCAL, contactSeat(contact.id), { kind: 'local' })],
+    ['two players with an AI seat', { players: 2, hostSeat: 0, ...seatsOf(LOCAL, AI(2)) }],
     ['four players', { players: 4 as 3 }],
-    ['four players, no AI seat', { players: 4 as 3, ai: null }],
-    ['one player', { players: 1 as 2, hostSeat: 0, ai: null }],
+    ['one player', { players: 1 as 2, hostSeat: 0, ...seatsOf(LOCAL) }],
     ['the player count as text', { players: '3' as unknown as 3 }],
-    ['a host seat that does not exist in a game of two', { players: 2, hostSeat: 2, ai: null }],
+    ['a host seat that does not exist in a game of two', { players: 2, hostSeat: 2 }],
     ['a host seat 3', { hostSeat: 3 as 2 }],
-    ['the AI on the host seat', { hostSeat: 1, ai: { seat: 1, strength: 3 } }],
-    ['an AI seat 3', { ai: { seat: 3 as 2, strength: 3 } }],
-    ['an AI strength 5', { ai: { seat: 2, strength: 5 } }],
-    ['an AI strength -1', { ai: { seat: 2, strength: -1 } }],
-    ['an AI strength 1.5', { ai: { seat: 2, strength: 1.5 } }],
+    ['the AI on the host seat', { hostSeat: 2, ...seatsOf(LOCAL, contactSeat(contact.id), AI(3)) }],
+    ['an AI strength 5', seatsOf(LOCAL, contactSeat(contact.id), AI(5))],
+    ['an AI strength -1', seatsOf(LOCAL, contactSeat(contact.id), AI(-1))],
+    ['an AI strength 1.5', seatsOf(LOCAL, contactSeat(contact.id), AI(1.5))],
+    ['two seats in a game of three', { seats: [LOCAL, contactSeat(contact.id)] }],
+    ['no local seat', seatsOf(contactSeat(contact.id), contactSeat(contact.id, 'Bo'), AI(1))],
   ])('refuses %s', async (_name, change) => {
     const s = await store();
     await expect(s.putGame(ai(change))).rejects.toBeInstanceOf(RangeError);
@@ -219,7 +266,7 @@ describe('records of a game with an AI seat (step 2)', () => {
     expect(await s.putGame(ai({ moves: encodeMoves(walk(300)), help: helpFor(encodeMoves(walk(300)), 0) }))).toBe('stored'); // ON point
     await expect(s.putGame(ai({ id: gid(2), moves: encodeMoves(walk(301)), help: helpFor(encodeMoves(walk(301)), 0) }))).rejects.toBeInstanceOf(RangeError); // OFF point
     const five = { jump: 'adjacent', rows: 5, camps: 'closed' } as const;
-    expect(await s.putGame(saved(3, NOW, { players: 3, hostSeat: 0, ai: { seat: 2, strength: 3 }, variant: five, moves: encodeMoves(walk(375)), help: helpFor(encodeMoves(walk(375)), 0) }))).toBe('stored');
+    expect(await s.putGame(saved(3, NOW, { players: 3, hostSeat: 0, ...seatsOf(LOCAL, contactSeat(contact.id), AI(3)), variant: five, moves: encodeMoves(walk(375)), help: helpFor(encodeMoves(walk(375)), 0) }))).toBe('stored');
     await expect(s.putGame(ai({ id: gid(4), variant: five, moves: encodeMoves(walk(376)), help: helpFor(encodeMoves(walk(376)), 0) }))).rejects.toBeInstanceOf(RangeError);
     await expect(s.putGame(rec(5, { moves: encodeMoves(walk(201)), help: helpFor(encodeMoves(walk(201)), 0) }))).rejects.toBeInstanceOf(RangeError); // two players, 4 rows
   });
@@ -238,15 +285,123 @@ describe('records of a game with an AI seat (step 2)', () => {
     expect(await s.putGame(ai({ moves: b, help: helpFor(b, 0), updatedAt: NOW + 1 }))).toBe('stored');
     expect((await s.getGame(gid(1)))!.moves).toBe(b);
   });
-  it('forward only: a running record keeps its player count, host seat and AI seat and strength; a changed one is refused', async () => {
+  it('forward only: a running record keeps its player count, host seat and the kind and strength of every seat; a changed one is refused', async () => {
     const s = await store();
     await s.putGame(ai());
     expect(await s.putGame(ai({ updatedAt: NOW + 1 }))).toBe('stored');
-    expect(await s.putGame(ai({ ai: { seat: 1, strength: 3 }, hostSeat: 0, updatedAt: NOW + 2 }))).toBe('refused'); // the AI moves to seat 1
-    expect(await s.putGame(ai({ ai: { seat: 2, strength: 4 }, updatedAt: NOW + 3 }))).toBe('refused'); // another strength
-    expect(await s.putGame(ai({ hostSeat: 1, ai: { seat: 2, strength: 3 }, updatedAt: NOW + 4 }))).toBe('refused'); // another host seat
-    expect(await s.putGame(ai({ players: 2, ai: null, updatedAt: NOW + 5 }))).toBe('refused'); // another player count
-    expect((await s.getGame(gid(1)))!.ai).toEqual({ seat: 2, strength: 3 });
+    expect(await s.putGame(ai({ ...seatsOf(LOCAL, AI(3), contactSeat(contact.id)), updatedAt: NOW + 2 }))).toBe('refused'); // the AI moves to seat 1
+    expect(await s.putGame(ai({ ...seatsOf(LOCAL, contactSeat(contact.id), AI(4)), updatedAt: NOW + 3 }))).toBe('refused'); // another strength
+    expect(await s.putGame(ai({ role: 'host', hostSeat: 1, ...seatsOf(contactSeat(contact.id), LOCAL, AI(3)), updatedAt: NOW + 4 }))).toBe('refused'); // another host seat
+    expect(await s.putGame(ai({ players: 2, ...withContact(contact.id), updatedAt: NOW + 5 }))).toBe('refused'); // another player count
+    expect((await s.getGame(gid(1)))!.seats).toEqual([LOCAL, contactSeat(contact.id), AI(3)]);
+  });
+});
+
+// Games of three people (the same spec part, criterion 32): the record holds both contacts, and the index `byContacts` finds the game from either.
+describe('criterion 32: records of a game of three people', () => {
+  const second = contactOf(3, 'Bo');
+  const people = (over: Partial<OnlineGameRecord> = {}): OnlineGameRecord =>
+    rec(1, { players: 3, hostSeat: 0, seats: [LOCAL, contactSeat(contact.id, 'Ada'), contactSeat(second.id, 'Bo')], contactIds: [contact.id, second.id], ...over });
+  const peopleSaved = (n: number, endAt: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord =>
+    people({ id: gid(n), status: 'over', end: { reason: 'board', at: endAt }, updatedAt: endAt, ...over });
+  const byContacts = async (id: string): Promise<IDBValidKey[]> => {
+    const db = await rawOpen();
+    try {
+      return await new Promise((resolve, reject) => {
+        const r = db.transaction('games').objectStore('games').index('byContacts').getAllKeys(id);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+  async function withSecond(): Promise<ContactsStore> {
+    const s = await store();
+    await rawPut('contacts', second);
+    return s;
+  }
+  it('stores both contacts and every move with its level; the index finds the game from either contact', async () => {
+    const s = await withSecond();
+    const moves = encodeMoves(MOVES);
+    const r = people({ moves, help: encodeLevels([0, 1, 2, 0]), pendingHelp: 1 });
+    expect(await s.putGame(r)).toBe('stored');
+    expect(await s.getGame(gid(1))).toEqual(r);
+    expect(await byContacts(contact.id)).toEqual([gid(1)]);
+    expect(await byContacts(second.id)).toEqual([gid(1)]);
+  });
+  it.each<[string, Partial<OnlineGameRecord>]>([
+    ['a contactIds list without the second contact', { contactIds: [contact.id] }],
+    ['a contactIds list in another order than the seats', { contactIds: [second.id, contact.id] }],
+    ['a contactIds list with a contact that no seat names', { contactIds: [contact.id, second.id, contactOf(4).id] }],
+    ['no contactIds field', { contactIds: undefined as unknown as string[] }],
+    ['a guest whose host seat is its own local seat', { role: 'guest' }],
+  ])('refuses %s', async (_n, change) => {
+    const s = await withSecond();
+    await expect(s.putGame(people(change))).rejects.toBeInstanceOf(RangeError);
+    expect(await rawAll('games')).toEqual([]);
+  });
+  it('a guest record: the host seat is a contact, the local seat another seat', async () => {
+    const s = await withSecond();
+    expect(await s.putGame(people({ role: 'guest', hostSeat: 1, seats: [contactSeat(contact.id, 'Ada'), contactSeat(second.id, 'Bo'), LOCAL], contactIds: [contact.id, second.id] }))).toBe('stored');
+  });
+  it('a running game whose co-player was renamed is written again with the new label (the seat\'s label may change, nothing else of it)', async () => {
+    const s = await withSecond();
+    await s.putGame(people());
+    const renamed: Seat[] = [LOCAL, contactSeat(contact.id, 'Ada B.'), contactSeat(second.id, 'Bo')];
+    expect(await s.putGame(people({ seats: renamed, updatedAt: NOW + 1 }))).toBe('stored');
+    expect((await s.getGame(gid(1)))!.seats).toEqual(renamed);
+    // but a seat that names another contact, or has another kind, is another game
+    const other = contactOf(5);
+    await rawPut('contacts', other);
+    expect(await s.putGame(people({ seats: [LOCAL, contactSeat(other.id, 'Ada B.'), contactSeat(second.id, 'Bo')], contactIds: [other.id, second.id], updatedAt: NOW + 2 }))).toBe('refused');
+    expect(await s.putGame(people({ seats: [LOCAL, { kind: 'ai', strength: 1 }, contactSeat(second.id, 'Bo')], contactIds: [second.id], updatedAt: NOW + 3 }))).toBe('refused');
+  });
+  it('a record that names a contact that is gone is refused, whichever of the two it is (the deletion may come from another tab)', async () => {
+    const s = await withSecond();
+    await s.deleteContact(second.id, { games: 'delete' });
+    expect(await s.putGame(people())).toBe('refused');
+    expect(await rawAll('games')).toEqual([]);
+  });
+  describe('deleting a contact (spec, "Deleting a contact": the games of three in which it played)', () => {
+    async function threeGames(): Promise<ContactsStore> {
+      const s = await withSecond();
+      await s.putGame(peopleSaved(1, NOW - 10)); // contact and second
+      await s.putGame(peopleSaved(2, NOW - 9, { seats: [LOCAL, contactSeat(second.id, 'Bo'), contactSeat(contact.id, 'Ada')], contactIds: [second.id, contact.id] }));
+      await s.putGame(saved(3, NOW - 8)); // contact only, a game of two
+      await s.putGame(saved(4, NOW - 7, { ...withContact(second.id, 'Bo') })); // second only
+      return s;
+    }
+    it("games: 'delete' deletes every game in which the contact played, a game of three with another contact too, and no other", async () => {
+      const s = await threeGames();
+      await s.deleteContact(second.id, { games: 'delete' });
+      expect((await s.listGames()).map((g) => g.id)).toEqual([gid(3)]);
+      expect(await byContacts(contact.id)).toEqual([gid(3)]);
+    });
+    it("games: 'keep' sets the contact's seat to null, drops it from contactIds, keeps its label and the other contact; the index forgets the deleted contact only", async () => {
+      const s = await threeGames();
+      await s.deleteContact(second.id, { games: 'keep' });
+      expect(await s.getGame(gid(1))).toEqual({ ...peopleSaved(1, NOW - 10), seats: [LOCAL, contactSeat(contact.id, 'Ada'), contactSeat(null, 'Bo')], contactIds: [contact.id] });
+      expect(await s.getGame(gid(2))).toEqual({ ...peopleSaved(2, NOW - 9), seats: [LOCAL, contactSeat(null, 'Bo'), contactSeat(contact.id, 'Ada')], contactIds: [contact.id] });
+      expect(await s.getGame(gid(4))).toEqual({ ...saved(4, NOW - 7), ...withContact(null, 'Bo') });
+      expect(await s.getGame(gid(3))).toEqual(saved(3, NOW - 8));
+      expect(await byContacts(second.id)).toEqual([]);
+      expect([...(await byContacts(contact.id))].sort()).toEqual([gid(1), gid(2), gid(3)].sort());
+    });
+    it("games: 'keep' ends a running game of three people as left: without one of its contacts it cannot be resumed", async () => {
+      const s = await withSecond();
+      await s.putGame(people());
+      await s.deleteContact(contact.id, { games: 'keep' });
+      expect(await s.getGame(gid(1))).toMatchObject({ status: 'over', end: { reason: 'left', at: NOW }, contactIds: [second.id], seats: [LOCAL, contactSeat(null, 'Ada'), contactSeat(second.id, 'Bo')] });
+    });
+    it('the reset of the identity sets every contactId of every seat to null and empties contactIds', async () => {
+      const s = await threeGames();
+      await s.resetIdentity(testIdentity(9));
+      const all = await s.listGames();
+      expect(all.length).toBe(4);
+      expect(all.every((g) => g.contactIds.length === 0 && g.seats.every((x) => x.kind !== 'contact' || x.contactId === null))).toBe(true);
+      expect(all.find((g) => g.id === gid(1))!.seats).toEqual([LOCAL, contactSeat(null, 'Ada'), contactSeat(null, 'Bo')]);
+    });
   });
 });
 
@@ -277,8 +432,8 @@ describe('criterion 31: forward only', () => {
     expect(await s.getGame(gid(1))).toMatchObject({ help: encodeLevels([0, 1, 2, 0]), pendingHelp: 1 });
   });
   it.each<[string, Partial<OnlineGameRecord>]>([
-    ['role', { role: 'guest' }],
-    ['hostSeat', { hostSeat: 1 }],
+    // role and host seat decide which seat is this side's (a host sits on `hostSeat`, a guest does not), so the other side of the same game has other seats too
+    ['role and seats (the same game seen from the other side)', { role: 'guest', hostSeat: 0, seats: [contactSeat(contact.id), LOCAL] }],
     ['variant', { variant: { jump: 'long', rows: 4, camps: 'closed' } }],
     ['kind', { kind: 'new', startPly: 0, help: helpFor(encodeMoves(MOVES.slice(0, 2)), 0) }],
     ['startPly', { kind: 'continued', startPly: 2, help: helpFor(encodeMoves(MOVES.slice(0, 2)), 2) }],
@@ -475,7 +630,7 @@ describe('a record of a contact that is gone (P5 spec, "Storage": the safety net
   });
   it('a record with a null contact ID is stored without a contact', async () => {
     const s = await store();
-    expect(await s.putGame(saved(5, NOW, { contactId: null }))).toBe('stored');
+    expect(await s.putGame(saved(5, NOW, withContact(null)))).toBe('stored');
   });
 });
 
@@ -486,13 +641,13 @@ describe('contact deletion and reset of the identity (owner decision R6, P2 spec
     await rawPut('contacts', other);
     await s.putGame(saved(1, NOW - 10));
     await s.putGame(saved(2, NOW - 5));
-    await s.putGame(saved(3, NOW - 1, { contactId: other.id, label: 'Bo' }));
+    await s.putGame(saved(3, NOW - 1, withContact(other.id, 'Bo')));
   }
   const byContact = async (id: string): Promise<IDBValidKey[]> => {
     const db = await rawOpen();
     try {
       return await new Promise((resolve, reject) => {
-        const r = db.transaction('games').objectStore('games').index('byContact').getAllKeys(id);
+        const r = db.transaction('games').objectStore('games').index('byContacts').getAllKeys(id);
         r.onsuccess = () => resolve(r.result);
         r.onerror = () => reject(r.error);
       });
@@ -512,9 +667,9 @@ describe('contact deletion and reset of the identity (owner decision R6, P2 spec
     await withGames(s);
     await s.deleteContact(contact.id, { games: 'keep' });
     const g1 = await s.getGame(gid(1));
-    expect(g1).toEqual({ ...saved(1, NOW - 10), contactId: null });
-    expect((await s.getGame(gid(2)))!.contactId).toBeNull();
-    expect((await s.getGame(gid(3)))!.contactId).toBe(other.id);
+    expect(g1).toEqual({ ...saved(1, NOW - 10), ...withContact(null) });
+    expect((await s.getGame(gid(2)))!.seats).toEqual([LOCAL, contactSeat(null)]);
+    expect((await s.getGame(gid(3)))!.seats).toEqual([LOCAL, contactSeat(other.id, 'Bo')]);
     expect(await byContact(contact.id)).toEqual([]);
     expect(await byContact(other.id)).toEqual([gid(3)]);
   });
@@ -524,7 +679,7 @@ describe('contact deletion and reset of the identity (owner decision R6, P2 spec
     await s.putGame(rec(1));
     await s.deleteContact(contact.id, { games: 'keep' });
     const g = (await s.getGame(gid(1)))!;
-    expect(g).toMatchObject({ status: 'over', contactId: null, end: { reason: 'left', at: NOW } });
+    expect(g).toMatchObject({ status: 'over', ...withContact(null), end: { reason: 'left', at: NOW } });
   });
   it('the reset of the identity sets every contactId to null, ends a running game as left and deletes no record', async () => {
     const s = await store();
@@ -533,9 +688,9 @@ describe('contact deletion and reset of the identity (owner decision R6, P2 spec
     await s.resetIdentity(testIdentity(9));
     const all = await s.listGames();
     expect(all.length).toBe(4);
-    expect(all.every((g) => g.contactId === null)).toBe(true);
+    expect(all.every((g) => g.contactIds.length === 0 && g.seats.every((x) => x.kind !== 'contact' || x.contactId === null))).toBe(true);
     expect(all.find((g) => g.id === gid(4))).toMatchObject({ status: 'over', end: { reason: 'left', at: NOW } });
-    expect(all.find((g) => g.id === gid(1))).toEqual({ ...saved(1, NOW - 10), contactId: null });
+    expect(all.find((g) => g.id === gid(1))).toEqual({ ...saved(1, NOW - 10), ...withContact(null) });
     expect(await byContact(contact.id)).toEqual([]);
   });
   it('a deletion without the choice does not type-check or run: the choice has no default', async () => {
