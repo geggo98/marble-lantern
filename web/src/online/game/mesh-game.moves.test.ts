@@ -118,6 +118,18 @@ describe('the held move (criterion 25; finding F5)', () => {
     expect(view(r.c)).toMatchObject({ phase: 'playing', levels: [0, 0] });
   });
 
+  it('the held MOVE keeps its level: the release stores the level of the MOVE, not the level in force at the receiver', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    endOf(r, 'A', 'C').withheld = [];
+    await play(r.a);
+    await r.b.games.setHelpLevel('targets');
+    await play(r.b); // B's move carries level 1 and reaches C first
+    endOf(r, 'A', 'C').deliverWithheld();
+    await settle();
+    expect(view(r.c)!.levels).toEqual([0, 1]);
+  });
+
   it('a copy of the held MOVE changes nothing, and the release sends one ACK (the copy against a table without that row)', async () => {
     const { r, m0, m1 } = await heldAtC();
     await send(r, 'B', 'C', { type: 'move', ply: 1, move: m1, help: 0 });
