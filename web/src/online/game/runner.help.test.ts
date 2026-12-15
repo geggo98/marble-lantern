@@ -118,6 +118,44 @@ describe('the level of a move (criteria 3 and 4)', () => {
     expect(helpsOf(sentMessages(r, 'A')).at(-1)).toBe(1); // the level in force fell back to the guide level, and the co-player is told
   });
 
+  it('"Continue from here" ends with its game: after the opponent resigned, the next game\'s HELLO and first MOVE carry the guide level none, not 0x02 ("The level of a move", Constraints)', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.a.games.continueFromHere();
+    await settle();
+    await r.b.games.resign();
+    await r.clock.advance(50);
+    expect(gv(r.a)).toMatchObject({ phase: 'over', reason: 'opponent-resigned' });
+    await r.clock.advance(10_500); // past the 10,000 ms between two prompts of one contact (P5 rate bound)
+    const first = r.a.online.links.length;
+    await startGame(r, 0); // a new challenge, a new game
+    expect(gv(r.a)).toMatchObject({ phase: 'playing' });
+    await r.a.games.playLocal(firstLegal(r.a));
+    await r.clock.advance(5);
+    const second = r.a.online.links.slice(first).flatMap((l) => l.initiator.sent).map((b) => parseMessage(b, 375, 0)!);
+    expect(second.flatMap((m) => (m.type === 'hello' ? [m.help] : []))).toEqual([0]);
+    expect(movesOf(second).map((m) => m.help)).toEqual([0]);
+    expect(gv(r.a)!.seats.find((x) => x.who === 'local')!.help).toBe('none');
+  });
+
+  it('"Continue from here" before any game is loaded, or while the own challenge waits for its answer, puts nothing in force: the game that starts later has the guide level', async () => {
+    const r = await makeRig();
+    await r.a.games.continueFromHere(); // no game at all
+    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await settle();
+    expect(gv(r.a)).toMatchObject({ phase: 'challenging' });
+    await r.a.games.continueFromHere(); // a challenge is not a live game
+    await settle();
+    await r.b.games.answer(r.b.peer, true);
+    await r.clock.advance(2_500);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing' });
+    await r.a.games.playLocal(firstLegal(r.a));
+    await r.clock.advance(5);
+    expect(helpsOf(sentMessages(r, 'A'))).toEqual([]);
+    expect(movesOf(sentMessages(r, 'A')).map((m) => m.help)).toEqual([0]);
+    expect(gv(r.a)!.seats.find((x) => x.who === 'local')!.help).toBe('none');
+  });
+
   it('the record keeps the highest level of the open window in pendingHelp, written before the move (criterion 36, first part)', async () => {
     const r = await makeRig();
     await startGame(r, 0);

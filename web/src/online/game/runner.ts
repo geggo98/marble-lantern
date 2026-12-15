@@ -113,6 +113,8 @@ interface Loaded {
   levels: StoredLevel[];
   /** The highest help level since the last local move: the window of the next local move. Stored with the game. */
   pendingHelp: LevelCode;
+  /** `Continue from here` of this game: `ai` is in force until its next local move. It belongs to the game and ends with it; a new game starts without it. */
+  forcedAi: boolean;
   /** The peer's level in force, or null before its first HELLO; `peerFresh` is false from the end of a session until the next HELLO. */
   peerHelp: LevelCode | null;
   peerFresh: boolean;
@@ -192,9 +194,8 @@ export class Runner {
   #sendChains = new Map<string, Promise<unknown>>();
   #signalChain: Promise<void> = Promise.resolve();
   #rates = new RateStamps(RATE_MS);
-  /** The help level that the guide level of the play screen shows, as P6 reports it (`setHelpLevel`); `continueFromHere` puts `ai` in force until the next local move. */
+  /** The help level that the guide level of the play screen shows, as P6 reports it (`setHelpLevel`); `continueFromHere` puts `ai` in force until the next local move of that game (`Loaded.forcedAi`). */
   #guide: LevelCode = 0;
-  #forcedAi = false;
   /** The `room.open` calls of this side: at most 4 in 60,000 ms over all links (spec, "Rate limits for retries"). */
   #budget = new RoomBudget(ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS);
 
@@ -277,7 +278,7 @@ export class Runner {
 
   /** The two seats with their help levels: this side's own level in force, and the last level that the peer reported (R12). */
   #seatViews(g: Loaded): SeatView[] {
-    const own: SeatView = { seat: g.localSeat, who: 'local', contactId: null, help: HELP_NAMES[this.#levelInForce()]!, lastKnown: false };
+    const own: SeatView = { seat: g.localSeat, who: 'local', contactId: null, help: HELP_NAMES[this.#levelInForce(g)]!, lastKnown: false };
     const peer: SeatView = {
       seat: (1 - g.localSeat) as Side, who: 'contact', contactId: g.contactId, help: g.peerHelp === null ? null : HELP_NAMES[g.peerHelp]!, lastKnown: !g.peerFresh,
     };
@@ -380,15 +381,15 @@ export class Runner {
       if (this.#game !== g || (g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to move in');
       const c = this.#d.controller;
       // the level of the move: the highest level in force since the previous local move (spec, "The level of a move")
-      const level = Math.max(g.pendingHelp, this.#levelInForce()) as LevelCode;
+      const level = Math.max(g.pendingHelp, this.#levelInForce(g)) as LevelCode;
       await c.play(move); // IllegalMoveError and a wrong turn reject here and change nothing
       if (c.state.error) return this.#localError(g);
       if (this.#gone(g)) return;
       const ply = c.state.history.length - 1;
       g.levels.push(level);
       // the window of the next move starts with the level in force right after this one, not with `none`; `Continue from here` ends with the move
-      this.#forcedAi = false;
-      g.pendingHelp = this.#levelInForce();
+      g.forcedAi = false;
+      g.pendingHelp = this.#levelInForce(g);
       const w = await this.#persist(g, 'running');
       if (w === 'failed') return this.#localError(g);
       if (w === 'refused') return this.#stopGame(g);
@@ -424,12 +425,14 @@ export class Runner {
 
   /** "Continue from here" during a live game: `ai` is in force until the player's next local move. */
   async continueFromHere(): Promise<void> {
-    this.#forcedAi = true;
+    const g = this.#game;
+    if (g && this.#active && g.phase !== 'over' && g.phase !== 'challenging') g.forcedAi = true; // a live game only; no other game inherits it
     return this.#levelChanged();
   }
 
-  #levelInForce(): LevelCode {
-    return this.#forcedAi ? 2 : this.#guide;
+  /** The level in force for the game `g`: its guide level, or `ai` after its `Continue from here`; `null` for a game that is not loaded yet. */
+  #levelInForce(g: Loaded | null): LevelCode {
+    return g?.forcedAi ? 2 : this.#guide;
   }
 
   async #levelChanged(): Promise<void> {
@@ -440,7 +443,7 @@ export class Runner {
     }
     await this.#serial(g, async () => {
       if (this.#gone(g)) return;
-      const level = this.#levelInForce();
+      const level = this.#levelInForce(g);
       if (level > g.pendingHelp) {
         g.pendingHelp = level;
         if (g.stored) {
@@ -672,13 +675,13 @@ export class Runner {
   #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, hostSeat: Side, phase: Phase, start: number[], label: string): Loaded {
     const now = this.#d.clock.now();
     // the window of the first local move starts when the game starts, with the level in force then (spec, "The level of a move")
-    const pending = this.#levelInForce();
+    const pending = this.#levelInForce(null);
     return {
       contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, hostSeat, start: [...start], label, saved: true,
       localSeat: role === 'host' ? hostSeat : ((1 - hostSeat) as Side), phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
       interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false,
-      levels: start.map((): StoredLevel => 3), pendingHelp: pending, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
+      levels: start.map((): StoredLevel => 3), pendingHelp: pending, forcedAi: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
       helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
       compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
       lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStartSession: null,
@@ -971,7 +974,7 @@ export class Runner {
     if (g && g.phase === 'challenging' && g.role === 'host') {
       if (!answerCounts(g.sentAt, now)) return;
       this.#untimer(g, 'answer');
-      g.pendingHelp = this.#levelInForce(); // the game starts now: the window of the first move opens with the level in force
+      g.pendingHelp = this.#levelInForce(g); // the game starts now: the window of the first move opens with the level in force
       g.phase = 'starting';
       g.since = now;
       this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
@@ -1262,7 +1265,7 @@ export class Runner {
       const { moves, levels } = this.#hist(g);
       g.knownLen = moves.length;
       g.syncSent = true;
-      const help = this.#levelInForce();
+      const help = this.#levelInForce(g);
       g.helpSent = help;
       g.helpSentAt = this.#d.clock.now(); // the HELLO carries the level and counts as the first HELP of the session
       void this.#send(g, s, { type: 'hello', gameId: g.gameId, players: 2, seat: g.localSeat, hostSeat: g.hostSeat, aiSeat: NO_SEAT, variant: g.variant, help });
@@ -1682,7 +1685,7 @@ export class Runner {
   #queueHelp(g: Loaded): void {
     const s = g.session;
     if (!s || !g.syncSent || g.sessionPhase === 'before-hello' || g.phase === 'over') return;
-    if (this.#levelInForce() === g.helpSent) {
+    if (this.#levelInForce(g) === g.helpSent) {
       this.#untimer(g, 'help');
       return;
     }
@@ -1696,7 +1699,7 @@ export class Runner {
 
   #sendHelp(g: Loaded, s: PeerSessionLike): void {
     this.#untimer(g, 'help');
-    const level = this.#levelInForce();
+    const level = this.#levelInForce(g);
     g.helpSent = level;
     g.helpSentAt = this.#d.clock.now();
     void this.#send(g, s, { type: 'help', help: level });
