@@ -112,7 +112,7 @@ describe('the start by the LINKED rule (rule 9, criterion 39)', () => {
     for (const s of [r.a, r.b, r.c]) {
       expect(messagesOf(s).filter((m) => m.type === 'linked')).toHaveLength(2); // one on each link
       expect(s.controller.newGame).toHaveBeenCalledTimes(1);
-      expect(s.store.puts).toHaveLength(0); // the record of a game of three people belongs to the store step
+      expect(s.store.puts).toHaveLength(1); // rule 9: the side stores the game when it starts, once; criterion 32
     }
     expect([r.a, r.b, r.c].map(phase)).toEqual(['playing', 'playing', 'playing']);
     expect([r.a, r.b, r.c].map((s) => linkPhases(s))).toEqual([['playing', 'playing'], ['playing', 'playing'], ['playing', 'playing']]);
@@ -222,7 +222,9 @@ describe('the start by the LINKED rule (rule 9, criterion 39)', () => {
     expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'not-started', detail: 'cancelled' });
     expect(view(r.b)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 2 });
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'not-started', detail: 'opponent-cancelled' });
-    for (const s of [r.a, r.b, r.c]) expect(s.store.puts).toHaveLength(0);
+    // B started, so it stored the game (running, then over); A and C never started and stored nothing (rule 9)
+    expect(r.b.store.puts.map((p) => [p.status, p.end?.reason ?? null])).toEqual([['running', null], ['over', 'opponent-left']]);
+    for (const s of [r.a, r.c]) expect(s.store.puts).toHaveLength(0);
   });
 
   it('a side that has not started takes the CANCEL of a co-player as the end (rule 8); one that has started takes it as a LEAVE of that co-player (rule 9)', async () => {

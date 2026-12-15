@@ -237,7 +237,8 @@ export class Runner {
     this.#d = deps;
     this.#active = deps.online.state().connection.kind !== 'follower';
     this.#meshEnv = {
-      online: deps.online, controller: deps.controller, clock: deps.clock, ids: deps.ids, budget: this.#budget, rates: this.#rates,
+      online: deps.online, controller: deps.controller, clock: deps.clock, ids: deps.ids, budget: this.#budget, rates: this.#rates, store: deps.store,
+      refreshSuspended: () => void this.#refreshSuspended(), sweep: () => void this.#sweep(),
       sendSignal: (contactId, signal) => this.#sendSignal(contactId, signal), guide: () => this.#guide, emit: () => this.#emit(), alive: () => this.#active && !this.#dead,
     };
   }
@@ -632,10 +633,7 @@ export class Runner {
 
   /** "Continue from here" during a live game: `ai` is in force until the player's next local move. */
   async continueFromHere(): Promise<void> {
-    if (this.#mesh?.live) {
-      this.#mesh.continueFromHere();
-      return;
-    }
+    if (this.#mesh?.live) return this.#mesh.continueFromHere();
     const g = this.#game;
     if (g && g.phase !== 'over' && g.phase !== 'challenging') g.forcedAi = true; // a live game only (a follower tab holds none); no other game inherits it
     return this.#levelChanged();
@@ -647,10 +645,7 @@ export class Runner {
   }
 
   async #levelChanged(): Promise<void> {
-    if (this.#active && this.#mesh?.live) {
-      this.#mesh.levelChanged();
-      return;
-    }
+    if (this.#active && this.#mesh?.live) return this.#mesh.levelChanged();
     const g = this.#game;
     if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') {
       this.#emit();
@@ -791,6 +786,7 @@ export class Runner {
   async resume(gameId: string): Promise<void> {
     this.#requireActive();
     const rec = await this.#d.store.getGame(gameId);
+    if (rec && isMeshRecord(rec)) return this.#resumeMesh(rec);
     const own = rec ? contactOfRecord(rec) : null;
     if (!rec || rec.status !== 'running' || own === null || own.contactId === null) throw new Error('no suspended game');
     if (this.#busy()) throw new Error('another game is loaded');
@@ -842,6 +838,41 @@ export class Runner {
     this.#enterWaitingTimers(g);
     if (g.role === 'guest') this.#sendRetry(g);
     this.#kickAi(g); // the AI seat may be on turn: the host moves for it while the link waits
+  }
+
+  /**
+   * "Resume" of a suspended game of three people (spec, Part E): the game starts at once, with every link waiting, and only the links of this side start again. The moves and
+   * the levels come from the record, and so does the window of the next local move.
+   */
+  async #resumeMesh(rec: OnlineGameRecord): Promise<void> {
+    if (rec.status !== 'running' || rec.seats.some((x) => x.kind === 'contact' && x.contactId === null)) throw new Error('no suspended game');
+    if (this.#busy()) throw new Error('another game is loaded');
+    const variant = toVariant(rec.variant, 3);
+    if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
+    this.#requireActive();
+    let moves: number[];
+    try {
+      moves = decodeMoves(rec.moves, moveLimit(variant));
+    } catch {
+      throw new Error('no suspended game'); // a record that does not decode is no game to resume
+    }
+    const levels = decodeLevels(rec.help, moves.length);
+    if (levels === null) throw new Error('no suspended game');
+    const local = localSeatOfRecord(rec);
+    const peers = rec.seats.flatMap((x, i) => (x.kind === 'contact' ? [{ seat: i as Seat, contactId: x.contactId!, label: x.label }] : []));
+    const mesh = new MeshGame(
+      this.#meshEnv,
+      {
+        gameId: base64urlDecodeBytes(rec.id), variant: rec.variant, role: rec.role, hostSeat: rec.hostSeat, localSeat: local, peers, start: moves.slice(0, rec.startPly),
+        stored: { moves, levels, pendingHelp: rec.pendingHelp, createdAt: rec.createdAt },
+      },
+      'started',
+    );
+    this.#game = null;
+    this.#mesh = mesh;
+    this.#suspended = this.#suspended.filter((x) => x.gameId !== rec.id);
+    this.#emit();
+    await mesh.resume();
   }
 
   relayChoice(choice: 'try-later' | 'direct-once'): void {
@@ -1023,7 +1054,7 @@ export class Runner {
     const follower = kind === 'follower';
     if (follower && this.#active) {
       this.#active = false;
-      this.#mesh?.silence(); // a game of three people has no stored record yet, so the game ends here (step 3a)
+      this.#mesh?.silence(); // the record stays `running`: the game is suspended for the new leader
       const g = this.#game;
       if (g) {
         // the game stops here and is a suspended game for the new leader: it stays `running` in the store
@@ -1041,10 +1072,12 @@ export class Runner {
   async #refreshSuspended(): Promise<void> {
     const list = await this.#d.store.listGames();
     if (this.#dead) return;
-    const loaded = this.#game?.idText;
+    const loaded = this.#mesh?.live ? this.#mesh.idText : this.#game?.idText;
+    // the contact that the list names: the only one of a game of two or with an AI seat; in a game of three people the host for a guest, and the first contact for the host
     this.#suspended = list.flatMap((r) => {
-      const c = contactOfRecord(r);
-      return r.status === 'running' && r.id !== loaded && c !== null && c.contactId !== null ? [{ contactId: c.contactId, gameId: r.id, updatedAt: r.updatedAt }] : [];
+      const contacts = r.seats.flatMap((x, i) => (x.kind === 'contact' ? [{ id: x.contactId, seat: i }] : []));
+      const named = (r.role === 'guest' ? contacts.find((c) => c.seat === r.hostSeat) : contacts[0]) ?? null;
+      return r.status === 'running' && r.id !== loaded && named !== null && contacts.every((c) => c.id !== null) ? [{ contactId: named.id!, gameId: r.id, updatedAt: r.updatedAt }] : [];
     });
     this.#emit();
   }
@@ -1062,6 +1095,7 @@ export class Runner {
       const contacts = await this.#d.store.contacts();
       // a game of three people cannot go on without one of its contacts
       if (mesh?.live && !mesh.contactIds.every((id) => contacts.some((c) => c.id === id))) await mesh.contactGone();
+      else if (mesh?.live) mesh.contactsChanged(contacts);
       await this.#refreshBlocked(contacts);
     }
     if (what === 'contacts' && g && g.phase !== 'over') {
@@ -2191,6 +2225,9 @@ export class Runner {
     }
   }
 }
+
+/** A stored game of three people: two contact seats. */
+const isMeshRecord = (rec: Pick<OnlineGameRecord, 'players' | 'seats'>): boolean => rec.players === 3 && rec.seats.filter((x) => x.kind === 'contact').length === 2;
 
 /** The contact of a stored game with one contact (two players, or an AI seat): its ID (`null` after the deletion) and the label; `null` for a game of three people, which has two. */
 function contactOfRecord(rec: Pick<OnlineGameRecord, 'seats'>): { contactId: string | null; label: string } | null {

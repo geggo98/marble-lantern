@@ -1,0 +1,408 @@
+/**
+ * The stored record of a game of three people, and its resume (criterion 32 at the layer of the runner; criterion 29 "after B's resume"; step 3c).
+ * Oracle: docs/plans/2026-12-14-online-help-and-three-players.spec.md
+ *   - "Storage for three players": the record has one entry per seat (`local`, a contact with its label), `contactIds` is the list of the contact IDs of the seats, `help` the levels,
+ *     `pendingHelp` the highest level since the last local move; "Forward only";
+ *   - "Invitation with two guests", rule 9: a side stores the game only when it starts, after the LINKED rule; a game that does not start leaves no record;
+ *   - P5 spec criterion 19 (a local move is stored before it is sent, a received move before its ACK) and "Storage of the levels"; "The level of a move" (`pendingHelp` raised with a store
+ *     write before any engine output appears; after a reload the window starts at `resume()` with the stored value);
+ *   - Part E: "A suspended game of three resumes on "Resume", and only the links of that side start again: the host attempts both guests, a guest sends RETRY to the host, and the
+ *     lead guest attempts its co-guest"; "A player drops" (the others play until the dropped seat is on turn; after the resume all histories are equal);
+ *   - "Ending a three-player game" (the reasons) and P5 "Storage" (the end reason of the record; a quota on the ending write leaves the game unsaved).
+ * Every expected value is read from those texts, never from the output of the code under test.
+ * Contribution: the store paths of `MeshGame` (the write at the start, before each send and ACK, after each merge, the raise of `pendingHelp`, the end), `resume`, the suspended list.
+ */
+import { describe, expect, it } from 'vitest';
+import { encodeMoves } from '../../app/game-url';
+import { encodeLevels } from './levels';
+import { encodeMessage } from './codec';
+import { ID, endOf, historyOf, makeMeshRig, messagesOf, restartSide, signalsToOf, startMeshGame } from './testing/mesh-fakes';
+import type { MeshRig, MeshSide, Name } from './testing/mesh-fakes';
+import { settle } from './testing/fakes';
+import type { OnlineGameRecord, StoredLevel } from './types';
+
+const view = (s: MeshSide) => s.games.view().game;
+const play = async (s: MeshSide): Promise<number> => {
+  const m = s.controller.state.legal[0]!;
+  await s.games.playLocal(m);
+  await settle();
+  return m;
+};
+const records = (s: MeshSide): OnlineGameRecord[] => [...s.store.games.values()];
+const only = (s: MeshSide): OnlineGameRecord => {
+  const all = records(s);
+  expect(all).toHaveLength(1);
+  return all[0]!;
+};
+const contactSeat = (n: Name, label = `Contact ${n}`) => ({ kind: 'contact', contactId: ID[n], label }) as const;
+const LOCAL = { kind: 'local' } as const;
+const moveAcks = (s: MeshSide, to: Name, n: number): number => messagesOf(s, to).filter((m) => m.type === 'ack' && m.n === n).length;
+
+describe('the game is stored when it starts (rule 9)', () => {
+  it('after the LINKED rule every side holds one running record with its seats, in seat order, and the contact IDs of the other two', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    expect(view(r.a)!.phase).toBe('playing');
+    expect(only(r.a)).toMatchObject({
+      role: 'host', players: 3, hostSeat: 0, seats: [LOCAL, contactSeat('B'), contactSeat('C')], contactIds: [ID.B, ID.C], kind: 'new', startPly: 0,
+      moves: '', help: '', pendingHelp: 0, status: 'running', end: null, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
+    });
+    expect(only(r.b)).toMatchObject({ role: 'guest', players: 3, hostSeat: 0, seats: [contactSeat('A'), LOCAL, contactSeat('C')], contactIds: [ID.A, ID.C], status: 'running' });
+    expect(only(r.c)).toMatchObject({ role: 'guest', players: 3, hostSeat: 0, seats: [contactSeat('A'), contactSeat('B'), LOCAL], contactIds: [ID.A, ID.B], status: 'running' });
+    expect(only(r.a).id).toBe(only(r.b).id);
+    expect(only(r.a).id).toBe(only(r.c).id);
+  });
+
+  it('a game of three that does not start leaves no record: no side stores before both links passed a first HELLO and a LINKED arrived on each', async () => {
+    const r = await makeMeshRig();
+    r.net.blocked.add('BC'); // the guests never connect: neither guest sends LINKED to the other, so no side starts
+    await startMeshGame(r);
+    await r.clock.advance(20_000);
+    await settle();
+    expect([view(r.a)!.phase, view(r.b)!.phase, view(r.c)!.phase]).toEqual(['starting', 'starting', 'starting']);
+    for (const s of [r.a, r.b, r.c]) expect(records(s)).toEqual([]);
+    await r.clock.advance(300_000);
+    await settle();
+    for (const s of [r.a, r.b, r.c]) expect(records(s)).toEqual([]); // and none after the end as not-started
+  });
+
+  it('a continued game stores its start position: kind continued, the start ply, every move and the level 3 "not recorded" for each of them', async () => {
+    const r = await makeMeshRig();
+    // a position of three moves of the engine's first legal choice, played on a scratch side
+    await startMeshGame(r);
+    const m = [await play(r.a), await play(r.b), await play(r.c)];
+    await r.a.games.leave();
+    await settle();
+    const r2 = await makeMeshRig();
+    await startMeshGame(r2, { start: m });
+    const rec = only(r2.a);
+    expect(rec).toMatchObject({ kind: 'continued', startPly: 3, moves: encodeMoves(m), help: encodeLevels([3, 3, 3]), status: 'running' });
+    expect(only(r2.b)).toMatchObject({ kind: 'continued', startPly: 3, moves: encodeMoves(m), help: encodeLevels([3, 3, 3]) });
+  });
+});
+
+describe('store before send (P5 criterion 19, for both links)', () => {
+  it('a local move: with a store that answers late the MOVE leaves on neither link before the write; after it, on both', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    let release!: () => void;
+    r.a.store.gate = new Promise<void>((res) => (release = res));
+    const move = r.a.controller.state.legal[0]!;
+    const done = r.a.games.playLocal(move);
+    await settle();
+    const moves = (to: Name): number => messagesOf(r.a, to).filter((m) => m.type === 'move').length;
+    expect([moves('B'), moves('C')]).toEqual([0, 0]);
+    expect(r.a.store.puts.at(-1)!.moves).toBe(''); // nothing of the move is stored yet
+    release();
+    await done;
+    await settle();
+    expect([moves('B'), moves('C')]).toEqual([1, 1]);
+    expect(only(r.a)).toMatchObject({ moves: encodeMoves([move]), help: encodeLevels([0]) });
+  });
+
+  it('a received move: the ACK leaves only after the write, and the record holds the move and its level when it does', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    let release!: () => void;
+    r.b.store.gate = new Promise<void>((res) => (release = res));
+    const move = r.a.controller.state.legal[0]!;
+    await r.a.games.playLocal(move);
+    await settle();
+    expect(historyOf(r.b)).toEqual([move]); // applied on the board of B, not yet stored, not yet acknowledged
+    expect(moveAcks(r.b, 'A', 1)).toBe(0);
+    release();
+    await settle();
+    expect(moveAcks(r.b, 'A', 1)).toBe(1);
+    expect(only(r.b)).toMatchObject({ moves: encodeMoves([move]), help: encodeLevels([0]) });
+  });
+
+  it('a move that cannot be stored ends the game as local-error: LEAVE on both links, END left to both, and the others end as opponent-left', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.failPuts = true;
+    await r.a.games.playLocal(r.a.controller.state.legal[0]!);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'local-error', by: 0 });
+    expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]); // the move was never sent
+    for (const s of [r.b, r.c]) expect(view(s)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 0 });
+    expect(['B', 'C'].map((to) => signalsToOf(r.a, to as Name, 'end').map((e) => (e.type === 'end' ? e.kind : null)))).toEqual([['left'], ['left']]);
+  });
+});
+
+describe('the merge is stored (spec, "Merge with two peers")', () => {
+  it('B returns after two moves of the others: its SYNC merge stores them with their levels, and the record equals the others\'', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.setHelpLevel('ai'); // the levels of A's moves are 2
+    const m0 = await play(r.a);
+    const m1 = await play(r.b);
+    r.b.online.reachable = false;
+    for (const l of r.net.links) if ((l.from === 'B' || l.to === 'B') && l.initiator.isLive) l.drop();
+    await settle();
+    const m2 = await play(r.c);
+    const m3 = await play(r.a);
+    expect(only(r.b).moves).toBe(encodeMoves([m0, m1])); // B has not seen m2 and m3
+    r.b.online.reachable = true;
+    await r.clock.advance(60_000);
+    await settle();
+    expect(historyOf(r.b)).toEqual([m0, m1, m2, m3]);
+    const levels: StoredLevel[] = [2, 0, 0, 2];
+    expect(only(r.b)).toMatchObject({ moves: encodeMoves([m0, m1, m2, m3]), help: encodeLevels(levels) });
+    expect(only(r.a)).toMatchObject({ moves: encodeMoves([m0, m1, m2, m3]), help: encodeLevels(levels) });
+    expect(only(r.c)).toMatchObject({ moves: encodeMoves([m0, m1, m2, m3]), help: encodeLevels(levels) });
+  });
+});
+
+describe('the levels and `pendingHelp` are stored (spec, "The level of a move", "Storage of the levels")', () => {
+  it('a raise is stored before the promise of `setHelpLevel` resolves; a switch back keeps it; the move carries it, and the write of the move sets the level in force after it', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    let release!: () => void;
+    r.a.store.gate = new Promise<void>((res) => (release = res));
+    let raised = false;
+    const p = r.a.games.setHelpLevel('ai').then(() => (raised = true));
+    await settle();
+    expect(raised).toBe(false); // engine output may appear only after the write
+    release();
+    await p;
+    expect(only(r.a).pendingHelp).toBe(2);
+    await r.a.games.setHelpLevel('none'); // the player looks at the engine and switches back
+    expect(only(r.a).pendingHelp).toBe(2); // the highest level since the last local move
+    const move = await play(r.a);
+    expect(only(r.a)).toMatchObject({ moves: encodeMoves([move]), help: encodeLevels([2]), pendingHelp: 0 });
+    expect(only(r.b)).toMatchObject({ help: encodeLevels([2]) });
+    expect(only(r.c)).toMatchObject({ help: encodeLevels([2]) });
+  });
+
+  it('a lower level than the stored one writes nothing', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.setHelpLevel('targets');
+    const puts = r.a.store.puts.length;
+    await r.a.games.setHelpLevel('none');
+    await r.a.games.setHelpLevel('targets');
+    expect(r.a.store.puts.length).toBe(puts);
+    expect(only(r.a).pendingHelp).toBe(1);
+  });
+});
+
+describe('how a stored game ends (P5 "Storage" and "Ending a three-player game")', () => {
+  it('resign: the record of the resigner ends `resigned`, the others\' `opponent-resigned`; every move stays', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    await r.b.games.resign();
+    await settle();
+    expect(only(r.b)).toMatchObject({ status: 'over', end: { reason: 'resigned' }, moves: encodeMoves([m0]) });
+    for (const s of [r.a, r.c]) expect(only(s)).toMatchObject({ status: 'over', end: { reason: 'opponent-resigned' }, moves: encodeMoves([m0]) });
+  });
+
+  it('leave: `left` for the one that leaves, `opponent-left` for the others', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.c.games.leave();
+    await settle();
+    expect(only(r.c)).toMatchObject({ status: 'over', end: { reason: 'left' } });
+    for (const s of [r.a, r.b]) expect(only(s)).toMatchObject({ status: 'over', end: { reason: 'opponent-left' } });
+  });
+
+  it('a violation: `desync` on the side that found it and on the others', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    // a hostile A sends B a MOVE at ply 5 when L is 0: REJECT `wrong ply` and desync on B ("Moves and ACKs with two peers"), and END desync to both ends the game of C too
+    void endOf(r, 'A', 'B').send(encodeMessage({ type: 'move', ply: 5, move: 0, help: 0 }));
+    await settle();
+    expect(view(r.b)).toMatchObject({ phase: 'over', reason: 'desync' });
+    expect(only(r.b)).toMatchObject({ status: 'over', end: { reason: 'desync' } });
+    expect(only(r.c)).toMatchObject({ status: 'over', end: { reason: 'desync' } });
+  });
+
+  it('the write that ends the game hits the quota: the game is over and not saved', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.quotaPuts = 1;
+    await r.a.games.leave();
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'left', saved: false });
+    expect(records(r.a)).toEqual([]); // the running record is dropped, so that the game does not come back as suspended
+    expect(view(r.b)).toMatchObject({ phase: 'over', saved: true });
+  });
+
+  it('the suspended list and the saved games: an over record is not suspended; the loaded game is not either', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    expect(r.a.games.view().suspended).toEqual([]); // the loaded game
+    await r.a.games.leave();
+    await settle();
+    expect(r.a.games.view().suspended).toEqual([]); // an over game
+  });
+});
+
+describe('a contact of the game is renamed or gone', () => {
+  it('a renamed co-player: the next write holds the new label in its seat, and the other seat keeps its label', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.contactIds.find((c) => c.id === ID.C)!.name = 'Cleo';
+    r.a.store.fire('contacts');
+    await settle();
+    await play(r.a);
+    expect(only(r.a).seats).toEqual([LOCAL, contactSeat('B'), contactSeat('C', 'Cleo')]);
+  });
+
+  it('a contact that is deleted ends the game: left, and the record is over', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.contactIds.splice(r.a.store.contactIds.findIndex((c) => c.id === ID.C), 1);
+    r.a.store.fire('contacts');
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'left' });
+    expect(only(r.a)).toMatchObject({ status: 'over', end: { reason: 'left' } });
+  });
+});
+
+/** A and C play while B is gone: the history is `[m0, m1, m2, m3]` and B's seat is on turn. B's side is then restarted from its store. */
+async function bKilled(r: MeshRig): Promise<{ m: number[]; fresh: MeshSide }> {
+  await startMeshGame(r);
+  await r.b.games.setHelpLevel('ai'); // the window of B's next move holds `ai` when B dies
+  const m = [await play(r.a), await play(r.b)];
+  r.b.online.reachable = false;
+  const fresh = await restartSide(r, 'B');
+  m.push(await play(r.c), await play(r.a));
+  return { m, fresh };
+}
+
+describe('a suspended game of three resumes (criterion 29: after B\'s resume all three histories are equal; Part E)', () => {
+  it('the restarted side lists the game as suspended, and "Resume" shows it waiting for both links; the others stand on B\'s turn and wait for that link only', async () => {
+    const r = await makeMeshRig();
+    const { m, fresh } = await bKilled(r);
+    const id = only(fresh).id;
+    expect(fresh.games.view().suspended).toMatchObject([{ gameId: id }]);
+    expect(historyOf(r.a)).toEqual(m);
+    expect([view(r.a)!.phase, view(r.c)!.phase]).toEqual(['waiting-for-opponent', 'waiting-for-opponent']);
+    expect(view(r.a)!.links!.map((l) => [l.seat, l.phase])).toEqual([[1, 'down'], [2, 'playing']]);
+    fresh.online.reachable = true;
+    await fresh.games.resume(id);
+    expect(fresh.games.view().suspended).toEqual([]);
+    expect(view(fresh)).toMatchObject({ phase: 'waiting-for-opponent', cause: 'lost', players: 3, localSeat: 1, hostSeat: 0 });
+    expect(view(fresh)!.links!.map((l) => [l.seat, l.phase])).toEqual([[0, 'down'], [2, 'down']]);
+    expect(historyOf(fresh)).toEqual(m.slice(0, 2)); // the controller holds the stored moves
+  });
+
+  it('only the links of that side start again: the lead guest attempts its co-guest, and RETRY goes to the host; then all three histories are equal and the game goes on from B\'s seat', async () => {
+    const r = await makeMeshRig();
+    const { m, fresh } = await bKilled(r);
+    fresh.online.reachable = true;
+    const connectsBefore = fresh.online.connects.length;
+    await fresh.games.resume(only(fresh).id);
+    await settle();
+    // B (seat 1) is the lead guest: it starts its link to C; the link to the host A is A's to start, so B sends RETRY
+    expect(fresh.online.connects.slice(connectsBefore).map((c) => c.to)).toEqual(['C']);
+    expect(signalsToOf(fresh, 'A', 'retry')).toHaveLength(1);
+    expect(signalsToOf(fresh, 'C', 'retry')).toHaveLength(0);
+    await r.clock.advance(60_000);
+    await settle();
+    expect([view(r.a)!.phase, view(fresh)!.phase, view(r.c)!.phase]).toEqual(['playing', 'playing', 'playing']);
+    expect([historyOf(r.a), historyOf(fresh), historyOf(r.c)]).toEqual([m, m, m]);
+    // the stored window came back with the record: B's move carries the level `ai` that B had raised before it died, and the move after it `none`
+    const m4 = await play(fresh);
+    expect(historyOf(r.a)).toEqual([...m, m4]);
+    expect(view(r.a)).toMatchObject({ levels: [0, 2, 0, 0, 2] });
+    const m5 = await play(r.c);
+    expect(historyOf(fresh)).toEqual([...m, m4, m5]);
+    expect(only(fresh)).toMatchObject({ moves: encodeMoves([...m, m4, m5]), pendingHelp: 0 });
+  });
+
+  it('the host that is restarted attempts both guests; the guests wait for its seat and play on after it', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    r.a.online.reachable = false;
+    const fresh = await restartSide(r, 'A');
+    const m1 = await play(r.b);
+    const m2 = await play(r.c);
+    expect(historyOf(r.b)).toEqual([m0, m1, m2]);
+    expect([view(r.b)!.phase, view(r.c)!.phase]).toEqual(['waiting-for-opponent', 'waiting-for-opponent']); // the host's seat is on turn
+    fresh.online.reachable = true;
+    const before = fresh.online.connects.length;
+    await fresh.games.resume(only(fresh).id);
+    await settle();
+    expect(fresh.online.connects.slice(before).map((c) => c.to).sort()).toEqual(['B', 'C']);
+    expect(signalsToOf(fresh, 'B', 'retry')).toHaveLength(0); // the host sends no RETRY
+    await r.clock.advance(60_000);
+    await settle();
+    expect([historyOf(r.b), historyOf(fresh), historyOf(r.c)]).toEqual([[m0, m1, m2], [m0, m1, m2], [m0, m1, m2]]);
+    const m3 = await play(fresh);
+    expect(historyOf(r.c)).toEqual([m0, m1, m2, m3]);
+  });
+
+  it('the non-lead guest that is restarted sends RETRY to the host and to the lead guest, and starts no link', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    r.c.online.reachable = false;
+    const fresh = await restartSide(r, 'C');
+    fresh.online.reachable = true;
+    const before = fresh.online.connects.length;
+    await fresh.games.resume(only(fresh).id);
+    await settle();
+    expect(fresh.online.connects.length).toBe(before);
+    expect(signalsToOf(fresh, 'A', 'retry')).toHaveLength(1);
+    expect(signalsToOf(fresh, 'B', 'retry')).toHaveLength(1);
+    await r.clock.advance(60_000);
+    await settle();
+    expect([view(r.a)!.phase, view(r.b)!.phase, view(fresh)!.phase]).toEqual(['playing', 'playing', 'playing']);
+    expect(historyOf(fresh)).toEqual([m0]);
+  });
+
+  it('a record that names a contact no more (`contactId` null) is no suspended game: `resume` rejects and nothing is loaded', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await restartSide(r, 'B');
+    const rec = only(r.b);
+    r.b.store.games.set(rec.id, { ...rec, seats: [{ kind: 'contact', contactId: null, label: 'Contact A' }, rec.seats[1]!, rec.seats[2]!], contactIds: [ID.C] });
+    await expect(r.b.games.resume(rec.id)).rejects.toThrow('no suspended game');
+    expect(view(r.b)).toBeNull();
+  });
+
+  it('a game that is already over cannot be resumed, and a second game cannot be resumed beside a loaded one', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const id = only(r.a).id;
+    await r.a.games.leave();
+    await settle();
+    await expect(r.a.games.resume(id)).rejects.toThrow('no suspended game');
+    const r2 = await makeMeshRig();
+    await startMeshGame(r2);
+    const fresh = await restartSide(r2, 'A');
+    fresh.online.reachable = true;
+    await fresh.games.resume(only(fresh).id);
+    await expect(fresh.games.resume(only(fresh).id)).rejects.toThrow('another game is loaded');
+  });
+
+  it('"End game" on a suspended game of three: the record is over, and both contacts get END left with the moves', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const m0 = await play(r.a);
+    const fresh = await restartSide(r, 'A');
+    const id = only(fresh).id;
+    const sentBefore = signalsToOf(fresh, 'B', 'end').length;
+    await fresh.games.leave(id); // "End game" on the suspended game
+    await settle();
+    expect(only(fresh)).toMatchObject({ status: 'over', end: { reason: 'left' } });
+    const ends = (to: Name) => signalsToOf(fresh, to, 'end').slice(sentBefore).map((e) => (e.type === 'end' ? [e.kind, e.by, e.moves] : null));
+    expect(ends('B')).toEqual([['left', 0, [m0]]]);
+    expect(ends('C')).toEqual([['left', 0, [m0]]]);
+  });
+
+  it('the page that becomes a follower tab stops the game without writing an end: the record stays running, and the leader tab lists it', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.online.setConnection({ kind: 'follower' });
+    await settle();
+    expect(only(r.a)).toMatchObject({ status: 'running', end: null });
+    r.a.online.setConnection({ kind: 'online' });
+    await settle();
+    expect(r.a.games.view().suspended).toMatchObject([{ gameId: only(r.a).id }]);
+  });
+});
+

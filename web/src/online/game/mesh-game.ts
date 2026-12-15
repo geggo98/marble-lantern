@@ -7,18 +7,21 @@
  * (the budget of `room.open`); the decisions of the start sit in `mesh-start.ts` (the model's tables) and those of the topology in `mesh.ts`.
  * Rationale: the runner of one link keeps one session, one ACK queue and one peer in every function. A game of three people has two of each, so its state
  * is kept per link here, and all of its work goes through one chain, as the runner's does: signals and messages of all links are handled one at a time.
- * Limits (steps 3a and 3b of the spec, "Stages"): the game starts, plays its moves (the ACK queue per link, the held move, the duplicate rows, the sync window, the merge
- * with two peers, RESIGN and LEAVE from L - 2 to L + 2, the relayed END, the common position after a desync) and ends. The stored record of a game of three people (spec,
- * "Storage for three players", criterion 32) belongs to the next step: the game is put on the controller when it starts, and nothing is written to the store, so
- * `pendingHelp` lives in memory only. A game that ends is gone; no suspended game of three exists yet.
+ * Limits (steps 3a to 3c of the spec, "Stages"): the game starts, plays its moves (the ACK queue per link, the held move, the duplicate rows, the sync window, the merge
+ * with two peers, RESIGN and LEAVE from L - 2 to L + 2, the relayed END, the common position after a desync) and ends. Its record (spec, "Storage for three players") is
+ * written when the game starts, before each move is sent or acknowledged, after each merge, when `pendingHelp` rises and when the game ends; a game that stops without an end
+ * stays `running` and resumes (`resume`): only the links of this side start again (spec, Part E). A tab that is not the leader stops the game without an end (`silence`).
  */
-import { base64urlEncode } from '../../app/game-url';
+import { base64urlEncode, encodeMoves } from '../../app/game-url';
 import { IllegalMoveError } from '../../game/game';
 import type { GameController } from '../../game/game';
 import type { HelpLevel } from '../../game/hints-policy';
 import { moveLimit, variantKey, withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
 import type { Bytes, Clock } from '../contract.ts';
+import { contactIdsOf } from '../contacts/records.ts';
+import type { OnlineGameRecord, StoredEndReason, StoredSeat } from '../contacts/records.ts';
+import { encodeLevels } from './levels.ts';
 import { encodeMessage, parseMessage } from './codec.ts';
 import type { Ids } from './ids.ts';
 import {
@@ -34,7 +37,7 @@ import { canDeadline, canSendLinked, canStart, freshNode, onCancel, onEnd, onLin
 import type { StartNode } from './mesh-start.ts';
 import { NO_SEAT } from './types.ts';
 import type {
-  AppSignal, CancelReason, DeclineReason, DesyncCause, EndKind, GameMessage, GameView, LevelCode, LinkView, OnlineLike, OnlineVariant, OverDetail, OverReason, PeerSessionLike,
+  AppSignal, CancelReason, DeclineReason, DesyncCause, EndKind, GameMessage, GameStorePort, GameView, LevelCode, LinkView, OnlineLike, OnlineVariant, OverDetail, OverReason, PeerSessionLike,
   RejectCode, RelayLine, Seat, SeatChoice, SeatView, SendOutcome, SessionState, StoredLevel,
 } from './types.ts';
 
@@ -46,6 +49,12 @@ export interface MeshEnv {
   /** The `room.open` budget of this side, shared by every game and link: at most 4 in 60,000 ms. */
   budget: RoomBudget;
   rates: RateStamps;
+  /** The store of the games: the record of this game is written here. */
+  store: GameStorePort;
+  /** The list of the suspended games may have changed (a game ended or stopped). */
+  refreshSuspended(): void;
+  /** Retention after the write that ended a stored game. */
+  sweep(): void;
   /** One app signal to a contact; the sends to one contact go one after the other. */
   sendSignal(contactId: string, signal: AppSignal): Promise<SendOutcome>;
   /** The level that the guide level of the play screen shows. */
@@ -66,9 +75,12 @@ export interface MeshParams {
   peers: { seat: Seat; contactId: string; label: string }[];
   /** The start position: no move for a new game. */
   start: number[];
+  /** A suspended game that resumes: what its record holds (spec, "Storage for three players"); the game is `started` from its first moment. */
+  stored?: { moves: number[]; levels: StoredLevel[]; pendingHelp: LevelCode; createdAt: number };
 }
 
 type MPhase = 'challenging' | 'starting' | 'started' | 'over';
+const STORED_REASONS: ReadonlySet<string> = new Set(['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error']);
 
 interface MLink {
   seat: Seat;
@@ -175,8 +187,14 @@ export class MeshGame {
   #forcedAi = false;
   /** The level of each move of the history, 3 for the moves of the start position. */
   readonly #levels: StoredLevel[];
-  /** The highest help level since the last local move (spec, "The level of a move"); in memory only until the store step. */
+  /** The highest help level since the last local move (spec, "The level of a move"); stored with the game. */
   #pendingHelp: LevelCode = 0;
+  // the store: the record exists from the start of the game; `#confirmed` is what the store holds, for a controller that holds another game
+  #stored = false;
+  #createdAt = 0;
+  #confirmed: { moves: number[]; levels: StoredLevel[] } | null = null;
+  /** False when the write that ended the game hit the quota: the game is over and not saved. */
+  #saved = true;
   /** The history at the end, for the common position after a desync. */
   #finalMoves: number[] | null = null;
   /** The seat of the link on which this side found the violation that ended the game, or `null`. */
@@ -185,7 +203,7 @@ export class MeshGame {
   #fromEnd = false;
   readonly #opened = new WeakSet<PeerSessionLike>();
 
-  constructor(env: MeshEnv, p: MeshParams, phase: 'challenging' | 'starting') {
+  constructor(env: MeshEnv, p: MeshParams, phase: 'challenging' | 'starting' | 'started') {
     this.#env = env;
     this.gameId = p.gameId;
     this.idText = base64urlEncode(p.gameId);
@@ -194,7 +212,15 @@ export class MeshGame {
     this.hostSeat = p.hostSeat;
     this.localSeat = p.localSeat;
     this.#start = [...p.start];
-    this.#levels = this.#start.map((): StoredLevel => 3);
+    this.#levels = p.stored ? [...p.stored.levels] : this.#start.map((): StoredLevel => 3);
+    if (p.stored) {
+      // a game that resumes: it has started, and its record holds the history; the window of the next local move starts now, with the stored value (spec, "The level of a move")
+      this.#stored = true;
+      this.#createdAt = p.stored.createdAt;
+      this.#confirmed = { moves: [...p.stored.moves], levels: [...p.stored.levels] };
+      this.#pendingHelp = Math.max(p.stored.pendingHelp, this.#levelInForce()) as LevelCode;
+      this.#node = { phase: 'started', hello: [true, true, true], sent: [false, false, false], got: [true, true, true] };
+    }
     this.phase = phase;
     const plan = linkPlan(p.localSeat, p.hostSeat);
     this.#links = plan.map((l) => {
@@ -931,8 +957,14 @@ export class MeshGame {
     }
     if (this.#gone()) return;
     if (this.#env.controller.state.error) return this.#localError();
-    // the game starts here. Its record belongs to the store step (spec, criterion 32); nothing is written yet.
+    // the game starts here (rule 9), and its record is written before anything of it is played: a game that did not start leaves none. The window of the first local move starts now.
     this.#held = true;
+    this.#createdAt = this.#env.clock.now();
+    this.#pendingHelp = Math.max(this.#pendingHelp, this.#levelInForce()) as LevelCode;
+    this.#stored = true;
+    const w = await this.#persist('running');
+    if (this.#gone()) return;
+    if (w !== 'ok') return this.#localError();
     this.#node = { ...this.#node, phase: 'started' };
     this.phase = 'started';
     this.#untimer('start');
@@ -1013,6 +1045,8 @@ export class MeshGame {
         if (this.phase === 'over') return 'ended';
         this.#levels.push(rel.extension.levels[i]!);
       }
+      // what the merge added is stored before the SYNC is acknowledged
+      if ((await this.#store()) !== 'ok') return 'ended';
     }
     return 'ok';
   }
@@ -1085,21 +1119,27 @@ export class MeshGame {
   }
 
   /** The level in force changed: it goes to every link whose session has passed the peer's HELLO (at most one HELP per link in 1,000 ms; the latest level only). */
-  levelChanged(): void {
+  levelChanged(): Promise<void> {
     if (this.phase === 'over' || this.phase === 'challenging') {
       this.#env.emit();
-      return;
+      return Promise.resolve();
     }
     // the window of the next local move: the highest level in force since the previous one, so a switch back before the move does not hide it (spec, "The level of a move")
+    const before = this.#pendingHelp;
     this.#pendingHelp = Math.max(this.#pendingHelp, this.#levelInForce()) as LevelCode;
     for (const l of this.#links) this.#queueHelp(l);
     this.#env.emit();
+    // a raise is stored before the caller goes on: engine output may appear only after it
+    if (this.#pendingHelp === before || !this.#stored) return Promise.resolve();
+    return this.#serial(async () => {
+      if (this.phase !== 'over') await this.#store();
+    });
   }
 
-  continueFromHere(): void {
-    if (this.phase === 'over' || this.phase === 'challenging') return;
+  continueFromHere(): Promise<void> {
+    if (this.phase === 'over' || this.phase === 'challenging') return Promise.resolve();
     this.#forcedAi = true;
-    this.levelChanged();
+    return this.levelChanged();
   }
 
   #queueHelp(l: MLink): void {
@@ -1138,7 +1178,7 @@ export class MeshGame {
    * SYNC and the peer's ACK.
    */
   async playLocal(move: number): Promise<void> {
-    const ok = (): boolean => this.phase === 'started' && (this.#gamePhase() === 'playing' || this.#gamePhase() === 'waiting');
+    const ok = (): boolean => this.phase === 'started' && this.#held && (this.#gamePhase() === 'playing' || this.#gamePhase() === 'waiting');
     if (!ok()) throw new Error('no game to move in');
     return this.#serial(async () => {
       if (!ok()) throw new Error('no game to move in');
@@ -1153,6 +1193,7 @@ export class MeshGame {
       // the window of the next move starts with the level in force right after this one, not with `none`; "Continue from here" ends with the move
       this.#forcedAi = false;
       this.#pendingHelp = this.#levelInForce();
+      if ((await this.#store()) !== 'ok') return; // the move is stored before it is sent
       for (const l of this.#links) await this.#sendOwnMove(l, ply, move, level);
       for (const l of this.#links) this.#queueHelp(l); // the level in force may have fallen back with the move
       // no held MOVE can wait here: a MOVE is held only while the seat of the next ply is the third side's, and this side's seat was on turn
@@ -1212,6 +1253,7 @@ export class MeshGame {
     }
     if (this.phase === 'over') return 'ended';
     this.#levels.push(level);
+    if ((await this.#store()) !== 'ok') return 'ended'; // the move is stored before it is acknowledged
     await this.#send(l, s, { type: 'ack', n: c.state.history.length });
     return 'ok';
   }
@@ -1252,13 +1294,87 @@ export class MeshGame {
 
   /** The history of the game with one level per move: "not recorded" (3) for the moves of the start position. */
   #hist(): History {
-    const moves = this.#started() ? [...this.#env.controller.state.history] : [...this.#start];
+    // a controller that holds another game never gives the moves of this one: the store's copy does
+    const moves = this.#holds() ? [...this.#env.controller.state.history] : [...(this.#confirmed?.moves ?? this.#start)];
     return { moves, levels: this.#levels.slice(0, moves.length) };
   }
 
-  /** The controller holds this game: from its start until the end. */
-  #started(): boolean {
-    return this.#held;
+  /** The controller holds this game: it was put there at the start or the resume, and its seats and variant are still those of the game. */
+  #holds(): boolean {
+    if (!this.#held) return false;
+    const s = this.#env.controller.state;
+    const seats = this.#seats();
+    return s.seats.length === 3 && s.seats.every((x, i) => x === seats[i]) && variantKey(s.variant) === variantKey(meshVariant(this.variant));
+  }
+
+  // ---- the store ----
+
+  /** The history that the record holds: the controller's while it holds this game, else what the store has. `null` when there is none, or when the levels do not match the moves. */
+  #snapshot(): { moves: number[]; levels: StoredLevel[] } | null {
+    if (this.#holds()) {
+      const moves = [...this.#env.controller.state.history];
+      // one level per move: a history and its levels that differ in length are a bug of this side, never written
+      return this.#levels.length === moves.length ? { moves, levels: [...this.#levels] } : null;
+    }
+    return this.#confirmed === null ? null : { moves: [...this.#confirmed.moves], levels: [...this.#confirmed.levels] };
+  }
+
+  /**
+   * Writes the record of this game as it stands: every seat, the history with its levels, `pendingHelp`. `failed`: the store threw or hit the quota while the game runs;
+   * `refused`: it holds another running game or a changed one. A quota on the ending write leaves the game over and unsaved.
+   */
+  async #persist(status: 'running' | 'over', end: OnlineGameRecord['end'] = null): Promise<'ok' | 'refused' | 'failed'> {
+    const h = this.#snapshot();
+    if (h === null) return 'refused';
+    const seats = Array.from({ length: 3 }, (_, i): StoredSeat => {
+      if (i === this.localSeat) return { kind: 'local' };
+      const l = this.#linkOfSeat(i as Seat);
+      return { kind: 'contact', contactId: l.contactId, label: l.label };
+    });
+    const record: OnlineGameRecord = {
+      id: this.idText, role: this.role, players: 3, hostSeat: this.hostSeat, seats, contactIds: contactIdsOf(seats), variant: { ...this.variant },
+      kind: this.#start.length === 0 ? 'new' : 'continued', startPly: this.#start.length, moves: encodeMoves(h.moves), help: encodeLevels(h.levels),
+      pendingHelp: this.#pendingHelp, status, end, createdAt: this.#createdAt, updatedAt: this.#env.clock.now(),
+    };
+    try {
+      const r = await this.#env.store.putGame(record);
+      if (r === 'quota') {
+        if (status === 'over') {
+          this.#saved = false;
+          return 'ok';
+        }
+        return 'failed';
+      }
+      if (r !== 'stored') return 'refused';
+      this.#confirmed = h;
+      return 'ok';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  /** Writes the running record after a change and acts on the answer: a store that fails ends the game as `local-error`, one that refuses stops it (the record stays `running`). */
+  async #store(): Promise<'ok' | 'ended'> {
+    if (!this.#stored) return 'ok';
+    const w = await this.#persist('running');
+    if (this.phase === 'over') return 'ended';
+    if (w === 'failed') {
+      await this.#localError();
+      return 'ended';
+    }
+    if (w === 'refused') {
+      this.#stop();
+      return 'ended';
+    }
+    return 'ok';
+  }
+
+  /** The game stops and stays `running` in the store: a suspended game. */
+  #stop(): void {
+    if (this.phase === 'over') return;
+    this.silence();
+    this.#env.refreshSuspended();
+    this.#env.emit();
   }
 
   #boardOver(): boolean {
@@ -1328,6 +1444,7 @@ export class MeshGame {
     if (this.phase === 'over') return;
     const c = this.#env.controller;
     const wasStarted = this.#held;
+    const wasStored = this.#stored;
     const sessions = this.#links.map((l) => ({ l, s: l.session, sent: l.syncSent }));
     this.#finalMoves = [...this.#hist().moves]; // the common position of a desync is a prefix of it
     this.phase = 'over';
@@ -1370,7 +1487,11 @@ export class MeshGame {
       }
     }
     for (const c of spec.cancel ?? []) for (const to of c.to) work.push(this.#env.sendSignal(to, { type: 'cancel', gameId: this.gameId, reason: c.reason }));
+    // the record of a game that started ends with the reason of the end; a game that never started has none
+    if (wasStored && STORED_REASONS.has(spec.reason)) work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now() }));
     await Promise.all(work);
+    this.#env.refreshSuspended();
+    if (wasStored) this.#env.sweep();
     this.#env.emit();
   }
 
@@ -1390,6 +1511,35 @@ export class MeshGame {
         /* over already */
       }
     }
+  }
+
+  // ---- resume ----
+
+  /**
+   * "Resume" of a suspended game (spec, Part E): the stored history goes on the controller, every link waits, and only the links that this side starts begin again. The host and
+   * the lead guest attempt their links at once; any other link sends RETRY, as a guest does to its host. The SYNC of each new session settles the histories.
+   */
+  async resume(): Promise<void> {
+    const c = this.#env.controller;
+    try {
+      await c.loadGame([...this.#confirmed!.moves], { seats: this.#seats(), variant: meshVariant(this.variant) });
+    } catch {
+      return this.#localError(); // the controller keeps the game it had; the record and END carry the stored moves
+    }
+    if (this.#gone()) return;
+    this.#held = true;
+    if (c.state.error) return this.#localError();
+    for (const l of this.#links) this.#linkDown(l, 'lost', true, null);
+    this.#env.emit();
+    for (const l of this.#links) {
+      if (l.initiator) void this.#attempt(l, 'first');
+      else this.#sendRetry(l);
+    }
+  }
+
+  /** The names of the contacts changed: the next write holds the current name of each seat (spec, "Storage for three players", forward only: a label may change). */
+  contactsChanged(contacts: readonly { id: string; name: string }[]): void {
+    for (const l of this.#links) l.label = contacts.find((c) => c.id === l.contactId)?.name ?? l.label;
   }
 
   // ---- "Reconnect" and "Rebuild connection" ----
@@ -1486,7 +1636,7 @@ export class MeshGame {
       case 'challenging':
         return { ...base, phase: 'challenging', answerBy: this.#sentAt + ANSWER_WINDOW_MS };
       case 'over':
-        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: false, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
+        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: this.#saved, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
       default: {
         const phase = meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
         if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#links.find((l) => l.relayBusy !== null)?.relayBusy ?? null };

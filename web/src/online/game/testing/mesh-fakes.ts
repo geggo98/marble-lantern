@@ -210,10 +210,8 @@ export interface MeshRig {
   c: MeshSide;
 }
 
-async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: number, knows: Name[]): Promise<MeshSide> {
-  const online = new MeshOnline(clock, name, net);
-  net.nodes.set(name, online);
-  const store = new MemoryStore(FP[name], [...knows.map((k) => ({ id: ID[k], fp: FP[k], name: `Contact ${k}` })), { id: ID.D, fp: FP.D, name: 'Contact D' }]);
+/** A P5 instance with its own controller and engine on a P4 instance and a store. */
+async function attachSide(name: Name, online: MeshOnline, store: MemoryStore, clock: FakeClock, seed: number): Promise<MeshSide> {
   const { controller, engine } = await makeController();
   const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
   const checkPosition = vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>(async () => 'playable');
@@ -223,6 +221,27 @@ async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: nu
   const side: MeshSide = { name, online, store, controller, engine, games, ids, ensureVariant, checkPosition, views: [], id: (of) => ID[of] };
   games.subscribe((v) => side.views.push(v));
   return side;
+}
+
+async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: number, knows: Name[]): Promise<MeshSide> {
+  const online = new MeshOnline(clock, name, net);
+  net.nodes.set(name, online);
+  const store = new MemoryStore(FP[name], [...knows.map((k) => ({ id: ID[k], fp: FP[k], name: `Contact ${k}` })), { id: ID.D, fp: FP.D, name: 'Contact D' }]);
+  return attachSide(name, online, store, clock, seed);
+}
+
+/**
+ * The page of a side is closed and opened again: its P5 instance stops (the sessions end as when a browser dies), and a new instance with a new controller and engine starts on the
+ * same P4 instance and the same store, which is all that survives a reload. The rig holds the new side from then on.
+ */
+export async function restartSide(r: MeshRig, name: Name, seed = 9): Promise<MeshSide> {
+  const key = name.toLowerCase() as 'a' | 'b' | 'c';
+  const old = r[key];
+  for (const l of [...r.net.links]) if ((l.from === name || l.to === name) && (l.initiator.isLive || l.responder.isLive)) l.drop();
+  old.games.shutdown();
+  const fresh = await attachSide(name, old.online, old.store, r.clock, seed);
+  r[key] = fresh;
+  return fresh;
 }
 
 /** Three sides that are contacts of each other, over one fake clock. */
