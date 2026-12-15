@@ -13,8 +13,11 @@
  */
 import type { GameMessage, OverDetail, RejectCode, StoredLevel } from './types.ts';
 
-/** The side that owns each seat: `owner[seat]` is 0 for the host and 1 for the guest. The host owns the AI seat (spec, "Terms": seat owner). */
-export type SeatOwners = readonly (0 | 1)[];
+/**
+ * The side that owns each seat: `owner[seat]` is 0 for the host and 1 for the guest, and the host owns the AI seat (spec, "Terms": seat owner). In a game of three
+ * people the sides are the seats' players: side 0, 1 and 2 (the model's `Mesh`).
+ */
+export type SeatOwners = readonly (0 | 1 | 2)[];
 
 /** The history of a game: the moves, and the level of each move (`3` for a move of a start position). Both have one entry per ply. */
 export interface History {
@@ -87,7 +90,7 @@ export function moveVerdict(c: {
   level: StoredLevel;
   local: History;
   owner: SeatOwners;
-  peer: 0 | 1;
+  peer: 0 | 1 | 2;
   aiSeat: number;
   ackQueueLength: number;
 }): MoveVerdict {
@@ -109,7 +112,7 @@ export function moveVerdict(c: {
  * side owns is a conflict (a side stores each move of its own seats before it sends it; the host owns the AI seat), and a move of the AI seat whose
  * level is not `ai` is a protocol violation. The legality of the move is for the controller.
  */
-export function entryVerdict(c: { ply: number; level: StoredLevel; owner: SeatOwners; me: 0 | 1; aiSeat: number }): 'ok' | 'conflict' | 'protocol' {
+export function entryVerdict(c: { ply: number; level: StoredLevel; owner: SeatOwners; me: 0 | 1 | 2; aiSeat: number }): 'ok' | 'conflict' | 'protocol' {
   const seat = seatOfPly(c.owner, c.ply);
   if (c.owner[seat] === c.me) return 'conflict';
   if (seat === c.aiSeat && c.level !== 2) return 'protocol';
@@ -168,4 +171,62 @@ export function confirmedPly(c: { start: number; length: number; owner: SeatOwne
 /** The common ply: the smallest confirmed ply over all co-players. */
 export function commonPly(confirmed: readonly number[]): number {
   return Math.min(...confirmed);
+}
+
+// ---- games of three people ----
+
+export type MeshMoveVerdict = MoveVerdict | { kind: 'hold' } | { kind: 'held-copy' };
+
+/**
+ * The MOVE table of a game of three people, by the first matching row (`OnMove` of Node.dfy with `FixedRules(Mesh)`: the duplicate rows, no row 3, the held move and
+ * the copy of the held move). `held` is the MOVE that this link holds, one ply early.
+ */
+export function meshMoveVerdict(c: {
+  ply: number; move: number; level: StoredLevel; local: History; owner: SeatOwners; me: 0 | 1 | 2; peer: 0 | 1 | 2; held: { ply: number; move: number; level: StoredLevel } | null;
+}): MeshMoveVerdict {
+  const length = c.local.moves.length;
+  // rows 1 and 2: a ply that this side has, owned by the peer: the same move and level are a copy, anything else a conflict
+  if (c.ply < length && c.owner[seatOfPly(c.owner, c.ply)] === c.peer) {
+    return c.local.moves[c.ply] === c.move && c.local.levels[c.ply] === c.level ? { kind: 'copy', ack: c.ply + 1 } : reject('conflict');
+  }
+  // no row 3: the ACK queue of this link may hold a ply while the peer has learned this side's move from the third side (finding F2)
+  const h = c.held;
+  if (h !== null && h.ply === c.ply && h.move === c.move && h.level === c.level) return { kind: 'held-copy' }; // a copy of the held MOVE changes nothing (finding F5)
+  // one ply early: the third seat's ply is missing, and the ply of this MOVE is the peer's
+  if (c.ply === length + 1 && isThird(c.owner, c.me, c.peer, length) && c.owner[seatOfPly(c.owner, c.ply)] === c.peer && h === null) return { kind: 'hold' };
+  if (c.ply !== length) return reject('wrong-ply');
+  if (c.owner[seatOfPly(c.owner, length)] !== c.peer) return reject('not-your-turn');
+  return { kind: 'apply' };
+}
+
+/** Whether the seat of `ply` belongs to the third side: neither this side nor the peer of the link. */
+const isThird = (owner: SeatOwners, me: 0 | 1 | 2, peer: 0 | 1 | 2, ply: number): boolean => owner[seatOfPly(owner, ply)] !== me && owner[seatOfPly(owner, ply)] !== peer;
+
+export type MeshAckVerdict = AckVerdict | { kind: 'close' };
+
+/** The ACK of a peer in a game of three people (`OnAck` of Node.dfy with `FixedRules(Mesh)`): the sync window accepts a third-seat ply of tolerance and a wrong n closes the session. */
+export function meshAckVerdict(c: { phase: 'after-sync' | 'playing'; n: number; mergedLen: number; hiAck: number; queue: readonly number[]; owner: SeatOwners; me: 0 | 1 | 2; peer: 0 | 1 | 2 }): MeshAckVerdict {
+  if (c.phase === 'after-sync') {
+    // this side's length right after the merge, one higher (the third side's ply is in flight on the other link) or one lower (it came in by a SYNC of the third side)
+    const m = c.mergedLen;
+    const ok = c.n === m || (c.n === m + 1 && isThird(c.owner, c.me, c.peer, m)) || (m > 0 && c.n === m - 1 && isThird(c.owner, c.me, c.peer, c.n));
+    return { kind: ok ? 'settled' : 'close' };
+  }
+  return ackVerdict({ phase: 'playing', n: c.n, mergedLen: c.mergedLen, hiAck: c.hiAck, queue: c.queue });
+}
+
+export type HeldVerdict = { kind: 'keep' } | { kind: 'ack'; n: number } | { kind: 'apply' } | { kind: 'reject'; code: RejectCode; detail: OverDetail };
+
+/**
+ * The held MOVE after this side's history grew, by a MOVE or a merge on another link (`Release` of Node.dfy): a ply below the length is compared like a duplicate, the
+ * ply at the length goes through the rows that follow the held row, and one ahead of the length stays held. Whether an `apply` is legal is for the controller.
+ */
+export function heldVerdict(c: { held: { ply: number; move: number; level: StoredLevel }; local: History; owner: SeatOwners; peer: 0 | 1 | 2 }): HeldVerdict {
+  const length = c.local.moves.length;
+  const h = c.held;
+  if (h.ply < length) {
+    return c.local.moves[h.ply] === h.move && c.local.levels[h.ply] === h.level ? { kind: 'ack', n: h.ply + 1 } : { kind: 'reject', code: 'conflict', detail: 'conflict' };
+  }
+  if (h.ply === length) return c.owner[seatOfPly(c.owner, h.ply)] !== c.peer ? { kind: 'reject', code: 'not-your-turn', detail: 'not-your-turn' } : { kind: 'apply' };
+  return { kind: 'keep' };
 }
