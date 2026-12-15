@@ -28,6 +28,13 @@ export interface Fault {
   /** What the fault does on the wire and which real-world case it stands for. */
   meaning: string;
   layer: 'netem' | 'toxiproxy' | 'page';
+  /**
+   * What the scenario has to show beyond the two standard tests ("no silent divergence", "recovers and plays on"):
+   * `no-double-processing`  both histories are equal and their length equals the number of moves the players played, and the fault really sent copies;
+   * `desync-restart`       the game ends with `desync` on both sides, and a new game starts from the common position and plays on. The two standard tests do
+   *                        not apply to such a fault (a desynced game does not recover), so only its own test runs.
+   */
+  proves?: 'no-double-processing' | 'desync-restart';
   /** How long the fault stays on while the players keep playing. */
   windowMs: number;
   start(ctx: FaultContext): Promise<void>;
@@ -48,6 +55,9 @@ const netemOnAll = (name: string, profile: string, meaning: string, windowMs = 3
     for (const p of ctx.players) ctx.log(`${p}: ${await ctx.netem[p]!.clear()}`);
   },
 });
+
+/** `forced-desync` forges its move once this many plies stand on both sides. */
+const MIN_PLIES_BEFORE_FORGERY = 6;
 
 /** The flapping loop of `flap`, one per started fault. */
 let flapping: { stop: () => Promise<void> } | null = null;
@@ -150,9 +160,10 @@ export const R13_FAULTS: Fault[] = [
     name: 'app-retry',
     meaning:
       'The host sends every game message twice for 10 s: the retry of a side that rebuilt its connection and does not know what arrived (R13). ' +
-      'Today a copy of a MOVE is a protocol violation; R13 makes a copy harmless.',
+      'A copy has to change nothing: the guest answers it with its ACK again and the game goes on.',
     layer: 'page',
     windowMs: 10_000,
+    proves: 'no-double-processing',
     async start(ctx) {
       await ctx.pages[ctx.victim]!.setCopies(2);
     },
@@ -169,22 +180,123 @@ export const R13_FAULTS: Fault[] = [
     windowMs: 10_000,
     async start(ctx) {
       ctx.log(`${ctx.victim}: ${await ctx.netem[ctx.victim]!.apply('blackhole')}`);
-      const g = ctx.pages[ctx.victim]!;
       await sleep(1_000);
-      const clickAt = await g.now();
-      await g.reconnect();
-      ctx.log(`${ctx.victim}: clicked "Rebuild connection" (page time ${clickAt} ms)`);
-      await sleep(5_000);
-      const after = (await g.events()).filter((e) => e.kind === 'game' && e.at >= clickAt);
-      const left = after.find((e) => !e.text.startsWith('playing'));
-      ctx.facts.leftPlaying = left ? `yes: "${left.text}" at +${left.at - clickAt} ms` : `no: ${after.length} game events after the click, all in playing`;
-      ctx.log(`rebuild check: ${ctx.facts.leftPlaying}`);
+      await clickRebuild(ctx);
     },
     async stop(ctx) {
       ctx.log(`${ctx.victim}: ${await ctx.netem[ctx.victim]!.clear()}`);
     },
   },
+  {
+    name: 'blackhole-10s+unconfirmed+rebuild',
+    meaning:
+      'blackhole-10s on one player; the click on "Rebuild connection" waits until one side has made a move that the other side did not receive (an unconfirmed move), ' +
+      'and then replaces the session while the blackhole lasts (R13, spec item 43 and 49). After the window the new session\'s SYNC has to bring that move to the other side exactly once.',
+    layer: 'netem',
+    proves: 'no-double-processing',
+    windowMs: 10_000,
+    async start(ctx) {
+      ctx.log(`${ctx.victim}: ${await ctx.netem[ctx.victim]!.apply('blackhole')}`);
+      // the players keep playing (the runner drives them); the first move after the blackhole starts stays on its side, so the two histories differ in length
+      const [a, b] = ctx.players.map((p) => ctx.pages[p]!) as [Remote, Remote];
+      const t0 = Date.now();
+      let la = 0;
+      let lb = 0;
+      const differ = async (): Promise<boolean> => {
+        [la, lb] = [(await a.history()).length, (await b.history()).length];
+        return la !== lb;
+      };
+      while (Date.now() - t0 < 7_000) {
+        if (await differ()) {
+          // the move may only be in flight: it counts as unconfirmed when the sides still differ 1 s later (the blackhole holds it back)
+          await sleep(1_000);
+          if (await differ()) break;
+        }
+        await sleep(200);
+      }
+      const ahead = la > lb ? ctx.players[0] : lb > la ? ctx.players[1] : null;
+      ctx.facts.unconfirmedBeforeClick =
+        ahead === null ? `no: both sides hold ${la} plies after ${Date.now() - t0} ms` : `yes: ${ahead} is ahead (${ctx.players[0]} ${la} plies, ${ctx.players[1]} ${lb} plies), seen after ${Date.now() - t0} ms`;
+      ctx.log(`unconfirmed check: ${ctx.facts.unconfirmedBeforeClick}`);
+      await clickRebuild(ctx);
+    },
+    async stop(ctx) {
+      ctx.log(`${ctx.victim}: ${await ctx.netem[ctx.victim]!.clear()}`);
+    },
+  },
+  {
+    name: 'duplicate-20',
+    meaning:
+      'Both sides send every 5th game message twice for 20 s (20 % copies at the application layer, a retry that did not know what arrived). Unlike `dup-20`, which TCP hides, ' +
+      'the receiver sees these copies. Every copy must change nothing: the histories end equal and as long as the number of moves played (R13).',
+    layer: 'page',
+    proves: 'no-double-processing',
+    windowMs: 20_000,
+    async start(ctx) {
+      for (const p of ctx.players) await ctx.pages[p]!.setDuplicateEvery(5);
+    },
+    async stop(ctx) {
+      for (const p of ctx.players) await ctx.pages[p]!.setDuplicateEvery(0);
+    },
+  },
+  {
+    name: 'forced-desync',
+    meaning:
+      'A test build forces a desync: the host plays a move and then sends a second MOVE for the same ply with another move (two contents for one ply). The guest answers REJECT `conflict`, ' +
+      'both sides end with `desync`, and a new game from the common position (the longest history that every honest side confirmed) has to start and play on (R14).',
+    layer: 'page',
+    proves: 'desync-restart',
+    windowMs: 12_000,
+    async start(ctx) {
+      const host = ctx.pages[ctx.victim]!;
+      const others = ctx.players.filter((p) => p !== ctx.victim).map((p) => ctx.pages[p]!);
+      const t0 = Date.now();
+      // first a game with some history, so that the common position is not the start of the game
+      while ((await host.history()).length < MIN_PLIES_BEFORE_FORGERY) {
+        if (Date.now() - t0 > 60_000) throw new Error(`forced-desync: fewer than ${MIN_PLIES_BEFORE_FORGERY} plies after 60 s`);
+        await sleep(250);
+      }
+      await host.hold(true); // the host plays no move of its own; the guest keeps playing until it is the host's turn
+      let quietSince = 0;
+      for (;;) {
+        const v = (await host.view()) as { game: { phase: string; turn?: string } | null };
+        const hs = await Promise.all([host, ...others].map((g) => g.history()));
+        const equal = hs.every((h) => h.length === hs[0]!.length && h.every((m, i) => m === hs[0]![i]));
+        if (v.game?.phase === 'playing' && v.game.turn === 'local' && equal) {
+          if (quietSince === 0) quietSince = Date.now();
+          if (Date.now() - quietSince >= 1_500) break; // equal for 1.5 s on the host's turn: the last move is confirmed
+        } else quietSince = 0;
+        if (Date.now() - t0 > 30_000) throw new Error('forced-desync: the host was not on turn with equal histories within 30 s');
+        await sleep(250);
+      }
+      // the guest must not answer with a move of its own before it sees the conflict: that would add a ply that the host has not confirmed, and the two sides
+      // would compute different common plies (the spec allows that, "Confirmed ply and common position", Limits; this scenario wants the case without a lost ACK)
+      for (const g of others) await g.hold(true);
+      const forged = await host.playForged();
+      if (forged === null) throw new Error('forced-desync: the host could not play a forged move');
+      ctx.facts.forgedPly = String(forged.ply);
+      ctx.facts.genuineMove = String(forged.genuine);
+      ctx.facts.forgedMove = String(forged.forged);
+      ctx.log(`${ctx.victim}: played move ${forged.genuine} at ply ${forged.ply} and sent move ${forged.forged} for the same ply`);
+    },
+    async stop(ctx) {
+      for (const p of ctx.players) await ctx.pages[p]!.hold(false);
+    },
+  },
 ];
+
+/** The click of the victim on "Rebuild connection" (R13) and the check, 5 s later, whether the game left `playing`. Fact `leftPlaying`. */
+async function clickRebuild(ctx: FaultContext): Promise<void> {
+  const g = ctx.pages[ctx.victim]!;
+  const clickAt = await g.now();
+  await g.rebuild();
+  ctx.log(`${ctx.victim}: clicked "Rebuild connection" (page time ${clickAt} ms)`);
+  await sleep(5_000);
+  const after = (await g.events()).filter((e) => e.kind === 'game' && e.at >= clickAt);
+  const left = after.find((e) => !e.text.startsWith('playing'));
+  ctx.facts.leftPlaying = left ? `yes: "${left.text}" at +${left.at - clickAt} ms` : `no: ${after.length} game events after the click, all in playing`;
+  ctx.log(`rebuild check: ${ctx.facts.leftPlaying}`);
+}
 
 export const ALL_FAULTS: Fault[] = [...FAULTS, ...R13_FAULTS];
 

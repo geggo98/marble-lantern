@@ -1,6 +1,6 @@
 # Fault-injection suite for the online mode
 
-**TL;DR:** This suite runs the real signalling Worker (`signal/`, relay mode `ws`, under `wrangler dev`) and the built web app in Docker. It drives two Chromium players through pairing and an online game, and degrades the network between them with named faults. Run `test/fault-injection/run.zsh smoke` for a three-minute check after the first image build. It exits 0 when every test behaves as `test/fault-injection/controller/expected-failures.json` lists it. Two smoke tests fail today on purpose. They cover the R13 slice (a retry is harmless, "Rebuild connection" works in every live phase), which does not exist yet. Limits: Chromium on Linux only, two players, a fake engine, no WebKit and no iPhone.
+**TL;DR:** This suite runs the real signalling Worker (`signal/`, relay mode `ws`, under `wrangler dev`) and the built web app in Docker. It drives two Chromium players through pairing and an online game, and degrades the network between them with named faults. Run `test/fault-injection/run.zsh smoke` for a three-minute check after the first image build. It exits 0 when every test behaves as `test/fault-injection/controller/expected-failures.json` lists it. That list is empty since 2026-12-15: the R13 slice (a retry is harmless, "Rebuild connection" works in every live phase) and the R14 slice (a desynced game restarts from the common position) exist, and every scenario passes. Limits: Chromium on Linux only, two players, a fake engine, no WebKit and no iPhone.
 
 ## What the suite does
 
@@ -38,8 +38,8 @@ Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to us
 | `up [--three]` | Builds the images if needed and starts signal, web, toxiproxy, and players a and b (c with `--three`). |
 | `down` | Removes every container and network of the stack. |
 | `build` | Builds the images only. |
-| `smoke` | Runs the smoke scenarios (2.8 minutes of tests on 2026-12-15); starts the stack if it is not up. |
-| `all` | Runs every scenario (9.6 minutes on 2026-12-15). |
+| `smoke` | Runs the smoke scenarios (3.0 minutes of tests on 2026-12-15); starts the stack if it is not up. |
+| `all` | Runs every scenario (9.6 minutes on 2026-12-15, before `blackhole-10s+unconfirmed+rebuild`, `duplicate-20` and `forced-desync` were added). |
 | `scenario NAME...` | Runs the named faults only. |
 | `netem a\|b\|c apply PROFILE`, `clear`, `show`, `profiles` | Sets a netem profile by hand on one player, for example `run.zsh netem a apply lossy-5`. |
 | `status` | Shows the containers. |
@@ -69,6 +69,9 @@ Each fault has a window. The players keep playing during it; the controller clea
 | `asym` | toxiproxy, victim | What the player sends never reaches the service; the service can still reach the player. | A one-way firewall rule. | 15 s |
 | `app-retry` | page, victim | The host sends every game message twice. | The retry of a side that rebuilt its connection and does not know what arrived (R13). | 10 s |
 | `blackhole-10s+rebuild` | netem, victim | `blackhole-10s`, and 1 s into it the victim clicks "Rebuild connection" while the game is in `playing`. | A player who sees a move stay unconfirmed (R13). | 10 s |
+| `blackhole-10s+unconfirmed+rebuild` | netem, victim | `blackhole-10s`; the victim clicks "Rebuild connection" only after one side holds a move that the other side does not, and the difference has lasted 1 s. | The same case with the unconfirmed move proven, not assumed (R13, spec items 43 and 49). | 10 s |
+| `duplicate-20` | page, both players | Each side sends every 5th game message twice. The receiver sees these copies; TCP does not hide them, unlike `dup-20`. | Retries of both sides that do not know what arrived (R13). | 20 s |
+| `forced-desync` | page, victim | A test build of the host plays a move and then sends a second MOVE for the same ply with another move. | A peer that changes a move it has sent (R14). | 12 s and more |
 
 The netem profile `corrupt-1` (1 % corrupted packets) exists in the helper but no scenario uses it: TCP's checksum drops a corrupted segment, so it behaves like `lossy-5`. Run it by hand with `run.zsh netem a apply corrupt-1`.
 
@@ -81,18 +84,32 @@ For every fault, `scenarios.spec.ts` runs one game and makes two assertions:
 
 Four more tests belong to every run. One checks that the production build is served with the signal URL in its content security policy. One checks the pairing, which runs once before the scenarios. One plays a game without a fault (`baseline`). One checks that `expected-failures.json` names only existing tests. Smoke runs `lossy-5`, `blackhole-10s`, `app-retry` and `blackhole-10s+rebuild`. `all` runs every fault.
 
+Four faults carry more tests or other tests than these two:
+
+- **`no double processing`** (`app-retry`, `duplicate-20`, `blackhole-10s+unconfirmed+rebuild`): both histories are equal, the game reached its 8 plies, and the histories are exactly as long as the number of moves the players played. The controller counts each move that `playOne` returned. A copy that the receiver processed would add a ply; a move lost in a rebuild would remove one. For the two faults of the layer `page` the test also needs copies sent: at least 1 for `app-retry`, at least 3 for `duplicate-20`. Without that, a run that sent nothing would pass.
+- **`blackhole-10s+rebuild` and `blackhole-10s+unconfirmed+rebuild: the click replaces the session at once`**: the game leaves `playing` within 5 s of the click. The second one also needs the fact `unconfirmedBeforeClick` to start with `yes`.
+- **`forced-desync: desync on both sides, restart from the common position`** replaces the two standard tests, because a desynced game does not recover. The game messages are MOVE (a move), ACK (the receipt of a move) and REJECT (the refusal of a message, with a code).
+  - The host waits for 6 plies on both sides, then for its own turn with equal histories for 1.5 s.
+  - It plays its first legal move and sends its second legal move for the same ply. The harness holds the guest back from playing, so the guest cannot answer with a move of its own before the REJECT.
+  - Expected, per the spec ("Confirmed ply and common position"): both sides end over with `desync`, cause `conflict`. Both histories have the length L + 1, where L is the ply of the forged move, because both sides confirmed the genuine move and the forged one never entered a history. `commonPly` and the restart offer equal L + 1 on both sides.
+  - The host then challenges from its offer and the guest accepts. The new game starts with the common position and plays on for at least 4 more plies, with equal histories. The old record stays `over` with `desync`, and the new game is one more record.
+
 ### Expected failures
 
-`test/fault-injection/controller/expected-failures.json` lists the tests that fail until the R13/R14 slice exists ([the spec](../../docs/plans/2026-12-14-online-help-and-three-players.spec.md), "Retries and restart"). Each entry has the test title, the reason with the measurement, and what has to exist before it can pass. At commit `3efa728`, measured on 2026-12-15:
+`test/fault-injection/controller/expected-failures.json` lists the tests that fail because a feature does not exist yet. It is empty since 2026-12-15. Each entry has the test title, the reason with the measurement, and what has to exist before the test can pass.
 
-| Test | Why it fails today |
+The two entries that waited for the R13/R14 slice left the list on 2026-12-15, after the step-1 commits (the last one is `8a6be08`):
+
+| Test | What happened |
 |---|---|
-| `app-retry: recovers and plays on` | A copy of a MOVE ends the game: the guest rejects it with `wrong-ply` and both sides end with `desync` after 3 plies. R13 asks that a copy is harmless; R14 asks that a desynced game continues from the common position. |
-| `blackhole-10s+rebuild: the click replaces the session at once` | `reconnect()` in `web/src/online/game/runner.ts` returns early in the phases `playing` and `syncing`, so the click changes nothing. R13 asks for the control in every live phase. |
+| `app-retry: recovers and plays on` | It passed without a change to the harness. The guest now answers a copy of a MOVE with its ACK again, and the game ends with 10 plies equal on both sides. |
+| `blackhole-10s+rebuild: the click replaces the session at once` | It failed at first because of the harness, not the code: the harness page called `reconnect()`, the P5 control, which returns early in `playing`. With `rebuild()`, the R13 control, the game leaves `playing` for `waiting-for-opponent` within 5 ms of the click. |
 
 A listed test runs under `test.fail()`. The summary shows it as `EXPECTED-FAIL` with the reason. When it starts to pass, the run turns red (`UNEXPECTED-PASS`) until someone deletes the entry. No test is skipped to hide a failure.
 
-The other nine faults all pass today. The online game survives every wire-level fault of this list. The dropped connection becomes `waiting-for-opponent` (cause `lost`), the new session's SYNC message (the synchronisation message that carries the whole move history) merges the histories, and play goes on. The suite measured this on 2026-12-15 over the `ws` relay path. No game between the containers used the direct WebRTC path, because the containers share no network.
+The suite measured the wire-level faults on 2026-12-15 over the `ws` relay path. The dropped connection becomes `waiting-for-opponent` (cause `lost`), the new session's SYNC message (the synchronisation message that carries the whole move history) merges the histories, and play goes on. No game between the containers used the direct WebRTC path, because the containers share no network.
+
+**Check that the copy tests can fail.** On 2026-12-15 the line in `moveVerdict` (`web/src/online/game/match.ts`) that answers a copy of a MOVE with an ACK was temporarily changed to the behaviour before R13, a REJECT `wrong-ply`. `app-retry: recovers and plays on` then failed with `A over(desync/peer-reported), 3 plies; B over(desync/wrong-ply), 3 plies`, and `duplicate-20: recovers and plays on` failed with `7 plies` in the same states. The change was reverted. The tests `forced-desync` and `blackhole-10s+unconfirmed+rebuild` have no such check.
 
 ### Three players
 
@@ -104,7 +121,7 @@ The other nine faults all pass today. The online game survives every wire-level 
 2. For a netem fault, add a profile to `PROFILE` in `netem.zsh` and a line `netemOnAll('name', 'profile', 'meaning')` to `FAULTS`.
 3. For another fault, add an object to `FAULTS` with `name`, `meaning`, `layer`, `windowMs`, `start(ctx)` and `stop(ctx)`. `ctx` gives the toxiproxy client (`ctx.toxi`), the netem agents (`ctx.netem`), the harness pages (`ctx.pages`), the victim, and `ctx.facts` for measurements. `stop` must undo everything `start` did, also when `start` failed.
 4. Run `run.zsh scenario name`. The controller sources are mounted, so no rebuild is needed; a change to `netem.zsh` needs none either. A change to `test/fault-injection/harness/game.ts` needs `run.zsh up` (it rebuilds the web image).
-5. If the new test fails for a known reason, add an entry to `test/fault-injection/controller/expected-failures.json`. Give the measurement and what must exist before the test can pass. Add the fault to `SMOKE_FAULTS` in `scenarios.spec.ts` only if it must run in the three-minute check.
+5. If the new test fails for a known reason, add an entry to `test/fault-injection/controller/expected-failures.json`. Give the measurement and what must exist before the test can pass. Add the fault to `SMOKE_FAULTS` in `scenarios.spec.ts` only if it must run in the three-minute check. A fault can set `proves` (`no-double-processing` or `desync-restart`) to get the extra test above. For a fault of the layer `page`, the harness page offers `setCopies`, `setDuplicateEvery`, `hold` (stops `playOne` of that side), `playForged` and `rebuild`.
 
 ## How it works, and why
 

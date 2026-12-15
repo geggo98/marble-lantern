@@ -1,15 +1,4 @@
 {
-  "comment": "Tests that are expected to FAIL until the R13/R14 slice exists (docs/plans/2026-12-14-online-help-and-three-players.spec.md: R13 retries are never processed twice and a connection can be rebuilt at any time; R14 a desynced game is restartable from the common position). A listed test runs with test.fail(): it is reported as EXPECTED-FAIL while it fails and as UNEXPECTED-PASS (a red run) once it passes, so the entry must then be deleted. An entry names a test exactly as its title reads in scenarios.spec.ts.",
-  "entries": [
-    {
-      "test": "app-retry: recovers and plays on",
-      "reason": "Measured on 2026-12-15 at commit 3efa728 (results/<run>/app-retry.json): when the host sends every game message twice, the guest answers REJECT wrong-ply and both sides end the game with desync after 3 plies (A over(desync/peer-reported), B over(desync/wrong-ply)). The P5 rules treat a copy of a MOVE as a protocol violation. R13 says a copy gets its ACK again or changes nothing, and R14 says a desynced game can continue from the common position.",
-      "until": "R13 slice (a copy is harmless) and R14 (restart from the common position)"
-    },
-    {
-      "test": "blackhole-10s+rebuild: the click replaces the session at once",
-      "reason": "Measured on 2026-12-15 at commit 3efa728: one second into a blackhole the host clicks \"Rebuild connection\" (`reconnect()` of the game layer) and the game shows 0 state changes within 5 s. In web/src/online/game/runner.ts the call returns early in the phases playing and syncing (`if (g.phase === 'playing' || g.phase === 'syncing') return;`); only waiting-for-opponent reacts. R13 asks for the control in every live phase.",
-      "until": "R13 slice (Rebuild connection in every live phase)"
-    }
-  ]
+  "comment": "Tests that are expected to FAIL because a feature does not exist yet. Empty since 2026-12-15, when the R13/R14 slice (docs/plans/2026-12-14-online-help-and-three-players.spec.md: a retry is never processed twice, a connection can be rebuilt at any time, a desynced game is restartable from the common position) existed in web/src/online/game. `app-retry: recovers and plays on` passed with no change to the harness. `blackhole-10s+rebuild: the click replaces the session at once` passed once the harness page called `rebuild()` (R13) instead of `reconnect()` (the P5 control). A listed test runs with test.fail(): it is reported as EXPECTED-FAIL while it fails and as UNEXPECTED-PASS (a red run) once it passes, so the entry must then be deleted. An entry has the fields `test` (the title exactly as in scenarios.spec.ts), `reason` (with the measurement) and `until` (what has to exist).",
+  "entries": []
 }

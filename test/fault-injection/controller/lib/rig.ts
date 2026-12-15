@@ -122,6 +122,12 @@ export interface Outcome {
   timeline: string[];
   /** What the fault measured while it ran. */
   facts: Record<string, string>;
+  /** How many moves the two players played in this scenario (every `playOne` that returned a move), to compare with the length of the histories. */
+  played: number;
+  /** What each side sent: game messages and extra copies, by player. */
+  sent: Record<string, { sent: number; copies: number }>;
+  /** Only for a fault with `proves: 'desync-restart'`: what the two sides showed after the desync and what the restart did. */
+  restart: Restart | null;
   during: Snap[] | null;
   final: Snap[];
   verdict: {
@@ -175,6 +181,22 @@ export function classify(s: Snap[], target: number): Outcome['verdict'] {
   return { equalHistories, silentDivergence, recovered, class: 'stuck-calm', detail };
 }
 
+export interface Restart {
+  /** The length of the shared history just before the forged move: the plies that both sides had confirmed. */
+  confirmedBefore: number;
+  /** The `commonPly` and `cause` of the over view, per player. */
+  over: Record<string, { state: string; commonPly: number | null; cause: string | null; history: number[] }>;
+  /** The offers `restartOffer('common')` gave, per player (null when none). */
+  offers: Record<string, { ply: number; start: number[] } | null>;
+  /** The result of the challenge from the host's offer. */
+  challenge: string;
+  /** The history of each side once the new game played on. */
+  after: Record<string, number[]>;
+  /** The saved games of the host after the restart. */
+  games: { id: string; status: string; end: string | null }[];
+  gamesBefore: { id: string; status: string; end: string | null }[];
+}
+
 export interface Rig {
   players: Player[];
   toxi: Toxi;
@@ -186,17 +208,70 @@ export async function resetFaults(rig: Rig): Promise<void> {
   for (const p of rig.players) await p.netem.clear();
 }
 
-async function playOneEach(rig: Rig, note: (m: string) => void): Promise<void> {
+async function playOneEach(rig: Rig, note: (m: string) => void, count: { played: number }): Promise<void> {
   await Promise.all(
     rig.players.map(async (p) => {
       try {
         const m = await p.g!.playOne();
-        if (m !== null) note(`${p.id} played ${m}`);
+        if (m !== null) {
+          count.played++;
+          note(`${p.id} played ${m}`);
+        }
       } catch (e) {
         note(`${p.id} could not play: ${String(e).slice(0, 160)}`);
       }
     }),
   );
+}
+
+/**
+ * After a forced desync: both sides show `over(desync)`; the host takes the offer from the common position, challenges with it, the guest accepts, and the
+ * players play on from there. Nothing is computed from the code under test: the plies that both sides confirmed before the forged move are known from the
+ * histories that were equal then, and the new game must start with exactly that prefix.
+ */
+async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, note: (m: string) => void, count: { played: number }): Promise<Restart> {
+  const [pa, pb] = rig.players as [Player, Player];
+  const over: Restart['over'] = {};
+  const offers: Restart['offers'] = {};
+  for (const p of rig.players) {
+    const s = final.find((x) => x.player === p.id)!;
+    const g = s.view.game as ({ phase: string; commonPly?: number | null; cause?: string | null } & Record<string, unknown>) | null;
+    over[p.id] = { state: s.state, commonPly: g?.phase === 'over' ? (g.commonPly ?? null) : null, cause: g?.phase === 'over' ? (g.cause ?? null) : null, history: s.history };
+    const o = (await p.g!.offers()).common;
+    offers[p.id] = o === null ? null : { ply: o.ply, start: o.start };
+    note(`${p.id} after the desync: ${s.state}, commonPly ${over[p.id]!.commonPly}, cause ${over[p.id]!.cause}, offer from the common position ${o === null ? 'none' : `ply ${o.ply}`}`);
+  }
+  const gamesBefore = await pa.g!.listGames();
+  const { offer, result } = await pa.g!.restart('common');
+  note(`host challenges from the common position: ${result}${offer === null ? '' : ` (start of ${offer.ply} moves)`}`);
+  const after: Restart['after'] = {};
+  const base: Restart = { confirmedBefore: forgedPly, over, offers, challenge: result, after, games: [], gamesBefore };
+  if (result !== 'sent') return base;
+  await until('the guest sees the challenge', 60_000, async () => ((await pb.g!.view()) as View).incoming.length > 0);
+  await pb.g!.answer(pb.contactId!, true);
+  note('guest accepted the new game');
+  await until('both sides play the new game', 150_000, async () => {
+    const v = await Promise.all(rig.players.map(async (p) => (await p.g!.view()) as View));
+    return v.every((x) => x.game?.phase === 'playing');
+  });
+  const start = offer!.ply;
+  const target = start + 4;
+  // plies of the new game are counted from the start position; `count.played` is not reset, the new game's moves are the ones after `start`
+  const end = Date.now() + 90_000;
+  for (;;) {
+    await playOneEach(rig, () => undefined, count);
+    const hs = await Promise.all(rig.players.map((p) => p.g!.history()));
+    if (hs.every((h) => h.length >= target) && hs.slice(1).every((h) => sameHistory(h, hs[0]!))) break;
+    if (Date.now() > end) {
+      note(`the new game did not reach ${target} plies in 90 s (plies ${hs.map((h) => h.length).join('/')})`);
+      break;
+    }
+    await sleep(300);
+  }
+  await sleep(1_000);
+  for (const p of rig.players) after[p.id] = await p.g!.history();
+  note(`new game: histories ${Object.entries(after).map(([id, h]) => `${id} ${h.length} plies`).join(', ')}, start of ${start} moves`);
+  return { ...base, after, games: await pa.g!.listGames() };
 }
 
 /**
@@ -213,6 +288,7 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
     timeline.push(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${m}`);
   };
   const [pa, pb] = rig.players as [Player, Player];
+  const count = { played: 0 };
   await resetFaults(rig);
   await Promise.all(rig.players.map((p) => freshPage(p)));
   note('both pages loaded and online');
@@ -242,7 +318,7 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   const drive = async (what: string, timeoutMs: number, done: () => Promise<boolean>): Promise<boolean> => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
-      await playOneEach(rig, () => undefined);
+      await playOneEach(rig, () => undefined, count);
       if (await done()) return true;
       await sleep(300);
     }
@@ -288,10 +364,15 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   for (const p of rig.players) note(`final ${p.id}: ${final.find((s) => s.player === p.id)!.state}`);
   const verdict = classify(final, targetPlies);
   note(`verdict: ${verdict.class} (${verdict.detail})`);
+  note(`moves played by the two players: ${count.played}; histories hold ${final.map((f) => f.history.length).join(' and ')}`);
+  const sent = Object.fromEntries(await Promise.all(rig.players.map(async (p) => [p.id, await p.g!.stats()] as const)));
+  note(`messages sent: ${Object.entries(sent).map(([id, x]) => `${id} ${x.sent} (${x.copies} copies)`).join(', ')}`);
+
+  const restart = fault?.proves === 'desync-restart' ? await restartFromCommon(rig, final, Number(facts.forgedPly), note, count) : null;
 
   await pa.g!.leave().catch(() => undefined);
   await sleep(500);
-  const outcome: Outcome = { scenario: name, fault: fault?.name ?? null, targetPlies, timeline, facts, during, final, verdict };
+  const outcome: Outcome = { scenario: name, fault: fault?.name ?? null, targetPlies, timeline, facts, played: count.played, sent, restart, during, final, verdict };
   const dir = `/results/${rig.runId}`;
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${dir}/${name}.json`, JSON.stringify(outcome, null, 2));

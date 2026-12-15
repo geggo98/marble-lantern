@@ -16,6 +16,7 @@ import { FAKE_INFO, FakeEngineCore, FakeWorker } from '../../../web/src/engines/
 import { parsePastedInvite } from '../../../web/src/online/contacts/invite.ts';
 import { createPairing, type Pairing } from '../../../web/src/online/contacts/pairing-runner.ts';
 import { openStore, optIn, type ContactsStore } from '../../../web/src/online/contacts/store.ts';
+import { encodeMessage } from '../../../web/src/online/game/codec.ts';
 import { createOnlineGames, type OnlineGames, type OnlineVariant } from '../../../web/src/online/game/index.ts';
 import { createOnline, type OnlineCore } from '../../../web/src/online/transport/index.ts';
 
@@ -30,6 +31,14 @@ let games: OnlineGames;
 let controller: GameController;
 /** How many times this side sends each game message (1 = normal). The app-level retry of R13: "a side may send any message again at any time". */
 let copies = 1;
+/** Every n-th game message of this side is sent twice (0 = never): a steady 1 in n of copies, `duplicate-20` uses n = 5. Deterministic, so a run can be repeated. */
+let duplicateEvery = 0;
+/** What this side sent: game messages handed to a session (`sent`) and the extra sends of copies (`copies`). The forged MOVE of `playForged` counts in neither. */
+const sendStats = { sent: 0, copies: 0 };
+/** The newest session, not wrapped: `playForged` sends on it past the counters. */
+let lastSession: { send(b: Uint8Array): Promise<void> } | null = null;
+/** While true, `playOne` plays nothing: a fault that needs this side on turn and quiet (`forced-desync`) holds it. */
+let held = false;
 const t0 = Date.now();
 /** What the page saw, in order: the harness's own record of states, for the result file and for failure messages. */
 const events: { at: number; kind: string; text: string }[] = [];
@@ -44,18 +53,26 @@ window.addEventListener('unhandledrejection', (e) => errors.push(`rejection: ${S
 
 /** The online instance as the game layer sees it, with `send` of every session repeated `copies` times; everything else passes through. */
 function withCopies(o: OnlineCore): unknown {
-  const wrap = <S extends { send(b: Uint8Array): Promise<void> }>(s: S): S =>
-    new Proxy(s, {
+  const wrap = <S extends { send(b: Uint8Array): Promise<void> }>(s: S): S => {
+    lastSession = s;
+    return new Proxy(s, {
       get(t, k) {
         if (k === 'send') {
           return async (b: Uint8Array): Promise<void> => {
-            for (let i = 0; i < copies; i++) await t.send(b);
+            sendStats.sent++;
+            const extra = Math.max(0, copies - 1) + (duplicateEvery > 0 && sendStats.sent % duplicateEvery === 0 ? 1 : 0);
+            await t.send(b);
+            for (let i = 0; i < extra; i++) {
+              sendStats.copies++;
+              await t.send(b);
+            }
           };
         }
         const v = (t as Record<string | symbol, unknown>)[k];
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
+  };
   return {
     state: () => o.state(),
     subscribe: (l: Parameters<OnlineCore['subscribe']>[0]) => o.subscribe(l),
@@ -147,6 +164,7 @@ const G = {
   async playOne(): Promise<number | null> {
     const g = games.view().game;
     if (g === null || (g.phase !== 'playing' && g.phase !== 'waiting-for-opponent')) return null;
+    if (held) return null;
     if (g.phase === 'playing' && g.turn !== 'local') return null;
     if (controller.state.sideToMove !== g.localSeat) return null;
     const move = controller.state.legal[0];
@@ -154,13 +172,52 @@ const G = {
     await games.playLocal(move);
     return move;
   },
+  /** "Reconnect" of P5: only while waiting; in `playing` and `syncing` it does nothing. */
   reconnect(): void {
     games.reconnect();
+  },
+  /** "Rebuild connection" (R13): in every live phase. */
+  rebuild(): void {
+    games.rebuild();
   },
   /** The sender-side retry: from now on this side sends every game message `n` times (1 restores the normal behaviour). */
   setCopies(n: number): void {
     copies = n;
   },
+  /** Every n-th game message of this side is sent twice from now on (0 restores the normal behaviour). */
+  setDuplicateEvery(n: number): void {
+    duplicateEvery = n;
+  },
+  /** Holds or releases `playOne` of this side. */
+  hold(on: boolean): void {
+    held = on;
+  },
+  /** How many game messages this side handed to a session and how many extra copies it sent. */
+  stats: (): { sent: number; copies: number } => ({ ...sendStats }),
+  /**
+   * The test build of the forced desync: this side plays its first legal move for the ply and then sends a second MOVE for the same ply with
+   * its second legal move: two contents for one ply (spec, "Retries without double processing": REJECT `conflict`, `desync`).
+   * Returns null when it is not this side's turn in `playing`, or when there is no second legal move.
+   */
+  async playForged(): Promise<{ ply: number; genuine: number; forged: number } | null> {
+    const g = games.view().game;
+    if (g === null || g.phase !== 'playing' || g.turn !== 'local' || lastSession === null) return null;
+    if (controller.state.sideToMove !== g.localSeat) return null;
+    const [genuine, forged] = controller.state.legal;
+    if (genuine === undefined || forged === undefined) return null;
+    const ply = controller.state.history.length;
+    await games.playLocal(genuine);
+    await lastSession.send(encodeMessage({ type: 'move', ply, move: forged, help: 0 }));
+    return { ply, genuine, forged };
+  },
+  /** After a desync: the restart offer of `from` and the challenge that the dialog "Continue this game?" would send with it. */
+  async restart(from: 'common' | 'mine'): Promise<{ offer: ReturnType<OnlineGames['restartOffer']>; result: string }> {
+    const offer = games.restartOffer(from);
+    if (offer === null) return { offer, result: 'no-offer' };
+    return { offer, result: await games.challenge(offer.contactId, { variant: offer.variant, hostSeat: offer.hostSeat, start: offer.start }) };
+  },
+  /** The offers of both kinds without a challenge, for the result file. */
+  offers: () => ({ common: games.restartOffer('common'), mine: games.restartOffer('mine') }),
   leave: (gameId?: string) => games.leave(gameId),
   resign: () => games.resign(),
   /** The saved games of this installation: id, status and end reason. */
