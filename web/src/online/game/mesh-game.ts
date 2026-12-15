@@ -15,7 +15,7 @@
 import { base64urlEncode } from '../../app/game-url';
 import type { GameController } from '../../game/game';
 import type { HelpLevel } from '../../game/hints-policy';
-import { moveLimit, withCamps, withRows } from '../../game/variant';
+import { moveLimit, variantKey, withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
 import type { Bytes, Clock } from '../contract.ts';
 import { encodeMessage, parseMessage } from './codec.ts';
@@ -972,7 +972,7 @@ export class MeshGame {
     if (!this.#held || this.phase === 'over') return;
     const s = this.#env.controller.state;
     const seats = this.#seats();
-    const holds = s.seats.length === 3 && s.seats.every((x, i) => x === seats[i]);
+    const holds = s.seats.length === 3 && s.seats.every((x, i) => x === seats[i]) && variantKey(s.variant) === variantKey(meshVariant(this.variant));
     if (!holds) void this.leave();
   }
 

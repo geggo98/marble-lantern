@@ -89,6 +89,8 @@ describe('the automatic attempts take two broken links in turn', () => {
     expect(pickAutoLink([{ seat: 1, lastAutoAt: 40 }, { seat: 2, lastAutoAt: 50 }])).toBe(1);
     expect(pickAutoLink([{ seat: 2, lastAutoAt: 40 }, { seat: 1, lastAutoAt: 40 }])).toBe(1);
     expect(pickAutoLink([{ seat: 2, lastAutoAt: null }, { seat: 1, lastAutoAt: null }])).toBe(1);
+    expect(pickAutoLink([{ seat: 1, lastAutoAt: null }, { seat: 2, lastAutoAt: null }])).toBe(1);
+    expect(pickAutoLink([{ seat: 1, lastAutoAt: 40 }, { seat: 2, lastAutoAt: 40 }])).toBe(1);
   });
 
   it('the cadences are the spec\'s: 20,000 ms for the host over both links, 30,000 ms for the lead guest', () => {

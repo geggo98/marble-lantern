@@ -258,7 +258,7 @@ describe('HELLO and LINKED on a link', () => {
   });
 
   it('a HELLO of two players, of another host seat, of an AI seat or of another game is a mismatch', async () => {
-    const cases: Partial<Extract<GameMessage, { type: 'hello' }>>[] = [{ players: 2 }, { hostSeat: 1 }, { aiSeat: 2 }, { variant: { ...CLOSED4, rows: 5 } }];
+    const cases: Partial<Extract<GameMessage, { type: 'hello' }>>[] = [{ players: 2 }, { hostSeat: 1 }, { aiSeat: 2 }, { variant: { ...CLOSED4, rows: 5 } }, { variant: { ...CLOSED4, jump: 'long' } }, { variant: { ...CLOSED4, camps: 'open' } }];
     for (const c of cases) {
       const r = await makeMeshRig();
       const { gameId } = await startMeshGame(r);

@@ -58,6 +58,16 @@ describe('the host: two probes, two CHALLENGEs (rules 1 and 2)', () => {
     expect(q.a.online.sent).toHaveLength(0);
   });
 
+  it('a continued start position of three players: 299 moves on 4 rows go out, 300 are unsupported and are not even replayed', async () => {
+    const r = await makeMeshRig();
+    const walk = (n: number): number[] => Array.from({ length: n }, () => 1);
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: threeSeats(ID.B, ID.C, 0), start: walk(300) })).toBe('unsupported');
+    expect(r.a.checkPosition).not.toHaveBeenCalled();
+    expect(r.a.online.sent).toHaveLength(0);
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: threeSeats(ID.B, ID.C, 0), start: walk(299) })).toBe('sent');
+    expect(r.a.checkPosition.mock.calls[0]![1]).toHaveLength(299);
+  });
+
   it('if one guest is offline, challenge() returns offline and sends nothing', async () => {
     const r = await makeMeshRig();
     r.c.online.reachable = false;
