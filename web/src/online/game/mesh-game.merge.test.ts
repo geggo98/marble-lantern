@@ -34,8 +34,8 @@ async function scriptedSync(r: MeshRig, who: Name, to: Name, gameId: Uint8Array,
   r[who.toLowerCase() as 'a' | 'b' | 'c'].games.shutdown();
   await settle();
   const end = await scriptedLink(r, who, to, gameId);
-  void end.send(encodeMessage({ type: 'hello', gameId, players: 3, seat, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 }));
-  void end.send(encodeMessage({ type: 'sync', moves, levels }));
+  void end.send(encodeMessage({ type: 'hello', gameId, players: 3, seat, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 })).catch(() => undefined);
+  void end.send(encodeMessage({ type: 'sync', moves, levels })).catch(() => undefined);
   await settle();
   return end;
 }
@@ -100,8 +100,8 @@ describe('a held MOVE and a merge (criterion 38, last sentence)', () => {
     r.a.games.shutdown();
     await settle();
     const end = await scriptedLink(r, 'A', 'C', gameId);
-    void end.send(encodeMessage({ type: 'hello', gameId, players: 3, seat: 0, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 }));
-    void end.send(encodeMessage({ type: 'sync', moves: [m0, second === 'equal' ? m1 : other], levels: [0, 0] }));
+    void end.send(encodeMessage({ type: 'hello', gameId, players: 3, seat: 0, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 })).catch(() => undefined);
+    void end.send(encodeMessage({ type: 'sync', moves: [m0, second === 'equal' ? m1 : other], levels: [0, 0] })).catch(() => undefined);
     await settle();
     return { r, m0, m1 };
   }
@@ -124,7 +124,7 @@ describe('ACKs and the sync window', () => {
   it('an ACK in a playing session with an empty ACK queue and an n above every accepted one ends the game: `desync`, `protocol`', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
-    void endOf(r, 'B', 'A').send(encodeMessage({ type: 'ack', n: 5 }));
+    void endOf(r, 'B', 'A').send(encodeMessage({ type: 'ack', n: 5 })).catch(() => undefined);
     await settle();
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
@@ -193,13 +193,94 @@ describe('copies of a MOVE are bounded (criterion 44, per link)', () => {
     const m0 = await play(r.a);
     const copy = encodeMessage({ type: 'move', ply: 0, move: m0, help: 0 });
     for (let i = 0; i < 10; i++) {
-      void endOf(r, 'A', 'C').send(copy);
+      void endOf(r, 'A', 'C').send(copy).catch(() => undefined);
       await settle(); // one at a time: eight messages in one tick are the queue bound of the session
     }
     expect(view(r.c)!.phase).toBe('playing');
     expect(acksTo(r.c, 'A')).toHaveLength(11); // the first ACK and ten copies
-    void endOf(r, 'A', 'C').send(copy);
+    void endOf(r, 'A', 'C').send(copy).catch(() => undefined);
     await settle();
     expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+});
+
+describe('ACK copies and the window of the next move', () => {
+  it('an ACK with an n that was accepted changes nothing; one above it, with an empty ACK queue, ends the game', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await play(r.a); // C's ACK(1) confirmed the move
+    void endOf(r, 'C', 'A').send(encodeMessage({ type: 'ack', n: 1 })).catch(() => undefined);
+    await settle();
+    expect(view(r.a)!.phase).toBe('playing');
+    void endOf(r, 'C', 'A').send(encodeMessage({ type: 'ack', n: 2 })).catch(() => undefined);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
+  it('the level in force right after a move opens the window of the next one: `targets` in force at the move and switched off after it still counts for the next move', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.setHelpLevel('targets');
+    await play(r.a);
+    await r.a.games.setHelpLevel('none');
+    await settle();
+    await play(r.b);
+    await play(r.c);
+    await play(r.a);
+    await play(r.b);
+    await play(r.c);
+    await play(r.a);
+    expect(view(r.c)!.levels).toEqual([1, 0, 0, 1, 0, 0, 0]);
+  });
+
+  it('11 copies of a held MOVE within 5,000 ms end the game too; 10 are no more than a count', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    endOf(r, 'A', 'C').withheld = [];
+    await play(r.a);
+    const m1 = await play(r.b); // C holds B's MOVE of ply 1
+    const copy = encodeMessage({ type: 'move', ply: 1, move: m1, help: 0 });
+    for (let i = 0; i < 10; i++) {
+      void endOf(r, 'B', 'C').send(copy).catch(() => undefined);
+      await settle();
+    }
+    expect(view(r.c)!.phase).toBe('playing');
+    void endOf(r, 'B', 'C').send(copy).catch(() => undefined);
+    await settle();
+    expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+});
+
+describe('what a co-player was compared to hold never falls (criterion 46)', () => {
+  it('a later session of B whose SYNC is shorter than an earlier one does not lower the common ply', async () => {
+    const r = await makeMeshRig();
+    const { gameId } = await startMeshGame(r);
+    const m0 = await play(r.a);
+    const m1 = await play(r.b);
+    r.b.games.shutdown();
+    await settle();
+    const hello = (seat: 0 | 1 | 2): GameMessage => ({ type: 'hello', gameId, players: 3, seat, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 });
+    const first = await scriptedLink(r, 'B', 'C', gameId);
+    void first.send(encodeMessage(hello(1))).catch(() => undefined);
+    void first.send(encodeMessage({ type: 'sync', moves: [m0, m1], levels: [0, 0] })); // equal to C's history: 2 compared
+    await settle();
+    void first.send(encodeMessage({ type: 'ack', n: 2 })).catch(() => undefined);
+    await settle();
+    await first.close('normal');
+    await settle();
+    await r.clock.advance(2_500); // C honours one START in 2,000 ms
+    const second = await scriptedLink(r, 'B', 'C', gameId);
+    void second.send(encodeMessage(hello(1))).catch(() => undefined);
+    void second.send(encodeMessage({ type: 'sync', moves: [], levels: [] })).catch(() => undefined); // shorter: a prefix of C's history, 0 in common
+    await settle();
+    // C breaks off with a violation of A (a stray MOVE) and then hears the END of A with the full history
+    void endOf(r, 'A', 'C').send(encodeMessage({ type: 'move', ply: 9, move: 0, help: 0 })).catch(() => undefined);
+    await settle();
+    expect(view(r.c)).toMatchObject({ phase: 'over', reason: 'desync' });
+    const { injectSignal } = await import('./testing/mesh-fakes');
+    injectSignal(r.c, 'A', { type: 'end', gameId, kind: 'desync', by: 0, moves: [m0, m1], levels: [0, 0] });
+    await settle();
+    const v = view(r.c)!;
+    expect(v.phase === 'over' ? v.commonPly : null).toBe(2); // min(2 from A's END, 2 from B's first SYNC): the shorter second SYNC compared 0 and lowers nothing
   });
 });
