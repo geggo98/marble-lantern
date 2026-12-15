@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, entryVerdict, moveVerdict, relateHistories, syncCopyVerdict,
+  acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, entryVerdict, meshConfirmedPly, moveVerdict, relateHistories, syncCopyVerdict,
 } from './match';
 import type { History } from './match';
 import { NO_SEAT } from './types';
@@ -302,5 +302,26 @@ describe('confirmedPly and commonPly (criterion 46, game of two)', () => {
   it('the common ply is the smallest value over the co-players', () => {
     expect(commonPly([12])).toBe(12);
     expect(commonPly([12, 9, 11])).toBe(9);
+  });
+});
+
+describe('meshConfirmedPly (a game of three people after a desync: source 3 only; `ContentConfirmed` of Mesh.dfy, finding F1)', () => {
+  // Oracle: Mesh.dfy, `ContentConfirmed(c, n, z) = Min(|n.hist|, Max(c.cfg.startPly, Get(n.seen, z)))`, and the spec, "Confirmed ply and common position": the compared
+  // prefix, at least the start ply, at most this side's length. Contribution: both bounds, which no vector of the oracle file takes.
+  it('is the compared prefix', () => {
+    expect(meshConfirmedPly({ start: 0, length: 10, compared: 6 })).toBe(6);
+  });
+  it('is at least the start ply: a start position is held by every side', () => {
+    expect(meshConfirmedPly({ start: 4, length: 10, compared: 2 })).toBe(4);
+    expect(meshConfirmedPly({ start: 4, length: 10, compared: 4 })).toBe(4);
+    expect(meshConfirmedPly({ start: 4, length: 10, compared: 5 })).toBe(5);
+  });
+  it('is at most this side\'s length: a compared history longer than the own one confirms no more than the own', () => {
+    expect(meshConfirmedPly({ start: 0, length: 5, compared: 9 })).toBe(5);
+    expect(meshConfirmedPly({ start: 0, length: 5, compared: 5 })).toBe(5);
+    expect(meshConfirmedPly({ start: 0, length: 5, compared: 4 })).toBe(4);
+  });
+  it('is 0 for a new game with nothing compared, whatever the co-player sent', () => {
+    expect(meshConfirmedPly({ start: 0, length: 4, compared: 0 })).toBe(0);
   });
 });

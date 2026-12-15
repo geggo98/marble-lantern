@@ -1044,6 +1044,8 @@ export class MeshGame {
       this.#env.emit();
       return;
     }
+    // the window of the next local move: the highest level in force since the previous one, so a switch back before the move does not hide it (spec, "The level of a move")
+    this.#pendingHelp = Math.max(this.#pendingHelp, this.#levelInForce()) as LevelCode;
     for (const l of this.#links) this.#queueHelp(l);
     this.#env.emit();
   }
@@ -1107,7 +1109,7 @@ export class MeshGame {
       this.#pendingHelp = this.#levelInForce();
       for (const l of this.#links) await this.#sendOwnMove(l, ply, move, level);
       for (const l of this.#links) this.#queueHelp(l); // the level in force may have fallen back with the move
-      await this.#releaseHeld();
+      // no held MOVE can wait here: a MOVE is held only while the seat of the next ply is the third side's, and this side's seat was on turn
       if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
       this.#env.emit();
     });
@@ -1116,7 +1118,7 @@ export class MeshGame {
   /** One MOVE on a link whose session plays; it waits in the ACK queue unless the move ended the board. */
   async #sendOwnMove(l: MLink, ply: number, move: number, level: LevelCode): Promise<void> {
     const s = l.session;
-    if (!s || l.sessionPhase !== 'playing') return;
+    if (!s) return; // a link without a session gets the move with the SYNC of its next session; every link with one plays, because the game plays or waits
     await this.#send(l, s, { type: 'move', ply, move, help: level });
     if (this.#boardOver()) return;
     l.ackQ.push(ply);

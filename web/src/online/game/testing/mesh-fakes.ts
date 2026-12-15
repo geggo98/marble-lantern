@@ -147,6 +147,7 @@ export class MeshOnline {
     };
     this.links.push(link);
     this.net.links.push(link);
+    this.net.onLink?.(link);
     const expected = peer.expects.some((e) => e.from === this.name && hexOf(e.sessionId) === hexOf(sessionId));
     if (!expected || !peer.reachable || peer.liveSessions >= 3 || this.net.blocked.has([this.name, to].sort().join(''))) {
       queueMicrotask(() => link.fail('no-path'));
@@ -175,6 +176,8 @@ export class MeshNet {
   /** Pairs of sides (`BC`) whose sessions never get a path: `connect` between them fails with `no-path`. */
   readonly blocked = new Set<string>();
   readonly nodes = new Map<Name, MeshOnline>();
+  /** Called with each new link before its sessions open: a test can make a session lose or withhold what an end sends. */
+  onLink: ((l: MeshLink) => void) | null = null;
   node(name: Name): MeshOnline {
     return this.nodes.get(name)!;
   }
