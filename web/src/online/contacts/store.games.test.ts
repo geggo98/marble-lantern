@@ -14,11 +14,15 @@ import { decodeMoves, encodeMoves } from '../../app/game-url';
 import { encodeLevels } from '../game/levels.ts';
 import type { StoredLevel } from '../game/types.ts';
 import { makeMove } from '../../engines/engine';
-import { CONSENT_VERSION, TEXT_REVISION } from '../consent.ts';
+import { CONSENT_VERSION, ConsentRequiredError, TEXT_REVISION } from '../consent.ts';
 import { testIdentity } from '../crypto/testkit.ts';
-import { DB_NAME, openStore, optIn, type ContactsStore } from './store.ts';
+import {
+  DB_NAME, StoreUnavailableError, deleteAllSavedGames, deleteSavedGame, openStore, optIn, optOut, readContacts, readSavedGames, sweepSavedGames,
+  type ContactsStore,
+} from './store.ts';
+import { MIGRATIONS } from './migrations.ts';
 import { b64url, type OnlineGameRecord } from './records.ts';
-import { contactOf, freshIndexedDb, rawAll, rawGet, rawOpen, rawPut } from './testing.ts';
+import { contactOf, databaseNames, freshIndexedDb, rawAll, rawGet, rawOpen, rawPut } from './testing.ts';
 
 const DAY = 86_400_000;
 const NINETY_DAYS = 90 * DAY; // P5 spec, "Retention of saved games": 7,776,000,000 ms
@@ -741,3 +745,307 @@ describe('contact deletion and reset of the identity (owner decision R6, P2 spec
     await expect(s.deleteContact(contact.id)).rejects.toBeInstanceOf(RangeError);
   });
 });
+
+// ------------------------------------------------------------------------------------------------ without current consent
+
+/*
+ * Saved games and contacts while the online mode is off and the data are kept (UI spec docs/plans/2026-12-15-online-ui.spec.md, gaps G1 and G2).
+ *
+ * Oracle (quoted):
+ *  - ADR 0007, "Controls": "while the online mode is off, ... and after withdrawal the only change to the kept data is deleting them."
+ *  - UI spec, G1: "standalone `readSavedGames(): Promise<OnlineGameRecord[] | null>` and `readContacts(): Promise<ContactRecord[] | null>`, which open the
+ *    existing database as `probeConsent()` does (never create it), read the store `games` or the contacts in a read-only transaction, validate with
+ *    `validGame` or `validContact`, close the database, and return `null` when it does not exist".
+ *  - UI spec, G2: "standalone `deleteSavedGame(id)` and `deleteAllSavedGames()` that need an existing database, not a current consent, and still
+ *    refuse a running game".
+ *  - UI spec, state 12.5: the retention sweep, `sweepSavedGames()`, runs where the list is shown, so it needs the same freedom as G2 (the sweep only
+ *    deletes). Numbers of the sweep: P5 spec, "Retention of saved games" (90 days, 200 games, 80 %, 20 per transaction, floor of 20).
+ *  - UI spec, "Saved games without the online mode", rule 1: the list "sends no request, loads no module of the network tier".
+ *  - Least privilege (task rule when the spec is silent): reads and deletes only; no creation or change of games, contacts or keys without consent.
+ * Coverage contribution: the standalone functions of store.ts and the unguarded paths of the shared transaction bodies.
+ */
+describe('without current consent (UI spec G1, G2; ADR 0007 "Controls", row S11 "Keep for later")', () => {
+  /** The state of row S11: games stored with consent, then the online mode turned off and the data kept. */
+  async function keptData(...games: OnlineGameRecord[]): Promise<ContactsStore> {
+    const s = await store();
+    for (const g of games) expect(await s.putGame(g)).toBe('stored');
+    await optOut();
+    return s;
+  }
+  /** Every store of the database as stored, for "nothing else changed" checks. */
+  async function snapshot(): Promise<Record<string, unknown[]>> {
+    const out: Record<string, unknown[]> = {};
+    for (const name of ['meta', 'contacts', 'pairings', 'seen', 'offerCounts', 'games']) out[name] = await rawAll(name);
+    return out;
+  }
+  const ids = (list: OnlineGameRecord[] | null): string[] => (list ?? []).map((g) => g.id).sort();
+  const without = (snap: Record<string, unknown[]>, name: string): Record<string, unknown[]> => ({ ...snap, [name]: [] });
+
+  describe('G1: readSavedGames', () => {
+    it('returns null and creates no database when there is none', async () => {
+      expect(await readSavedGames()).toBeNull();
+      expect(await databaseNames()).toEqual([]);
+    });
+    it('returns the valid records, newest updatedAt first, and skips a damaged one, with the online mode off', async () => {
+      await keptData(saved(1, NOW - 10, { updatedAt: NOW - 10 }), rec(2, { updatedAt: NOW - 5 }), saved(3, NOW));
+      await rawPut('games', { id: 'damaged' });
+      const meta = await rawGet<{ onlineMode: boolean }>('meta', 'settings');
+      expect(meta?.onlineMode).toBe(false); // the state under test is real
+      const list = await readSavedGames();
+      expect(list!.map((g) => g.id)).toEqual([gid(3), gid(2), gid(1)]); // order of listGames: newest `updatedAt` first
+      expect(list![0]).toEqual(saved(3, NOW));
+    });
+    it('also works while the consent is current', async () => {
+      const s = await store();
+      await s.putGame(saved(1, NOW));
+      expect(ids(await readSavedGames())).toEqual([gid(1)]);
+    });
+    it('reads in read-only transactions and changes nothing', async () => {
+      await keptData(saved(1, NOW), rec(2));
+      const before = await snapshot();
+      const modes: string[] = [];
+      const real = IDBDatabase.prototype.transaction;
+      vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...a: Parameters<IDBDatabase['transaction']>) {
+        modes.push(String(a[1] ?? 'readonly'));
+        return real.apply(this, a);
+      });
+      expect((await readSavedGames())!.length).toBe(2);
+      expect(modes.length).toBeGreaterThan(0); // the spy sees the calls
+      expect(modes.every((m) => m === 'readonly')).toBe(true);
+      vi.restoreAllMocks();
+      expect(await snapshot()).toEqual(before);
+    });
+    it('returns an empty list, and does not upgrade, for a database of version 1 that has no store `games`', async () => {
+      await legacyDatabase(1);
+      expect(await readSavedGames()).toEqual([]);
+      const db = await rawOpen();
+      try {
+        expect(db.version).toBe(1);
+      } finally {
+        db.close();
+      }
+    });
+    it('rejects with StoreUnavailableError "too-new" for a database written by a newer app, and leaves it as it is', async () => {
+      await keptData(saved(1, NOW));
+      await futureVersion();
+      await expect(readSavedGames()).rejects.toMatchObject({ reason: 'too-new' });
+      await expect(readSavedGames()).rejects.toBeInstanceOf(StoreUnavailableError);
+    });
+  });
+
+  describe('G1: readContacts', () => {
+    it('returns null and creates no database when there is none', async () => {
+      expect(await readContacts()).toBeNull();
+      expect(await databaseNames()).toEqual([]);
+    });
+    it('returns the valid contacts with the online mode off and skips a damaged one', async () => {
+      await keptData();
+      const second = contactOf(2);
+      await rawPut('contacts', second);
+      await rawPut('contacts', { id: 'damaged' });
+      const list = await readContacts();
+      expect(list!.map((c) => c.id).sort()).toEqual([contact.id, second.id].sort());
+      expect(list!.find((c) => c.id === second.id)).toEqual(second);
+    });
+    it('reads in read-only transactions and changes nothing', async () => {
+      await keptData();
+      const before = await snapshot();
+      const modes: string[] = [];
+      const real = IDBDatabase.prototype.transaction;
+      vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...a: Parameters<IDBDatabase['transaction']>) {
+        modes.push(String(a[1] ?? 'readonly'));
+        return real.apply(this, a);
+      });
+      expect((await readContacts())!.length).toBe(1);
+      expect(modes.length).toBeGreaterThan(0);
+      expect(modes.every((m) => m === 'readonly')).toBe(true);
+      vi.restoreAllMocks();
+      expect(await snapshot()).toEqual(before);
+    });
+    it('rejects with StoreUnavailableError "too-new" for a database written by a newer app', async () => {
+      await keptData();
+      await futureVersion();
+      await expect(readContacts()).rejects.toMatchObject({ reason: 'too-new' });
+    });
+  });
+
+  describe('G2: deleteSavedGame and deleteAllSavedGames', () => {
+    it('deleteSavedGame deletes one saved game with the online mode off, leaves the others and a running game, and changes nothing else', async () => {
+      await keptData(saved(1, NOW), saved(2, NOW), rec(3));
+      const before = await snapshot();
+      await deleteSavedGame(gid(1));
+      expect((await rawAll<OnlineGameRecord>('games')).map((g) => g.id).sort()).toEqual([gid(2), gid(3)].sort());
+      expect(without(await snapshot(), 'games')).toEqual(without(before, 'games')); // consent, settings, identity, contacts untouched
+    });
+    it('deleteSavedGame refuses a running game', async () => {
+      await keptData(rec(1), saved(2, NOW));
+      await deleteSavedGame(gid(1));
+      expect((await rawGet<OnlineGameRecord>('games', gid(1)))?.status).toBe('running');
+    });
+    it('deleteSavedGame of an unknown id changes nothing', async () => {
+      await keptData(saved(1, NOW));
+      await deleteSavedGame(gid(9));
+      expect(ids(await readSavedGames())).toEqual([gid(1)]);
+    });
+    it('deleteAllSavedGames deletes every saved game with the online mode off and leaves a running game and everything else', async () => {
+      await keptData(saved(1, NOW), saved(2, NOW), rec(3));
+      const before = await snapshot();
+      await deleteAllSavedGames();
+      expect((await rawAll<OnlineGameRecord>('games')).map((g) => g.id)).toEqual([gid(3)]);
+      expect(without(await snapshot(), 'games')).toEqual(without(before, 'games'));
+    });
+    it('both work while the consent is current', async () => {
+      const s = await store();
+      await s.putGame(saved(1, NOW));
+      await s.putGame(saved(2, NOW));
+      await deleteSavedGame(gid(1));
+      expect(ids(await readSavedGames())).toEqual([gid(2)]);
+      await deleteAllSavedGames();
+      expect(await readSavedGames()).toEqual([]);
+    });
+    it('neither creates a database where there is none', async () => {
+      await deleteSavedGame(gid(1));
+      await deleteAllSavedGames();
+      expect(await databaseNames()).toEqual([]);
+    });
+    it('deleteSavedGame, deleteAllSavedGames and sweepSavedGames do nothing, and do not upgrade, for a database of version 1 that has no store `games`', async () => {
+      await legacyDatabase(1);
+      await deleteSavedGame(gid(1));
+      await deleteAllSavedGames();
+      expect(await sweepSavedGames(NOW, null)).toBe(0);
+      const db = await rawOpen();
+      try {
+        expect(db.version).toBe(1);
+      } finally {
+        db.close();
+      }
+    });
+    it('both reject with "too-new" for a database written by a newer app and delete nothing', async () => {
+      await keptData(saved(1, NOW));
+      await futureVersion();
+      await expect(deleteSavedGame(gid(1))).rejects.toMatchObject({ reason: 'too-new' });
+      await expect(deleteAllSavedGames()).rejects.toMatchObject({ reason: 'too-new' });
+      expect(await rawGet('games', gid(1))).toBeDefined();
+    });
+  });
+
+  describe('sweepSavedGames: the retention of criterion 40 without current consent', () => {
+    it('time: a saved game 7,775,999,999 ms after its end stays, one 7,776,000,000 ms after goes; a running game stays', async () => {
+      await keptData(saved(1, NOW - (NINETY_DAYS - 1)), saved(2, NOW - NINETY_DAYS), rec(3, { createdAt: 1, updatedAt: 1 }));
+      expect(await sweepSavedGames(NOW, null)).toBe(1);
+      expect(ids(await readSavedGames())).toEqual([gid(1), gid(3)].sort());
+    });
+    it('count: 205 saved games shrink to the 200 newest ends', async () => {
+      await keptData();
+      for (let i = 0; i < 205; i++) await rawPut('games', saved(i + 1, NOW - 100_000 + i * 10));
+      expect(await sweepSavedGames(NOW, null)).toBe(5);
+      const left = ids(await readSavedGames());
+      expect(left.length).toBe(200);
+      expect(left).not.toContain(gid(5));
+      expect(left).toContain(gid(6));
+    });
+    it.each([
+      [8_000, 10_000, 30], // ON point: 80 % exactly
+      [7_999, 10_000, 0], // OFF point: one byte below
+    ])('pressure: usage %i of quota %i deletes %i of 50 saved games and keeps the 20 newest', async (usage, quota, deleted) => {
+      await keptData();
+      for (let i = 0; i < 50; i++) await rawPut('games', saved(i + 1, NOW - 50_000 + i * 10));
+      expect(await sweepSavedGames(NOW, async () => ({ usage, quota }))).toBe(deleted);
+      expect((await readSavedGames())!.length).toBe(50 - deleted);
+      if (deleted > 0) expect(await rawGet('games', gid(31))).toBeDefined();
+      if (deleted > 0) expect(await rawGet('games', gid(30))).toBeUndefined();
+    });
+    it('changes nothing but the games, and creates no database where there is none', async () => {
+      expect(await sweepSavedGames(NOW, null)).toBe(0);
+      expect(await databaseNames()).toEqual([]);
+      await keptData(saved(1, NOW - NINETY_DAYS));
+      const before = await snapshot();
+      await sweepSavedGames(NOW, null);
+      expect(without(await snapshot(), 'games')).toEqual(without(before, 'games'));
+    });
+    it('rejects with "too-new" for a database written by a newer app and deletes nothing', async () => {
+      await keptData(saved(1, NOW - NINETY_DAYS));
+      await futureVersion();
+      await expect(sweepSavedGames(NOW, null)).rejects.toMatchObject({ reason: 'too-new' });
+      expect(await rawGet('games', gid(1))).toBeDefined();
+    });
+  });
+
+  describe('creation and change still need the current consent', () => {
+    it('putGame of an open store rejects with ConsentRequiredError after withdrawal and stores nothing', async () => {
+      const s = await keptData(saved(1, NOW));
+      const before = await snapshot();
+      await expect(s.putGame(saved(2, NOW))).rejects.toBeInstanceOf(ConsentRequiredError);
+      await expect(s.putGame(rec(3))).rejects.toBeInstanceOf(ConsentRequiredError);
+      expect(await snapshot()).toEqual(before);
+    });
+    it('the full store keeps its guarded deletes: deleteGame, deleteAllGames and sweepGames reject after withdrawal', async () => {
+      const s = await keptData(saved(1, NOW - NINETY_DAYS));
+      await expect(s.deleteGame(gid(1))).rejects.toBeInstanceOf(ConsentRequiredError);
+      await expect(s.deleteAllGames()).rejects.toBeInstanceOf(ConsentRequiredError);
+      await expect(s.sweepGames(NOW, null)).rejects.toBeInstanceOf(ConsentRequiredError);
+      expect(await rawGet('games', gid(1))).toBeDefined();
+    });
+    it('the standalone functions never turn the online mode on, never write the consent and open no store', async () => {
+      await keptData(saved(1, NOW));
+      const before = await snapshot();
+      await readSavedGames();
+      await readContacts();
+      await deleteSavedGame(gid(9));
+      await sweepSavedGames(NOW, null);
+      expect(await snapshot()).toEqual(before);
+      await expect(openStore()).rejects.toBeInstanceOf(ConsentRequiredError);
+    });
+  });
+
+  describe('connections', () => {
+    it('every standalone function closes its connection: a later upgrade by a newer app is not blocked', async () => {
+      const s = await keptData(saved(1, NOW - NINETY_DAYS), saved(2, NOW));
+      open.splice(open.indexOf(s), 1);
+      s.close(); // the store's own connection would close at versionchange; a leaked standalone one would block the upgrade
+      await readSavedGames();
+      await readContacts();
+      await sweepSavedGames(NOW, null);
+      await deleteSavedGame(gid(2));
+      await deleteAllSavedGames();
+      const outcome = await Promise.race([futureVersion().then(() => 'upgraded'), new Promise((r) => setTimeout(() => r('blocked'), 1500))]);
+      expect(outcome).toBe('upgraded');
+    });
+  });
+
+  describe('no network', () => {
+    it('every standalone function runs without a request, a socket or a peer connection', async () => {
+      await keptData(saved(1, NOW - NINETY_DAYS), saved(2, NOW));
+      const calls: string[] = [];
+      const trap = (name: string) => function () { calls.push(name); throw new Error(`${name} must not be called`); };
+      vi.stubGlobal('fetch', trap('fetch'));
+      vi.stubGlobal('WebSocket', trap('WebSocket'));
+      vi.stubGlobal('XMLHttpRequest', trap('XMLHttpRequest'));
+      vi.stubGlobal('EventSource', trap('EventSource'));
+      vi.stubGlobal('RTCPeerConnection', trap('RTCPeerConnection'));
+      vi.stubGlobal('navigator', { ...globalThis.navigator, sendBeacon: trap('sendBeacon') });
+      try {
+        await readSavedGames();
+        await readContacts();
+        await sweepSavedGames(NOW, null);
+        await deleteSavedGame(gid(2));
+        await deleteAllSavedGames();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(calls).toEqual([]);
+    });
+  });
+});
+
+/** Another tab of a newer app upgraded the database: a version beyond the last step of this code. */
+async function futureVersion(): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const r = indexedDB.open(DB_NAME, MIGRATIONS.length + 1);
+    r.onsuccess = () => {
+      r.result.close();
+      resolve();
+    };
+    r.onerror = () => reject(r.error);
+  });
+}

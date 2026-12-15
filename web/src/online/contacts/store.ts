@@ -195,6 +195,44 @@ export async function probeConsent(): Promise<Meta | null> {
   }
 }
 
+// ---- reads and deletes without current consent (UI spec, gaps G1 and G2; ADR 0007, "Controls": "after withdrawal the only change to the kept data is
+// deleting them"). None of them creates the database, writes the consent, the settings, the identity, a contact or a game, or opens a connection to anything but
+// IndexedDB. The database of a newer app (`too-new`) is left alone, as `openStore` does.
+
+/** Runs `body` on the existing database, then closes it; `missing` is the result where there is none. */
+async function onExisting<T>(missing: T, body: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openExisting();
+  if (db === null) return missing;
+  try {
+    if (db.version > MIGRATIONS.length) throw new StoreUnavailableError('too-new');
+    return await body(db);
+  } finally {
+    db.close();
+  }
+}
+const hasGames = (db: IDBDatabase): boolean => db.objectStoreNames.contains('games'); // a database of version 1 has no games yet
+
+/** The valid game records, newest `updatedAt` first, read without current consent; `null` if the database does not exist. */
+export function readSavedGames(): Promise<OnlineGameRecord[] | null> {
+  return onExisting<OnlineGameRecord[] | null>(null, async (db) => (hasGames(db) ? (await readGames(db)).valid : []));
+}
+/** The valid contacts, read without current consent; `null` if the database does not exist. */
+export function readContacts(): Promise<ContactRecord[] | null> {
+  return onExisting<ContactRecord[] | null>(null, async (db) => (await readValidContacts(db)).valid);
+}
+/** Deletes one saved game without current consent; a running game stays. Does nothing where there is no database. */
+export function deleteSavedGame(id: string): Promise<void> {
+  return onExisting<void>(undefined, async (db) => (hasGames(db) ? deleteGameIn(db, false, id) : undefined));
+}
+/** Deletes every saved game without current consent; a running game stays. Does nothing where there is no database. */
+export function deleteAllSavedGames(): Promise<void> {
+  return onExisting<void>(undefined, async (db) => (hasGames(db) ? deleteAllGamesIn(db, false) : undefined));
+}
+/** The retention sweep of `GameStorePort.sweepGames`, without current consent. Returns how many records it deleted; 0 where there is no database. */
+export function sweepSavedGames(now: number, estimate: (() => Promise<{ usage?: number; quota?: number }>) | null): Promise<number> {
+  return onExisting<number>(0, async (db) => (hasGames(db) ? sweepIn(db, false, now, estimate) : 0));
+}
+
 /** The only function that creates the database (P2 spec, "Opt-in, withdrawal, delete and reset"). */
 export async function optIn(language: 'en' | 'de', clock: Clock = systemClock): Promise<{ persisted: boolean | 'unsupported' }> {
   if (language !== 'en' && language !== 'de') throw new RangeError('language must be en or de');
@@ -365,6 +403,92 @@ const isQuota = (e: unknown): boolean => typeof e === 'object' && e !== null && 
 const savedOf = (all: OnlineGameRecord[]): OnlineGameRecord[] => all.filter((g) => g.status === 'over').sort((a, b) => a.end!.at - b.end!.at || a.id.localeCompare(b.id));
 const validAll = (raw: unknown[]): OnlineGameRecord[] => raw.flatMap((v) => validGame(v) ?? []);
 
+/** A write transaction with the consent check (`guard`) or, for the deletes that ADR 0007 allows after withdrawal, without it. */
+function writeTx<T>(db: IDBDatabase, stores: string[], guard: boolean, body: (tx: IDBTransaction, ctl: Ctl<T>) => void): Promise<T> {
+  return guard ? guarded<T>(db, stores, (tx, ctl) => body(tx, ctl)) : run<T>(db, stores, 'readwrite', body);
+}
+async function readGames(db: IDBDatabase): Promise<{ valid: OnlineGameRecord[]; skipped: number }> {
+  const raw = await run<unknown[]>(db, ['games'], 'readonly', (tx, ctl) => {
+    const r = tx.objectStore('games').getAll();
+    r.onsuccess = () => ctl.done(r.result as unknown[]);
+  });
+  const valid = validAll(raw);
+  return { valid: valid.sort((a, b) => b.updatedAt - a.updatedAt), skipped: raw.length - valid.length };
+}
+async function readValidContacts(db: IDBDatabase): Promise<{ valid: ContactRecord[]; skipped: number }> {
+  const all = await run<unknown[]>(db, ['contacts'], 'readonly', (tx, ctl) => {
+    const r = tx.objectStore('contacts').getAll();
+    r.onsuccess = () => ctl.done(r.result as unknown[]);
+  });
+  const valid: ContactRecord[] = [];
+  for (const v of all) {
+    const c = validContact(v);
+    if (c) valid.push(c);
+  }
+  return { valid, skipped: all.length - valid.length };
+}
+/** Deletes up to `batch` of the oldest saved games, keeping the `floor` newest; returns how many it deleted. */
+function deleteOldestSavedIn(db: IDBDatabase, guard: boolean, batch: number, floor: number): Promise<number> {
+  return writeTx<number>(db, ['games'], guard, (tx, ctl) => {
+    const games = tx.objectStore('games');
+    const r = games.getAll();
+    r.onsuccess = () => {
+      const saved = savedOf(validAll(r.result as unknown[]));
+      const doomed = saved.slice(0, Math.max(0, Math.min(batch, saved.length - floor)));
+      for (const g of doomed) games.delete(g.id);
+      ctl.done(doomed.length);
+    };
+  });
+}
+async function deleteGameIn(db: IDBDatabase, guard: boolean, id: string): Promise<void> {
+  await writeTx<void>(db, ['games'], guard, (tx, ctl) => {
+    const games = tx.objectStore('games');
+    const r = games.get(id);
+    r.onsuccess = () => {
+      if (validGame(r.result)?.status !== 'running') games.delete(id);
+      ctl.done(undefined);
+    };
+  });
+}
+async function deleteAllGamesIn(db: IDBDatabase, guard: boolean): Promise<void> {
+  await writeTx<void>(db, ['games'], guard, (tx, ctl) => {
+    const cur = tx.objectStore('games').openCursor();
+    cur.onsuccess = () => {
+      const c = cur.result;
+      if (!c) return ctl.done(undefined);
+      if (validGame(c.value)?.status !== 'running') c.delete();
+      c.continue();
+    };
+  });
+}
+async function sweepIn(db: IDBDatabase, guard: boolean, now: number, estimate: (() => Promise<{ usage?: number; quota?: number }>) | null): Promise<number> {
+  let deleted = await writeTx<number>(db, ['games'], guard, (tx, ctl) => {
+    const games = tx.objectStore('games');
+    const r = games.getAll();
+    r.onsuccess = () => {
+      const saved = savedOf(validAll(r.result as unknown[]));
+      const old = saved.filter((g) => now - g.end!.at >= SAVED_MAX_AGE_MS);
+      const rest = saved.filter((g) => !old.includes(g));
+      const over = rest.slice(0, Math.max(0, rest.length - SAVED_MAX_COUNT));
+      for (const g of [...old, ...over]) games.delete(g.id);
+      ctl.done(old.length + over.length);
+    };
+  });
+  while (estimate !== null) {
+    let e: { usage?: number; quota?: number };
+    try {
+      e = await estimate();
+    } catch {
+      break; // no estimate: the pressure rule is skipped
+    }
+    if (typeof e?.usage !== 'number' || typeof e.quota !== 'number' || !(e.quota > 0) || e.usage * 5 < e.quota * 4) break;
+    const n = await deleteOldestSavedIn(db, guard, PRESSURE_BATCH, PRESSURE_FLOOR);
+    if (n === 0) break;
+    deleted += n;
+  }
+  return deleted;
+}
+
 export interface ContactsStore extends StorePort, GameStorePort {
   /** How many stored game records the last `listGames` skipped because they were not valid. */
   skippedGames(): number;
@@ -461,17 +585,7 @@ class Store implements ContactsStore {
     return identity;
   }
   async contacts(): Promise<ContactRecord[]> {
-    const all = await run<unknown[]>(this.conn(), ['contacts'], 'readonly', (tx, ctl) => {
-      const r = tx.objectStore('contacts').getAll();
-      r.onsuccess = () => ctl.done(r.result as unknown[]);
-    });
-    const valid: ContactRecord[] = [];
-    let skipped = 0;
-    for (const v of all) {
-      const c = validContact(v);
-      if (c) valid.push(c);
-      else skipped++;
-    }
+    const { valid, skipped } = await readValidContacts(this.conn());
     this.skipped = skipped;
     return valid;
   }
@@ -580,13 +694,9 @@ class Store implements ContactsStore {
     return validGame(raw);
   }
   async listGames(): Promise<OnlineGameRecord[]> {
-    const raw = await run<unknown[]>(this.conn(), ['games'], 'readonly', (tx, ctl) => {
-      const r = tx.objectStore('games').getAll();
-      r.onsuccess = () => ctl.done(r.result as unknown[]);
-    });
-    const valid = validAll(raw);
-    this.skippedGameCount = raw.length - valid.length;
-    return valid.sort((a, b) => b.updatedAt - a.updatedAt);
+    const { valid, skipped } = await readGames(this.conn());
+    this.skippedGameCount = skipped;
+    return valid;
   }
   async putGame(record: OnlineGameRecord): Promise<'stored' | 'refused' | 'quota'> {
     const next = validGame(record);
@@ -637,18 +747,8 @@ class Store implements ContactsStore {
       };
     });
   }
-  /** Deletes up to `batch` of the oldest saved games, keeping the `floor` newest; returns how many it deleted. */
   private deleteOldestSaved(batch: number, floor: number): Promise<number> {
-    return guarded<number>(this.conn(), ['games'], (tx, ctl) => {
-      const games = tx.objectStore('games');
-      const r = games.getAll();
-      r.onsuccess = () => {
-        const saved = savedOf(validAll(r.result as unknown[]));
-        const doomed = saved.slice(0, Math.max(0, Math.min(batch, saved.length - floor)));
-        for (const g of doomed) games.delete(g.id);
-        ctl.done(doomed.length);
-      };
-    });
+    return deleteOldestSavedIn(this.conn(), true, batch, floor);
   }
   private dropRunning(id: string): Promise<void> {
     return guarded<void>(this.conn(), ['games'], (tx, ctl) => {
@@ -661,52 +761,13 @@ class Store implements ContactsStore {
     });
   }
   async deleteGame(id: string): Promise<void> {
-    await guarded<void>(this.conn(), ['games'], (tx, ctl) => {
-      const games = tx.objectStore('games');
-      const r = games.get(id);
-      r.onsuccess = () => {
-        if (validGame(r.result)?.status !== 'running') games.delete(id);
-        ctl.done(undefined);
-      };
-    });
+    await deleteGameIn(this.conn(), true, id);
   }
   async deleteAllGames(): Promise<void> {
-    await guarded<void>(this.conn(), ['games'], (tx, ctl) => {
-      const cur = tx.objectStore('games').openCursor();
-      cur.onsuccess = () => {
-        const c = cur.result;
-        if (!c) return ctl.done(undefined);
-        if (validGame(c.value)?.status !== 'running') c.delete();
-        c.continue();
-      };
-    });
+    await deleteAllGamesIn(this.conn(), true);
   }
   async sweepGames(now: number, estimate: (() => Promise<{ usage?: number; quota?: number }>) | null): Promise<number> {
-    let deleted = await guarded<number>(this.conn(), ['games'], (tx, ctl) => {
-      const games = tx.objectStore('games');
-      const r = games.getAll();
-      r.onsuccess = () => {
-        const saved = savedOf(validAll(r.result as unknown[]));
-        const old = saved.filter((g) => now - g.end!.at >= SAVED_MAX_AGE_MS);
-        const rest = saved.filter((g) => !old.includes(g));
-        const over = rest.slice(0, Math.max(0, rest.length - SAVED_MAX_COUNT));
-        for (const g of [...old, ...over]) games.delete(g.id);
-        ctl.done(old.length + over.length);
-      };
-    });
-    while (estimate !== null) {
-      let e: { usage?: number; quota?: number };
-      try {
-        e = await estimate();
-      } catch {
-        break; // no estimate: the pressure rule is skipped
-      }
-      if (typeof e?.usage !== 'number' || typeof e.quota !== 'number' || !(e.quota > 0) || e.usage * 5 < e.quota * 4) break;
-      const n = await this.deleteOldestSaved(PRESSURE_BATCH, PRESSURE_FLOOR);
-      if (n === 0) break;
-      deleted += n;
-    }
-    return deleted;
+    return sweepIn(this.conn(), true, now, estimate);
   }
 
   async acceptOffer(sessionId: Uint8Array, contactId: string, day: number, now: number): Promise<OfferDecision> {
