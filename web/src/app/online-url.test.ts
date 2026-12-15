@@ -33,7 +33,7 @@ async function written(seats: readonly ControllerSeat[], moves: 'remote' | 'engi
   for (let i = 0; i < 4; i++) {
     const move = controller.state.legal[0]!;
     if (moves === 'human' || controller.state.sideToMove === human) await controller.play(move);
-    else if (moves === 'remote') await controller.play(move, 'remote');
+    else if (moves === 'remote') await controller.play(move, { remote: controller.state.sideToMove });
     else break;
   }
   return { pushes: nav.pushes, replaces: nav.replaces };

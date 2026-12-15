@@ -1136,7 +1136,7 @@ export class Runner {
           return 'ended';
         }
         try {
-          await c.play(move, 'remote');
+          await c.play(move, { remote: (1 - g.localSeat) as Side });
         } catch (e) {
           if (e instanceof IllegalMoveError) await this.#violation(g, 'conflict', 'conflict');
           else await this.#localError(g);
@@ -1666,7 +1666,7 @@ export class Runner {
       return;
     }
     try {
-      await c.play(m.move, 'remote');
+      await c.play(m.move, { remote: (1 - g.localSeat) as Side });
     } catch (e) {
       if (e instanceof IllegalMoveError) return this.#violation(g, 'illegal-move', 'illegal-move');
       return this.#localError(g);

@@ -1,7 +1,7 @@
 // Between the game URL and the game setup: pure functions, no DOM, no engine.
 import type { GameState } from '../game/game';
 import type { GameSetup, Seat } from '../game/setup';
-import { controllerSeats, humanVsEngine, remoteSeatOf, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
+import { controllerSeats, humanVsEngine, remoteSeatsOf, variantOf, withBoardRows, withForeignCamps } from '../game/setup';
 import type { Side } from '../game/board-state';
 import { DEFAULT_VARIANT, campsOf, isDefault, rowsOf } from '../game/variant';
 import type { UrlSnapshot } from './game-nav';
@@ -21,7 +21,7 @@ export function setupFromLink(link: GameLink, fallback: { humanSide: Side; level
 
 /** What the URL has to say about a setup and a game: variant and seats appear for the variants only. */
 export function snapshotOf(moves: readonly number[], setup: GameSetup, humanSide: Side, level: number): UrlSnapshot {
-  if (remoteSeatOf(setup) !== null) throw new RangeError('an online game has no link');
+  if (remoteSeatsOf(setup).length > 0) throw new RangeError('an online game has no link');
   const variant = variantOf(setup);
   if (isDefault(variant)) return { moves, humanSide, level };
   return { moves, humanSide, level, variant, ...(variant.players === 3 ? { seats: controllerSeats(setup) } : {}) };
@@ -34,7 +34,7 @@ export function snapshotOf(moves: readonly number[], setup: GameSetup, humanSide
  * reach its listeners while the app's setup still names an offline game.
  */
 export function urlSnapshotOf(state: Pick<GameState, 'history' | 'seats' | 'variant'>, setup: GameSetup, humanSide: Side, level: number): UrlSnapshot {
-  const online = state.seats.includes('remote') || remoteSeatOf(setup) !== null;
+  const online = state.seats.includes('remote') || remoteSeatsOf(setup).length > 0;
   const hot = state.variant.players === 2 && state.seats.length === 2 && state.seats.every((s) => s === 'human');
   if (online || hot) {
     return { moves: state.history, seatless: online ? 'online' : 'hot-seat', ...(isDefault(state.variant) ? {} : { variant: state.variant }) };

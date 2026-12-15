@@ -14,7 +14,7 @@ import type { Player, Variant } from './variant';
 /** Legacy two-player modes; `seats` expresses every mode. */
 export type GameMode = 'human-vs-engine' | 'engine-vs-engine';
 
-/** The seats the controller plays. (setup.ts also knows `neural-network`, which no controller plays yet.) `remote`: the opponent of an online game. */
+/** The seats the controller plays. (setup.ts also knows `neural-network`, which no controller plays yet.) `remote`: a seat of an online game whose moves arrive over the network: the opponent, or in a game of three each other seat, the AI seat included. */
 export type ControllerSeat = 'human' | 'engine' | 'remote';
 
 /** Pause between two engine moves in a row of a three-player game, in ms. */
@@ -144,6 +144,12 @@ export class GameController {
     return !s.outcome && this.seats[s.sideToMove] === 'remote';
   }
 
+  /** `seat` is a remote seat, it is on turn, and the game is not over. */
+  isRemoteSeatOnTurn(seat: Player): boolean {
+    const s = this.current;
+    return !s.outcome && s.sideToMove === seat && this.seats[seat] === 'remote';
+  }
+
   /** A person is to move: a human seat is on turn and the game is not over. */
   isHumanTurn(): boolean {
     const s = this.current;
@@ -189,13 +195,14 @@ export class GameController {
   }
 
   /**
-   * A person plays a move (`by` 'human', the default), or the opponent's move of an online game arrives (`by` 'remote'); the engines
-   * answer. The move must come from the seat on turn: 'human' only while a human seat is on turn, 'remote' only while the remote seat
-   * is. Rejects with IllegalMoveError if the move is not legal; every rejection changes nothing.
+   * A person plays a move (`by` 'human', the default), or the move of a remote seat of an online game arrives (`by` `{ remote: seat }`); the
+   * engines answer. The move must come from the seat on turn: 'human' only while a human seat is on turn, `{ remote: seat }` only while `seat`
+   * is on turn and is a remote seat (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Seat binding and validation"). Rejects with
+   * IllegalMoveError if the move is not legal; every rejection changes nothing.
    */
-  async play(move: number, by: 'human' | 'remote' = 'human'): Promise<void> {
+  async play(move: number, by: 'human' | { remote: Player } = 'human'): Promise<void> {
     if (this.busy || this.current.thinking) throw new Error('the engine is thinking');
-    if (by === 'remote' ? !this.isRemoteTurn() : !this.isHumanTurn()) throw new Error(`it is not the ${by} seat's turn`);
+    if (by === 'human' ? !this.isHumanTurn() : !this.isRemoteSeatOnTurn(by.remote)) throw new Error(`it is not the ${by === 'human' ? 'human' : `remote seat ${by.remote}`}'s turn`);
     if (!this.current.legal.includes(move)) throw new IllegalMoveError(move);
     this.commit(move);
     await this.refreshLegal();
@@ -318,8 +325,9 @@ export class GameController {
 
   private checkedSeats(seats: readonly ControllerSeat[], variant: Variant): ControllerSeat[] {
     if (seats.length !== variant.players) throw new RangeError(`${seats.length} seats for ${variant.players} players`);
-    if (seats.includes('remote') && !(variant.players === 2 && seats.filter((s) => s === 'remote').length === 1 && seats.filter((s) => s === 'human').length === 1)) {
-      throw new RangeError('a remote seat needs a game of two players with one human and one remote seat');
+    // an online game: one human seat, every other seat remote (the opponent, or the opponents and the AI seat of a game of three)
+    if (seats.includes('remote') && !(seats.filter((s) => s === 'human').length === 1 && seats.filter((s) => s === 'remote').length === variant.players - 1)) {
+      throw new RangeError('a remote seat needs one human seat and remote seats on every other seat');
     }
     return [...seats];
   }

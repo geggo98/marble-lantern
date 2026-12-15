@@ -39,8 +39,10 @@ describe('setup: the remote seat (criterion 1)', () => {
     expect(remoteSeatOf(humanVsEngine(0, 1))).toBeNull();
   });
 
-  it('humanVsRemote throws RangeError unless the variant has two players', () => {
-    expect(() => humanVsRemote(0, { jump: 'adjacent', players: 3 })).toThrow(RangeError);
+  it('humanVsRemote puts the human on its seat and a remote seat on every other seat, in a game of three too (spec "Seat binding and validation")', () => {
+    expect(humanVsRemote(0, { jump: 'adjacent', players: 3 }).seats.map((s) => s.kind)).toEqual(['human', 'remote', 'remote']);
+    expect(humanVsRemote(2, { jump: 'adjacent', players: 3 }).seats.map((s) => s.kind)).toEqual(['remote', 'remote', 'human']);
+    expect(() => humanVsRemote(2, DEFAULT_VARIANT)).toThrow(RangeError); // seat 2 does not exist in a game of two
   });
 
   it.each([
@@ -62,10 +64,25 @@ describe('setup: the remote seat (criterion 1)', () => {
     expect(() => controllerSeats(setupOf(['engine', 'remote'], 2))).toThrow(RangeError);
   });
 
+  // criterion 15 (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Seat binding and validation"): one `human` seat and one or two `remote` seats,
+  // in a game of two or three players; two `human` seats beside a `remote` seat and any `engine` seat beside a `remote` seat are refused.
+  it.each([
+    [['human', 'remote', 'remote']],
+    [['remote', 'human', 'remote']],
+    [['remote', 'remote', 'human']],
+  ] as [SeatKind[]][])('three players %j: one human and two remote seats are supported', (kinds) => {
+    const setup = setupOf(kinds, 3);
+    expect(isSupported(setup)).toBe(true);
+    expect(controllerSeats(setup)).toEqual(kinds);
+  });
+
   it.each([
     [['remote', 'human', 'human']],
     [['human', 'remote', 'human']],
     [['human', 'human', 'remote']],
+    [['human', 'remote', 'engine']],
+    [['engine', 'remote', 'remote']],
+    [['remote', 'remote', 'remote']],
   ] as [SeatKind[]][])('three players %j with a remote seat: unsupported, throws RangeError', (kinds) => {
     const setup = setupOf(kinds, 3);
     expect(isSupported(setup)).toBe(false);
@@ -89,25 +106,25 @@ describe('GameController with a remote seat (criteria 2 to 4)', () => {
     expect(game.state.history).toEqual([]);
   });
 
-  it('play(m, "remote") rejects while the human seat is on turn and changes nothing', async () => {
+  it('play(m, { remote: 1 }) rejects while the human seat is on turn and changes nothing', async () => {
     const { game } = await remoteGame(1); // human seat 0 moves first
     const legal = game.state.legal;
     expect(game.isRemoteTurn()).toBe(false);
-    await expect(game.play(legal[0]!, 'remote')).rejects.toThrow(Error);
+    await expect(game.play(legal[0]!, { remote: 1 })).rejects.toThrow(Error);
     expect(game.state.history).toEqual([]);
   });
 
-  it('play(m, "remote") with a move outside legal rejects with IllegalMoveError and changes nothing', async () => {
+  it('play(m, { remote: 0 }) with a move outside legal rejects with IllegalMoveError and changes nothing', async () => {
     const { game } = await remoteGame(0);
     const outside = [...Array(121).keys()].map((c) => c | (((c + 1) % 121) << 8)).find((m) => !game.state.legal.includes(m))!;
-    await expect(game.play(outside, 'remote')).rejects.toBeInstanceOf(IllegalMoveError);
+    await expect(game.play(outside, { remote: 0 })).rejects.toBeInstanceOf(IllegalMoveError);
     expect(game.state.history).toEqual([]);
   });
 
   it('a legal remote move is committed, and the turn passes to the human seat', async () => {
     const { game } = await remoteGame(0);
     const move = game.state.legal[0]!;
-    await game.play(move, 'remote');
+    await game.play(move, { remote: 0 });
     expect(game.state.history).toEqual([move]);
     expect(game.isHumanTurn()).toBe(true);
     expect(game.state.seats).toEqual(['remote', 'human']);
@@ -121,7 +138,7 @@ describe('GameController with a remote seat (criteria 2 to 4)', () => {
       expect(legal.length).toBeGreaterThan(0);
       const move = legal[0]!;
       if (game.isHumanTurn()) await game.play(move);
-      else await game.play(move, 'remote');
+      else await game.play(move, { remote: 1 });
       expect(game.state.history).toHaveLength(ply + 1);
     }
     expect(choose).not.toHaveBeenCalled();
@@ -148,13 +165,67 @@ describe('GameController with a remote seat (criteria 2 to 4)', () => {
     const m0 = game.state.legal[0]!;
     await game.play(m0);
     const m1 = game.state.legal[0]!;
-    await game.play(m1, 'remote');
+    await game.play(m1, { remote: 1 });
     const history = [...game.state.history];
     await game.loadGame([], { seats: ['human', 'remote'], variant: DEFAULT_VARIANT });
     expect(game.state.history).toEqual([]);
     await game.loadGame(history, { seats: ['human', 'remote'], variant: DEFAULT_VARIANT });
     expect(game.state.history).toEqual(history);
     expect(game.state.sideToMove).toBe(0);
+  });
+});
+
+describe('GameController with one human and two remote seats (criterion 15)', () => {
+  const V3 = { jump: 'adjacent' as const, players: 3 as const };
+  async function threeGame() {
+    const { engine } = await fakeEngine();
+    const game = new GameController({ engine, nodes: [100, 100, 100] });
+    await game.newGame({ seats: ['human', 'remote', 'remote'], variant: V3 });
+    return game;
+  }
+
+  it('play(m, { remote: s }) accepts only the remote seat on turn: every other seat rejects and leaves the history unchanged', async () => {
+    const game = await threeGame();
+    const m0 = game.state.legal[0]!;
+    // ply 0: the human seat 0 is on turn. A remote seat that is not on turn, and the human seat named as remote, are refused.
+    await expect(game.play(m0, { remote: 1 })).rejects.toThrow(Error);
+    await expect(game.play(m0, { remote: 2 })).rejects.toThrow(Error);
+    await expect(game.play(m0, { remote: 0 })).rejects.toThrow(Error); // seat 0 is on turn but is not a remote seat
+    expect(game.state.history).toEqual([]);
+    await game.play(m0);
+    // ply 1: the remote seat 1 is on turn. The human call, the other remote seat and the human seat are refused.
+    const m1 = game.state.legal[0]!;
+    await expect(game.play(m1)).rejects.toThrow(Error);
+    await expect(game.play(m1, { remote: 2 })).rejects.toThrow(Error); // a remote seat, but not the one on turn
+    await expect(game.play(m1, { remote: 0 })).rejects.toThrow(Error);
+    expect(game.state.history).toEqual([m0]);
+    expect(game.isRemoteTurn()).toBe(true);
+    await game.play(m1, { remote: 1 });
+    const m2 = game.state.legal[0]!;
+    await expect(game.play(m2, { remote: 1 })).rejects.toThrow(Error); // seat 1 has moved; seat 2 is on turn
+    expect(game.state.history).toEqual([m0, m1]);
+    await game.play(m2, { remote: 2 });
+    expect(game.state.history).toEqual([m0, m1, m2]);
+    expect(game.isHumanTurn()).toBe(true);
+  });
+
+  it('a move outside `legal` of the seat on turn rejects with IllegalMoveError and changes nothing', async () => {
+    const game = await threeGame();
+    await game.play(game.state.legal[0]!);
+    const outside = [...Array(121).keys()].map((c) => c | (((c + 1) % 121) << 8)).find((m) => !game.state.legal.includes(m))!;
+    await expect(game.play(outside, { remote: 1 })).rejects.toBeInstanceOf(IllegalMoveError);
+    expect(game.state.history).toHaveLength(1);
+  });
+
+  it('newGame and loadGame hold the same rule: undo, swapSides and continuePlay reject, canSwap is false', async () => {
+    const game = await threeGame();
+    expect(game.state.canSwap).toBe(false);
+    await expect(game.undo()).rejects.toThrow();
+    await expect(game.swapSides()).rejects.toThrow();
+    await expect(game.continuePlay()).rejects.toThrow();
+    await game.loadGame([], { seats: ['remote', 'remote', 'human'], variant: V3 });
+    expect(game.state.seats).toEqual(['remote', 'remote', 'human']);
+    await expect(game.newGame({ seats: ['human', 'remote', 'engine'], variant: V3 })).rejects.toThrow(RangeError);
   });
 });
 
@@ -190,7 +261,7 @@ describe('GameController.end (criterion 4)', () => {
     expect(game.state.outcome).toEqual({ kind: 'resigned', side: 1 });
     expect(game.state.legal).toEqual([]);
     await expect(game.play(0 | (1 << 8))).rejects.toThrow();
-    await expect(game.play(0 | (1 << 8), 'remote')).rejects.toThrow();
+    await expect(game.play(0 | (1 << 8), { remote: 0 })).rejects.toThrow();
     expect(() => game.end({ kind: 'stopped' })).toThrow(Error);
     expect(game.state.outcome).toEqual({ kind: 'resigned', side: 1 });
   });
