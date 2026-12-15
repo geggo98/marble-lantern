@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { SIGNAL_TYPE, encodeMessage, parseMessage } from './codec';
 import { moveLimit } from '../../game/variant';
-import { ID, endOf, historyOf, makeMeshRig, messagesOf, signalsToOf, startMeshGame } from './testing/mesh-fakes';
+import { ID, endOf, historyOf, injectSignal, makeMeshRig, messagesOf, signalsToOf, startMeshGame } from './testing/mesh-fakes';
 import type { MeshLink, MeshRig, MeshSide, Name } from './testing/mesh-fakes';
 import { FakeSession, settle } from './testing/fakes';
 import type { GameMessage } from './types';
@@ -288,5 +288,67 @@ describe('finding 4: the session that wins a glare on the guest link is adopted 
     await settle();
     expect(responder.closeCalls).toEqual(['normal']);
     expect(linkTo(r.c, 1).phase).toBe('down');
+  });
+});
+
+describe('finding 5: at most 4 `room.open` per 60,000 ms for a side over all its links ("One attempt budget per side")', () => {
+  /** Whether any 60,000 ms window that starts at one of the times holds more than 4 of them. */
+  const overBudget = (times: number[]): number[] => times.filter((s) => times.filter((t) => t >= s && t < s + 60_000).length > 4);
+
+  it('the host rebuilds both links at once with 3 of its 4 slots spent: one attempt goes, the other waits for a slot and goes when one is free; never more than 4 in 60,000 ms', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r); // two attempts of the start: 2 of 4
+    r.a.games.rebuild(ID.B);
+    await r.clock.advance(2_500); // the third; the session to B plays again
+    expect(r.a.online.connects).toHaveLength(3);
+    r.a.games.rebuild(); // both links at the same moment: the check of the second must see the slot that the first takes
+    await settle();
+    expect(r.a.online.connects).toHaveLength(4);
+    expect(view(r.a)!.links!.map((l) => l.phase)).toEqual(['playing', 'down']);
+    expect(view(r.a)!.links![1]!.rebuildAt).not.toBeNull();
+    await r.clock.advance(100_000);
+    expect(r.a.online.connects.length).toBeGreaterThan(4); // the one that waited went when a slot came free
+    expect(overBudget(r.a.online.connects.map((c) => c.at))).toEqual([]);
+    expect(view(r.a)!.links!.map((l) => l.phase)).toEqual(['playing', 'playing']);
+  });
+
+  it('two STARTs that wait for the same slot are honoured one after the other, not together', async () => {
+    const r = await makeMeshRig();
+    const { gameId } = await startMeshGame(r);
+    r.c.online.reachable = false; // nobody can probe C, so A and B send no START of their own: the STARTs below are the whole traffic
+    expect(r.c.online.expects).toHaveLength(2); // the host's START and the lead guest's START at the start
+    await r.clock.advance(61_000); // these two are out of the window of 60,000 ms now
+    const start = async (from: Name, i: number): Promise<void> => {
+      injectSignal(r.c, from, { type: 'start', gameId, sessionId: new Uint8Array(16).fill(0xd0 + i) });
+      await settle();
+    };
+    await start('A', 0);
+    await r.clock.advance(1_000);
+    await start('B', 1);
+    await r.clock.advance(1_100);
+    await start('A', 2);
+    await r.clock.advance(1_000);
+    await start('B', 3); // 4 of 4, at four different times
+    await r.clock.advance(2_100); // more than the 2,000 ms between two honoured STARTs on one link
+    expect(r.c.online.expects).toHaveLength(6);
+    await start('A', 4); // both wait for the slot of the oldest spend; only that one is free when it comes
+    await start('B', 5);
+    expect(r.c.online.expects).toHaveLength(6);
+    await r.clock.advance(120_000);
+    expect(r.c.online.expects).toHaveLength(8); // none is dropped
+    expect(overBudget(r.c.online.expects.map((e) => e.acceptedAt))).toEqual([]);
+  });
+
+  it('an attempt whose probe finds the contact offline spends no slot: a rebuild every 2,100 ms is tried 6 times in 60,000 ms', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(70_000); // the spends of the start are out of the window
+    r.c.online.reachable = false;
+    const probes = r.a.online.probes.length;
+    for (let i = 0; i < 6; i++) {
+      r.a.games.reconnect(ID.C);
+      await r.clock.advance(2_100);
+    }
+    expect(r.a.online.probes.length - probes).toBe(6);
   });
 });

@@ -111,6 +111,18 @@ describe('RoomBudget: at most 4 room.open per 60,000 ms for a side (spec "Rate l
     for (const t of [0, 1, 2]) b.spend(t);
     expect(b.slotAt(3)).toBe(3);
   });
+  it('a refund gives back the slot of the spend with that time and no other: four spends, one refund, one slot free until the next spend', () => {
+    // Oracle: spec "One attempt budget per side": a slot that was taken for a `room.open` that did not follow is free again; nothing else changes.
+    const b = new RoomBudget(4, 60_000);
+    for (const t of [0, 1, 2, 3]) b.spend(t);
+    b.refund(2);
+    expect(b.size).toBe(3);
+    expect(b.slotAt(10)).toBe(10);
+    b.spend(10);
+    expect(b.slotAt(11)).toBe(60_000); // the oldest spend, 0, is the one that counts: 0, 1, 3 and 10 are in the window
+    b.refund(99); // no spend with this time: nothing changes
+    expect(b.size).toBe(4);
+  });
   it('holds at most `max` stamps', () => {
     const b = new RoomBudget(4, 60_000);
     for (let i = 0; i < 100; i++) b.spend(i * 100_000);

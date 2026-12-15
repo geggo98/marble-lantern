@@ -110,4 +110,9 @@ export class RoomBudget {
     this.#stamps = this.#stamps.filter((t) => now - t < this.windowMs);
     this.#stamps.push(now);
   }
+  /** Gives back a slot that `spend(now)` took for a `room.open` that did not follow. */
+  refund(now: number): void {
+    const i = this.#stamps.lastIndexOf(now);
+    if (i >= 0) this.#stamps.splice(i, 1);
+  }
 }

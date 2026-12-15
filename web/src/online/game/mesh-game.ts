@@ -459,14 +459,22 @@ export class MeshGame {
     // a copy of the START that this side honours or has honoured: its session is open, or its offer is awaited; nothing changes (R13)
     if (l.expected === id || (l.session !== null && hexOf(l.session.sessionId) === id)) return;
     if (l.lastStartHonouredAt !== null && now - l.lastStartHonouredAt < START_HONOUR_MS) return;
-    // the `room.open` of the new session counts against the budget of this side: a START over it is honoured when a slot is free, not dropped
+    this.#honourWhenFree(l, sessionId);
+  }
+
+  /**
+   * The `room.open` of the new session counts against the budget of this side: a START over it is honoured when a slot is free, not dropped. The slot is checked again when the
+   * timer fires, because another link may have taken it meanwhile; a START that waits again is still the latest one of its link.
+   */
+  #honourWhenFree(l: MLink, sessionId: Bytes): void {
+    const now = this.#env.clock.now();
     const slot = this.#env.budget.slotAt(now);
     if (slot > now) {
       l.pendingStartSession = sessionId; // the latest START that waits is the one that counts
       this.#timer(`start-budget:${l.seat}`, slot - now, () => {
         const sid = l.pendingStartSession;
         l.pendingStartSession = null;
-        if (sid && this.phase !== 'over') this.#honourStart(l, sid);
+        if (sid && this.phase !== 'over') this.#honourWhenFree(l, sid);
       });
       return;
     }
@@ -743,7 +751,8 @@ export class MeshGame {
       this.#linkDown(l, 'lost', true, null);
       if (l.attempting) return;
     }
-    // the budget of this side: at most 4 `room.open` in 60,000 ms over all links; an attempt over it waits for a free slot instead of failing the session
+    // the budget of this side: at most 4 `room.open` in 60,000 ms over all links; an attempt over it waits for a free slot instead of failing the session. The slot is taken
+    // here, before the first `await`: another link that checks in the same turn must see it gone.
     const now = this.#env.clock.now();
     const slot = this.#env.budget.slotAt(now);
     if (slot > now) {
@@ -761,6 +770,8 @@ export class MeshGame {
       }
       return;
     }
+    this.#env.budget.spend(now);
+    let opened = false;
     l.attempting = true;
     l.lastAttemptAt = now;
     if (kind === 'first') {
@@ -774,7 +785,7 @@ export class MeshGame {
       const sessionId = this.#env.ids.newSessionId();
       const out = await this.#env.sendSignal(l.contactId, { type: 'start', gameId: this.gameId, sessionId });
       if (this.#gone() || out !== 'sent') return;
-      this.#env.budget.spend(this.#env.clock.now());
+      opened = true;
       l.rebuildWanted = false;
       l.rebuildAt = null;
       const s = await this.#env.online.connect(l.contactId, sessionId, { directOnce: l.directOnce });
@@ -787,6 +798,7 @@ export class MeshGame {
       /* the attempt failed; the next one follows by the rules */
     } finally {
       l.attempting = false;
+      if (!opened) this.#env.budget.refund(now); // no START went out, so no `room.open` follows: the slot is free again
       // an attempt that got no session leaves the link waiting: it keeps its cause, and the automatic attempts and their 600,000 ms count from the first failure
       if (!this.#gone() && l.session === null) this.#linkDown(l, l.cause, l.auto, l.relayBusy);
     }
