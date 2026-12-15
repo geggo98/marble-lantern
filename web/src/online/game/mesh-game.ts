@@ -77,6 +77,8 @@ interface MLink {
   /** This side starts the link's sessions (sends START and calls `connect`). */
   initiator: boolean;
   session: PeerSessionLike | null;
+  /** The MOVEs of this session that arrived before this side started: they wait in the queue of P5 (at most 8 with the other messages) until the start (rule 9). */
+  waiting: Extract<GameMessage, { type: 'move' }>[];
   sessionState: SessionState | null;
   sessionPhase: SessionPhase;
   /** HELLO and SYNC of this session were handed to the session; no other game message goes before them. */
@@ -206,7 +208,7 @@ export class MeshGame {
     return {
       seat, contactId, label, initiator, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, offs: [], expected: null, path: 'direct',
       interrupted: false, graceUntil: 0, queued: 0, helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS),
-      peerSync: null, mergedLen: 0, hiAck: 0, ackQ: [], held: null, compared: 0, unconfirmed: false, linkedSent: false, linkedGot: false, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
+      peerSync: null, mergedLen: 0, hiAck: 0, ackQ: [], held: null, waiting: [], compared: 0, unconfirmed: false, linkedSent: false, linkedGot: false, cause: 'lost', since: null, auto: true, relayBusy: null, directOnce: false,
       attempting: false, lastAttemptAt: null, lastAutoAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStartSession: null,
       rebuildAt: null, rebuildWanted: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null,
     };
@@ -516,6 +518,7 @@ export class MeshGame {
     l.mergedLen = 0;
     l.ackQ = [];
     l.held = null;
+    l.waiting = [];
     l.unconfirmed = false;
     l.helpSent = null;
     l.helpSentAt = null;
@@ -541,6 +544,7 @@ export class MeshGame {
     l.peerFresh = false; // the peer's level is the last one that it reported, until the HELLO of the next session
     l.ackQ = []; // a MOVE that waited for an ACK is settled by the SYNC of the next session
     l.held = null; // a held MOVE waits at most until the end of its session
+    l.waiting = []; // so does a MOVE that waits for the start: the SYNC of the next session brings it again
     l.unconfirmed = false;
     this.#untimer(`unconfirmed:${l.seat}`);
     this.#untimer(`sync:${l.seat}`);
@@ -802,7 +806,7 @@ export class MeshGame {
     if (l.session !== s || this.phase === 'over') return;
     // right after an interruption the bound is wider: an ICE restart delivers what it held in one burst (open question 17)
     const bound = this.#inGrace(l) ? MAX_QUEUED_MESSAGES * 8 : MAX_QUEUED_MESSAGES;
-    if (l.queued >= bound) {
+    if (l.queued + l.waiting.length >= bound) {
       void this.#violation(l, 'protocol', 'protocol');
       return;
     }
@@ -830,6 +834,11 @@ export class MeshGame {
       case 'linked':
         return this.#onLinked(l);
       case 'move':
+        // rule 9: until this side has started, a MOVE of a session that plays waits in the queue; it is neither applied nor acknowledged early
+        if (this.phase === 'starting') {
+          l.waiting.push(m);
+          return;
+        }
         return this.#onMove(l, s, m);
       case 'resign':
       case 'leave':
@@ -906,6 +915,18 @@ export class MeshGame {
     this.#untimer('start');
     for (const l of this.#links) this.#queueHelp(l);
     this.#env.emit();
+    await this.#releaseWaiting();
+  }
+
+  /** The MOVEs that waited for the start, link by link and in the order of their arrival; a session that ended meanwhile took its MOVEs with it. */
+  async #releaseWaiting(): Promise<void> {
+    for (const l of this.#links) {
+      const s = l.session;
+      for (const m of l.waiting.splice(0)) {
+        if (!s || l.session !== s || this.phase !== 'started') break;
+        await this.#onMove(l, s, m);
+      }
+    }
   }
 
   async #onSync(l: MLink, s: PeerSessionLike, m: Extract<GameMessage, { type: 'sync' }>): Promise<void> {
