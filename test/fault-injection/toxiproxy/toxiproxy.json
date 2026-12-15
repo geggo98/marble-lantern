@@ -1,0 +1,5 @@
+[
+  { "name": "signal-a", "listen": "0.0.0.0:8801", "upstream": "signal:8787", "enabled": true },
+  { "name": "signal-b", "listen": "0.0.0.0:8802", "upstream": "signal:8787", "enabled": true },
+  { "name": "signal-c", "listen": "0.0.0.0:8803", "upstream": "signal:8787", "enabled": true }
+]

@@ -1,0 +1,12 @@
+# Context of test/fault-injection/Dockerfile: the repository root. Only what the images need.
+*
+!web
+!signal
+!test/fault-injection
+**/node_modules
+**/.wrangler
+web/dist
+web/test-results
+web/playwright-report
+test/fault-injection/results
+test/fault-injection/controller/node_modules

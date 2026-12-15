@@ -1,0 +1,147 @@
+# The fault-injection stack (README.md). Start it with `./run.zsh up`; do not use `docker compose up` for a run, because the controller is a profile.
+#
+# Topology (every network is `internal`: no container reaches the Internet; images are pulled and npm packages installed at build time only):
+#
+#   player-a --net-a--+                           +-- web      (static: production build at /, harness page at /fi/)
+#   player-b --net-b--+-- toxiproxy (per-player proxies) -- back -- signal (wrangler dev, workerd, RELAY_MODE ws)
+#   player-c --net-c--+     \__ ctl: API :8474, Playwright servers :3000, netem agents :9000 <-- controller
+#
+# A player is two containers: `player-X` (Chromium behind a Playwright server) and `netem-X`, which shares its network namespace and holds NET_ADMIN.
+name: stern-halma-fault-injection
+
+x-player: &player
+  image: stern-halma-fi/playwright-node:local
+  build: &pw-build
+    context: ../..
+    dockerfile: test/fault-injection/Dockerfile
+    target: playwright-node
+  command: ["node", "/opt/fi/player-main.mjs"]
+  init: true
+  shm_size: 1gb
+  depends_on:
+    web: { condition: service_healthy }
+    toxiproxy: { condition: service_healthy }
+
+x-netem: &netem
+  image: nicolaka/netshoot:v0.14@sha256:7f08c4aff13ff61a35d30e30c5c1ea8396eac6ab4ce19fd02d5a4b3b5d0d09a2
+  cap_add: [NET_ADMIN]
+  entrypoint: ["socat", "TCP-LISTEN:9000,reuseaddr,fork", "EXEC:/fi/netem.zsh serve-one"]
+  volumes:
+    # the directory, not the file: a single-file bind mount keeps the old inode when an editor replaces the file
+    - .:/fi:ro
+
+services:
+  signal:
+    image: stern-halma-fi/signal:local
+    build:
+      context: ../..
+      dockerfile: test/fault-injection/Dockerfile
+      target: signal
+    environment:
+      # the origin of the harness page as the browser sees it (the forwarder in each player container serves it on loopback)
+      ALLOWED_ORIGIN: "http://127.0.0.1:8080"
+    networks: [back]
+    healthcheck:
+      # GET /v2/ws without an upgrade answers 426 once the Worker runs (web/src/online/transport/testing/local-service.ts)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/v2/ws').then(r=>process.exit(r.status===426?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+
+  web:
+    image: stern-halma-fi/web:local
+    build:
+      context: ../..
+      dockerfile: test/fault-injection/Dockerfile
+      target: web
+      args:
+        # the production build gets the signal URL at build time, as the app does; the gate accepts ws: only on loopback, which each player container provides
+        VITE_ML_SIGNAL_URL: "ws://127.0.0.1:8787/v2/ws"
+    networks: [net-a, net-b, net-c]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/fi/game.html').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  toxiproxy:
+    # Shopify/toxiproxy 2.12.0, pinned by digest. The image has no shell: the health check uses the CLI that ships in it.
+    image: ghcr.io/shopify/toxiproxy:2.12.0@sha256:9378ed52a28bc50edc1350f936f518f31fa95f0d15917d6eb40b8e376d1a214e
+    command: ["-host=0.0.0.0", "-config=/fi/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy:/fi:ro
+    depends_on:
+      signal: { condition: service_healthy }
+    networks:
+      back: {}
+      ctl: {}
+      net-a: { aliases: [link-a] }
+      net-b: { aliases: [link-b] }
+      net-c: { aliases: [link-c] }
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  player-a:
+    <<: *player
+    environment: { PLAYER_NAME: a, PLAYER_IP: "192.0.2.11", WEB_TARGET: "web:8080", SIGNAL_TARGET: "link-a:8801" }
+    networks: [net-a, ctl]
+  netem-a:
+    <<: *netem
+    network_mode: "service:player-a"
+    environment: { NETEM_PROBE_HOST: link-a }
+    depends_on: [player-a]
+
+  player-b:
+    <<: *player
+    environment: { PLAYER_NAME: b, PLAYER_IP: "192.0.2.12", WEB_TARGET: "web:8080", SIGNAL_TARGET: "link-b:8802" }
+    networks: [net-b, ctl]
+  netem-b:
+    <<: *netem
+    network_mode: "service:player-b"
+    environment: { NETEM_PROBE_HOST: link-b }
+    depends_on: [player-b]
+
+  # the third player exists only with `--three` (profile `three`); the three-player scenarios are stubs until the game supports three players
+  player-c:
+    <<: *player
+    profiles: [three]
+    environment: { PLAYER_NAME: c, PLAYER_IP: "192.0.2.13", WEB_TARGET: "web:8080", SIGNAL_TARGET: "link-c:8803" }
+    networks: [net-c, ctl]
+  netem-c:
+    <<: *netem
+    profiles: [three]
+    network_mode: "service:player-c"
+    environment: { NETEM_PROBE_HOST: link-c }
+    depends_on: [player-c]
+
+  controller:
+    <<: *player
+    profiles: [run]
+    # the sources are mounted, so a new scenario needs no image build
+    command: ["node", "/opt/fi/node_modules/playwright/cli.js", "test"]
+    depends_on:
+      player-a: { condition: service_started }
+      player-b: { condition: service_started }
+      netem-a: { condition: service_started }
+      netem-b: { condition: service_started }
+      toxiproxy: { condition: service_healthy }
+    environment:
+      FI_PLAYERS: ${FI_PLAYERS:-a,b}
+      FI_RUN_ID: ${FI_RUN_ID:-local}
+      FI_SCOPE: ${FI_SCOPE:-smoke}
+      FI_FAULTS: ${FI_FAULTS:-}
+    volumes:
+      - ./controller:/opt/fi/controller:ro
+      - ./results:/results
+    networks: [ctl]
+
+networks:
+  back: { internal: true }
+  ctl: { internal: true }
+  net-a: { internal: true }
+  net-b: { internal: true }
+  net-c: { internal: true }
