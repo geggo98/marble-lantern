@@ -201,6 +201,28 @@ describe('C holds the SYNC of A before its start: the sync window of the link is
   });
 });
 
+describe('a pause does not outlive its session', () => {
+  it('C held the SYNC, its session ended, C started, and the next session of the pair stays `syncing` for lack of A\'s ACK: that link is not paused, and its window closes it at 15,000 ms', async () => {
+    const { r, release, opened } = await cHoldsSyncOfA();
+    await r.clock.advance(opened + 5_000 - r.clock.now());
+    endOf(r, 'A', 'C').close('normal');
+    await settle();
+    await release(); // C starts without any session with A
+    expect(view(r.c).phase).not.toBe('starting');
+    const opens = opensOfAC(r);
+    loseOnNext(r, 'A', 'C', (t) => t === 'ack'); // the ACK of A for the SYNC of C does not reach C
+    await r.clock.advance(25_000); // A's next attempt: a session whose SYNC (ply 0) C merges at once
+    const second = opens[0]!;
+    const c = endOf(r, 'C', 'A');
+    await r.clock.advance(second + 1_000 - r.clock.now());
+    expect(linkTo(r.c, 0)).toMatchObject({ phase: 'syncing', syncPaused: false });
+    await r.clock.advance(second + SYNC_WINDOW - 1 - r.clock.now());
+    expect(c.isLive).toBe(true);
+    await r.clock.advance(1);
+    expect(c.isLive).toBe(false);
+  });
+});
+
 describe('the peer end alone: A\'s SYNC carries a move that C\'s SYNC lacks, and C\'s ACK does not come', () => {
   /** C has started (no held LINKED), A has played ply 0, and the next session of A and C opens; what C sends as an ACK is lost. Returns after `elapsed` ms of that session. */
   async function stalledC(playedBefore: boolean, elapsed: number): Promise<{ r: MeshRig; a: FakeSession }> {

@@ -697,12 +697,11 @@ export class MeshGame {
     this.#env.emit();
   }
 
-  /** This side started and handled the SYNC that it held: the window runs on with the time that was left (a link that plays by now has cleared `syncLeft`). */
+  /** This side started and handled the SYNC that it held: the window runs on with the time that was left. A link that plays by now has no pause to end: `syncLeft` is only set while the held SYNC waits. */
   #resumeSync(l: MLink, s: PeerSessionLike): void {
     const left = l.syncLeft;
     if (left === null) return;
     l.syncLeft = null;
-    l.syncDue = this.#env.clock.now() + left;
     this.#timer(`sync:${l.seat}`, left, () => this.#syncExpired(l, s));
     this.#env.emit();
   }
@@ -1151,8 +1150,6 @@ export class MeshGame {
         l.hiAck = n;
         l.ackQ = []; // the peer's ACK of this side's SYNC settles every move before n
         this.#untimer(`sync:${l.seat}`);
-        l.syncLeft = null;
-        l.syncPeerWait = false;
         this.#linkUp(l);
         this.#queueHelp(l);
         this.#env.emit();
