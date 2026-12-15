@@ -21,7 +21,7 @@ import { encodeMessage, encodeSignal, parseMessage, parseSignal } from './codec.
 import { decodeLevels, encodeLevels } from './levels.ts';
 import type { Ids } from './ids.ts';
 import {
-  ANSWER_WINDOW_MS, HOST_ANSWER_WAIT_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, COPY_SEND_MS, DEMAND_ATTEMPT_MS, FLOOD_GRACE_MS, FLOOD_MAX, FLOOD_WINDOW_MS,
+  ANSWER_WINDOW_MS, HOST_ANSWER_WAIT_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, DEMAND_ATTEMPT_MS, FLOOD_GRACE_MS, FLOOD_MAX, FLOOD_WINDOW_MS,
   HELP_SEND_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES, RATE_MS, RETRY_MS, ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS, ArrivalWindow, RateStamps,
   RoomBudget, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
 } from './invitation.ts';
@@ -122,8 +122,6 @@ interface Loaded {
   /** The peer's first SYNC of this session, and this side's length right after the merge (the n of its ACK). */
   peerSync: History | null;
   mergedLen: number;
-  /** The SYNC that this side sent first on this session: a copy of it is always this one, never the current history. */
-  firstSync: GameMessage | null;
   // the arrivals on this session: HELP, and copies of game messages
   helpWin: ArrivalWindow;
   copyWin: ArrivalWindow;
@@ -195,8 +193,6 @@ export class Runner {
   #sendChains = new Map<string, Promise<unknown>>();
   #signalChain: Promise<void> = Promise.resolve();
   #rates = new RateStamps(RATE_MS);
-  /** The sent copies of game messages: at most one of a kind per link per 2,000 ms (spec, "Rate limits for retries"). */
-  #copyStamps = new RateStamps(COPY_SEND_MS);
   /** The help level that the guide level of the play screen shows, as P6 reports it (`setHelpLevel`); `continueFromHere` puts `ai` in force until the next local move. */
   #guide: LevelCode = 0;
   #forcedAi = false;
@@ -521,7 +517,29 @@ export class Runner {
       this.#closeSession(g, g.session, 'normal');
       this.#toWaitingIfPlaying(g);
     }
-    this.#demand(g);
+    // the 2,000 ms between two attempts hold; a click inside them waits for the end of that time instead of being lost
+    if (this.#attemptRunning(g)) return; // closing the session started the automatic attempt: that one is the rebuild
+    const floor = g.lastAttemptAt === null ? 0 : g.lastAttemptAt + DEMAND_ATTEMPT_MS - this.#d.clock.now();
+    if (g.role === 'host' && floor > 0) {
+      this.#timer(g, 'demand', floor, () => {
+        const k = g.session?.state().kind;
+        if (this.#game === g && !(g.session && k !== 'closed' && k !== 'failed')) this.#demand(g);
+      });
+    } else {
+      this.#demand(g);
+    }
+  }
+
+  /**
+   * After a desync: the position of a new game, from the common ply c or from this side's own history (spec, "Restarting a desynced game"). The caller
+   * challenges with it; `challenge` draws a new game ID, and this game stays stored as it ended.
+   */
+  restartOffer(from: 'common' | 'mine'): { contactId: string; variant: OnlineVariant; hostSeat: Side; start: number[]; ply: number } | null {
+    const g = this.#game;
+    const c = g ? this.#commonPlyOf(g) : null;
+    if (!g || g.phase !== 'over' || c === null || g.finalMoves === null) return null;
+    const ply = from === 'common' ? c : g.finalMoves.length;
+    return { contactId: g.contactId, variant: { ...g.variant }, hostSeat: g.localSeat, start: g.finalMoves.slice(0, ply), ply };
   }
 
   /** The first START of the game was sent (host) or honoured (guest). */
@@ -662,7 +680,7 @@ export class Runner {
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
       interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false,
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
-      firstSync: null, helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
+      helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
       compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
       lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStart: null, pendingStartSession: null,
       cancels: new Map(), releaseNeed: null, over: null,
@@ -1162,7 +1180,6 @@ export class Runner {
     g.hiAck = 0;
     g.peerSync = null;
     g.mergedLen = 0;
-    g.firstSync = null;
     g.helpSent = null;
     g.helpSentAt = null;
     g.helpWin = new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS);
@@ -1250,10 +1267,8 @@ export class Runner {
       const help = this.#levelInForce();
       g.helpSent = help;
       g.helpSentAt = this.#d.clock.now(); // the HELLO carries the level and counts as the first HELP of the session
-      const sync: GameMessage = { type: 'sync', moves: [...moves], levels: [...levels] };
-      g.firstSync = sync;
       void this.#send(g, s, { type: 'hello', gameId: g.gameId, players: 2, seat: g.localSeat, hostSeat: g.hostSeat, aiSeat: NO_SEAT, variant: g.variant, help });
-      void this.#send(g, s, sync);
+      void this.#send(g, s, { type: 'sync', moves: [...moves], levels: [...levels] });
     }).catch(() => undefined);
   }
 
@@ -1420,7 +1435,14 @@ export class Runner {
         g.rebuildAt = slot;
         this.#emit();
       }
-      if (!g.cancels.has('budget')) this.#timer(g, 'budget', slot - now, () => void this.#attempt(g, kind));
+      if (!g.cancels.has('budget')) {
+        this.#timer(g, 'budget', slot - now, () => {
+          // an automatic attempt may have opened a session while this one waited: that session is the one wanted, not one to close again
+          const k = g.session?.state().kind;
+          if (g.session && k !== 'closed' && k !== 'failed') return;
+          void this.#attempt(g, kind);
+        });
+      }
       return;
     }
     g.attempting = true;

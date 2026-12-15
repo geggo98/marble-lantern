@@ -10,7 +10,8 @@ import type { Side } from '../../game/board-state';
 import type { GameController } from '../../game/game';
 import { withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
-import { decodeMoves, formatOnlineFragment } from '../../app/game-url';
+import { decodeMoves, encodeMoves, formatOnlineFragment } from '../../app/game-url';
+import type { HelpLevel } from '../../game/hints-policy';
 import type { Clock } from '../contract.ts';
 import { defaultIds } from './ids.ts';
 import type { Ids } from './ids.ts';
@@ -18,7 +19,8 @@ import { Runner } from './runner.ts';
 import type { RunnerStore } from './runner.ts';
 import type { OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant } from './types.ts';
 
-export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameStorePort, OverReason, OverDetail, RelayLine } from './types.ts';
+export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameStorePort, OverReason, OverDetail, RelayLine, SeatView, DesyncCause, StoredLevel } from './types.ts';
+export type { HelpLevel } from '../../game/hints-policy';
 
 export interface OnlineGames {
   view(): OnlineGamesView;
@@ -36,6 +38,23 @@ export interface OnlineGames {
   leave(gameId?: string): Promise<void>;
   /** "Reconnect"; only from a click handler. */
   reconnect(): void;
+  /**
+   * "Rebuild connection" (R13): in `starting` after the first START, `syncing`, `playing` and `waiting-for-opponent`. Closes the session; the host starts a new
+   * attempt, the guest sends RETRY; the SYNC of the new session settles the state. Over the budget of 4 `room.open` per 60 s the attempt waits (`rebuildAt`).
+   */
+  rebuild(): void;
+  /**
+   * The play screen reports the help level that its guide level shows (`helpLevelOf`), at every change and when it mounts. The promise resolves
+   * after the raise is stored: engine output may appear only then (spec, "The level of a move"). Without a loaded game it only remembers the level.
+   */
+  setHelpLevel(level: HelpLevel): Promise<void>;
+  /** "Continue from here" during a live game: `ai` is in force until the player's next local move; HELP goes out at once. */
+  continueFromHere(): Promise<void>;
+  /**
+   * After a desync: the offer of a new game from the common position (`'common'`, the default) or from this side's own position (`'mine'`), as the
+   * arguments of `challenge` and as the game address that the dialog "Continue this game?" works on. `null` unless the loaded game is over with `desync`.
+   */
+  restartOffer(from: 'common' | 'mine'): RestartOffer | null;
   /** A suspended game; only from a click handler. */
   resume(gameId: string): Promise<void>;
   /** The answer to W-RELAY-BUSY. */
@@ -47,6 +66,19 @@ export interface OnlineGames {
   deleteAllGames(): Promise<void>;
   /** Synchronous: stops timers, releases the need. */
   shutdown(): void;
+}
+
+/** A new game from the position of a desynced game: a new game ID follows from `challenge`, and the old game stays stored with the reason `desync`. */
+export interface RestartOffer {
+  contactId: string;
+  variant: OnlineVariant;
+  hostSeat: Side;
+  /** The moves of the start position: empty for a new game (k = 0), else the first k moves of this side's history. */
+  start: number[];
+  /** k: the common ply, or the length of this side's own history. */
+  ply: number;
+  /** `#g=v1.<moves>` with the variant fields: moves and variant only (owner decision R4). */
+  address: string;
 }
 
 export interface OnlineGamesDeps {
@@ -107,6 +139,13 @@ export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGa
     resign: () => runner.resign(),
     leave: (g) => runner.leave(g),
     reconnect: () => runner.reconnect(),
+    rebuild: () => runner.rebuild(),
+    setHelpLevel: (l) => runner.setHelpLevel(l),
+    continueFromHere: () => runner.continueFromHere(),
+    restartOffer: (from) => {
+      const o = runner.restartOffer(from);
+      return o && { ...o, address: gameAddress({ moves: encodeMoves(o.start), variant: o.variant }) };
+    },
     resume: (g) => runner.resume(g),
     relayChoice: (c) => runner.relayChoice(c),
     listGames: () => runner.listGames(),
