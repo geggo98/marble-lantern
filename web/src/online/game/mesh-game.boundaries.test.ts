@@ -224,6 +224,11 @@ describe('the time of a link that waits', () => {
     r.a.games.reconnect(ID.C); // an attempt on demand: its session fails, and the link waits again
     await settle();
     expect(link(r.a, 2)).toMatchObject({ auto: true, since: t0 }); // inside the 600,000 ms of the first time
+    // the next automatic attempt gets a session that never opens, so no end of a session re-reads the time: the timer alone ends the attempts
+    r.net.blocked.delete('AC');
+    r.a.online.autoOpen = false;
+    await r.clock.advance(25_000);
+    expect(link(r.a, 2).phase).toBe('syncing');
     await r.clock.advance(t0 + 600_000 - r.clock.now() - 1);
     expect(link(r.a, 2).auto).toBe(true);
     await r.clock.advance(1);
