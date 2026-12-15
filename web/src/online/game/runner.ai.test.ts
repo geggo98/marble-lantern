@@ -453,6 +453,32 @@ describe('a game with an AI seat after a drop: the host keeps playing, the SYNC 
   });
 });
 
+describe('a guest that reloads in a game with an AI seat', () => {
+  it('resume() takes its seat from the record (neither the host seat nor the AI seat); the host starts the session again and both go on', async () => {
+    const r = await makeRig();
+    await startAiGame(r, 0, 2, 2); // host seat 0, AI seat 1, guest seat 2
+    await r.a.games.playLocal(firstLegal(r.a)); // ply 0; the AI moves at ply 1
+    await r.clock.advance(5);
+    expect(r.b.controller.state.history).toHaveLength(2);
+    const key = [...r.b.store.games.keys()][0]!;
+    r.b.games.shutdown();
+    r.a.online.links.at(-1)!.drop();
+    await settle();
+    const fresh = await makeSide(r.b.label, r.b.online, r.b.store, r.clock, 9);
+    await fresh.games.resume(key);
+    expect(fresh.controller.state.seats).toEqual(['remote', 'remote', 'human']);
+    expect(gv(fresh)).toMatchObject({ role: 'guest', players: 3, localSeat: 2, hostSeat: 0, phase: 'waiting-for-opponent' });
+    expect(gv(fresh)!.seats.map((x) => x.who)).toEqual(['contact', 'ai', 'local']);
+    await r.clock.advance(16_000);
+    expect(gv(fresh)).toMatchObject({ phase: 'playing', turn: 'local' });
+    await fresh.games.playLocal(firstLegal(fresh)); // ply 2 is the guest's seat
+    await r.clock.advance(5);
+    expect(r.a.controller.state.history).toEqual(fresh.controller.state.history);
+    expect(r.a.controller.state.history).toHaveLength(3);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing', turn: 'local' }); // ply 3 is the host's
+  });
+});
+
 describe('RESIGN and LEAVE in a game with an AI seat (criterion 22)', () => {
   /** Host seat 0, AI seat 1, guest seat 2 (scripted): the host moved at ply 0, the AI at ply 1, the guest at ply 2, the host at ply 3, the AI at ply 4: L = 5. */
   async function fiveUp(): Promise<Scripted> {
