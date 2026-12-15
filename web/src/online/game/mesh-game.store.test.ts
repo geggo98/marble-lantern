@@ -147,6 +147,115 @@ describe('store before send (P5 criterion 19, for both links)', () => {
     expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]); // the move was never sent
     for (const s of [r.b, r.c]) expect(view(s)).toMatchObject({ phase: 'over', reason: 'opponent-left', by: 0 });
     expect(['B', 'C'].map((to) => signalsToOf(r.a, to as Name, 'end').map((e) => (e.type === 'end' ? e.kind : null)))).toEqual([['left'], ['left']]);
+    // the record could not be ended: it stays `running`, and the game is listed as suspended, as a game of two is (P5 spec, "Reload, other tabs and suspended games")
+    expect(only(r.a).status).toBe('running');
+    expect(r.a.games.view().suspended).toMatchObject([{ gameId: only(r.a).id }]);
+  });
+
+  it('a game that ends while its move is being stored sends no MOVE after the end', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    let release!: () => void;
+    r.a.store.gate = new Promise<void>((res) => (release = res));
+    const done = r.a.games.playLocal(r.a.controller.state.legal[0]!);
+    await settle();
+    void r.a.games.leave(); // the player ends the game while the write waits
+    await settle();
+    release();
+    await done;
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'left' });
+    expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]);
+    expect(messagesOf(r.a, 'C').filter((m) => m.type === 'move')).toEqual([]);
+  });
+
+  it('the app puts another game on the controller: this game ends as left, and its record keeps its own moves and levels, not those of the other game', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.setHelpLevel('targets');
+    const m0 = await play(r.a);
+    await r.a.controller.newGame({ seats: ['human', 'human'], variant: { jump: 'adjacent', players: 2, rows: 4, camps: 'closed', ranking: 'first' } as never });
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'left' });
+    expect(only(r.a)).toMatchObject({ status: 'over', end: { reason: 'left' }, moves: encodeMoves([m0]), help: encodeLevels([1]) });
+    expect(signalsToOf(r.a, 'B', 'end').map((e) => (e.type === 'end' ? e.moves : null))).toEqual([[m0]]);
+  });
+
+  it('every ended game that was stored runs the retention sweep once; a game that never started runs none', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.leave();
+    await settle();
+    expect(r.a.store.sweeps.length).toBe(2); // once when the runner started, once for the end
+    const r2 = await makeMeshRig();
+    r2.net.blocked.add('BC');
+    await startMeshGame(r2);
+    await r2.a.games.leave();
+    await settle();
+    expect(r2.a.store.sweeps.length).toBe(1); // the one of the start
+  });
+});
+
+describe('a store that fails or refuses (P5 "Storage": a write that cannot be made ends the game as local-error; one that is refused stops it as suspended)', () => {
+  it('the write at the start fails: the side ends as local-error without a record, and a side that had not started is told the game did not start', async () => {
+    const r = await makeMeshRig();
+    r.a.store.failPuts = true;
+    await startMeshGame(r);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'local-error' });
+    expect(records(r.a)).toEqual([]);
+    expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]);
+  });
+
+  it('a move that hits the quota ends the game as local-error before anything is sent', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.quotaPuts = 1;
+    await r.a.games.playLocal(r.a.controller.state.legal[0]!);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'local-error' });
+    expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]);
+  });
+
+  it('a write that the store refuses stops the game as suspended: nothing is sent, no END, the board stays, and the list of suspended games is asked again', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    const rec = only(r.a);
+    // another running game holds the store: the write of this game is refused
+    r.a.store.games.delete(rec.id);
+    r.a.store.games.set('x'.repeat(22), { ...rec, id: 'x'.repeat(22) });
+    const sent = r.a.online.sent.length;
+    await r.a.games.playLocal(r.a.controller.state.legal[0]!);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'left' });
+    expect(messagesOf(r.a, 'B').filter((m) => m.type === 'move')).toEqual([]);
+    expect(r.a.online.sent.length).toBe(sent);
+    expect(r.a.store.games.get('x'.repeat(22))).toMatchObject({ status: 'running' });
+    expect(r.a.games.view().suspended.map((x) => x.gameId)).toEqual(['x'.repeat(22)]);
+  });
+
+  it('the store fails while a merge is stored: the side ends as local-error and does not acknowledge the SYNC', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.b.online.reachable = false;
+    for (const l of r.net.links) if ((l.from === 'B' || l.to === 'B') && l.initiator.isLive) l.drop();
+    await settle();
+    await play(r.a);
+    r.b.store.failPuts = true;
+    r.b.online.reachable = true;
+    await r.clock.advance(60_000);
+    await settle();
+    expect(view(r.b)).toMatchObject({ phase: 'over', reason: 'local-error' });
+    expect(only(r.b).moves).toBe(''); // what the merge added was never stored
+  });
+
+  it('the store fails while a raise of the level is stored: the side ends as local-error', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.a.store.failPuts = true;
+    await r.a.games.setHelpLevel('ai');
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'local-error' });
   });
 });
 
