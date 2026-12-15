@@ -9,7 +9,9 @@ The phases, end reasons and draft texts of an online game come from the online-g
 Date: 2026-12-10. Status: third draft for the owner's review. It adds the owner decisions R1 to R9 of 2026-12-10.
 The relay mode ws is the default (ADR 0008), and a challenge is answered with "Accept" within two minutes of its arrival.
 Any position can be continued, and a challenge says whether its game is new or continued.
-Finished games keep all their moves, and no engine helps during a live game.
+Finished games keep all their moves.
+The drawn states still show the owner decision R9: no engine helps during a live game.
+On 2026-12-14 the owner decision R10 replaced R9: move help is allowed, and the co-player sees which help a player uses (R12); see rule 7.
 Nobody has built these screens in the app yet.
 
 ## Open the design
@@ -33,7 +35,7 @@ A URL can also set the three switches, for example `01-start.html?lang=de&theme=
 | `05-invite.html` | Flow 5: creating an invite (QR code, link, copy, share), pasting a link, the join page |
 | `06-pairing.html` | Flow 6: comparing the two six-digit codes, every outcome |
 | `07-challenge.html` | Flow 7: challenging a contact to a new or a continued game, answering a challenge, the IP notice, the relay messages |
-| `08-game.html` | Flow 8: the connection strip on the game screen, reconnect, no engine help in a live game, and the ways a game ends |
+| `08-game.html` | Flow 8: the connection strip on the game screen, reconnect, no engine help in a live game (drawn for R9; to be redrawn, rule 7), and the ways a game ends |
 | `09-settings.html` | Flow 9: the menu entry and the page "Online privacy", with the costs of both relay modes |
 | `10-errors.html` | Flow 10: errors and unavailable states |
 | `11-continue.html` | Flow 11: the dialog "Continue this game?" from a finished game, a running game and a link, and the reload |
@@ -108,10 +110,14 @@ The rules below use the Web Content Accessibility Guidelines 2.1 (WCAG). A succe
 6. **Large text reflows.**
    No part of an online screen leaves the frame at 200 % text or at 320 px width. Wider text spacing (SC 1.4.12) breaks nothing either.
    The two groups of the own code wrap under each other. So do a field and its button, and a switch and its label.
-7. **No engine helps during a live game against a person.**
-   From the start of a game to its end, the board shows only the legal targets of the selected marble.
-   One line takes the place of the advantage strip and says when the help comes back.
-   A finished game and a continuation have all the help again.
+7. **Move help is allowed during a live game, and the co-player sees it.**
+   Each player picks a guide level as offline. The co-player sees the help level next to the player's name: no help, targets or help by artificial intelligence (AI).
+   Each move carries its level, and the move list marks the moves made with AI help with "AI".
+   The advantage strip and "Explain this position" count as AI help: below that level, one line takes the place of the strip.
+   A finished game and a continuation have all the help, and nothing is reported.
+   History: until 2026-12-14 this rule read "No engine helps during a live game against a person" (owner decision R9), replaced by R10 on 2026-12-14.
+   The states 8.1 and 8.10 still show the R9 rule, and 11.4 lacks the confirmation that "Continue from here" counts as AI help.
+   The help spec, "Other documents that must follow", lists the states to redraw and the new ones.
 8. **A challenge says first whether the game is new or continued.**
    A new game has an outlined label with a plus. A continued game has a solid label with a fork and the ply.
    The board of its start position follows. The answer button says "Accept", in German "Annehmen".
@@ -121,8 +127,9 @@ The rules below use the Web Content Accessibility Guidelines 2.1 (WCAG). A succe
    Every link opens the dialog "Continue this game?", which asks who plays.
 
 Origin: the review of the first draft on 2026-12-10; owner decisions D8, D10 and D11; ADR 0007, rows S14 to S18.
-Rules 7 to 9 come from the owner decisions R2, R4, R5 and R9 of 2026-12-10.
+Rules 8 and 9 come from the owner decisions R2, R4 and R5 of 2026-12-10, rule 7 from the owner decisions R10 and R12 of 2026-12-14 (before that, R9 of 2026-12-10).
 The online-game spec details them in "Hints and analysis", "Game URL and continuing a position" and "Draft texts for P6".
+The help spec, `docs/plans/2026-12-14-online-help-and-three-players.spec.md`, details rule 7 in "Help levels" and "What each side shows".
 Further sources: the P4 spec, "Presence" and "One connection per installation"; the online-game spec, "What each side sees" and "Moves while waiting".
 Rationale: the first draft showed contacts as online while nothing was connected, and it read a countdown aloud every second.
 It also moved the board when the connection changed, and it clipped the own code at 200 % text.
@@ -248,7 +255,7 @@ The gallery shows every combination.
 | 7.26 | `07-26_` | Continued challenge sent, waiting for the answer |
 | 7.27 | `07-27_` | Incoming challenge: continued game |
 | 7.28 | `07-28_` | Both challenged each other at the same time |
-| 8.1 | `08-01_` | Online game, your move, direct connection; no engine help |
+| 8.1 | `08-01_` | Online game, your move, direct connection; no engine help (drawn for R9; to be redrawn with the help badges, rule 7) |
 | 8.2 | `08-02_` | Relayed connection, first time on this device: W-RELAY |
 | 8.3 | `08-03_` | Relayed connection: the label "Via Cloudflare", in relay mode ws (default) and turn |
 | 8.4 | `08-04_` | Connection interrupted, the app restores it; your move is allowed |
