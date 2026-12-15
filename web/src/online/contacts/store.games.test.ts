@@ -251,6 +251,7 @@ describe('records of a game with an AI seat (step 2)', () => {
     ['a host seat that does not exist in a game of two', { players: 2, hostSeat: 2 }],
     ['a host seat 3', { hostSeat: 3 as 2 }],
     ['the AI on the host seat', { hostSeat: 2, ...seatsOf(LOCAL, contactSeat(contact.id), AI(3)) }],
+    ['a guest record with the AI on the host seat (the AI belongs to the host, who is a contact)', { role: 'guest', hostSeat: 1, ...seatsOf(LOCAL, AI(2), contactSeat(contact.id)) }],
     ['an AI strength 5', seatsOf(LOCAL, contactSeat(contact.id), AI(5))],
     ['an AI strength -1', seatsOf(LOCAL, contactSeat(contact.id), AI(-1))],
     ['an AI strength 1.5', seatsOf(LOCAL, contactSeat(contact.id), AI(1.5))],
@@ -356,6 +357,13 @@ describe('criterion 32: records of a game of three people', () => {
     await rawPut('contacts', other);
     expect(await s.putGame(people({ seats: [LOCAL, contactSeat(other.id, 'Ada B.'), contactSeat(second.id, 'Bo')], contactIds: [other.id, second.id], updatedAt: NOW + 2 }))).toBe('refused');
     expect(await s.putGame(people({ seats: [LOCAL, { kind: 'ai', strength: 1 }, contactSeat(second.id, 'Bo')], contactIds: [second.id], updatedAt: NOW + 3 }))).toBe('refused');
+  });
+  it('a contact that goes (`null`, as after "Keep the games" in another tab) leaves the same game: the record is stored, and the label stays', async () => {
+    const s = await withSecond();
+    await s.putGame(people());
+    const seats: Seat[] = [LOCAL, contactSeat(null, 'Ada'), contactSeat(second.id, 'Bo')];
+    expect(await s.putGame(people({ seats, contactIds: [second.id], updatedAt: NOW + 1 }))).toBe('stored');
+    expect((await s.getGame(gid(1)))!).toMatchObject({ seats, contactIds: [second.id] });
   });
   it('a record that names a contact that is gone is refused, whichever of the two it is (the deletion may come from another tab)', async () => {
     const s = await withSecond();
