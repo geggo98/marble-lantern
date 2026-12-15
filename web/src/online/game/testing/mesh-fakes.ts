@@ -81,9 +81,12 @@ export class MeshOnline {
     if (!n) throw new Error(`unknown contact ${contactId}`);
     return n;
   }
+  /** While set, `probe` waits for it: an attempt that runs. */
+  probeGate: Promise<void> | null = null;
   async probe(contactId: string): Promise<'online' | 'offline'> {
     const to = this.nameOf(contactId);
     this.probes.push({ to, at: this.clock.now() });
+    if (this.probeGate) await this.probeGate;
     const peer = this.net.node(to);
     return peer.reachable && peer.connection.kind === 'online' ? 'online' : 'offline';
   }

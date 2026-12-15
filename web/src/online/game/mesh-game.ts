@@ -155,8 +155,8 @@ export class MeshGame {
   #cancels = new Map<string, () => void>();
   #releaseNeed: (() => void) | null = null;
   #over: { reason: OverReason; detail: OverDetail | null; by: number | null; cause: DesyncCause | null } | null = null;
-  /** The host's challenge: when each CHALLENGE was handed to the service, and who has accepted. */
-  readonly #sentAt = new Map<string, number>();
+  /** The host's challenge: when the later CHALLENGE was handed to the service (the time that the answer window counts from), and who has accepted. */
+  #sentAt = 0;
   readonly #accepted = new Set<string>();
   #lastAutoAt: number | null = null;
   #forcedAi = false;
@@ -260,7 +260,7 @@ export class MeshGame {
    */
   async sendChallenges(variant: OnlineVariant, fingerprints: Map<string, Bytes>): Promise<SendOutcome> {
     const now = this.#env.clock.now();
-    for (const l of this.#links) this.#sentAt.set(l.contactId, now); // provisional, until the service has handed the CHALLENGE over
+    this.#sentAt = now; // provisional, until the service has handed the CHALLENGE over
     this.#env.emit();
     const outcomes = await Promise.all(
       this.#links.map((l) => {
@@ -284,7 +284,7 @@ export class MeshGame {
     // rule 2: the host's clock starts when `sendAppSignal` resolves `sent`; it waits 130,000 ms from the later one
     if (!this.#gone() && this.phase === 'challenging') {
       const at = this.#env.clock.now();
-      for (const l of this.#links) this.#sentAt.set(l.contactId, at);
+      this.#sentAt = at;
       this.#timer('answer', HOST_ANSWER_WAIT_MS, () => this.#answerTimeout());
       this.#env.emit();
     }
@@ -329,8 +329,7 @@ export class MeshGame {
     if (!l) return;
     const now = this.#env.clock.now();
     if (this.phase === 'challenging' && this.role === 'host') {
-      const sentAt = this.#sentAt.get(contactId);
-      if (sentAt === undefined || !answerCounts(sentAt, now)) return;
+      if (!answerCounts(this.#sentAt, now)) return;
       this.#accepted.add(contactId);
       if (this.#accepted.size < this.#links.length) {
         this.#env.emit(); // "[name] accepted. Waiting for [name]."
@@ -352,8 +351,7 @@ export class MeshGame {
   onDecline(contactId: string, reason: DeclineReason): void {
     const l = this.#link(contactId);
     if (!l || this.phase !== 'challenging' || this.role !== 'host') return;
-    const sentAt = this.#sentAt.get(contactId);
-    if (sentAt === undefined || !answerCounts(sentAt, this.#env.clock.now())) return;
+    if (!answerCounts(this.#sentAt, this.#env.clock.now())) return;
     // rule 6: the other guest learns that the game could not start; the host's game ends with the detail of the missing guest
     const other = this.#links.find((x) => x !== l)!;
     void this.#endGame({ reason: 'not-started', detail: reason, by: l.seat, cancel: [{ reason: 'start-failed', to: [other.contactId] }], controller: null });
@@ -386,7 +384,7 @@ export class MeshGame {
     const l = this.#link(contactId);
     if (!l || this.phase === 'over' || this.phase === 'challenging') return;
     if (e.moves.length > moveLimit(meshVariant(this.variant)) || e.levels.some((x, i) => x === 3 && i >= this.#start.length)) return;
-    if (e.by !== NO_SEAT && e.by >= 3) return;
+    if (e.by !== NO_SEAT && e.by >= 3) return; // defensive: `parseSignal` drops such an END before it gets here (a mutant of this line survives by that)
     if (this.phase === 'starting') {
       this.#coPlayerEnded(l, 'cancel');
       return;
@@ -717,11 +715,8 @@ export class MeshGame {
       /* the attempt failed; the next one follows by the rules */
     } finally {
       l.attempting = false;
-      // a first attempt that failed leaves the link to the automatic ones
-      if (!this.#gone() && l.session === null) {
-        l.since ??= this.#env.clock.now();
-        this.#kickAuto();
-      }
+      // an attempt that got no session leaves the link waiting: it keeps its cause, and the automatic attempts and their 600,000 ms count from the first failure
+      if (!this.#gone() && l.session === null) this.#linkDown(l, l.cause, l.auto, l.relayBusy);
     }
   }
 
@@ -1179,7 +1174,7 @@ export class MeshGame {
     };
     switch (this.phase) {
       case 'challenging':
-        return { ...base, phase: 'challenging', answerBy: Math.max(...this.#sentAt.values()) + ANSWER_WINDOW_MS };
+        return { ...base, phase: 'challenging', answerBy: this.#sentAt + ANSWER_WINDOW_MS };
       case 'over':
         return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: false, by: this.#over!.by, commonPly: null, cause: this.#over!.cause };
       default: {
