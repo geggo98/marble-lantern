@@ -201,3 +201,97 @@ module Session {
       (Enabled(FlipC(c), Flip(s), st) && s' == Flip(Do(FlipC(c), Flip(s), st)))
   }
 }
+
+// =====================================================================================
+// SessionPause: the sync pause of 2026-12-15 as a layer over the model above.
+//
+// Source: the owner decision of 2026-12-15, built in web/src/online/game/mesh-game.ts
+// (`#holdSync`, `#waitForPeerStart`, `#resumeSync`, `#syncExpired`; commits ae38e60 to
+// 979aac6), and rule 9 of "Invitation with two guests" (a side that has not started applies
+// nothing; a first SYNC that carries moves it lacks waits, with the messages behind it).
+//
+// The layer adds to each side whether it has started and whether it holds the peer's SYNC,
+// and splits the end of a session by a timer from the other ends:
+//   PHold       a side that has not started holds the first SYNC at the head of its queue
+//   PStart      the side starts (the LINKED rule of Start.dfy, here an environment step)
+//   PExpire     the sync window (15,000 ms) expired: enabled only while `WindowRuns`
+//   PCapExpire  the start window (300,000 ms) that replaces the window at the peer end
+//               expired: enabled only while `CapRuns`
+// Time is not modelled. A timer is an event that may happen at any time while it is enabled;
+// which of the two windows is longer is not modelled either (LEDGER.md, row A16).
+// Every step of the layer is a step of `Session.Next` on the state `s`, or leaves `s` as it
+// is, so every result about `Session.Next` holds for the layer too (SessionPauseProof.dfy).
+// =====================================================================================
+
+module SessionPause {
+  import opened Rules
+  import opened Node
+  import opened Session
+
+  datatype PNode = PNode(started: bool, holding: bool)
+
+  datatype PS = PS(s: S, pa: PNode, pb: PNode)
+
+  function PFlip(p: PS): PS { PS(Flip(p.s), p.pb, p.pa) }
+
+  // Either side may start as started or not; nothing is held yet.
+  predicate PInit(c: Ctx, p: PS)
+    requires CtxOk(c)
+  {
+    Init(c, p.s) && !p.pa.holding && !p.pb.holding
+  }
+
+  // Rule 9 restricts the steps of a side that has not started: no local move, no move learned
+  // elsewhere, no MOVE handled (it waits), and a first SYNC that carries moves the side lacks
+  // is not handled (it is held). A held SYNC blocks the queue behind it.
+  predicate OldOk(p: PS, st: Step) {
+    match st
+    case SLocal(_) => p.pa.started
+    case SAdvance => p.pa.started
+    case SDeliver =>
+      !p.pa.holding && p.s.ba != [] &&
+      (p.pa.started || (!p.s.ba[0].m.MoveMsg? && !HoldsSync(false, p.s.a.hist, p.s.a.e, p.s.ba[0].m)))
+    case _ => true
+  }
+
+  datatype PStep = Old(st: Step) | PHold | PStart | PExpire | PCapExpire
+
+  predicate PEnabled(c: Ctx, p: PS, st: PStep)
+    requires CtxOk(c)
+  {
+    match st
+    case Old(o) => Enabled(c, p.s, o) && OldOk(p, o)
+    case PHold => !p.pa.holding && p.s.ba != [] && HoldsSync(p.pa.started, p.s.a.hist, p.s.a.e, p.s.ba[0].m)
+    case PStart => !p.pa.started
+    case PExpire => WindowRuns(c.r, p.s.a.e, p.pa.holding)
+    case PCapExpire => CapRuns(c.r, p.s.a.e)
+  }
+
+  // A side whose session ends drops what it held (`l.waiting = []` when the session detaches).
+  function PDo(c: Ctx, p: PS, st: PStep): PS
+    requires CtxOk(c) && PEnabled(c, p, st)
+  {
+    match st
+    case Old(o) =>
+      var s' := Do(c, p.s, o);
+      PS(s', p.pa.(holding := p.pa.holding && s'.a.e.phase == Opened), p.pb)
+    case PHold => p.(pa := p.pa.(holding := true))
+    case PStart => p.(pa := PNode(true, false))
+    case PExpire => PS(LeaveA(p.s), p.pa.(holding := false), p.pb)
+    case PCapExpire => PS(LeaveA(p.s), p.pa.(holding := false), p.pb)
+  }
+
+  ghost predicate PNext(c: Ctx, p: PS, p': PS)
+    requires CtxOk(c)
+  {
+    exists st: PStep ::
+      (PEnabled(c, p, st) && p' == PDo(c, p, st)) ||
+      (PEnabled(FlipC(c), PFlip(p), st) && p' == PFlip(PDo(FlipC(c), PFlip(p), st)))
+  }
+
+  ghost predicate PRun(c: Ctx, tr: seq<PS>)
+    requires CtxOk(c)
+  {
+    |tr| > 0 && PInit(c, tr[0]) && forall i :: 0 <= i < |tr| - 1 ==> PNext(c, tr[i], tr[i + 1])
+  }
+}

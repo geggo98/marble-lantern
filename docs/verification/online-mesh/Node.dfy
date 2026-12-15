@@ -9,6 +9,8 @@
 //   OnResign   "RESIGN and LEAVE in a game of three people" (LEAVE has the same ply rule)
 // A `RuleSet` switches single rows on and off. `SpecRules` is the spec as written on
 // 2026-12-14; `FixedRules` differs in the rows that the findings F2, F5, F6 and F7 name.
+// `PauseRules` is `FixedRules` with the sync pause of 2026-12-15, which changes no table, only
+// when the timer of the sync window may fire (`HoldsSync`, `PeerWaits`, `WindowRuns`, `CapRuns`).
 //
 // The lemmas at the end hold for ANY incoming message, so they also hold when the peer is
 // faulty or malicious (the peer is the only source of messages on a link, LEDGER.md row A3).
@@ -57,23 +59,31 @@ module Node {
     staleAckCloses: bool, // not in the spec: a wrong ACK in the sync window ends the session, not the game (finding F7)
     ackCopies: bool,    // an ACK with n <= the highest accepted n is a copy (R13)
     resignBack: nat,    // RESIGN is accepted from ply L - resignBack ...
-    resignAhead: nat)   // ... to ply L + resignAhead
+    resignAhead: nat,   // ... to ply L + resignAhead
+    syncPause: bool)    // the sync pause of 2026-12-15: the sync window stands still while a SYNC is held (see below)
 
   // The spec as written.
   function SpecRules(k: Kind): RuleSet {
     match k
-    case TwoPlayers => RuleSet(true, true, false, false, false, false, true, 1, 0)
-    case AiSeat => RuleSet(true, true, false, false, false, false, true, 1, 0)
-    case Mesh => RuleSet(true, true, true, false, true, false, true, 2, 2)
+    case TwoPlayers => RuleSet(true, true, false, false, false, false, true, 1, 0, false)
+    case AiSeat => RuleSet(true, true, false, false, false, false, true, 1, 0, false)
+    case Mesh => RuleSet(true, true, true, false, true, false, true, 2, 2, false)
   }
 
   // The spec with the changes that the findings propose.
   function FixedRules(k: Kind): RuleSet {
     match k
-    case TwoPlayers => RuleSet(true, true, false, false, false, false, true, 1, 0)
-    case AiSeat => RuleSet(true, true, false, false, false, false, true, 2, 0)
-    case Mesh => RuleSet(true, false, true, true, true, true, true, 2, 2)
+    case TwoPlayers => RuleSet(true, true, false, false, false, false, true, 1, 0, false)
+    case AiSeat => RuleSet(true, true, false, false, false, false, true, 2, 0, false)
+    case Mesh => RuleSet(true, false, true, true, true, true, true, 2, 2, false)
   }
+
+  // `FixedRules` with the sync pause: the owner decision of 2026-12-15, built in
+  // web/src/online/game/mesh-game.ts (`#holdSync`, `#waitForPeerStart`, `#resumeSync`).
+  // No table of this file reads `syncPause`; it decides only when the timers of the sync
+  // window may fire (the predicates of section "the sync pause" below, and SessionPause in
+  // Session.dfy).
+  function PauseRules(k: Kind): RuleSet { FixedRules(k).(syncPause := true) }
 
   // out: messages for the peer of this link. bad: this side found a violation (REJECT, `desync`).
   // over: the game ended without a violation (the peer resigned or left).
@@ -230,6 +240,34 @@ module Node {
   function Open(hist: Hist): (End, seq<Msg>) {
     (Fresh.(phase := Opened, sync := hist), [Sync(hist)])
   }
+
+  // ---- the sync pause (owner decision of 2026-12-15) ----
+  //
+  // The sync window of a session ends the session when the peer's ACK does not come in time
+  // (15,000 ms, P5 spec "Session protocol" step 5). The model has no time: the window is an
+  // event "the window expired" that may happen whenever it is enabled (SessionPause in
+  // Session.dfy). These predicates say when it is enabled.
+
+  // Rule 9 of "Invitation with two guests": a side that has not started applies nothing, so it
+  // holds a first SYNC that carries moves it lacks until its start (`#onSync`, "peer-ahead").
+  predicate HoldsSync(started: bool, hist: Hist, e: End, m: Msg) {
+    !started && e.phase == Opened && m.Sync? && IsPrefix(hist, m.h) && |hist| < |m.h|
+  }
+
+  // The peer end cannot see a hold. It pauses while its own SYNC carried more moves than the
+  // peer's SYNC, the only case in which the peer can hold it (`#waitForPeerStart`).
+  predicate PeerWaits(r: RuleSet, e: End) {
+    r.syncPause && e.phase == Merged && |e.sync| > |e.peerSync|
+  }
+
+  // The sync window (15,000 ms) runs: this end is between its SYNC and the peer's ACK, and
+  // neither pause applies. Without `syncPause` it runs also while this side holds a SYNC.
+  predicate WindowRuns(r: RuleSet, e: End, holding: bool) {
+    (e.phase == Opened || e.phase == Merged) && !(r.syncPause && holding) && !PeerWaits(r, e)
+  }
+
+  // The start window (300,000 ms) replaces the sync window at the peer end (the cap).
+  predicate CapRuns(r: RuleSet, e: End) { PeerWaits(r, e) }
 
   // =====================================================================================
   // Node-local theorems. `m` is arbitrary: nothing is assumed about the peer.
