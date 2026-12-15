@@ -531,6 +531,15 @@ describe('the retry bounds (criterion 44)', () => {
     expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
 
+  it('a HELLO again counts as a copy also before the SYNC: 10 copies are answered, the 11th ends the game', async () => {
+    const s = await startScripted(0, false);
+    await s.send(peerHello(s.gameId, 0)); // the first HELLO
+    for (let i = 0; i < 10; i++) await s.send(peerHello(s.gameId, 0));
+    expect(gv(s.a)).toMatchObject({ phase: 'syncing' });
+    await s.send(peerHello(s.gameId, 0));
+    expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
   it('copies of SYNC, ACK and HELLO count in the same window', async () => {
     const s = await startScripted(0);
     for (let i = 0; i < 4; i++) await s.send({ type: 'sync', moves: [], levels: [] });
