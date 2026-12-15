@@ -152,6 +152,7 @@
   "online.strip.go_offline": "Offline gehen",
   "online.strip.go_online": "Online gehen",
   "online.strip.leader_gone.announce": "Der andere Tab, über den diese App online war, ist geschlossen oder offline. Dieser Tab ist jetzt offline.",
+  "online.strip.leader_gone.detail": "Der andere Tab, über den diese App online war, ist geschlossen oder offline.",
   "online.strip.leader_gone.title": "Dieser Tab ist jetzt offline",
   "online.strip.lost.announce": "Verbindung abgebrochen. Die App versucht es in {n} Sekunden noch einmal.",
   "online.strip.lost.detail": "Die Verbindung ist abgebrochen. Die App versucht es in {n} Sekunden noch einmal.",

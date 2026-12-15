@@ -1,0 +1,354 @@
+/*
+ * The styles of the online screens (the lazy tier: loaded with `web/src/online/ui/`, never with the shell).
+ *
+ * Origin: section 3 of web/design/online/online.css, the signed-off design gallery (2026-12-15), copied on 2026-12-16 as its header asks ("The build moves them to
+ * web/src/ui/online.css"; here beside the components that use them, so that an offline build holds none of it). The `ml-` classes of that file's section 2 are the
+ * app's own (web/src/ui/*.css) and are not copied. Section "Product additions" at the end is new: the dialogs use the app's `ml-overlay` and `ml-sheet` as the start dialog does.
+ */
+
+/* ===================================================================================== */
+/* 3. New components of the online mode (ml-ol-)                                          */
+/* ===================================================================================== */
+
+/* ---------- page layout of the online screens ---------- */
+.ml-ol-page { display: grid; gap: var(--ml-space-4); padding: var(--ml-space-3) var(--ml-gutter) var(--ml-space-6); max-width: var(--ml-width-page); margin-inline: auto; }
+.ml-ol-page__title { font: var(--ml-weight-medium) var(--ml-text-xl)/var(--ml-leading-tight) var(--ml-font-display); }
+.ml-ol-page__lead { color: var(--ml-color-ink-muted); max-width: 40rem; }
+.ml-ol-cols { display: grid; gap: var(--ml-space-4); align-items: start; }
+.ml-ol-col { display: grid; gap: var(--ml-space-4); align-content: start; min-width: 0; }
+@container ml-app (min-width: 60rem) {
+  .ml-ol-page { padding: var(--ml-space-5); gap: var(--ml-space-5); }
+  .ml-ol-cols { grid-template-columns: minmax(0, 1fr) var(--ml-width-panel); gap: var(--ml-space-6); }
+  .ml-ol-cols--narrow { grid-template-columns: minmax(0, 40rem); justify-content: center; }
+}
+.ml-ol-section { display: grid; gap: var(--ml-space-3); }
+.ml-ol-section__title { font: var(--ml-weight-medium) var(--ml-text-lg)/var(--ml-leading-tight) var(--ml-font-display); }
+.ml-ol-muted { color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-ol-small { font-size: var(--ml-text-sm); }
+.ml-ol-prose { display: grid; gap: var(--ml-space-3); max-width: 40rem; }
+.ml-ol-prose ul { display: grid; gap: var(--ml-space-2); padding-inline-start: 1.25rem; list-style: disc; }
+.ml-ol-back { display: inline-flex; align-items: center; gap: var(--ml-space-1); min-height: var(--ml-size-control); font-size: var(--ml-text-sm); color: var(--ml-color-ink-muted); }
+.ml-ol-back .ml-icon { width: 1rem; height: 1rem; }
+/* the head of the contact page (name and "Rename contact") wraps when the text is large */
+.ml-ol-page .ml-sheet__head { flex-wrap: wrap; }
+
+/* ---------- the lantern: the state of this tab (header chip and connection strip) ----------
+   Offline: an empty lantern. Waiting: the lantern inside a ring that fills as the connect delay runs.
+   Online: a lit lantern. Lost or ended: a lantern with a slash. The shape carries the state; the text always names it. */
+.ml-ol-lantern .ml-ol-lantern__light { fill: none; }
+.ml-ol-lantern--lit .ml-ol-lantern__light { fill: currentColor; stroke: none; }
+.ml-ol-lantern__slash { display: none; }
+.ml-ol-lantern--out .ml-ol-lantern__slash { display: inline; }
+
+/* the header chip: a status, not a control */
+.ml-ol-chip { gap: 0.3rem; }
+.ml-ol-chip .ml-icon { width: 1.05rem; height: 1.05rem; }
+.ml-ol-chip--online { background: var(--ml-color-ink); color: var(--ml-color-bg); border-color: var(--ml-color-ink); }
+@container ml-app (max-width: 26rem) {
+  .ml-ol-chip .ml-ol-chip__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ml-ol-chip { padding: 0 0.45rem; }
+}
+
+/* ---------- the connection strip: the fixed element of D10 and D11 ----------
+   It is on every screen that holds the connection: the lobby, Online privacy and the join page (full form);
+   invite, code comparison and the challenge dialogs (compact form); the game screen (game form).
+   Its height never drops below 3.5rem and its action slot is always reserved.
+   The strip is a region named by its title (<section aria-labelledby>), NOT a live region: a countdown
+   inside a live region would interrupt the reader every second (WCAG 2.1 SC 4.1.3). The page's one polite
+   announcer (the visually hidden role="status" beside the strip) gets one sentence per state change. */
+.ml-ol-conn {
+  display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); grid-template-areas: "icon text" "act act";
+  gap: var(--ml-space-2) var(--ml-space-3); align-items: center;
+  min-height: 3.5rem; padding: var(--ml-space-3);
+  border-radius: var(--ml-radius-md); background: var(--ml-color-surface);
+  border: var(--ml-border) solid var(--ml-color-line-strong);
+}
+.ml-ol-conn__icon { grid-area: icon; position: relative; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; }
+.ml-ol-conn__icon > .ml-icon { width: 1.75rem; height: 1.75rem; }
+.ml-ol-conn__text { grid-area: text; display: grid; gap: 2px; min-width: 0; font-size: var(--ml-text-sm); }
+.ml-ol-conn__title { font-weight: var(--ml-weight-bold); font-size: var(--ml-text-md); line-height: 1.3; }
+.ml-ol-conn__detail { color: var(--ml-color-ink-muted); }
+.ml-ol-conn__act { grid-area: act; display: flex; flex-wrap: wrap; gap: var(--ml-space-2); }
+.ml-ol-conn__act .ml-btn { flex: 1 1 auto; white-space: normal; }
+@container ml-app (min-width: 34rem) {
+  .ml-ol-conn { grid-template-columns: 2.5rem minmax(0, 1fr) auto; grid-template-areas: "icon text act"; }
+  .ml-ol-conn__act .ml-btn { flex: none; min-width: 9rem; }
+}
+/* a state that needs the user (lost, ended, unreachable, replaced) gets a heavy left edge in ink: shape, not colour */
+.ml-ol-conn[data-needs-user] { border-left: 4px solid var(--ml-color-ink); }
+/* the compact form on the game screen: one row on every width */
+.ml-ol-conn--compact { grid-template-columns: 2rem minmax(0, 1fr) auto; grid-template-areas: "icon text act"; min-height: 3rem; padding: var(--ml-space-2) var(--ml-space-2) var(--ml-space-2) var(--ml-space-3); }
+.ml-ol-conn--compact .ml-ol-conn__icon { width: 2rem; height: 2rem; }
+.ml-ol-conn--compact .ml-ol-conn__icon > .ml-icon { width: 1.4rem; height: 1.4rem; }
+.ml-ol-conn--compact .ml-ol-conn__title { font-size: var(--ml-text-sm); }
+.ml-ol-conn--compact .ml-ol-conn__act .ml-btn { min-width: 0; flex: none; }
+/* a compact strip with a button and a long text: the buttons move under the text on a narrow screen, so the text keeps its width */
+.ml-ol-conn--compact[data-needs-user] { grid-template-areas: "icon text" "act act"; grid-template-columns: 2rem minmax(0, 1fr); }
+@container ml-app (min-width: 34rem) {
+  .ml-ol-conn--compact[data-needs-user] { grid-template-columns: 2rem minmax(0, 1fr) auto; grid-template-areas: "icon text act"; }
+}
+/* the game form: one row of a fixed height on every width, so a change of state never moves the board.
+   The title has at most two lines; the explanation stands in .ml-ol-gamenote below the action bar. */
+.ml-ol-conn.ml-ol-conn--game {
+  grid-template-columns: 2rem minmax(0, 1fr) auto; grid-template-areas: "icon text act";
+  min-block-size: 3.75rem; padding: var(--ml-space-2) var(--ml-space-2) var(--ml-space-2) var(--ml-space-3);
+}
+.ml-ol-conn--game .ml-ol-conn__icon { width: 2rem; height: 2rem; }
+.ml-ol-conn--game .ml-ol-conn__icon > .ml-icon { width: 1.4rem; height: 1.4rem; }
+.ml-ol-conn--game .ml-ol-conn__title { font-size: var(--ml-text-sm); }
+.ml-ol-conn--game .ml-ol-conn__act .ml-btn { min-width: 0; flex: none; }
+/* with large text (below 22rem of container width) the action moves under the title instead of past the edge;
+   at the normal text size a phone is 24rem wide, so this never changes the height during a game */
+@container ml-app (max-width: 22rem) {
+  .ml-ol-conn.ml-ol-conn--game, .ml-ol-conn.ml-ol-conn--compact { grid-template-columns: 2rem minmax(0, 1fr); grid-template-areas: "icon text" "act act"; }
+}
+/* the side column of an online game: long German compounds break instead of pushing the result card past the edge at 200 % text */
+.ml-play__side, .ml-ol-page { overflow-wrap: anywhere; }
+/* a contact row with "Challenge": the button moves under the name when the text is large */
+@container ml-app (max-width: 22rem) { .ml-ol-item { grid-template-columns: minmax(0, 1fr); } }
+
+/* the countdown ring of the connect delay (W-WAIT): decorative; the text says the seconds */
+.ml-ol-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ml-ol-ring__track { fill: none; stroke: var(--ml-color-line-strong); stroke-width: 1.5; }
+.ml-ol-ring__fill { fill: none; stroke: var(--ml-color-ink); stroke-width: 3; stroke-linecap: round; }
+.ml-ol-ring__num { position: relative; font: var(--ml-weight-bold) var(--ml-text-sm)/1 var(--ml-font-data); font-variant-numeric: tabular-nums; }
+/* the busy form: the ring is drawn in dashes, so "longer than usual" does not depend on colour */
+.ml-ol-conn[data-busy] .ml-ol-ring__fill { stroke-dasharray: 4 3; stroke-linecap: butt; }
+.ml-ol-wait { display: grid; gap: var(--ml-space-1); }
+/* the bar under the waiting text; a native <progress>, styled (modern-web-guidance "progress") */
+.ml-ol-progress {
+  appearance: none; border: 0 solid; overflow: clip;
+  inline-size: 100%; block-size: 6px; border-radius: var(--ml-radius-pill);
+  background: var(--ml-color-surface-sunken); box-shadow: inset 0 0 0 1px var(--ml-color-line-strong);
+}
+/* ::-webkit-progress-bar, ::-webkit-progress-value and ::-moz-progress-bar: vendor pseudo-elements, not Baseline; each engine reads only its own */
+.ml-ol-progress::-webkit-progress-bar { background: transparent; }
+.ml-ol-progress::-webkit-progress-value { background: var(--ml-color-ink); border-radius: var(--ml-radius-pill); }
+.ml-ol-progress::-moz-progress-bar { background: var(--ml-color-ink); border-radius: var(--ml-radius-pill); }
+
+/* ---------- presence of a contact: a glyph and a word, never a coloured dot alone ---------- */
+.ml-ol-presence { display: inline-flex; align-items: center; gap: 0.35rem; font-size: var(--ml-text-sm); color: var(--ml-color-ink-muted); }
+.ml-ol-presence .ml-icon { width: 0.9rem; height: 0.9rem; stroke-width: 2.2; }
+.ml-ol-presence[data-p="online"] { color: var(--ml-color-ink); font-weight: var(--ml-weight-medium); }
+.ml-ol-presence[data-p="online"] .ml-icon { fill: currentColor; }
+
+/* ---------- the contact list ---------- */
+.ml-ol-list { display: grid; border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); overflow: hidden; }
+.ml-ol-item {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--ml-space-2) var(--ml-space-3);
+  min-height: 3.75rem; padding: var(--ml-space-2) var(--ml-space-2) var(--ml-space-2) var(--ml-space-4);
+}
+.ml-ol-item + .ml-ol-item { border-top: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-item__main { display: grid; gap: 2px; min-width: 0; }
+.ml-ol-item__name { font-weight: var(--ml-weight-medium); text-decoration: none; display: inline-flex; align-items: center; gap: var(--ml-space-1); min-height: 1.75rem; }
+.ml-ol-item__name .ml-icon { width: 1rem; height: 1rem; color: var(--ml-color-ink-muted); }
+.ml-ol-item__acts { position: relative; z-index: 1; display: flex; gap: var(--ml-space-1); }
+/* the name link covers the whole row, so the target for the contact page is the row (at least 3.75rem high), not the 28 px of the name */
+.ml-ol-item__name::after { content: ""; position: absolute; inset: 0; }
+.ml-ol-item:has(.ml-ol-item__name:focus-visible) { outline: var(--ml-focus-width) solid var(--ml-color-focus); outline-offset: calc(-1 * var(--ml-focus-width)); }
+.ml-ol-item__name:focus-visible { outline: none; }
+.ml-ol-item[data-quiet] .ml-ol-item__name { color: var(--ml-color-ink-muted); }
+
+/* ---------- settings rows with a switch ---------- */
+.ml-ol-rows { display: grid; border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); }
+.ml-ol-row { display: flex; flex-wrap: wrap; gap: var(--ml-space-1) var(--ml-space-3); align-items: center; min-height: 3.5rem; padding: var(--ml-space-3) var(--ml-space-4); }
+/* label and switch share a line while the label has 12rem; with large text the switch wraps under the label (WCAG 2.1 SC 1.4.4) */
+.ml-ol-row > .ml-ol-row__label { flex: 1 1 12rem; min-inline-size: 0; }
+.ml-ol-row > .ml-ol-switchwrap { flex: none; margin-inline-start: auto; }
+.ml-ol-row--link > .ml-ol-row__label { flex-basis: 0; }
+.ml-ol-row--link > .ml-icon { flex: none; }
+.ml-ol-row + .ml-ol-row { border-top: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-row__label { display: flex; align-items: center; min-block-size: var(--ml-size-control); font-weight: var(--ml-weight-medium); } /* the label is the 44 px target of its switch (docs/web-ui.md, "Targets") */
+.ml-ol-row__desc { flex: 1 0 100%; color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-ol-row__desc + .ml-ol-row__desc { margin-top: var(--ml-space-1); }
+.ml-ol-row--link { text-decoration: none; }
+.ml-ol-row--link .ml-icon { color: var(--ml-color-ink-muted); }
+.ml-ol-row[data-paused] { background: var(--ml-color-info-bg); }
+
+/* the switch: a checkbox with role="switch" and a drawn track. Native <input switch> is Safari only
+   (modern-web-guidance "switch": Limited availability), so the design draws the track itself. */
+.ml-ol-switch {
+  appearance: none; margin: 0; flex: none; cursor: pointer; position: relative;
+  inline-size: 3.25rem; block-size: 2rem; border-radius: var(--ml-radius-pill);
+  border: 2px solid var(--ml-color-line-strong); background: var(--ml-color-surface-sunken);
+  transition: background-color var(--ml-dur-fast);
+}
+.ml-ol-switch::before {
+  content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px;
+  inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%;
+  background: var(--ml-color-surface); border: 2px solid var(--ml-color-line-strong);
+  transition: transform var(--ml-dur-fast) var(--ml-ease);
+}
+.ml-ol-switch:checked { background: var(--ml-color-ink); border-color: var(--ml-color-ink); }
+.ml-ol-switch:checked::before { transform: translateX(1.25rem); border-color: var(--ml-color-ink); }
+.ml-ol-switch:disabled { cursor: not-allowed; opacity: 0.55; }
+.ml-ol-switchwrap { display: inline-flex; align-items: center; gap: var(--ml-space-2); min-height: var(--ml-size-control); }
+.ml-ol-switchwrap__state { min-width: 2rem; font: var(--ml-weight-medium) var(--ml-text-xs)/1 var(--ml-font-ui); color: var(--ml-color-ink-muted); }
+@media (forced-colors: active) {
+  .ml-ol-switch { border-color: CanvasText; }
+  .ml-ol-switch:checked { background: Highlight; }
+}
+
+/* ---------- dialogs and sheets ----------
+   In the product each one is a native <dialog> opened with showModal() (modern-web-guidance "dialog":
+   inert page, focus containment, Esc and back gesture). The gallery draws it inline over a scrim. */
+.ml-ol-scrim { display: grid; align-items: end; justify-items: center; min-height: 40rem; background: var(--ml-color-scrim); padding-top: 4rem; }
+.ml-ol-dialog {
+  display: grid; gap: var(--ml-space-4); inline-size: 100%;
+  padding: var(--ml-space-3) var(--ml-gutter) calc(var(--ml-space-5) + env(safe-area-inset-bottom));
+  border-radius: var(--ml-radius-lg) var(--ml-radius-lg) 0 0;
+  background: var(--ml-color-surface); box-shadow: var(--ml-shadow-sheet); color: var(--ml-color-ink);
+}
+.ml-ol-dialog__head { display: grid; gap: var(--ml-space-2); }
+.ml-ol-dialog__title { font: var(--ml-weight-medium) var(--ml-text-xl)/var(--ml-leading-tight) var(--ml-font-display); }
+.ml-ol-dialog__body { display: grid; gap: var(--ml-space-3); overflow-wrap: anywhere; } /* long German compounds break instead of widening the sheet at 200 % text */
+.ml-ol-dialog__foot { display: grid; gap: var(--ml-space-2); }
+@container ml-app (min-width: 40rem) {
+  .ml-ol-scrim { align-items: center; padding: var(--ml-space-6) var(--ml-space-4); }
+  .ml-ol-dialog { max-inline-size: 35rem; border-radius: var(--ml-radius-lg); padding: var(--ml-space-5); }
+  .ml-ol-dialog .ml-sheet__grip { display: none; }
+}
+/* layer 1: the text scrolls, the two buttons stay at the bottom edge, side by side (ADR 0007, "Notes for phase P6") */
+.ml-ol-dialog--consent { padding-bottom: 0; max-block-size: 46rem; overflow-y: auto; }
+.ml-ol-sticky {
+  position: sticky; bottom: 0; z-index: 1;
+  margin-inline: calc(-1 * var(--ml-gutter)); padding: var(--ml-space-3) var(--ml-gutter) calc(var(--ml-space-3) + env(safe-area-inset-bottom));
+  background: var(--ml-color-surface); border-top: var(--ml-border) solid var(--ml-color-line);
+  display: grid; gap: var(--ml-space-2);
+}
+@container ml-app (min-width: 40rem) { .ml-ol-sticky { margin-inline: calc(-1 * var(--ml-space-5)); padding-inline: var(--ml-space-5); } }
+/* two answers that weigh the same: one grid, two equal columns, the same button variant (design rule 3) */
+.ml-ol-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ml-space-2); }
+.ml-ol-pair .ml-btn { white-space: normal; }
+.ml-ol-stack { display: grid; gap: var(--ml-space-2); }
+.ml-ol-stack .ml-btn { inline-size: 100%; }
+.ml-ol-links { display: flex; flex-wrap: wrap; gap: 0 var(--ml-space-4); font-size: var(--ml-text-sm); }
+.ml-ol-links a { display: inline-flex; align-items: center; min-height: var(--ml-size-control); }
+.ml-ol-fine { color: var(--ml-color-ink-muted); font-size: var(--ml-text-xs); line-height: 1.4; }
+
+/* lists inside the consent text */
+.ml-ol-bullets { display: grid; gap: var(--ml-space-2); padding-inline-start: 1.1rem; list-style: disc; }
+.ml-ol-bullets li::marker { color: var(--ml-color-ink-muted); }
+
+/* the expandable sections of layer 2 and the "Why?" disclosures: native <details> (Widely available) */
+.ml-ol-more { border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); }
+.ml-ol-more + .ml-ol-more { margin-top: calc(-1 * var(--ml-space-2)); }
+.ml-ol-more > summary {
+  display: flex; align-items: center; gap: var(--ml-space-2); min-height: var(--ml-size-control);
+  padding: var(--ml-space-2) var(--ml-space-3); cursor: pointer; list-style: none; font-weight: var(--ml-weight-medium);
+}
+.ml-ol-more > summary::-webkit-details-marker { display: none; } /* ::-webkit-details-marker: vendor pseudo-element (older Safari), not Baseline */
+.ml-ol-more > summary::before {
+  content: ""; flex: none; inline-size: 0.5rem; block-size: 0.5rem; margin-inline: 0.15rem 0.25rem;
+  border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; transform: rotate(-45deg);
+}
+.ml-ol-more[open] > summary::before { transform: rotate(45deg); }
+.ml-ol-more > :not(summary) { padding: 0 var(--ml-space-3) var(--ml-space-3) calc(var(--ml-space-3) + 1.15rem); }
+.ml-ol-more--plain { border: 0; background: transparent; }
+.ml-ol-more--plain > summary { padding-inline: 0; }
+.ml-ol-more--plain > :not(summary) { padding-inline: 1.15rem 0; }
+
+/* ---------- fields ---------- */
+.ml-ol-field { display: grid; gap: var(--ml-space-1); }
+.ml-ol-field__label { font-weight: var(--ml-weight-medium); font-size: var(--ml-text-sm); }
+.ml-ol-field__hint { color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-ol-input {
+  inline-size: 100%; min-inline-size: 0; min-block-size: var(--ml-size-control); padding: 0.5rem 0.75rem;
+  border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md);
+  background: var(--ml-color-surface); color: var(--ml-color-ink); font: inherit;
+}
+.ml-ol-input[aria-invalid="true"] { border: 2px solid var(--ml-color-danger); }
+.ml-ol-inline { display: flex; flex-wrap: wrap; gap: var(--ml-space-2); }
+/* field and button share a line while the field has 10rem; with large text the button wraps under the field */
+.ml-ol-inline > * { flex: 1 1 10rem; min-inline-size: 0; }
+.ml-ol-inline > .ml-btn { flex: 0 0 auto; }
+
+/* ---------- messages inside a screen (status or alert), icon plus text ---------- */
+.ml-ol-msg { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ml-space-2); align-items: start; padding: var(--ml-space-3); border-radius: var(--ml-radius-md); font-size: var(--ml-text-sm); background: var(--ml-color-info-bg); border: var(--ml-border) solid var(--ml-color-line-strong); }
+.ml-ol-msg > .ml-icon { margin-top: 1px; }
+.ml-ol-msg__body { display: grid; gap: var(--ml-space-2); }
+.ml-ol-msg--bad { background: var(--ml-color-danger-bg); border-color: var(--ml-color-danger); }
+.ml-ol-msg--bad > .ml-icon { color: var(--ml-color-danger); }
+.ml-ol-msg--good { background: var(--ml-color-ok-bg); border-color: var(--ml-color-ok); }
+.ml-ol-msg--good > .ml-icon { color: var(--ml-color-ok); }
+.ml-ol-msg strong { font-weight: var(--ml-weight-bold); }
+
+/* ---------- the code comparison (ADR 0006, "What the SAS screen says") ---------- */
+.ml-ol-sas { display: grid; gap: var(--ml-space-4); }
+.ml-ol-code { display: grid; gap: var(--ml-space-2); padding: var(--ml-space-4); border-radius: var(--ml-radius-lg); background: var(--ml-color-surface-sunken); }
+.ml-ol-code__label { font-size: var(--ml-text-sm); }
+.ml-ol-code__digits {
+  /* two groups of three; with large text the second group wraps under the first instead of being clipped */
+  display: flex; flex-wrap: wrap; column-gap: 0.4em; row-gap: 0.15em; white-space: nowrap;
+  font: var(--ml-weight-medium) 2.5rem/1 var(--ml-font-data); font-variant-numeric: tabular-nums; letter-spacing: 0.06em;
+  /* the own code is not selectable text (ADR 0006, "Controls and markup") */
+  -webkit-user-select: none; user-select: none; /* user-select unprefixed: not Baseline Widely available (Safari needs the prefix) */
+}
+.ml-ol-entry { font: var(--ml-weight-medium) 1.75rem/1 var(--ml-font-data); letter-spacing: 0.12em; font-variant-numeric: tabular-nums; min-block-size: 3.5rem; }
+.ml-ol-tries { display: inline-flex; align-items: center; gap: var(--ml-space-2); font-size: var(--ml-text-sm); color: var(--ml-color-ink-muted); }
+.ml-ol-tries__dots { display: inline-flex; gap: 3px; }
+.ml-ol-tries__dots i { inline-size: 0.6rem; block-size: 0.6rem; border-radius: 50%; border: 1.5px solid var(--ml-color-ink); }
+.ml-ol-tries__dots i[data-left] { background: var(--ml-color-ink); }
+.ml-ol-origin { font-family: var(--ml-font-data); font-weight: var(--ml-weight-bold); }
+.ml-ol-who { display: flex; align-items: center; gap: var(--ml-space-2); font-size: var(--ml-text-sm); color: var(--ml-color-ink-muted); }
+
+/* ---------- invite: QR code and link ---------- */
+.ml-ol-qr { display: grid; justify-items: center; gap: var(--ml-space-2); padding: var(--ml-space-4); border-radius: var(--ml-radius-lg); background: #fff; color: #000; }
+.ml-ol-qr svg { inline-size: min(15rem, 100%); block-size: auto; shape-rendering: crispEdges; }
+.ml-ol-qr__note { font-size: var(--ml-text-xs); color: #3d3830; }
+.ml-ol-linkbox { font: var(--ml-text-sm)/1.4 var(--ml-font-data); overflow-wrap: anywhere; padding: var(--ml-space-2) var(--ml-space-3); border-radius: var(--ml-radius-md); background: var(--ml-color-surface-sunken); }
+.ml-ol-copy { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ml-space-2); }
+.ml-ol-copy__tip { grid-column: 1 / -1; min-block-size: 1.25rem; font-size: var(--ml-text-sm); display: flex; align-items: center; gap: var(--ml-space-1); }
+.ml-ol-copy__tip .ml-icon { width: 1rem; height: 1rem; color: var(--ml-color-ok); }
+
+/* ---------- the connection path on the game screen: your marble, the path, the other marble ---------- */
+.ml-ol-path .ml-ol-path__line { stroke: currentColor; }
+.ml-ol-path .ml-ol-path__node { fill: var(--ml-color-surface); stroke: currentColor; }
+
+/* ---------- a step list (starting a game, pairing progress) ---------- */
+.ml-ol-steps { display: grid; gap: var(--ml-space-1); }
+.ml-ol-step { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: var(--ml-space-2); align-items: center; min-height: 1.75rem; font-size: var(--ml-text-sm); color: var(--ml-color-ink-muted); }
+.ml-ol-step[data-state="done"], .ml-ol-step[data-state="active"] { color: var(--ml-color-ink); }
+.ml-ol-step[data-state="active"] { font-weight: var(--ml-weight-medium); }
+.ml-ol-step[data-state="done"] .ml-icon { color: var(--ml-color-ok); width: 1.1rem; height: 1.1rem; stroke-width: 2.4; }
+.ml-ol-step__dot { width: 0.625rem; height: 0.625rem; margin: auto; border-radius: 50%; border: 1.5px solid var(--ml-color-line-strong); }
+
+/* ---------- a summary of the game that a challenge proposes ---------- */
+.ml-ol-facts { display: grid; gap: 1px; border-radius: var(--ml-radius-md); overflow: hidden; background: var(--ml-color-line); border: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-facts > div { display: grid; grid-template-columns: minmax(7rem, 40%) minmax(0, 1fr); gap: var(--ml-space-3); padding: var(--ml-space-2) var(--ml-space-3); background: var(--ml-color-surface); font-size: var(--ml-text-sm); }
+.ml-ol-facts dt { color: var(--ml-color-ink-muted); }
+.ml-ol-facts dd { font-weight: var(--ml-weight-medium); }
+
+/* W-IP: the IP notice with its box inside the challenge screen */
+.ml-ol-ip { display: grid; gap: var(--ml-space-2); padding: var(--ml-space-3); border-radius: var(--ml-radius-md); border: var(--ml-border) solid var(--ml-color-line-strong); background: var(--ml-color-surface); }
+.ml-ol-ip__title { font-weight: var(--ml-weight-bold); }
+.ml-ol-check { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--ml-space-2); align-items: center; min-block-size: var(--ml-size-control); font-weight: var(--ml-weight-medium); cursor: pointer; }
+.ml-ol-check input { inline-size: 1.25rem; block-size: 1.25rem; margin: 0;
+  accent-color: var(--ml-color-ink); /* accent-color: not Baseline Widely available (Safari 26.2); without it the box keeps the system colour */ }
+.ml-ol-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ml-space-1) var(--ml-space-2); font-size: var(--ml-text-sm); min-block-size: var(--ml-size-control); }
+.ml-ol-line a { display: inline-flex; align-items: center; min-block-size: var(--ml-size-control); font-weight: var(--ml-weight-medium); }
+
+/* the privacy notice (layer 3) */
+.ml-ol-glance { display: grid; gap: 1px; background: var(--ml-color-line); border-radius: var(--ml-radius-md); overflow: hidden; border: var(--ml-border) solid var(--ml-color-line-strong); }
+.ml-ol-glance > div { display: grid; gap: var(--ml-space-1); padding: var(--ml-space-3); background: var(--ml-color-surface); font-size: var(--ml-text-sm); }
+.ml-ol-glance dt { font-weight: var(--ml-weight-bold); }
+@container ml-app (min-width: 40rem) { .ml-ol-glance > div { grid-template-columns: 9rem minmax(0, 1fr); gap: var(--ml-space-3); } }
+.ml-ol-toc { display: grid; gap: 0; counter-reset: toc; }
+.ml-ol-toc li { display: flex; gap: var(--ml-space-2); min-block-size: 2.25rem; align-items: center; border-top: var(--ml-border) solid var(--ml-color-line); font-size: var(--ml-text-sm); }
+.ml-ol-toc li::before { counter-increment: toc; content: counter(toc); min-inline-size: 1.5rem; color: var(--ml-color-ink-muted); font-family: var(--ml-font-data); }
+
+/* parts of the side column that a phone moves into the menu (docs/web-ui.md, "Small screens and touch") */
+.ml-ol-wide-only { display: none; }
+@container ml-app (min-width: 60rem) { .ml-ol-wide-only { display: grid; } }
+
+/* the menu of a small screen, with the new entry */
+.ml-ol-menu { display: grid; gap: var(--ml-space-3); }
+
+/* the place of the board when a notice lies over it on a phone */
+.ml-ol-over { position: relative; }
+.ml-ol-over > .ml-ol-overlay { position: absolute; inset-inline: 0; bottom: 0; z-index: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ml-ol-switch, .ml-ol-switch::before { transition: none; }
+}
+
