@@ -18,7 +18,7 @@ import type { GameSetup } from './setup';
 import { campsOf, rowsOf } from './variant';
 import type { BoardRows, ForeignCamps, JumpRule, Variant } from './variant';
 
-/** A position to continue: the moves from the start position and the variant of a game of two players. */
+/** A position to continue: the moves from the start position and the variant of the game, of two or three players. */
 export interface PositionSource {
   moves: readonly number[];
   variant: Variant;
@@ -43,13 +43,13 @@ export type Continuation =
   | { kind: 'local'; setup: GameSetup; moves: number[]; fragment: string }
   | { kind: 'challenge'; offer: ChallengeOffer };
 
+/** The seatings of a continuation, and its challenge offer, are for two players; three players continue only through the dialog's step control (P6). */
 function requireTwoPlayers(source: PositionSource): void {
   if (source.variant.players !== 2) throw new RangeError('only a game of two players can be continued here');
 }
 
 /** Whether the position after the first `ply` moves is over by the rules of the board: a win or the move limit. */
 export function positionHasOutcome(source: PositionSource, ply: number): boolean {
-  requireTwoPlayers(source);
   const moves = source.moves.slice(0, ply);
   const owner = initialOwners(source.variant);
   try {
@@ -74,7 +74,7 @@ export function defaultStartPly(source: PositionSource): number {
   return n > 0 && positionHasOutcome(source, n) ? n - 1 : n;
 }
 
-/** The side to move after `ply` moves of a game of two players. */
+/** The side to move after `ply` moves of a game of two players (three players: `ply % 3`, not a `Side`). */
 export const sideToMoveAt = (ply: number): Side => sideToMove(ply);
 
 /**
@@ -102,7 +102,6 @@ export function continueFrom(source: PositionSource, ply: number, as: ContinueAs
 
 /** The address of the position after the first `ply` moves, for a new tab: moves and variant only ("From a live game"). */
 export function addressAt(source: PositionSource, ply: number): string {
-  requireTwoPlayers(source);
   if (!Number.isInteger(ply) || ply < 0 || ply > source.moves.length) throw new RangeError(`ply ${ply} is outside 0 to ${source.moves.length}`);
   return formatOnlineFragment({ moves: source.moves.slice(0, ply), variant: source.variant });
 }
@@ -122,13 +121,16 @@ export interface ContinueDecision {
 
 /**
  * What opening a game link does. A link of two players always opens the dialog, with or without `h` and in every variant (owner decision R4:
- * opening a link asks how to continue; docs/web-ui.md, "From a game link"). Only a link of three players continues at once.
+ * opening a link asks how to continue; docs/web-ui.md, "From a game link"). A link of three players that names its seats (`s`) continues at
+ * once; one without `s`, the address of an online game of three (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Part E",
+ * criterion 21), opens the dialog like a two-player link without `h`. Its seatings: only "Challenge a contact" while the online mode is on;
+ * the seatings against the engine of the dialog are two-player ones, and the spec fixes none for three players (P6).
  */
 export function decideContinuation(link: GameLink, ctx: { online: boolean }): ContinueDecision {
   const variant = link.variant ?? { jump: 'adjacent' as const, players: 2 as const };
-  if (variant.players !== 2) return { opens: 'at-once', source: null, plies: [], defaultPly: 0, options: [] };
+  if (variant.players === 3 && link.seats !== undefined) return { opens: 'at-once', source: null, plies: [], defaultPly: 0, options: [] };
   const source: PositionSource = { moves: link.moves, variant };
-    const options: ContinueOption[] = [{ kind: 'engine', side: 0 }, { kind: 'engine', side: 1 }, { kind: 'hot-seat' }];
+  const options: ContinueOption[] = variant.players === 2 ? [{ kind: 'engine', side: 0 }, { kind: 'engine', side: 1 }, { kind: 'hot-seat' }] : [];
   if (ctx.online) options.push({ kind: 'challenge' });
   return { opens: 'dialog', source, plies: choosablePlies(source), defaultPly: defaultStartPly(source), options };
 }

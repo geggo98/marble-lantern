@@ -9,6 +9,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { wonGame2 } from '../engines/testing/won-game';
+import { seeded } from '../engines/testing/fake-engine';
+import { tinyLegalMoves } from '../engines/testing/tiny-moves';
+import { applyMove, initialOwners } from './board-state';
 import { makeMove } from '../engines/engine';
 import { addressAt, choosablePlies, continueFrom, decideContinuation, defaultStartPly, positionHasOutcome, sideToMoveAt } from './continuation';
 import type { PositionSource } from './continuation';
@@ -51,9 +54,8 @@ describe('plies', () => {
     expect(positionHasOutcome(odd, 2)).toBe(false);
     expect(defaultStartPly(odd)).toBe(2);
   });
-  it('refuses a game of three players', () => {
+  it('continueFrom still refuses a game of three players: its seatings and its challenge offer are for two players (P6)', () => {
     expect(() => continueFrom({ moves: [], variant: { jump: 'adjacent', players: 3 } }, 0, { kind: 'hot-seat' })).toThrow(RangeError);
-    expect(() => addressAt({ moves: [], variant: { jump: 'adjacent', players: 3 } }, 0)).toThrow(RangeError);
   });
 });
 
@@ -130,5 +132,81 @@ describe('what opening a link does', () => {
     expect(d.source).toEqual({ moves: won.history, variant: DEFAULT_VARIANT });
     expect(d.defaultPly).toBe(118);
     expect(d.plies.length).toBe(119);
+  });
+});
+
+// Criterion 21 and Part E of docs/plans/2026-12-14-online-help-and-three-players.spec.md: "An address with `p=3` and without `s` opens
+// "Continue this game?", like a two-player link without `h`." Oracle for the plies: the P5 spec, "Continuing a position", row "Move number"
+// (from 0 to the length of H; the default is the length of H, one less if that position has an outcome; a position with an outcome cannot be
+// chosen) and the move limits of the spec's "The CHALLENGE" ("`moveLimit` is 300 for three players on 4 rows and 375 on 5 rows").
+// Contribution: the three-player branches of `positionHasOutcome`, `choosablePlies`, `defaultStartPly`, `addressAt` and `decideContinuation`
+// (the removed `players !== 2` refusals); the 4-row and 5-row limit as ON and OFF points.
+describe('a position of three players (an address with p=3 and without s)', () => {
+  const THREE: Variant = { jump: 'adjacent', players: 3 };
+  const THREE5: Variant = { jump: 'long', players: 3, camps: 'open', rows: 5 };
+  /** A physically playable game of `count` plies in turn order, from a seeded random walk (the first winner would end it earlier; the tests below would then fail on their plies). */
+  function playable(count: number, variant: Variant): number[] {
+    const random = seeded(4);
+    const owner = initialOwners(variant);
+    const moves: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const legal = tinyLegalMoves(owner, i % variant.players, variant);
+      const move = legal[Math.floor(random() * legal.length)]!;
+      applyMove(owner, move);
+      moves.push(move);
+    }
+    return moves;
+  }
+  const three = (count: number, variant: Variant = THREE): PositionSource => ({ moves: playable(count, variant), variant });
+
+  it('opens the dialog: the source, every ply from 0 to the length and the length as default', () => {
+    const source = three(3);
+    const d = decideContinuation({ moves: source.moves, variant: THREE }, { online: false });
+    expect(d.opens).toBe('dialog');
+    expect(d.source).toEqual(source);
+    expect(d.plies).toEqual([0, 1, 2, 3]);
+    expect(d.defaultPly).toBe(3);
+  });
+  it('the dialog of a link with the foreign-corner, jump and house fields keeps the variant of the link', () => {
+    const d = decideContinuation({ moves: playable(2, THREE5), variant: THREE5 }, { online: false });
+    expect(d.opens).toBe('dialog');
+    expect(d.source?.variant).toEqual(THREE5);
+  });
+  it('offers "Challenge a contact" while the online mode is on and nothing else, because the seatings against the engine are two-player ones', () => {
+    expect(decideContinuation({ moves: [], variant: THREE }, { online: true }).options).toEqual([{ kind: 'challenge' }]);
+    expect(decideContinuation({ moves: [], variant: THREE }, { online: false }).options).toEqual([]);
+  });
+  it('an empty history is a position too: ply 0 of 0', () => {
+    const d = decideContinuation({ moves: [], variant: THREE }, { online: false });
+    expect(d).toMatchObject({ opens: 'dialog', plies: [0], defaultPly: 0 });
+  });
+  it('a link that names its seats still continues at once, also with the online mode on', () => {
+    const link = { moves: [], variant: THREE, seats: ['human', 'engine', 'engine'] as const };
+    expect(decideContinuation(link, { online: true }).opens).toBe('at-once');
+    expect(decideContinuation(link, { online: false }).opens).toBe('at-once');
+  });
+  it('the move limit is 300 plies on 4 rows: ply 299 has no outcome, ply 300 has, and the default steps back from it', () => {
+    const at299 = three(299);
+    const at300 = three(300);
+    expect(positionHasOutcome(at299, 299)).toBe(false);
+    expect(positionHasOutcome(at300, 299)).toBe(false);
+    expect(positionHasOutcome(at300, 300)).toBe(true);
+    expect(defaultStartPly(at299)).toBe(299);
+    expect(defaultStartPly(at300)).toBe(299);
+    expect(choosablePlies(at300)).toEqual(Array.from({ length: 300 }, (_, i) => i)); // 0 to 299
+    expect(decideContinuation({ moves: at300.moves, variant: THREE }, { online: false }).defaultPly).toBe(299);
+  });
+  it('the move limit is 375 plies on 5 rows (ON and OFF point of the other board)', () => {
+    const at374 = three(374, THREE5);
+    const at375 = three(375, THREE5);
+    expect(positionHasOutcome(at374, 374)).toBe(false);
+    expect(positionHasOutcome(at375, 375)).toBe(true);
+    expect(defaultStartPly(at375)).toBe(374);
+  });
+  it('the address of a position keeps `p=3` and the variant fields, never `s`, `h`, `l` or `r` (Part E: the address of a game of three)', () => {
+    expect(addressAt({ moves: SHORT, variant: THREE }, 0)).toBe('#g=v1.&p=3');
+    expect(addressAt({ moves: SHORT, variant: THREE }, 1)).toBe('#g=v1.Bjg&p=3'); // `Bjg` = the first move alone, see the header
+    expect(addressAt({ moves: SHORT, variant: THREE5 }, 2)).toBe('#g=v1.BjueYA&j=long&p=3&c=open&t=5');
+    expect(() => addressAt({ moves: SHORT, variant: THREE }, 3)).toThrow(RangeError);
   });
 });
