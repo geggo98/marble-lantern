@@ -59,6 +59,8 @@ describe('a lead guest: the host\'s offer waits at the store while its own conne
     await b.connect(idA, sid);
     for (let i = 0; i < 30; i++) await w.clock.advance(100);
     expect(held, 'control: the offer waits at the store of A').toBe(true);
+    // one session per contact, also while that contact's offer waits: a connect() to the host is refused
+    await expect(a.connect(idB, new Uint8Array(16).fill(0x36))).rejects.toThrow(RangeError);
     // the lead guest's own session to the co-guest: no refusal, whatever the offer holds
     await a.connect(coGuest, new Uint8Array(16).fill(0x32));
     release();
@@ -75,3 +77,45 @@ describe('a lead guest: the host\'s offer waits at the store while its own conne
     b.shutdown();
   });
 });
+
+describe('a guest with three live sessions: an offer is dropped, the bound of three holds for offers too', () => {
+  it('the host\'s offer reaches no session and never the store', async () => {
+    const w = world();
+    const net = new FakeNet(w.clock);
+    const others = [1, 2, 3].map((n) => ({ ...IDENTITY_B, fp: new Uint8Array(32).fill(0x90 + n), bundle: new Uint8Array(2651).fill(n) }));
+    const storeA = new FakeStore(IDENTITY_A);
+    storeA.contactList = [contactOf(IDENTITY_B), ...others.map((p) => contactOf(p))];
+    storeA.settingsValue = { ...DEFAULT_SETTINGS };
+    const storeB = new FakeStore(IDENTITY_B);
+    storeB.contactList = [contactOf(IDENTITY_A)];
+    const make = (st: FakeStore) => createOnline({ store: st, signalUrl: URL, clock: w.clock, sockets: w.server.sockets, peers: net.peers, tabs: new FakeBrowser().tab() });
+    const a = await make(storeA);
+    const b = await make(storeB);
+    await w.clock.advance(3001);
+    await until('both online', () => a.state().contacts[idB] === 'online' && b.state().contacts[idA] === 'online', 15_000);
+    const receive = w.server.receive.bind(w.server);
+    w.server.receive = (c, text) => {
+      const m = JSON.parse(text) as { t: string; token?: string };
+      if (m.t === 'relay' && !w.server.conns.some((x) => x !== c && x.open && x.tokens.has(m.token!))) return;
+      receive(c, text);
+    };
+    for (const [i, p] of others.entries()) await a.connect(b64(p.fp), new Uint8Array(16).fill(0x40 + i));
+    expect(a.state().sessions).toHaveLength(3);
+    let asked = false;
+    const inner = storeA.acceptOffer.bind(storeA);
+    storeA.acceptOffer = async (...args: Parameters<typeof inner>) => {
+      asked = true;
+      return inner(...args);
+    };
+    const sid = new Uint8Array(16).fill(0x51);
+    a.expectOffer(idB, sid, w.clock.now());
+    await b.connect(idA, sid);
+    for (let i = 0; i < 30; i++) await w.clock.advance(100);
+    expect(asked, 'the offer was dropped before the store').toBe(false);
+    expect(a.state().sessions.map((s) => s.contactId)).not.toContain(idB);
+    expect(a.state().sessions).toHaveLength(3);
+    a.shutdown();
+    b.shutdown();
+  });
+});
+
