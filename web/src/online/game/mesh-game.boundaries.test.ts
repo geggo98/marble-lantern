@@ -228,7 +228,7 @@ describe('the time of a link that waits', () => {
     r.net.blocked.delete('AC');
     r.a.online.autoOpen = false;
     await r.clock.advance(25_000);
-    expect(link(r.a, 2).phase).toBe('syncing');
+    expect(link(r.a, 2).phase).toBe('down'); // a session in its handshake is not open: the link still waits ("Phases and the view for three")
     await r.clock.advance(t0 + 600_000 - r.clock.now() - 1);
     expect(link(r.a, 2).auto).toBe(true);
     await r.clock.advance(1);

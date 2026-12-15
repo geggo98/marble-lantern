@@ -105,3 +105,62 @@ describe('finding 1: a MOVE that arrives before this side has started waits for 
   });
 
 });
+
+describe('finding 2: a link waits until its session is open (spec, "Phases and the view for three")', () => {
+  const link = (s: MeshSide, seat: number) => view(s)!.links!.find((l) => l.seat === seat)!;
+
+  /** A is on turn, its link to B plays, and its link to C has a session that is still in its handshake (the path is not open yet). */
+  async function cConnecting(): Promise<MeshRig> {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(25_000); // the last attempt of the start is long ago
+    r.a.online.autoOpen = false;
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'C').at(-1)!.drop();
+    await settle();
+    expect(r.a.online.connects.filter((c) => c.to === 'C')).toHaveLength(2); // the attempt at once: a session that does not open
+    return r;
+  }
+
+  it('one link plays and the other has a session that is not open: the phase is `waiting-for-opponent`, the link is `down`, and the seat on turn may move', async () => {
+    const r = await cConnecting();
+    expect(view(r.a)!.phase).toBe('waiting-for-opponent');
+    expect([link(r.a, 1).phase, link(r.a, 2).phase]).toEqual(['playing', 'down']);
+    const m0 = await play(r.a);
+    expect(historyOf(r.a)).toEqual([m0]);
+    expect(historyOf(r.b)).toEqual([m0]); // the MOVE goes to the link that plays
+  });
+
+  it('the move is not sent on the link without an open session: it never waits for an ACK there, and the SYNC of the session that opens carries it', async () => {
+    const r = await cConnecting();
+    const m0 = await play(r.a);
+    await r.clock.advance(10_001); // an entry in the ACK queue of the link to C would show as `unconfirmed` now
+    expect(link(r.a, 2).unconfirmed).toBe(false);
+    expect(link(r.a, 1).unconfirmed).toBe(false);
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'C').at(-1)!.open();
+    await settle();
+    expect(historyOf(r.c)).toEqual([m0]);
+    expect(view(r.a)).toMatchObject({ phase: 'playing', unconfirmed: false });
+    expect(view(r.c)!.phase).toBe('playing');
+  });
+
+  it('a link whose session is open and whose peer has not acknowledged the SYNC is `syncing`; then no local move is allowed, also when the other link waits', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(25_000);
+    const previous = r.net.onLink;
+    r.net.onLink = (l) => {
+      previous?.(l);
+      if (l.from === 'A' && l.to === 'C') l.responder.withheld = []; // C's ACK of A's SYNC does not arrive
+    };
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'C').at(-1)!.drop(); // A's attempt at once opens a new session
+    await r.clock.advance(1_000);
+    r.net.blocked.add('AB'); // no path to B: that link waits, with no session at all
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'B').at(-1)!.drop();
+    await r.clock.advance(1_000);
+    expect(link(r.a, 2).phase).toBe('syncing');
+    expect(link(r.a, 1).phase).toBe('down');
+    expect(view(r.a)!.phase).toBe('syncing');
+    await expect(r.a.games.playLocal(r.a.controller.state.legal[0]!)).rejects.toThrow();
+    expect(historyOf(r.a)).toEqual([]);
+  });
+});

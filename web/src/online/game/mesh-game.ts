@@ -1140,7 +1140,7 @@ export class MeshGame {
   /** One MOVE on a link whose session plays; it waits in the ACK queue unless the move ended the board. */
   async #sendOwnMove(l: MLink, ply: number, move: number, level: LevelCode): Promise<void> {
     const s = l.session;
-    if (!s) return; // a link without a session gets the move with the SYNC of its next session; every link with one plays, because the game plays or waits
+    if (!s || this.#linkStatus(l) !== 'playing') return; // a link that waits gets the move with the SYNC of its next session; every link with an open session plays, because the game plays or waits
     await this.#send(l, s, { type: 'move', ply, move, help: level });
     if (this.#boardOver()) return;
     l.ackQ.push(ply);
@@ -1423,8 +1423,10 @@ export class MeshGame {
 
   // ---- the view ----
 
+  /** A link waits (`down`) until its session is open: a session in its handshake, and one that has ended, give no SYNC and no MOVE. From the open session on, it is `syncing` until the peer's ACK. */
   #linkStatus(l: MLink): LinkStatus {
-    if (!l.session) return 'down';
+    const kind = l.session?.state().kind;
+    if (kind !== 'open' && kind !== 'interrupted') return 'down';
     return l.sessionPhase === 'playing' ? 'playing' : 'syncing';
   }
 
@@ -1466,8 +1468,9 @@ export class MeshGame {
         if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#links.find((l) => l.relayBusy !== null)?.relayBusy ?? null };
         if (phase === 'syncing') return { ...base, phase: 'syncing' };
         if (phase === 'waiting') {
-          const down = this.#links.filter((l) => !l.session).sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]!;
-          return { ...base, phase: 'waiting-for-opponent', cause: down.cause, since: down.since ?? this.#env.clock.now(), auto: this.#links.some((l) => !l.session && l.auto), relayBusy: down.relayBusy };
+          const waiting = this.#links.filter((l) => this.#linkStatus(l) === 'down');
+          const down = [...waiting].sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]!;
+          return { ...base, phase: 'waiting-for-opponent', cause: down.cause, since: down.since ?? this.#env.clock.now(), auto: waiting.some((l) => l.auto), relayBusy: down.relayBusy };
         }
         const c = this.#env.controller;
         const path = this.#links[0]!.path;
