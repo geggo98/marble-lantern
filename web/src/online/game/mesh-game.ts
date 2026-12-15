@@ -538,7 +538,6 @@ export class MeshGame {
     l.mergedLen = 0;
     l.ackQ = [];
     l.held = null;
-    l.waiting = [];
     l.unconfirmed = false;
     l.helpSent = null;
     l.helpSentAt = null;

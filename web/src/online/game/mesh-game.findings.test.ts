@@ -91,6 +91,21 @@ describe('finding 1: a MOVE that arrives before this side has started waits for 
     expect(view(r.c)!.phase).toBe('playing');
   });
 
+  it('a MOVE that waits belongs to its session: when that session ends and a new one plays, the start does not apply the old MOVE', async () => {
+    const r = await makeMeshRig();
+    const release = holdLinked(r, 'B', 'C');
+    await startMeshGame(r);
+    const m0 = r.a.controller.state.legal[0]!;
+    await send(r, 'A', 'C', { type: 'move', ply: 0, move: m0, help: 0 }); // a legal MOVE that A never played: it waits at C
+    endOf(r, 'A', 'C').close('normal');
+    await r.clock.advance(25_000); // A's next attempt: a new session, whose SYNC is empty
+    expect(view(r.c)!.links!.map((l) => l.phase)).toEqual(['playing', 'playing']);
+    await release();
+    expect(view(r.c)!.phase).toBe('playing');
+    expect(historyOf(r.c)).toEqual([]);
+    expect(acksTo(r.c, 'A')).toEqual([]);
+  });
+
   it.each([[8, false], [9, true]] as const)('%i messages wait in the queue of one session: the bound is 8, so the 9th ends the game with REJECT `protocol`: %s', async (n, ends) => {
     const { r, release, m0 } = await cStarting();
     for (let i = 1; i < n; i++) await send(r, 'A', 'C', { type: 'move', ply: 0, move: m0, help: 0 }); // the first of the n is A's own MOVE
