@@ -177,7 +177,7 @@ interface GameBase {
   gameId: string;
   role: 'host' | 'guest';
   variant: OnlineVariant;
-  /** The player count: 2, or 3 with an AI seat (a game of three people is step 3). */
+  /** The player count: 2, or 3 (with an AI seat, or a game of three people with its `links`). */
   players: 2 | 3;
   localSeat: Seat;
   hostSeat: Seat;
