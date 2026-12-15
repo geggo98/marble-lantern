@@ -40,6 +40,7 @@ import {
   RATE_LIMIT_PERIOD_SECONDS,
   ROOM_BYTES,
   ROOM_RENEW_BELOW_MS,
+  RETENTION_SLACK_MS,
   ROOM_TTL_MS,
   TRAFFIC_LIMIT_BYTES,
   TRAFFIC_WINDOW_MS,
@@ -528,8 +529,10 @@ export class Rendezvous extends DurableObject<Env> {
       // Not `set.delete(ws)` as the condition: after a wake-up the platform no longer lists a closing socket (docs: "Disconnected WebSockets are not returned"), so the rebuilt holders lack it while its attachment still names the token.
       if (!set) continue;
       set.delete(ws);
-      if (set.size === 0) this.holders.delete(t);
-      else if (set.size === 1) {
+      if (set.size === 0) {
+        this.holders.delete(t);
+        this.forgetDeadRecord(t);
+      } else if (set.size === 1) {
         const lone = set.values().next().value as WebSocket;
         off.set(lone, [...(off.get(lone) ?? []), t]);
       }
@@ -587,6 +590,81 @@ export class Rendezvous extends DurableObject<Env> {
   /** One revoke request, 5 s timeout, no retry; it runs after the handler returned. Never throws. */
   private revoke(username: string): void {
     this.ctx.waitUntil(revokeCredential(this.env, username, TURN_TIMEOUT_MS, (url, init) => fetch(url, init)).catch(() => false));
+  }
+
+  // ---- retention: what the memory of this object keeps, and when it ends ----
+  // Spec, "Privacy constraints": a credential lives until it expires or is revoked; a day record until 00:00 UTC. The IP pseudonym of a room's opener goes with the room.
+  // The one alarm of this object (shared with the mailbox clean-up) wakes it at the earliest of these deadlines; nothing here makes a storage call on the frame path.
+
+  /** True when the room of the record is over: it never had an expiry here, or the expiry has come (`now >= expiry`, as in `appFrame`). */
+  private roomOver(r: TokenRecord, now: number): boolean {
+    return r.expiry === null || now >= r.expiry;
+  }
+
+  /** Deletes the record of `token` when it can no longer matter: nobody holds the token, its room is over and its UTC day is past. Call it after the last holder has gone. */
+  private forgetDeadRecord(token: string): void {
+    const r = this.records.get(token);
+    if (r === undefined) return;
+    const now = this.now();
+    if (this.roomOver(r, now) && r.day < this.dayNumber(now)) this.records.delete(token);
+  }
+
+  /**
+   * Ends what has outlived its time: credentials at their expiry (also in the attachment), the opener of a room that is over, and every record
+   * that nobody holds, whose room is over and whose UTC day is past. A record whose token is still held stays: its holders name the token anyway,
+   * and it goes when the last holder leaves (`release`). Never throws.
+   */
+  private sweepRetention(now: number): void {
+    try {
+      for (const [token, owners] of [...this.credOwners]) {
+        for (const ws of [...owners]) {
+          const c = this.conn(ws);
+          const live = c.creds.filter((r) => r.e > now);
+          if (live.length === c.creds.length) continue;
+          c.creds = live;
+          if (!live.some((r) => r.t === token)) this.removeCredOwner(token, ws);
+          if (!c.dropped && !c.ended) this.trySaveAttachment(ws, c);
+        }
+      }
+      const today = this.dayNumber(now);
+      for (const [token, r] of [...this.records]) {
+        if (!this.roomOver(r, now)) continue;
+        delete r.opener;
+        if (r.day < today && this.holderCount(token) === 0) this.records.delete(token);
+      }
+    } catch {
+      // memory only: the next run tries again
+    }
+  }
+
+  /**
+   * The time of the earliest pending end of retention, or null when nothing is pending. A deadline that has passed is returned too, so that a run sweeps it;
+   * a record that is held and past its day has none (its holders keep it, `release` ends it).
+   */
+  private nextRetention(now: number): number | null {
+    let next = Infinity;
+    for (const owners of this.credOwners.values()) for (const ws of owners) for (const r of this.conn(ws).creds) next = Math.min(next, r.e);
+    for (const [token, r] of this.records) {
+      if (r.opener !== undefined) next = Math.min(next, (r.expiry ?? 0) + RETENTION_SLACK_MS);
+      const gone = Math.max((r.day + 1) * MS_PER_DAY, r.expiry ?? 0);
+      if (gone > now || this.holderCount(token) === 0) next = Math.min(next, gone);
+    }
+    return next === Infinity ? null : next;
+  }
+
+  /**
+   * Sets the alarm to the next retention deadline unless an earlier alarm is set already. Best effort: a storage call that throws must not stop
+   * the request (spec, "Failure modes": `room.open` and `turn` keep working). The alarm run recomputes every deadline, the mailbox clean-up included.
+   */
+  private async armRetention(): Promise<void> {
+    try {
+      const want = this.nextRetention(this.now());
+      if (want === null) return;
+      const have = await this.ctx.storage.getAlarm();
+      if (have === null || have > want) await this.ctx.storage.setAlarm(want); // a deadline in the past runs at once, and the run sweeps it
+    } catch {
+      // the next room or credential arms it again; the clean-up run of the mailbox sweeps whatever is due
+    }
   }
 
   // ---- rooms and day budgets (spec, "Relay mode and the WebSocket relay") ----
@@ -682,6 +760,7 @@ export class Rendezvous extends DurableObject<Env> {
         else this.records.set(m.token, before);
         return this.error(ws, m.id, "room_unavailable"); // the DO cannot save the room
       }
+      await this.armRetention();
     }
     rec.lastUse = now;
     const reply: ServerMessage = { t: "room", token: m.token, ms: rec.expiry! - now, bytes: Math.min(ROOM_BYTES - rec.roomBytes, DAY_BYTES_PER_TOKEN - this.dayUsed(rec, now)) };
@@ -999,14 +1078,18 @@ export class Rendezvous extends DurableObject<Env> {
   /**
    * Deletes expired rows and schedules the next clean-up for the earliest remaining expiry plus
    * the slack: rows that expire within the slack go in the same run, so there are at most 48 runs a day.
+   * It also ends the retention of the memory (`sweepRetention`) and sets the one alarm to the earlier of the two next deadlines.
    */
   override async alarm(): Promise<void> {
+    // The retention sweep first and in memory: a storage failure below must not keep a credential or an opener alive.
+    this.sweepRetention(this.now());
     try {
       this.ensureSchema();
       this.purgeExpired(this.now());
-      const next = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
+      const mailbox = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
+      const next = Math.min(mailbox === null ? Infinity : mailbox + MAILBOX_CLEANUP_SLACK_MS, this.nextRetention(this.now()) ?? Infinity);
       // Never schedule in the past of the real clock: that would loop when `now()` is replaced in tests.
-      if (next !== null) await this.ctx.storage.setAlarm(Math.max(next + MAILBOX_CLEANUP_SLACK_MS, Date.now() + 1000));
+      if (next !== Infinity) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
     } catch {
       // The platform retries a throwing alarm at most 6 times and then not again until the next setAlarm, so a failed
       // run (storage down, quota used up) must not throw: it sets its own retry, still inside the 1 hour bound.
@@ -1102,6 +1185,7 @@ export class Rendezvous extends DurableObject<Env> {
       me.creds.push({ u: username, t: m.token, e: issuedAt + TURN_TTL_SECONDS * 1000 });
       this.addCredOwner(m.token, ws);
       this.trySaveAttachment(ws, me);
+      await this.armRetention();
     }
     const reply: ServerMessage = { t: "turn", iceServers: servers, ttl: TURN_TTL_SECONDS };
     if (m.id !== undefined) reply.id = m.id;

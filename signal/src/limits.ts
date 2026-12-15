@@ -71,6 +71,11 @@ export const MAX_OPEN_ROOMS_PER_PSEUDONYM = 3;
 /** A live room with less time than this left is renewed by the next room.open (review finding P4). */
 export const ROOM_RENEW_BELOW_MS = 1_800_000;
 export const MAX_DAY_RECORDS = 10_000;
+/**
+ * The retention alarm clears the IP pseudonym of a room's opener this long after the room's expiry at the latest (privacy finding on retention).
+ * Rooms that expire within this slack of the first one share one alarm run, so the runs of this kind are at least this far apart: at most 288 a day.
+ */
+export const RETENTION_SLACK_MS = 300_000;
 
 const MILLI = 1000;
 
