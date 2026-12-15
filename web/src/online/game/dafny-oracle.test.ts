@@ -157,6 +157,7 @@ describe('vectors from the Dafny model (Node.dfy, FixedRules(TwoPlayers))', () =
             const joined = history(v.hist);
             const want = history(v.res.hist ?? []);
             const same = want.moves.length === joined.moves.length + got.extension.moves.length
+              && want.levels.length === joined.levels.length + got.extension.levels.length
               && [...joined.moves, ...got.extension.moves].every((m, i) => m === want.moves[i])
               && [...joined.levels, ...got.extension.levels].every((l, i) => l === want.levels[i]);
             return same ? undefined : `${where}: Dafny adopts ${JSON.stringify(v.res.hist)}, match.ts extension ${JSON.stringify(got.extension)}`;
