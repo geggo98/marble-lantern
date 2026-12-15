@@ -591,10 +591,6 @@ export class MeshGame {
     l.queued = 0;
     l.linkedSent = false;
     l.linkedGot = false;
-    l.syncDue = 0;
-    l.sentLen = 0;
-    l.syncLeft = null;
-    l.syncPeerWait = false;
     l.offs.push(
       s.onState((st) => this.#onSessionState(l, s, st)),
       s.onMessage((body) => this.#onMessage(l, s, body)),
@@ -686,7 +682,7 @@ export class MeshGame {
 
   /** This side holds the peer's SYNC until its start (rule 9): the sync window of the link stands still, with what is left of it. */
   #holdSync(l: MLink): void {
-    l.syncLeft = Math.max(0, l.syncDue - this.#env.clock.now());
+    l.syncLeft = l.syncDue - this.#env.clock.now();
     this.#untimer(`sync:${l.seat}`);
     this.#env.emit();
   }
