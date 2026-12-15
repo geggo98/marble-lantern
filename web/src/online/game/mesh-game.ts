@@ -499,11 +499,22 @@ export class MeshGame {
     this.#demand(l);
   }
 
+  /**
+   * A responder session of a co-player. The expected one (the session ID of a START that this side honoured) is attached. Any other session of a co-player is the winner of a
+   * glare on a link that this side starts (P4 hands over a session that this side did not announce only then, "Glare on the guest link"): a link without a live session adopts
+   * it, and any other one closes it. P4 allows one session per contact, so a session that nothing uses would block every later attempt on the link.
+   */
   onIncomingSession(s: PeerSessionLike): boolean {
     const l = this.#link(s.contactId);
-    if (!l || this.phase === 'over' || this.phase === 'challenging' || l.expected === null || hexOf(s.sessionId) !== l.expected) return false;
-    l.expected = null;
-    this.#attach(l, s);
+    if (!l || this.phase === 'over' || this.phase === 'challenging') return false;
+    if (l.expected !== null && hexOf(s.sessionId) === l.expected) {
+      l.expected = null;
+      this.#attach(l, s);
+      return true;
+    }
+    const kind = l.session?.state().kind;
+    if (l.initiator && (l.session === null || kind === 'closed' || kind === 'failed')) this.#attach(l, s);
+    else void s.close('normal').catch(() => undefined);
     return true;
   }
 

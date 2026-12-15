@@ -15,7 +15,7 @@ import { SIGNAL_TYPE, encodeMessage, parseMessage } from './codec';
 import { moveLimit } from '../../game/variant';
 import { ID, endOf, historyOf, makeMeshRig, messagesOf, signalsToOf, startMeshGame } from './testing/mesh-fakes';
 import type { MeshLink, MeshRig, MeshSide, Name } from './testing/mesh-fakes';
-import { settle } from './testing/fakes';
+import { FakeSession, settle } from './testing/fakes';
 import type { GameMessage } from './types';
 
 const view = (s: MeshSide) => s.games.view().game;
@@ -194,4 +194,99 @@ describe('finding 3: a side that receives END `finished` for a live game relays 
     expect(signalsToOf(r.a, 'C', 'end')).toEqual([]);
     expect(signalsToOf(r.b, 'A', 'end')).toEqual([]);
   }, 60_000);
+});
+
+describe('finding 4: the session that wins a glare on the guest link is adopted or closed, never left as an orphan', () => {
+  const linkTo = (s: MeshSide, seat: number) => view(s)!.links!.find((l) => l.seat === seat)!;
+  const liveWith = (s: MeshSide, to: Name): number => s.online.sessions.filter((x) => x.isLive && s.online.nameOf(x.contactId) === to).length;
+
+  /** The lead guest B lost its link to C. C, a modified guest, calls `connect` itself (its own session ID) and wins the glare rule of P4: B's service hands B the session. */
+  async function glareWon(): Promise<MeshRig> {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(35_000);
+    r.net.blocked.add('BC');
+    r.net.links.filter((l) => l.from === 'B' && l.to === 'C').at(-1)!.drop();
+    await settle(); // B's attempt at once finds no path
+    r.net.blocked.delete('BC');
+    const sid = new Uint8Array(16).fill(0xc7);
+    r.b.online.expectOffer(ID.C, sid, r.clock.now()); // P4 accepts the offer of the glare winner
+    await r.c.online.connect(ID.B, sid);
+    await settle();
+    return r;
+  }
+
+  it('B has a live session with C only if its link uses it (P4 allows one session per contact, so an orphan blocks every later attempt)', async () => {
+    const r = await glareWon();
+    expect(liveWith(r.b, 'C') > 0, `live sessions with C: ${liveWith(r.b, 'C')}, link to C: ${linkTo(r.b, 2).phase}`).toBe(linkTo(r.b, 2).phase !== 'down');
+    expect(liveWith(r.b, 'C')).toBeLessThanOrEqual(1);
+  });
+
+  it('the guest link plays again and the game goes on over it: no attempt of B is refused with `too many sessions`', async () => {
+    const r = await glareWon();
+    await r.clock.advance(70_000);
+    expect(r.b.online.refused).toEqual([]);
+    expect(linkTo(r.b, 2).phase).toBe('playing');
+    expect(linkTo(r.c, 1).phase).toBe('playing');
+    expect(view(r.b)!.phase).toBe('playing');
+    await play(r.a);
+    await play(r.b);
+    expect([historyOf(r.a).length, historyOf(r.b).length, historyOf(r.c).length]).toEqual([2, 2, 2]);
+  });
+
+  it('a session of a co-player that no START announced, on a link that plays, is closed: the link keeps its own session', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(5_000);
+    expect(linkTo(r.a, 2).phase).toBe('playing');
+    const before = liveWith(r.a, 'C');
+    const sid = new Uint8Array(16).fill(0xc8);
+    // C's session reaches A as if P4 had accepted an offer of C's: the real P4 would drop it (a live session with C), so the fake connects around that rule
+    const responder = new FakeSession(ID.C, 'responder', sid);
+    responder.peer = new FakeSession(ID.A, 'initiator', sid);
+    responder.peer.peer = responder;
+    r.a.online.sessions.push(responder);
+    r.a.online.offerIncoming(responder);
+    await settle();
+    expect(responder.closeCalls).toEqual(['normal']);
+    expect(liveWith(r.a, 'C')).toBe(before);
+    expect(linkTo(r.a, 2).phase).toBe('playing');
+  });
+  it('P4 ends the glare loser\'s own session first and hands over the winner in the same turn: the link adopts the winner, and the end of its own session does not take the link down again', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(5_000);
+    const own = r.net.links.filter((l) => l.from === 'B' && l.to === 'C').at(-1)!.initiator;
+    const sid = new Uint8Array(16).fill(0xc9);
+    const responder = new FakeSession(ID.C, 'responder', sid);
+    responder.peer = new FakeSession(ID.B, 'initiator', sid);
+    responder.peer.peer = responder;
+    r.b.online.sessions.push(responder);
+    own.set({ kind: 'closed', reason: 'glare' }); // `endGlare` of P4 ...
+    r.b.online.offerIncoming(responder); // ... and the session of the offer that won
+    responder.set({ kind: 'open', path: 'direct' });
+    await settle();
+    expect(linkTo(r.b, 2).phase).toBe('syncing');
+    expect(liveWith(r.b, 'C')).toBe(1);
+    expect(responder.closeCalls).toEqual([]);
+    expect(responder.sent.length).toBeGreaterThan(0); // B said HELLO on the session that it adopted
+  });
+
+  it('a link that this side does not start does not adopt a session that no START announced: it is closed', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(5_000);
+    r.net.links.filter((l) => l.from === 'B' && l.to === 'C').at(-1)!.drop(); // C starts nothing: its link to B waits for B's START
+    await settle();
+    expect(linkTo(r.c, 1).phase).toBe('down');
+    const sid = new Uint8Array(16).fill(0xca);
+    const responder = new FakeSession(ID.B, 'responder', sid);
+    responder.peer = new FakeSession(ID.C, 'initiator', sid);
+    responder.peer.peer = responder;
+    r.c.online.sessions.push(responder);
+    r.c.online.offerIncoming(responder);
+    await settle();
+    expect(responder.closeCalls).toEqual(['normal']);
+    expect(linkTo(r.c, 1).phase).toBe('down');
+  });
 });

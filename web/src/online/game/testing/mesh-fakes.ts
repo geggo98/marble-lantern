@@ -166,6 +166,10 @@ export class MeshOnline {
     this.#incomingListeners.add(l);
     return () => this.#incomingListeners.delete(l);
   }
+  /** A session arrives at this side as P4 hands over a responder session: to every listener of `onIncomingSession`. */
+  offerIncoming(s: FakeSession): void {
+    for (const l of [...this.#incomingListeners]) l(s as never);
+  }
   retryNow(): void {
     this.retryNowCalls++;
   }
