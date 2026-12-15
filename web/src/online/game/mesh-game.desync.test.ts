@@ -116,5 +116,6 @@ describe('the run of finding F1: a faulty side sends different moves of one ply 
     // B learned the desync from A's END, so it preselects no seat: both contacts keep their seats
     const offerB = r.b.games.restartOffer('common')!;
     expect(offerB.seats).toEqual([{ kind: 'contact', contactId: ID.A }, { kind: 'me' }, { kind: 'contact', contactId: ID.C }]);
+    expect(offerB.hostSeat).toBe(1); // the side that restarts hosts the new game and keeps its seat
   });
 });

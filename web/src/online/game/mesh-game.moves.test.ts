@@ -74,6 +74,7 @@ describe('a local move goes to both co-players (spec, "Moves and ACKs with two p
     // the first move carries `targets` (1); the guide stays at `targets`, so the next one does too
     expect(movesTo(r.a, 'B').map((m) => m.help)).toEqual([1, 1]);
     expect(view(r.b)).toMatchObject({ levels: [1, 0, 0, 1] });
+    expect(view(r.a)!.levels).toEqual([1, 0, 0, 1]); // the mover's own record of its levels
   });
 });
 

@@ -283,4 +283,29 @@ describe('what a co-player was compared to hold never falls (criterion 46)', () 
     const v = view(r.c)!;
     expect(v.phase === 'over' ? v.commonPly : null).toBe(2); // min(2 from A's END, 2 from B's first SYNC): the shorter second SYNC compared 0 and lowers nothing
   });
+
+  it('a SYNC after the first one on the session that is a prefix of this side\'s history raises what B was compared to hold, by the common prefix', async () => {
+    const r = await makeMeshRig();
+    const { gameId } = await startMeshGame(r);
+    const m0 = await play(r.a);
+    const m1 = await play(r.b);
+    r.b.games.shutdown();
+    await settle();
+    const end = await scriptedLink(r, 'B', 'C', gameId);
+    void end.send(encodeMessage({ type: 'hello', gameId, players: 3, seat: 1, hostSeat: 0, aiSeat: 0xff, variant: CLOSED4, help: 0 })).catch(() => undefined);
+    void end.send(encodeMessage({ type: 'sync', moves: [], levels: [] })).catch(() => undefined); // the first SYNC: a prefix of C's history, 0 in common
+    await settle();
+    void end.send(encodeMessage({ type: 'ack', n: 2 })).catch(() => undefined);
+    await settle();
+    void end.send(encodeMessage({ type: 'sync', moves: [m0], levels: [0] })).catch(() => undefined); // a later SYNC: a prefix of C's [m0, m1], 1 in common
+    await settle();
+    expect(view(r.c)!.phase).not.toBe('over');
+    void endOf(r, 'A', 'C').send(encodeMessage({ type: 'move', ply: 9, move: 0, help: 0 })).catch(() => undefined);
+    await settle();
+    const { injectSignal } = await import('./testing/mesh-fakes');
+    injectSignal(r.c, 'A', { type: 'end', gameId, kind: 'desync', by: 0, moves: [m0, m1], levels: [0, 0] });
+    await settle();
+    const v = view(r.c)!;
+    expect(v.phase === 'over' ? v.commonPly : null).toBe(1); // min(2 from A's END, 1 from B's second SYNC)
+  });
 });

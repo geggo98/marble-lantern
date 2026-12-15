@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { SIGNAL_TYPE, encodeMessage } from './codec';
 import { endOf, historyOf, makeMeshRig, messagesOf, signalsToOf, startMeshGame } from './testing/mesh-fakes';
+import { moveLimit } from '../../game/variant';
 import type { MeshRig, MeshSide, Name } from './testing/mesh-fakes';
 import { settle } from './testing/fakes';
 import type { GameMessage } from './types';
@@ -37,7 +38,7 @@ describe('resign and leave end the game for all three (criterion 22)', () => {
     await settle();
     expect(view(r.b)).toMatchObject({ phase: 'over', reason: 'resigned', by: 1 });
     for (const s of [r.a, r.c]) {
-      expect(view(s)).toMatchObject({ phase: 'over', reason: 'opponent-resigned', by: 1 });
+      expect(view(s)).toMatchObject({ phase: 'over', reason: 'opponent-resigned', by: 1, commonPly: null, cause: null }); // a common ply only after a desync
       expect(s.controller.state.outcome).toMatchObject({ kind: 'resigned', side: 1 });
     }
     // RESIGN went out on every open session of the resigner, and END `resigned` to both
@@ -107,4 +108,29 @@ describe('END `finished`', () => {
     await settle();
     expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'rules' });
   });
+});
+
+describe('the board outcome ends the game for all three (the table of "Ending a three-player game", first row)', () => {
+  it('the final move reaches B but not A; A learns it from the END `finished` of C, which holds the final move: all three end as `board` with the same outcome', async () => {
+    const r = await makeMeshRig();
+    const variant = { jump: 'adjacent', players: 3, rows: 4, camps: 'closed' } as never;
+    const limit = moveLimit({ jump: 'adjacent', players: 3, rows: 4, camps: 'closed', ranking: 'first' } as never);
+    // a continued game one ply before the move limit: the seat of ply limit - 1 is on turn, and its move ends the game
+    const start: number[] = [];
+    while (start.length < limit - 1) start.push((await r.a.engine.legalMoves(start, variant))[0]!);
+    const seat = (limit - 1) % 3; // 2: C
+    expect(seat).toBe(2);
+    await startMeshGame(r, { start });
+    expect(view(r.c)).toMatchObject({ phase: 'playing', turn: 'local' });
+    endOf(r, 'C', 'A').lose = true; // C's MOVE and ACKs never reach A
+    await r.c.games.playLocal(r.c.controller.state.legal[0]!);
+    await settle();
+    for (const s of [r.a, r.b, r.c]) expect(view(s), s.name).toMatchObject({ phase: 'over', reason: 'board' });
+    expect(historyOf(r.a)).toHaveLength(limit);
+    expect(r.a.controller.state.outcome).not.toBeNull();
+    expect(r.a.controller.state.outcome).toEqual(r.c.controller.state.outcome);
+    expect(r.b.controller.state.outcome).toEqual(r.c.controller.state.outcome);
+    // C sent END `finished` to both, with `by` 0xFF
+    expect([signalsToOf(r.c, 'A', 'end'), signalsToOf(r.c, 'B', 'end')].map((l) => l.map((e) => (e.type === 'end' ? [e.kind, e.by] : null)))).toEqual([[['finished', 0xff]], [['finished', 0xff]]]);
+  }, 60_000);
 });

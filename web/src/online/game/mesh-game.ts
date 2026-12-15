@@ -936,6 +936,7 @@ export class MeshGame {
   async #merge(l: MLink, peer: History): Promise<'ok' | 'ended'> {
     const c = this.#env.controller;
     const rel = relateHistories(this.#hist(), peer, moveLimit(meshVariant(this.variant)));
+    // defensive: the codec refuses a SYNC over the move limit and `onEnd` drops an END over it, so no caller reaches this row (a mutant of it survives by that)
     if (rel.kind === 'too-long') {
       await this.#violation(l, 'protocol', 'protocol');
       return 'ended';
@@ -1182,6 +1183,7 @@ export class MeshGame {
         const s = l.session;
         if (!held || !s) continue;
         const v = heldVerdict({ held, local: this.#hist(), owner: OWNERS, peer: l.seat });
+        // defensive: a MOVE is held only while the next ply is the third side's, and the merge or MOVE that brings that ply makes the held ply equal to the length at once
         if (v.kind === 'keep') continue;
         l.held = null;
         if (v.kind === 'reject') return this.#violation(l, v.code, v.detail);
