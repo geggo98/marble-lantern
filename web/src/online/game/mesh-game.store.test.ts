@@ -523,7 +523,7 @@ describe('a suspended game of three resumes (criterion 29: after B\'s resume all
   it('a game that resumes into a network where nobody answers waits since the moment of "Resume", and its automatic attempts last 600,000 ms (P5, "Sessions and reconnect")', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
-    for (const s of [r.a, r.c]) s.online.reachable = false;
+    for (const s of [r.a, r.b, r.c]) s.online.reachable = false; // nobody can be reached, and nobody can reach B
     const fresh = await restartSide(r, 'B');
     await r.clock.advance(5_000);
     const t0 = r.clock.now();
