@@ -3,10 +3,14 @@
 import { defineConfig } from '@playwright/test';
 
 const runId = process.env.FI_RUN_ID ?? 'local';
+// FI_SCOPE picks the files: `smoke` and a named fault run the game of two (scenarios.spec.ts) and the stubs; `ai` runs the game of three with the AI seat only (ai-seat.spec.ts);
+// `all` runs every file.
+const scope = process.env.FI_SCOPE ?? 'smoke';
+const testMatch = scope === 'ai' ? /ai-seat\.spec\.ts$/ : scope === 'all' ? /.*\.spec\.ts$/ : /(scenarios|three-player)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: '.',
-  testMatch: /.*\.spec\.ts/,
+  testMatch,
   outputDir: `/results/${runId}/playwright-output`,
   timeout: 600_000,
   expect: { timeout: 30_000 },

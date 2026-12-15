@@ -6,7 +6,9 @@
 #   run.zsh build                   build the images only
 #   run.zsh smoke                   run the smoke scenarios (starts the stack if it is not up)
 #   run.zsh all                     run every scenario
-#   run.zsh scenario NAME...        run the named faults only (names: see README.md)
+#   run.zsh scenario NAME...        run the named faults only, in a game of two (names: see README.md)
+#   run.zsh ai [NAME...]            run the game of three with the AI seat (two browsers plus the host's AI): every AI scenario, or the named ones
+#                                   (lossy-5, blackhole-10s+rebuild, duplicate-20, forged-ai-move)
 #   run.zsh netem a|b|c apply PROFILE | clear | show | profiles    change the interface of one player by hand
 #   run.zsh status                  show the containers
 #
@@ -65,7 +67,12 @@ known_faults() {
   perl -ne "print \"\$1\\n\" if /^    name: '([^']+)'/ || /^  netemOnAll\\('([^']+)'/" $HERE/controller/lib/faults.ts
 }
 
-# $1 scope (smoke or all), $2 comma-separated fault names or empty
+# the names of the AI scenarios, read from lib/ai-seat.ts (one line: AI_SCENARIO_NAMES = ['a', 'b', ...])
+known_ai_scenarios() {
+  perl -ne 'if (/AI_SCENARIO_NAMES = \[(.*?)\]/) { my $l = $1; print "$_\n" for $l =~ /\x27([^\x27]+)\x27/g }' $HERE/controller/lib/ai-seat.ts
+}
+
+# $1 scope (smoke, ai or all), $2 comma-separated fault names or empty
 run_controller() {
   need_docker
   stack_up || cmd_up
@@ -108,6 +115,10 @@ case $cmd in
             local -a known=(${(f)"$(known_faults)"}) n
             for n in "$@"; do (( ${known[(Ie)$n]} )) || die "unknown fault '$n' (known: ${(j:, :)known})" 2; done
             run_controller smoke "${(j:,:)@}" ;;
+  ai)       local -a known_ai=(${(f)"$(known_ai_scenarios)"}) n
+            (( ${#known_ai} )) || die "could not read the AI scenario names from controller/lib/ai-seat.ts" 2
+            for n in "$@"; do (( ${known_ai[(Ie)$n]} )) || die "unknown AI scenario '$n' (known: ${(j:, :)known_ai})" 2; done
+            run_controller ai "${(j:,:)@}" ;;
   netem)    cmd_netem "$@" ;;
   status)   need_docker; dc --profile three ps ;;
   -h|--help|help) usage ;;

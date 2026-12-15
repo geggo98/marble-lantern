@@ -33,8 +33,9 @@ export interface Fault {
    * `no-double-processing`  both histories are equal and their length equals the number of moves the players played, and the fault really sent copies;
    * `desync-restart`       the game ends with `desync` on both sides, and a new game starts from the common position and plays on. The two standard tests do
    *                        not apply to such a fault (a desynced game does not recover), so only its own test runs.
+   * `ai-forgery`           like `desync-restart` in a game of three with the AI seat; the new game seats the AI where the guest sat and the guest where the AI sat.
    */
-  proves?: 'no-double-processing' | 'desync-restart';
+  proves?: 'no-double-processing' | 'desync-restart' | 'ai-forgery';
   /** How long the fault stays on while the players keep playing. */
   windowMs: number;
   start(ctx: FaultContext): Promise<void>;
@@ -284,6 +285,56 @@ export const R13_FAULTS: Fault[] = [
     },
   },
 ];
+
+/**
+ * The forged AI move, for the game of three with the AI seat (`ai-seat.spec.ts`; not in `ALL_FAULTS`, because a game of two has no AI seat). The host (the victim) hosts the AI.
+ * The AI "thinks" (its answer is held) while its seat is on turn and both sides hold the same confirmed history; then a modified guest sends a MOVE for the AI's ply,
+ * with the AI's level. Spec, "Seat binding and validation": the AI seat is bound to the host's link, so a guest's MOVE for it is REJECT `not-your-turn` and `desync`.
+ */
+export const FORGED_AI_MOVE: Fault = {
+  name: 'forged-ai-move',
+  meaning:
+    'A modified guest sends a MOVE for the ply of the AI seat while the host\'s AI is still thinking: the guest claims a seat that only the host may move. ' +
+    'The host answers REJECT `not-your-turn`, both sides end with `desync`, and a new game from the common position with the AI on the other seat has to start and play on.',
+  layer: 'page',
+  proves: 'ai-forgery',
+  windowMs: 12_000,
+  async start(ctx) {
+    const host = ctx.pages[ctx.victim]!;
+    const guests = ctx.players.filter((p) => p !== ctx.victim).map((p) => ctx.pages[p]!);
+    const forger = guests[0]!;
+    const t0 = Date.now();
+    while ((await host.history()).length < MIN_PLIES_BEFORE_FORGERY) {
+      if (Date.now() - t0 > 60_000) throw new Error(`forged-ai-move: fewer than ${MIN_PLIES_BEFORE_FORGERY} plies after 60 s`);
+      await sleep(250);
+    }
+    await host.aiHold(true); // from here on the AI's next answer is held back: the game stops at the AI's next turn
+    let quietSince = 0;
+    for (;;) {
+      const v = (await host.view()) as { game: { phase: string; turn?: string | number; seats: { seat: number; who: string }[] } | null };
+      const hs = await Promise.all([host, ...guests].map((g) => g.history()));
+      const equal = hs.every((h) => h.length === hs[0]!.length && h.every((m, i) => m === hs[0]![i]));
+      const aiSeat = v.game?.seats.find((x) => x.who === 'ai')?.seat;
+      const stats = await host.aiStats();
+      // the AI seat is on turn on the host, the AI was asked and has not answered, and both histories are equal (and so confirmed) for 1.5 s
+      if (v.game?.phase === 'playing' && aiSeat !== undefined && v.game.turn === aiSeat && hs[0]!.length % 3 === aiSeat && equal && stats.asked > stats.answered) {
+        if (quietSince === 0) quietSince = Date.now();
+        if (Date.now() - quietSince >= 1_500) break;
+      } else quietSince = 0;
+      if (Date.now() - t0 > 60_000) throw new Error('forged-ai-move: the AI seat was not on turn with equal histories within 60 s');
+      await sleep(250);
+    }
+    const forged = await forger.playForgedAi();
+    if (forged === null) throw new Error('forged-ai-move: the guest could not send a forged AI move');
+    ctx.facts.forgedPly = String(forged.ply);
+    ctx.facts.forgedMove = String(forged.move);
+    ctx.facts.aiSeat = String(forged.aiSeat);
+    ctx.log(`${ctx.players.find((p) => p !== ctx.victim)}: sent a MOVE for ply ${forged.ply}, the turn of the AI seat ${forged.aiSeat} (move ${forged.move}, level ai) while the host's AI was thinking`);
+  },
+  async stop(ctx) {
+    await ctx.pages[ctx.victim]!.aiHold(false);
+  },
+};
 
 /** The click of the victim on "Rebuild connection" (R13) and the check, 5 s later, whether the game left `playing`. Fact `leftPlaying`. */
 async function clickRebuild(ctx: FaultContext): Promise<void> {

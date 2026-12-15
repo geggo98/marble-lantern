@@ -6,8 +6,8 @@
  * of phase P6 does not exist yet, so this page does what P6 will do: `createOnline`, then `createOnlineGames` on the instance.
  * Rationale: the faults of this suite hit the real wire (WebSocket to the signalling service), so the page must run the real code on both sides.
  * Limits: the engine is the fake engine of the unit tests (legal moves from the tiny generator), because the suite tests the message protocol, not
- * the strength of play. The page has no content security policy. One installation per page; a page load starts offline and `boot` is the click on
- * "Go online". Not part of the app and never built by it.
+ * the strength of play. The AI seat of a game of three (`chooseMove`) is the same fake engine: the first legal move of the position, at any strength.
+ * The page has no content security policy. One installation per page; a page load starts offline and `boot` is the click on "Go online". Not part of the app and never built by it.
  */
 import { GameController } from '../../../web/src/game/game';
 import { WorkerEngine } from '../../../web/src/engines/client';
@@ -17,7 +17,7 @@ import { parsePastedInvite } from '../../../web/src/online/contacts/invite.ts';
 import { createPairing, type Pairing } from '../../../web/src/online/contacts/pairing-runner.ts';
 import { openStore, optIn, type ContactsStore } from '../../../web/src/online/contacts/store.ts';
 import { encodeMessage } from '../../../web/src/online/game/codec.ts';
-import { createOnlineGames, type OnlineGames, type OnlineVariant } from '../../../web/src/online/game/index.ts';
+import { createOnlineGames, type OnlineGames, type OnlineVariant, type Seat, type SeatChoice } from '../../../web/src/online/game/index.ts';
 import { createOnline, type OnlineCore } from '../../../web/src/online/transport/index.ts';
 
 const b64url = (b: Uint8Array): string => btoa(String.fromCharCode(...b)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -39,6 +39,12 @@ const sendStats = { sent: 0, copies: 0 };
 let lastSession: { send(b: Uint8Array): Promise<void> } | null = null;
 /** While true, `playOne` plays nothing: a fault that needs this side on turn and quiet (`forced-desync`) holds it. */
 let held = false;
+/** While true, `chooseMove` (the AI seat of a game that this side hosts) does not answer: the AI "thinks", so a test can act while the AI seat is on turn. */
+let aiHeld = false;
+/** Every `chooseMove` call that waits for `aiHold(false)`: the runner may discard an answer and ask again, so several calls can wait at once. */
+const aiWaiters: (() => void)[] = [];
+/** What the AI driver of this side did: `asked` calls of `chooseMove`, `answered` moves handed back. */
+const aiStats = { asked: 0, answered: 0 };
 const t0 = Date.now();
 /** What the page saw, in order: the harness's own record of states, for the result file and for failure messages. */
 const events: { at: number; kind: string; text: string }[] = [];
@@ -105,6 +111,16 @@ const G = {
       controller,
       ensureVariant: async () => true,
       checkPosition: async () => 'playable', // the suite starts new games only; a continued game would need the engine to replay its start
+      // the AI seat of a game of three that this side hosts: the first legal move of the position, as the unit-test rig does (web/src/online/game/testing/rig.ts);
+      // `aiHold` keeps the answer back, like an engine that is still thinking
+      chooseMove: async (variant, history) => {
+        aiStats.asked++;
+        while (aiHeld) await new Promise<void>((r) => aiWaiters.push(r));
+        const move = (await engine.legalMoves(history, variant))[0];
+        if (move === undefined) throw new Error('the AI seat has no legal move');
+        aiStats.answered++;
+        return move;
+      },
     });
     games.subscribe((v) => {
       const g = v.game;
@@ -158,7 +174,17 @@ const G = {
   view: (): unknown => JSON.parse(JSON.stringify(games.view())),
   history: (): number[] => [...controller.state.history],
   connection: (): unknown => online.state().connection,
-  challenge: (contactId: string, hostSeat: 0 | 1) => games.challenge(contactId, { variant: VARIANT, hostSeat, start: [] }),
+  /**
+   * A game of two (`ai` omitted: this side on `hostSeat`, the contact on the other) or of three with the AI (`ai`: this side, the contact on `ai.guestSeat` and the AI
+   * on the remaining seat), as the spec's `challenge({ variant, seats, start })` takes it.
+   */
+  challenge: (contactId: string, hostSeat: Seat, ai?: { guestSeat: Seat; strength: number }) => {
+    const seats: SeatChoice[] =
+      ai === undefined
+        ? hostSeat === 0 ? [{ kind: 'me' }, { kind: 'contact', contactId }] : [{ kind: 'contact', contactId }, { kind: 'me' }]
+        : ([0, 1, 2] as const).map((i): SeatChoice => (i === hostSeat ? { kind: 'me' } : i === ai.guestSeat ? { kind: 'contact', contactId } : { kind: 'ai', strength: ai.strength }));
+    return games.challenge({ variant: VARIANT, seats, start: [] });
+  },
   answer: (contactId: string, accept: boolean) => games.answer(contactId, accept),
   /** Plays the first legal move when the local seat is on turn in a live phase; returns the move, or null when it is not this side's turn. */
   async playOne(): Promise<number | null> {
@@ -192,6 +218,13 @@ const G = {
   hold(on: boolean): void {
     held = on;
   },
+  /** Holds or releases the answer of `chooseMove` of this side (the AI seat of a game that it hosts): while held, the AI is on turn and "thinks". */
+  aiHold(on: boolean): void {
+    aiHeld = on;
+    if (!on) for (const release of aiWaiters.splice(0)) release();
+  },
+  /** How often the AI driver of this side asked for a move and how many it handed back. */
+  aiStats: (): { asked: number; answered: number } => ({ ...aiStats }),
   /** How many game messages this side handed to a session and how many extra copies it sent. */
   stats: (): { sent: number; copies: number } => ({ ...sendStats }),
   /**
@@ -210,11 +243,36 @@ const G = {
     await lastSession.send(encodeMessage({ type: 'move', ply, move: forged, help: 0 }));
     return { ply, genuine, forged };
   },
-  /** After a desync: the restart offer of `from` and the challenge that the dialog "Continue this game?" would send with it. */
-  async restart(from: 'common' | 'mine'): Promise<{ offer: ReturnType<OnlineGames['restartOffer']>; result: string }> {
+  /**
+   * The test build of the forged AI move (a modified guest): this side, a guest, sends a MOVE for the ply of the AI seat, with the AI's level, while the AI seat is on turn.
+   * The move is a legal move of the position, so only the claim "this seat is mine to move" is false. Returns null when the AI seat is not on turn.
+   */
+  async playForgedAi(): Promise<{ ply: number; move: number; aiSeat: number } | null> {
+    const g = games.view().game;
+    if (g === null || g.phase !== 'playing' || g.players !== 3 || lastSession === null) return null;
+    const aiSeat = g.seats.find((x) => x.who === 'ai')?.seat;
+    if (aiSeat === undefined || controller.state.sideToMove !== aiSeat) return null;
+    const move = controller.state.legal[0];
+    if (move === undefined) return null;
+    const ply = controller.state.history.length;
+    await lastSession.send(encodeMessage({ type: 'move', ply, move, help: 2 }));
+    return { ply, move, aiSeat };
+  },
+  /**
+   * After a desync: the restart offer of `from` and the challenge that the dialog "Continue this game?" would send with it. With `swapGuestAndAi` the two seats that are
+   * not this side's trade their occupants (the offer's "new seats or an AI": the AI sits where the guest sat, and the guest where the AI sat).
+   */
+  async restart(from: 'common' | 'mine', swapGuestAndAi = false): Promise<{ offer: ReturnType<OnlineGames['restartOffer']>; seats: SeatChoice[]; result: string }> {
     const offer = games.restartOffer(from);
-    if (offer === null) return { offer, result: 'no-offer' };
-    return { offer, result: await games.challenge(offer.contactId, { variant: offer.variant, hostSeat: offer.hostSeat, start: offer.start }) };
+    if (offer === null) return { offer, seats: [], result: 'no-offer' };
+    let seats = offer.seats;
+    if (swapGuestAndAi) {
+      const others = seats.map((x, i) => [x, i] as const).filter(([x]) => x.kind !== 'me');
+      if (others.length !== 2) throw new Error(`cannot swap: ${others.length} seats besides this side's`);
+      const [[x, i], [y, j]] = others as [readonly [SeatChoice, number], readonly [SeatChoice, number]];
+      seats = seats.map((z, k) => (k === i ? y : k === j ? x : z));
+    }
+    return { offer, seats, result: await games.challenge({ variant: offer.variant, seats, start: offer.start }) };
   },
   /** The offers of both kinds without a challenge, for the result file. */
   offers: () => ({ common: games.restartOffer('common'), mine: games.restartOffer('mine') }),

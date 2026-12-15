@@ -5,13 +5,15 @@
  * Origin: the pairing steps follow web/e2e/online-transport.spec.ts (create invite, answer, compare the six-digit codes, enter them crosswise); the
  * states checked afterwards are the phases of `GameView` (web/src/online/game/types.ts) and the rules of docs/plans/2026-12-10-online-game.spec.md.
  * Rationale: the verdict is computed from what both sides report after the fault, never from what the code under test would compute.
- * Limits: Chromium on Linux only; two players; the engine is the fake engine of the harness page.
+ * Limits: Chromium on Linux only; two browsers (a game of three has the AI on the host as its third seat); the engine is the fake engine of the harness page.
  */
 import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Harness } from '../../harness/game.ts';
 import { Netem, Toxi, type PlayerId } from './clients.ts';
 import type { Fault, FaultContext } from './faults.ts';
+
+type Seat = 0 | 1 | 2;
 
 export const APP_ORIGIN = 'http://127.0.0.1:8080';
 export const HARNESS_URL = `${APP_ORIGIN}/fi/game.html`;
@@ -115,9 +117,18 @@ export interface Snap {
   errors: string[];
   console: string[];
 }
+/** A game of three with the AI: the host sits on seat 0, the guest on `guestSeat`, and the AI on the remaining seat. */
+export interface AiGame {
+  guestSeat: Seat;
+  strength: number;
+}
 export interface Outcome {
   scenario: string;
   fault: string | null;
+  /** Set for a game of three with the AI seat (`ai-seat.spec.ts`), else null. */
+  ai: (AiGame & { aiSeat: Seat; aiMoves: number }) | null;
+  /** What the AI driver of each side did (`asked`, `answered`): only the host has any. */
+  aiStats: Record<string, { asked: number; answered: number }>;
   targetPlies: number;
   timeline: string[];
   /** What the fault measured while it ran. */
@@ -188,10 +199,14 @@ export interface Restart {
   over: Record<string, { state: string; commonPly: number | null; cause: string | null; history: number[] }>;
   /** The offers `restartOffer('common')` gave, per player (null when none). */
   offers: Record<string, { ply: number; start: number[] } | null>;
+  /** The seats of the challenge from the host's offer, as `SeatChoice` shapes (with the contact's ID shortened): who sits where. */
+  challengeSeats: string[];
   /** The result of the challenge from the host's offer. */
   challenge: string;
   /** The history of each side once the new game played on. */
   after: Record<string, number[]>;
+  /** What each side's view of the new game says: the player count, who sits on each seat, the start ply and the level of each move. */
+  newGame: Record<string, { players: number; seats: string[]; startPly: number; levels: number[] }>;
   /** The saved games of the host after the restart. */
   games: { id: string; status: string; end: string | null }[];
   gamesBefore: { id: string; status: string; end: string | null }[];
@@ -229,7 +244,7 @@ async function playOneEach(rig: Rig, note: (m: string) => void, count: { played:
  * players play on from there. Nothing is computed from the code under test: the plies that both sides confirmed before the forged move are known from the
  * histories that were equal then, and the new game must start with exactly that prefix.
  */
-async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, note: (m: string) => void, count: { played: number }): Promise<Restart> {
+async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, note: (m: string) => void, count: { played: number }, swapGuestAndAi: boolean): Promise<Restart> {
   const [pa, pb] = rig.players as [Player, Player];
   const over: Restart['over'] = {};
   const offers: Restart['offers'] = {};
@@ -242,10 +257,12 @@ async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, not
     note(`${p.id} after the desync: ${s.state}, commonPly ${over[p.id]!.commonPly}, cause ${over[p.id]!.cause}, offer from the common position ${o === null ? 'none' : `ply ${o.ply}`}`);
   }
   const gamesBefore = await pa.g!.listGames();
-  const { offer, result } = await pa.g!.restart('common');
-  note(`host challenges from the common position: ${result}${offer === null ? '' : ` (start of ${offer.ply} moves)`}`);
+  const { offer, seats, result } = await pa.g!.restart('common', swapGuestAndAi);
+  const challengeSeats = seats.map((x) => (x.kind === 'contact' ? 'contact' : x.kind === 'ai' ? 'ai' : 'me'));
+  note(`host challenges from the common position${swapGuestAndAi ? ' with the guest and the AI on each other\'s seats' : ''}: ${result}${offer === null ? '' : ` (start of ${offer.ply} moves, seats ${challengeSeats.join('/')})`}`);
   const after: Restart['after'] = {};
-  const base: Restart = { confirmedBefore: forgedPly, over, offers, challenge: result, after, games: [], gamesBefore };
+  const newGame: Restart['newGame'] = {};
+  const base: Restart = { confirmedBefore: forgedPly, over, offers, challengeSeats, challenge: result, after, newGame, games: [], gamesBefore };
   if (result !== 'sent') return base;
   await until('the guest sees the challenge', 60_000, async () => ((await pb.g!.view()) as View).incoming.length > 0);
   await pb.g!.answer(pb.contactId!, true);
@@ -269,21 +286,41 @@ async function restartFromCommon(rig: Rig, final: Snap[], forgedPly: number, not
     await sleep(300);
   }
   await sleep(1_000);
-  for (const p of rig.players) after[p.id] = await p.g!.history();
+  for (const p of rig.players) {
+    after[p.id] = await p.g!.history();
+    const g = ((await p.g!.view()) as View).game as { players?: number; seats?: { who: string }[]; startPly?: number; levels?: number[] } | null;
+    newGame[p.id] = { players: g?.players ?? 0, seats: (g?.seats ?? []).map((x) => x.who), startPly: g?.startPly ?? -1, levels: [...(g?.levels ?? [])] };
+    note(`${p.id} sees the new game with seats ${newGame[p.id]!.seats.join('/')}`);
+  }
   note(`new game: histories ${Object.entries(after).map(([id, h]) => `${id} ${h.length} plies`).join(', ')}, start of ${start} moves`);
-  return { ...base, after, games: await pa.g!.listGames() };
+  return { ...base, after, newGame, games: await pa.g!.listGames() };
 }
 
 /**
  * One game with one fault (or none). Steps: fresh pages; challenge and accept; two moves without a fault; fault on for its window while the players keep
  * playing; fault off; play on until `targetPlies` plies stand on both sides or `recoverMs` ran out; snapshot; leave.
  */
-export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetPlies?: number; recoverMs?: number } = {}): Promise<Outcome> {
-  const targetPlies = opts.targetPlies ?? 8;
-  const recoverMs = opts.recoverMs ?? 120_000;
-  const name = fault?.name ?? 'baseline';
-  const t0 = Date.now();
+export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetPlies?: number; recoverMs?: number; ai?: AiGame; name?: string } = {}): Promise<Outcome> {
   const timeline: string[] = [];
+  const t0 = Date.now();
+  try {
+    return await scenarioBody(rig, fault, opts, timeline, t0);
+  } catch (e) {
+    // a scenario that throws leaves its timeline and what both pages show, so that the cause can be read without a rerun
+    const snaps = await Promise.allSettled(rig.players.map((p) => Promise.race([snap(p), sleep(10_000).then(() => Promise.reject(new Error('no answer within 10 s')))])));
+    const dir = `/results/${rig.runId}`;
+    mkdirSync(dir, { recursive: true });
+    const name = opts.name ?? fault?.name ?? 'baseline';
+    writeFileSync(`${dir}/${name}.error.json`, JSON.stringify({ scenario: name, error: String(e), timeline, players: snaps.map((x) => (x.status === 'fulfilled' ? x.value : { error: String(x.reason) })) }, null, 2));
+    throw e;
+  }
+}
+
+async function scenarioBody(rig: Rig, fault: Fault | null, opts: { targetPlies?: number; recoverMs?: number; ai?: AiGame; name?: string }, timeline: string[], t0: number): Promise<Outcome> {
+  const ai = opts.ai ?? null;
+  const targetPlies = opts.targetPlies ?? (ai ? 12 : 8);
+  const recoverMs = opts.recoverMs ?? 120_000;
+  const name = opts.name ?? fault?.name ?? 'baseline';
   const note = (m: string): void => {
     timeline.push(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${m}`);
   };
@@ -296,11 +333,12 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   // the leftovers of an earlier scenario: a game that is still saved as running would block the challenge
   for (const p of rig.players) for (const r of await p.g!.listGames()) if (r.status === 'running') await p.g!.leave(r.id).catch(() => undefined);
 
-  await until('A can challenge B (B is online)', 90_000, async () => (await pa.g!.challenge(pa.contactId!, 0)) === 'sent', 2_000).catch(async () => {
-    note(`challenge result: ${await pa.g!.challenge(pa.contactId!, 0)}`);
+  const seatsOf = ai ? ` of three, the guest on seat ${ai.guestSeat}, the AI (strength ${ai.strength}) on seat ${3 - ai.guestSeat}` : ' of two';
+  await until('A can challenge B (B is online)', 90_000, async () => (await pa.g!.challenge(pa.contactId!, 0, ai ?? undefined)) === 'sent', 2_000).catch(async () => {
+    note(`challenge result: ${await pa.g!.challenge(pa.contactId!, 0, ai ?? undefined)}`);
     throw new Error('the challenge was not sent');
   });
-  note('challenge sent');
+  note(`challenge sent (a game${seatsOf})`);
   await until('B sees the challenge', 60_000, async () => ((await pb.g!.view()) as View).incoming.length > 0);
   await pb.g!.answer(pb.contactId!, true);
   note('B accepted');
@@ -360,6 +398,25 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   note((await bothOver()) ? 'the game is over on both sides' : ok ? `${targetPlies} plies agreed on both sides` : 'the sides did not reach the target');
   // one more look after a quiet second, so that a state that is about to change is not mistaken for the final one
   await sleep(1_000);
+  if (ai) {
+    // The AI moves on its own after the drivers stop, and a message sent just before the fault ended can still be in a TCP retransmit timer. So wait until both sides are over,
+    // or calm with equal histories for 2 s, for at most 20 s; a state that does not settle in that time is what the verdict then reports.
+    const t1 = Date.now();
+    let since = 0;
+    for (;;) {
+      const [v, h] = await Promise.all([Promise.all(rig.players.map(async (p) => (await p.g!.view()) as View)), Promise.all(rig.players.map((p) => p.g!.history()))]);
+      const settled = v.every((x) => x.game?.phase === 'over') || (v.every(calm) && h.slice(1).every((x) => sameHistory(x, h[0]!)));
+      if (settled) since = since === 0 ? Date.now() : since;
+      else since = 0;
+      if (since !== 0 && Date.now() - since >= 2_000) break;
+      if (Date.now() - t1 > 20_000) {
+        note(`the sides did not settle within 20 s (plies ${h.map((x) => x.length).join('/')})`);
+        break;
+      }
+      await sleep(250);
+    }
+    note(`settled after ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+  }
   const final = await Promise.all(rig.players.map(snap));
   for (const p of rig.players) note(`final ${p.id}: ${final.find((s) => s.player === p.id)!.state}`);
   const verdict = classify(final, targetPlies);
@@ -368,11 +425,19 @@ export async function runScenario(rig: Rig, fault: Fault | null, opts: { targetP
   const sent = Object.fromEntries(await Promise.all(rig.players.map(async (p) => [p.id, await p.g!.stats()] as const)));
   note(`messages sent: ${Object.entries(sent).map(([id, x]) => `${id} ${x.sent} (${x.copies} copies)`).join(', ')}`);
 
-  const restart = fault?.proves === 'desync-restart' ? await restartFromCommon(rig, final, Number(facts.forgedPly), note, count) : null;
+  const restart = fault?.proves === 'desync-restart' || fault?.proves === 'ai-forgery' ? await restartFromCommon(rig, final, Number(facts.forgedPly), note, count, fault.proves === 'ai-forgery') : null;
 
   await pa.g!.leave().catch(() => undefined);
   await sleep(500);
-  const outcome: Outcome = { scenario: name, fault: fault?.name ?? null, targetPlies, timeline, facts, played: count.played, sent, restart, during, final, verdict };
+  // the AI seat owns every ply whose number is the seat modulo three (spec, "Seat binding": the seat of a ply is the ply modulo the player count)
+  const aiSeat = ai ? ((3 - ai.guestSeat) as Seat) : null;
+  const aiMovesIn = (h: number[]): number => h.filter((_, ply) => ply % 3 === aiSeat).length;
+  const aiStats = Object.fromEntries(await Promise.all(rig.players.map(async (p) => [p.id, await p.g!.aiStats()] as const)));
+  if (ai) note(`AI driver: ${Object.entries(aiStats).map(([id, x]) => `${id} asked ${x.asked}, answered ${x.answered}`).join('; ')}; the histories hold ${final.map((f) => aiMovesIn(f.history)).join(' and ')} AI moves`);
+  const outcome: Outcome = {
+    scenario: name, fault: fault?.name ?? null, ai: ai && aiSeat !== null ? { ...ai, aiSeat, aiMoves: aiMovesIn(final[0]!.history) } : null, aiStats,
+    targetPlies, timeline, facts, played: count.played, sent, restart, during, final, verdict,
+  };
   const dir = `/results/${rig.runId}`;
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${dir}/${name}.json`, JSON.stringify(outcome, null, 2));
