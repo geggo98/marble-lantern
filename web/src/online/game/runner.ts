@@ -141,8 +141,7 @@ interface Loaded {
   lastStartHonouredAt: number | null;
   lastRetrySentAt: number | null;
   lastRetryHonouredAt: number | null;
-  /** A START that waits for a free `room.open` slot: its session ID (hex) and bytes. */
-  pendingStart: string | null;
+  /** The START that waits for a free `room.open` slot: its session ID. */
   pendingStartSession: Bytes | null;
   // timers and needs
   cancels: Map<string, () => void>;
@@ -682,7 +681,7 @@ export class Runner {
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
       helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
       compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
-      lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStart: null, pendingStartSession: null,
+      lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStartSession: null,
       cancels: new Map(), releaseNeed: null, over: null,
     };
   }
@@ -972,6 +971,7 @@ export class Runner {
     if (g && g.phase === 'challenging' && g.role === 'host') {
       if (!answerCounts(g.sentAt, now)) return;
       this.#untimer(g, 'answer');
+      g.pendingHelp = this.#levelInForce(); // the game starts now: the window of the first move opens with the level in force
       g.phase = 'starting';
       g.since = now;
       this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
@@ -1007,16 +1007,14 @@ export class Runner {
     if (g.role !== 'guest' || g.phase === 'challenging') return;
     // a copy of the START that this side honours or has honoured: its session is open, or its offer is awaited; nothing changes (R13)
     const id = hexOf(s.sessionId);
-    if (g.expected === id || (g.session !== null && hexOf(g.session.sessionId) === id) || g.pendingStart === id) return;
+    if (g.expected === id || (g.session !== null && hexOf(g.session.sessionId) === id)) return;
     if (g.lastStartHonouredAt !== null && now - g.lastStartHonouredAt < START_HONOUR_MS) return;
     // the `room.open` of the new session counts against the budget of this side: a START over it is honoured when a slot is free, not dropped
     const slot = this.#budget.slotAt(now);
     if (slot > now) {
-      g.pendingStart = id;
-      g.pendingStartSession = s.sessionId;
+      g.pendingStartSession = s.sessionId; // the latest START that waits is the one that counts
       this.#timer(g, 'start-budget', slot - now, () => {
         const sid = g.pendingStartSession;
-        g.pendingStart = null;
         g.pendingStartSession = null;
         if (sid && this.#game === g && g.phase !== 'over') this.#honourStart(g, sid);
       });

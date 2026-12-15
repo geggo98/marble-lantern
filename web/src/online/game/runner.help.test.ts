@@ -71,6 +71,27 @@ describe('the level of a move (criteria 3 and 4)', () => {
     expect(movesOf(sentMessages(r, 'A')).map((m) => m.help)).toEqual([1, 2]);
   });
 
+  it('a level that changes while the challenge waits for its answer is the level at the start of the game', async () => {
+    const r = await makeRig();
+    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await settle();
+    await r.a.games.setHelpLevel('ai'); // while A waits: no game has started
+    await r.b.games.answer(r.b.peer, true);
+    await r.clock.advance(2_500);
+    await r.a.games.setHelpLevel('none');
+    await r.a.games.playLocal(firstLegal(r.a));
+    await r.clock.advance(5);
+    expect(movesOf(sentMessages(r, 'A')).map((m) => m.help)).toEqual([2]);
+  });
+
+  it('the level of a MOVE of the peer comes into the view and the record with it', async () => {
+    const s = await startScripted(1);
+    await s.send({ type: 'move', ply: 0, move: s.a.controller.state.legal[0]!, help: 2 });
+    const key = [...s.a.store.games.keys()][0]!;
+    expect(gv(s.a)!.levels).toEqual([2]);
+    expect(s.a.store.games.get(key)!.help).toBe(encodeLevels([2]));
+  });
+
   it('with no level reported, every move carries 0x00', async () => {
     const r = await makeRig();
     await startGame(r, 0);

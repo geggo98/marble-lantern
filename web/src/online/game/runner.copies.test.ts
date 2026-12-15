@@ -158,6 +158,27 @@ describe('copies of ACK, SYNC and HELLO (criterion 41)', () => {
     expect(rejects(s)).toEqual(['conflict']);
   });
 
+  it('a second SYNC that is a prefix of the history raises the confirmed ply by its common prefix (source 3)', async () => {
+    // A hosts seat 0 and holds [m0], unacknowledged; the peer's first SYNC held nothing, a second one holds m0: the peer has it
+    const s = await startScripted(0);
+    await s.a.games.playLocal(firstLegal(s.a));
+    await settle();
+    await s.send({ type: 'sync', moves: [s.a.controller.state.history[0]!], levels: [0] });
+    await s.send({ type: 'reject', ply: 1, code: 'protocol' });
+    expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', commonPly: 1 });
+  });
+
+  it('the ACK of the SYNC sets the highest accepted n: a copy of it, once the history is not empty, is a copy and no violation', async () => {
+    const s = await startScripted(1, false);
+    await s.send(peerHello(s.gameId, 1));
+    await s.send({ type: 'sync', moves: [s.a.controller.state.legal[0]!], levels: [0] });
+    await s.send({ type: 'ack', n: 1 });
+    expect(gv(s.a)).toMatchObject({ phase: 'playing' });
+    await s.send({ type: 'ack', n: 1 });
+    expect(gv(s.a)).toMatchObject({ phase: 'playing' });
+    expect(rejects(s)).toEqual([]);
+  });
+
   it('an equal second HELLO changes nothing', async () => {
     const s = await startScripted(0);
     await s.send(peerHello(s.gameId, 0));
@@ -363,12 +384,19 @@ describe('"Rebuild connection" (criterion 43)', () => {
     expect(gv(r.a)).toMatchObject({ phase: 'starting' });
   });
 
-  it('before the first START nothing happens', async () => {
+  it('before the first START nothing happens: a challenge, and a guest that has accepted but heard no START', async () => {
     const r = await makeRig();
-    r.a.online.peerReachable = false;
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] }).catch(() => undefined);
-    r.a.games.rebuild(); // no game, or only a challenge
+    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await settle();
+    r.a.games.rebuild(); // only a challenge
     expect(r.a.online.connects).toHaveLength(0);
+    r.a.online.peerReachable = false; // the host cannot reach the guest: no START comes
+    await r.b.games.answer(r.b.peer, true);
+    await r.clock.advance(100);
+    expect(gv(r.b)).toMatchObject({ phase: 'starting' });
+    r.b.games.rebuild();
+    await r.clock.advance(100);
+    expect(sentOfType(r.b, 'retry')).toHaveLength(0);
   });
 
   it('a rebuild ends no game and writes nothing', async () => {
@@ -456,6 +484,13 @@ describe('the retry bounds (criterion 44)', () => {
     expect(await run(4_999)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
 
+  it('a HELLO again counts as a HELP too: 10 HELP and one HELLO within 5,000 ms end the game', async () => {
+    const s = await startScripted(0);
+    for (let i = 0; i < 10; i++) await s.send({ type: 'help', help: 1 });
+    await s.send(peerHello(s.gameId, 0));
+    expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
   it('copies of SYNC, ACK and HELLO count in the same window', async () => {
     const s = await startScripted(0);
     for (let i = 0; i < 4; i++) await s.send({ type: 'sync', moves: [], levels: [] });
@@ -464,6 +499,40 @@ describe('the retry bounds (criterion 44)', () => {
     expect(gv(s.a)).toMatchObject({ phase: 'playing' });
     await s.send({ type: 'ack', n: 0 });
     expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
+  it('the grace after an interruption lasts until 5,000 ms: at 4,999 ms the arrivals are not counted yet, at 5,000 ms they are', async () => {
+    const run = async (after: number): Promise<GameView | null> => {
+      const s = await startScripted(1);
+      const move = s.a.controller.state.legal[0]!;
+      await s.send({ type: 'move', ply: 0, move, help: 0 });
+      s.link.initiator.set({ kind: 'interrupted' });
+      s.link.responder.set({ kind: 'interrupted' });
+      s.link.initiator.set({ kind: 'open', path: 'direct' });
+      s.link.responder.set({ kind: 'open', path: 'direct' });
+      await s.clock.advance(after);
+      for (let i = 0; i < 11; i++) await s.send({ type: 'move', ply: 0, move, help: 0 });
+      return gv(s.a);
+    };
+    expect(await run(4_999)).toMatchObject({ phase: 'playing' });
+    expect(await run(5_000)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
+  });
+
+  it('in the grace the queue of waiting messages is wider than 8; outside it, the ninth waiting message ends the game', async () => {
+    const burst = async (grace: boolean): Promise<GameView | null> => {
+      const s = await startScripted(1);
+      if (grace) {
+        s.link.initiator.set({ kind: 'interrupted' });
+        s.link.responder.set({ kind: 'interrupted' });
+        s.link.initiator.set({ kind: 'open', path: 'direct' });
+        s.link.responder.set({ kind: 'open', path: 'direct' });
+      }
+      for (let i = 0; i < 20; i++) void s.link.responder.send(Uint8Array.from([1, 8, 1])); // 20 HELP at once, none handled yet
+      await settle();
+      return gv(s.a);
+    };
+    expect(await burst(true)).toMatchObject({ phase: 'playing' });
+    expect(await burst(false)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
   });
 
   it('right after an interruption ends, arrivals are not counted for 5,000 ms (open question 17, delegated: the second fix); after that the bound holds again', async () => {

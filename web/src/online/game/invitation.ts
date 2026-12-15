@@ -66,7 +66,7 @@ export const FLOOD_MAX = 10;
 export const FLOOD_WINDOW_MS = 5_000;
 /** Arrivals are not counted for this long after an interruption of the session ends: an ICE restart delivers what it held in one burst. */
 export const FLOOD_GRACE_MS = 5_000;
-/** A side sends at most one copy of a message per link per this time. */
+/** A side sends at most one copy of a message per link per this time. Nothing in step 1 sends a copy by itself (a rebuild sends no old message), so the runner does not use it yet. */
 export const COPY_SEND_MS = 2_000;
 /** A side spends at most this many `room.open` per window, over all its links: attempts, attempts on demand and rebuilds. */
 export const ROOM_OPEN_MAX = 4;
