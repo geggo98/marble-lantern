@@ -515,7 +515,7 @@ export class MeshGame {
   onIncomingSession(s: PeerSessionLike): boolean {
     const l = this.#link(s.contactId);
     if (!l || this.phase === 'over' || this.phase === 'challenging') return false;
-    if (l.expected !== null && hexOf(s.sessionId) === l.expected) {
+    if (hexOf(s.sessionId) === l.expected) {
       l.expected = null;
       this.#attach(l, s);
       return true;
@@ -946,6 +946,7 @@ export class MeshGame {
     for (const l of this.#links) {
       const s = l.session;
       for (const m of l.waiting.splice(0)) {
+        // defensive: the game ends or the session changes only in the chain or by a START, and a message that is handled on such a session changes nothing (a mutant of either operand survives by that)
         if (!s || l.session !== s || this.phase !== 'started') break;
         await this.#onMove(l, s, m);
       }

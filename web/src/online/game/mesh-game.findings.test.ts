@@ -159,6 +159,28 @@ describe('finding 2: a link waits until its session is open (spec, "Phases and t
     expect(view(r.c)!.phase).toBe('playing');
   });
 
+  it('a link whose session is interrupted (an ICE restart) still has an open session: it plays, and the game does not wait', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'C').at(-1)!.initiator.set({ kind: 'interrupted', path: 'direct' } as never);
+    await settle();
+    expect([link(r.a, 1).phase, link(r.a, 2).phase]).toEqual(['playing', 'playing']);
+    expect(view(r.a)).toMatchObject({ phase: 'playing', interrupted: true });
+  });
+
+  it('the view of a waiting game says `auto: false` when the link that waits has stopped its automatic attempts, although the other link plays and would say true', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(25_000);
+    r.net.blocked.add('AC');
+    r.net.links.filter((l) => l.from === 'A' && l.to === 'C').at(-1)!.fail('relay-limit'); // no automatic attempts for this cause (P5 spec, the table of session ends)
+    await settle();
+    const v = view(r.a)!;
+    expect(v.phase).toBe('waiting-for-opponent');
+    if (v.phase === 'waiting-for-opponent') expect([v.cause, v.auto]).toEqual(['relay-limit', false]);
+    expect(link(r.a, 1).auto).toBe(true);
+  });
+
   it('a link whose session is open and whose peer has not acknowledged the SYNC is `syncing`; then no local move is allowed, also when the other link waits', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
@@ -331,6 +353,22 @@ describe('finding 4: the session that wins a glare on the guest link is adopted 
     await settle();
     expect(expected.closeCalls).toEqual([]);
     expect(linkTo(r.c, 1).phase).toBe('syncing');
+  });
+
+  it('while the challenge is out no session is adopted: the host has no START outstanding, and the link stays down', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r, { accept: false });
+    expect(view(r.a)!.phase).toBe('challenging');
+    const sid = new Uint8Array(16).fill(0xce);
+    const responder = new FakeSession(ID.B, 'responder', sid);
+    responder.peer = new FakeSession(ID.A, 'initiator', sid);
+    responder.peer.peer = responder;
+    r.a.online.sessions.push(responder);
+    r.a.online.offerIncoming(responder);
+    responder.set({ kind: 'open', path: 'direct' });
+    await settle();
+    expect(linkTo(r.a, 1).phase).toBe('down');
+    expect(responder.sent).toEqual([]);
   });
 
   it('a link that this side does not start does not adopt a session that no START announced: it is closed', async () => {
