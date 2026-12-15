@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { encodeMoves } from '../../app/game-url';
+import { validGame } from '../contacts/records';
 import { encodeLevels } from './levels';
 import { encodeMessage } from './codec';
 import { ID, endOf, historyOf, injectSignal, makeMeshRig, messagesOf, restartSide, signalsToOf, startMeshGame } from './testing/mesh-fakes';
@@ -99,6 +100,28 @@ describe('the game is stored when it starts (rule 9)', () => {
     const rec = only(r2.a);
     expect(rec).toMatchObject({ kind: 'continued', startPly: 3, moves: encodeMoves(m), help: encodeLevels([3, 3, 3]), status: 'running' });
     expect(only(r2.b)).toMatchObject({ kind: 'continued', startPly: 3, moves: encodeMoves(m), help: encodeLevels([3, 3, 3]) });
+  });
+});
+
+describe('what the real store takes (Validation of "Storage for three players")', () => {
+  it('every record that a side writes in a whole game is valid for `validGame` and unchanged by it: start, levels, moves, merge, the end', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.b.games.setHelpLevel('targets');
+    r.c.online.reachable = false; // C misses the first two moves and merges them with its SYNC
+    for (const l of r.net.links) if ((l.from === 'C' || l.to === 'C') && l.initiator.isLive) l.drop();
+    await settle();
+    await play(r.a);
+    await play(r.b);
+    r.c.online.reachable = true;
+    await r.clock.advance(60_000);
+    await settle();
+    await r.c.games.resign();
+    await settle();
+    for (const side of [r.a, r.b, r.c]) {
+      expect(side.store.puts.length).toBeGreaterThan(2);
+      for (const put of side.store.puts) expect(validGame(put), `a write of ${side.name} at ${put.updatedAt}`).toEqual(put);
+    }
   });
 });
 
