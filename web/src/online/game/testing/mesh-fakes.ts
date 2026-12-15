@@ -36,8 +36,13 @@ export class MeshOnline {
   autoOpen = true;
   readonly sent: { to: Name; type: number; sessionId: Uint8Array; payload: string; at: number }[] = [];
   readonly probes: { to: Name; at: number }[] = [];
-  readonly expects: { from: Name; sessionId: Uint8Array; acceptedAt: number; directOnce: boolean | undefined }[] = [];
-  readonly connects: { to: Name; sessionId: Uint8Array; at: number }[] = [];
+  readonly expects: { from: Name; sessionId: Uint8Array; acceptedAt: number; directOnce: boolean | undefined; relayOnly: boolean }[] = [];
+  readonly connects: { to: Name; sessionId: Uint8Array; at: number; directOnce: boolean | undefined; relayOnly: boolean }[] = [];
+  /**
+   * The contacts whose per-contact setting `ipChoice` is `hidden` on this side. It mirrors `relayOnlyFor` of `transport/index.ts`:
+   * `relayOnly = !once && (settings.hideIp || contact.ipChoice === 'hidden')`. A session with such a contact is relay-only unless `directOnce` is set for it.
+   */
+  readonly hiddenFrom = new Set<Name>();
   /** Every `connect` that was refused, with the reason that the real P4 gives. */
   readonly refused: { to: Name; reason: string }[] = [];
   readonly links: MeshLink[] = [];
@@ -110,19 +115,22 @@ export class MeshOnline {
     for (const l of [...this.#appListeners]) l(ID[from], m);
   }
   expectOffer(contactId: string, sessionId: Uint8Array, acceptedAt: number, opts?: { directOnce?: boolean }): void {
-    this.expects.push({ from: this.nameOf(contactId), sessionId: Uint8Array.from(sessionId), acceptedAt, directOnce: opts?.directOnce });
+    this.expects.push({ from: this.nameOf(contactId), sessionId: Uint8Array.from(sessionId), acceptedAt, directOnce: opts?.directOnce, relayOnly: this.#relayOnly(contactId, opts?.directOnce) });
+  }
+  #relayOnly(contactId: string, once: boolean | undefined): boolean {
+    return !once && this.hiddenFrom.has(this.nameOf(contactId));
   }
   get liveSessions(): number {
     return this.sessions.filter((s) => s.isLive).length;
   }
-  async connect(contactId: string, sessionId: Uint8Array): Promise<FakeSession> {
+  async connect(contactId: string, sessionId: Uint8Array, opts?: { directOnce?: boolean }): Promise<FakeSession> {
     const to = this.nameOf(contactId);
     // the P4 bounds (spec, "Sessions at a time"): one session per contact and three in total
     if (this.sessions.some((s) => s.isLive && s.contactId === contactId) || this.liveSessions >= 3) {
       this.refused.push({ to, reason: 'too many sessions' });
       throw new RangeError('too many sessions');
     }
-    this.connects.push({ to, sessionId: Uint8Array.from(sessionId), at: this.clock.now() });
+    this.connects.push({ to, sessionId: Uint8Array.from(sessionId), at: this.clock.now(), directOnce: opts?.directOnce, relayOnly: this.#relayOnly(contactId, opts?.directOnce) });
     const peer = this.net.node(to);
     const initiator = new FakeSession(contactId, 'initiator', sessionId);
     const responder = new FakeSession(ID[this.name], 'responder', sessionId);

@@ -1647,18 +1647,38 @@ export class MeshGame {
 
   relayChoice(choice: 'try-later' | 'direct-once'): void {
     if (this.phase !== 'starting' && this.phase !== 'started') return;
-    for (const l of this.#links) l.relayBusy = null;
+    // The text W-RELAY-BUSY names one contact: the link that the view shows. The choice acts on that link only (spec, "Every P5 session rule holds per link"; ADR 0007,
+    // W-RELAY-BUSY). `directOnce` stays on it for every later session of the game (P5 spec, "Sessions and reconnect"), and it never reaches another link, whose contact may be
+    // one that the player hid the IP address from.
+    const named = this.#busyLink();
     if (choice === 'try-later') {
+      for (const l of this.#links) l.relayBusy = null;
       if (this.phase === 'starting') void this.#endGame({ reason: 'not-started', detail: 'cancelled', cancel: [{ reason: 'start-failed', to: this.contactIds }], controller: null });
       else for (const l of this.#links) l.auto = false;
       this.#env.emit();
       return;
     }
-    for (const l of this.#links) {
-      l.directOnce = true;
-      this.#demand(l);
-    }
+    if (named === null) return;
+    named.relayBusy = null;
+    named.directOnce = true;
+    this.#demand(named);
     this.#env.emit();
+  }
+
+  /** The link that W-RELAY-BUSY is about, the one whose cause the view shows: the first busy link while starting, the link that has waited longest while waiting. */
+  #busyLink(): MLink | null {
+    const phase = this.#gamePhase();
+    if (phase === 'starting') return this.#links.find((l) => l.relayBusy !== null) ?? null;
+    if (phase === 'waiting') {
+      const down = this.#oldestDown();
+      return down.relayBusy !== null ? down : null;
+    }
+    return null;
+  }
+
+  #oldestDown(): MLink {
+    const waiting = this.#links.filter((l) => this.#linkStatus(l) === 'down');
+    return [...waiting].sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]!;
   }
 
   /** The runner's wrapper for a store change that removed one of the contacts: the game cannot go on. */
@@ -1710,11 +1730,11 @@ export class MeshGame {
         return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: this.#saved, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
       default: {
         const phase = meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
-        if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#links.find((l) => l.relayBusy !== null)?.relayBusy ?? null };
+        if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#busyLink()?.relayBusy ?? null };
         if (phase === 'syncing') return { ...base, phase: 'syncing' };
         if (phase === 'waiting') {
           const waiting = this.#links.filter((l) => this.#linkStatus(l) === 'down');
-          const down = [...waiting].sort((a, b) => (a.since ?? 0) - (b.since ?? 0))[0]!;
+          const down = this.#oldestDown();
           return { ...base, phase: 'waiting-for-opponent', cause: down.cause, since: down.since ?? this.#env.clock.now(), auto: waiting.some((l) => l.auto), relayBusy: down.relayBusy };
         }
         const c = this.#env.controller;
