@@ -210,6 +210,27 @@ describe('600,000 ms of automatic attempts', () => {
   });
 });
 
+describe('the time of a link that waits', () => {
+  it('a link that stopped its automatic attempts (relay limit) and is tried again on demand keeps its first time: the attempts end 600,000 ms after it went down', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(70_000);
+    r.net.blocked.add('AC');
+    const t0 = r.clock.now();
+    last(r, 'A', 'C').fail('relay-limit'); // no automatic attempts for this cause
+    await settle();
+    expect(link(r.a, 2)).toMatchObject({ auto: false, since: t0 });
+    await r.clock.advance(100_000);
+    r.a.games.reconnect(ID.C); // an attempt on demand: its session fails, and the link waits again
+    await settle();
+    expect(link(r.a, 2)).toMatchObject({ auto: true, since: t0 }); // inside the 600,000 ms of the first time
+    await r.clock.advance(t0 + 600_000 - r.clock.now() - 1);
+    expect(link(r.a, 2).auto).toBe(true);
+    await r.clock.advance(1);
+    expect(link(r.a, 2).auto).toBe(false);
+  });
+});
+
 describe('signals of another game, and of a contact that is no guest', () => {
   it('a CANCEL, END, START or RETRY with another game ID changes nothing', async () => {
     const r = await makeMeshRig();
