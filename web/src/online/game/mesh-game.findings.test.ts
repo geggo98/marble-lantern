@@ -287,6 +287,52 @@ describe('finding 4: the session that wins a glare on the guest link is adopted 
     expect(responder.sent.length).toBeGreaterThan(0); // B said HELLO on the session that it adopted
   });
 
+  it('an own session that has failed but not yet been taken from the link (`failed`, not `closed`) gives way to the winner as well', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.clock.advance(5_000);
+    const own = r.net.links.filter((l) => l.from === 'B' && l.to === 'C').at(-1)!.initiator;
+    const sid = new Uint8Array(16).fill(0xcb);
+    const responder = new FakeSession(ID.C, 'responder', sid);
+    responder.peer = new FakeSession(ID.B, 'initiator', sid);
+    responder.peer.peer = responder;
+    r.b.online.sessions.push(responder);
+    own.set({ kind: 'failed', cause: 'no-path' });
+    r.b.online.offerIncoming(responder);
+    responder.set({ kind: 'open', path: 'direct' });
+    await settle();
+    expect(linkTo(r.b, 2).phase).toBe('syncing');
+    expect(responder.closeCalls).toEqual([]);
+  });
+
+  it('a session whose ID is not the one that a START announced is closed, and the announced session still comes (P4 spec: the offer carries the announced session ID)', async () => {
+    const r = await makeMeshRig();
+    const { gameId } = await startMeshGame(r);
+    await r.clock.advance(5_000);
+    r.net.links.filter((l) => l.from === 'B' && l.to === 'C').at(-1)!.drop();
+    await settle();
+    const announced = new Uint8Array(16).fill(0xcc);
+    injectSignal(r.c, 'B', { type: 'start', gameId, sessionId: announced }); // C honours it: B's session with this ID is expected
+    await settle();
+    const other = new FakeSession(ID.B, 'responder', new Uint8Array(16).fill(0xcd));
+    other.peer = new FakeSession(ID.C, 'initiator', other.sessionId);
+    other.peer.peer = other;
+    r.c.online.sessions.push(other);
+    r.c.online.offerIncoming(other);
+    await settle();
+    expect(other.closeCalls).toEqual(['normal']);
+    expect(linkTo(r.c, 1).phase).toBe('down');
+    const expected = new FakeSession(ID.B, 'responder', announced);
+    expected.peer = new FakeSession(ID.C, 'initiator', announced);
+    expected.peer.peer = expected;
+    r.c.online.sessions.push(expected);
+    r.c.online.offerIncoming(expected);
+    expected.set({ kind: 'open', path: 'direct' });
+    await settle();
+    expect(expected.closeCalls).toEqual([]);
+    expect(linkTo(r.c, 1).phase).toBe('syncing');
+  });
+
   it('a link that this side does not start does not adopt a session that no START announced: it is closed', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
