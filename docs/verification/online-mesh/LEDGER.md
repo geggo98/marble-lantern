@@ -1,0 +1,195 @@
+# Assumption ledger of the online game model
+
+**TL;DR:** The proofs in this directory hold only if fifteen assumptions about the real system and the model's scope hold. This ledger lists each one with where the model states it, its source, the reason to believe it, and the check against the real system. The tool `dafny audit` finds no assumption inside the model's own logic. Of the fifteen rows, A1, A2, A3 and A4 are checked by named tests, partly or for one case; A5 and A8 are partly checked; the others have no check yet or are limits of the result. The model and its results are described in [`README.md`](README.md).
+
+## Scope of this ledger
+
+- **Date and commit:** every run and every reading of a test file named here took place on 2026-12-14, at commit `3efa728` of the online-mode feature branch.
+- **Terms:** words in capitals, such as HELLO, SYNC, MOVE, ACK, RESIGN, LINKED, END, CANCEL and START, are the names of game messages and app signals in the spec, not abbreviations. Artificial intelligence (AI) names the engine that plays one seat. An architecture decision record (ADR) records a design decision of this repository. An ICE restart (Interactive Connectivity Establishment) finds a new network path for an open session.
+- **Model files:** `docs/verification/online-mesh/*.dfy`.
+- **Spec:** the model follows [`docs/plans/2026-12-14-online-help-and-three-players.spec.md`](../../plans/2026-12-14-online-help-and-three-players.spec.md), with the parts of the P5 spec [`docs/plans/2026-12-10-online-game.spec.md`](../../plans/2026-12-10-online-game.spec.md) and the P4 spec [`docs/plans/2026-12-08-online-transport.spec.md`](../../plans/2026-12-08-online-transport.spec.md) that it builds on.
+
+## What the audit tool shows
+
+In `docs/verification/online-mesh`, the command
+
+    nix shell nixpkgs#dafny -c dafny audit *.dfy
+
+printed `Dafny auditor completed with 0 findings` and exited with 0. So the model has no `assume`, no `{:axiom}`, no `{:extern}` and no lemma without a body: no step of the model's own logic is assumed.
+
+The legality function `legal` is a function value in `Rules.Config`, not a declaration without a body, so the audit does not list it; row A1 covers it. The audit cannot list the model's assumptions about the environment and its scope either. Those rows were collected by hand from the model files.
+
+## Rows at a glance
+
+| Id | Assumption, in short | State of the check |
+|---|---|---|
+| A1 | one legality function for all honest sides | checked for one build; unchecked across builds |
+| A2 | once and in order within a session | checked at the record layer; unchecked at session level |
+| A3 | no forged messages | checked for records; unchecked for app signals |
+| A4 | store before send; the store keeps every move | checked for two players and moves; unchecked for levels and three players |
+| A5 | one message at a time, as one step | partly checked; unchecked for a crash inside the step |
+| A6 | the same start for all sides | unchecked for three players |
+| A7 | the seat order | unchecked |
+| A8 | one game per model | partly checked |
+| A9 | the Session model's environment covers the real mesh | unchecked; argued, not machine-checked |
+| A10 | the Mesh model covers the tables | proved per message; argued for whole runs; unchecked against the system |
+| A11 | no time, no rate limits | unchecked; outside the model |
+| A12 | the tables are the spec, not the code | unchecked; open work |
+| A13 | at most one faulty side | a limit of the result; no check applies |
+| A14 | no fairness, no liveness | a limit of the result; no check applies |
+| A15 | the tools that check the proofs | rerun after every tool upgrade |
+
+## The rows
+
+Each row names: what is assumed; where the model states it; the source; the reason to believe it; the check against the real system; and the state of that check. Test names are quoted as read on 2026-12-14.
+
+### A1: one legality function
+
+- **Assumption:** all honest sides evaluate the same legality function, and it depends on the move list only, not on help levels.
+- **Stated in:** `Rules.dfy`, `Config.legal: (seq<Move>, Move) -> bool`. Every theorem quantifies over all such functions.
+- **Source:** spec, section "Seat binding and validation".
+- **Reason:** every side runs `GameController.play` of the same app.
+- **Check:** for one build, the test "the first legal move until the controller reports an outcome: both histories and outcomes are equal (criterion 36)" in `web/src/online/game/runner.game.test.ts`. For two different builds: none.
+- **State:** checked for one build; unchecked across builds. A difference between builds shows as `desync` with the cause `illegal-move` or `rules`.
+
+### A2: once and in order within a session
+
+- **Assumption:** within one session, the record layer delivers each record once and in send order, or the session ends. After a side has left a session, it reads nothing more of it.
+- **Stated in:** `Session.dfy`, the queues `ab` and `ba`; `DeliverA` takes the first packet only.
+- **Source:** P4 spec, "Records and the message channel for P5"; P5 spec, "Session protocol" ("Within one session the record layer delivers every message once and in send order").
+- **Reason:** the record layer keeps record counters for each session (P4 spec, "Interruptions and ICE restarts"), and a replayed or skipped record fails and ends the session (P4 spec, criterion 34).
+- **Check:** at the record layer, the tests "a record sent twice (replay)", "a skipped record", "two records swapped", "many records in both directions in order" and "a failed open kills the channel: the next valid record fails too" in `web/src/online/crypto/record.test.ts`. At session level, `web/src/online/transport/session.test.ts` exists, but its test names were not read.
+- **State:** checked at the record layer; unchecked at session level until someone confirms that `session.test.ts` covers "once, in order, or the session ends".
+
+### A3: no forged messages
+
+- **Assumption:** a message that arrives on a link was sent by that co-player. A faulty side cannot forge a message of an honest side, and cannot break A2 on a link between two honest sides.
+- **Stated in:** `Mesh.dfy`, step `Deliver`: `pk in s.sent || c.byz == Some(pk.from)`; `Node.dfy`, the parameter `peer`.
+- **Source:** [ADR 0006](../../adr/0006-online-crypto-suite-and-threat-model.md), the session handshake on the keys of one pair (`pskMode 0x01`).
+- **Reason:** only the two contacts of a pair hold the keys of their sessions, so a third side cannot produce a record that opens on that session (ADR 0006).
+- **Check:** `web/src/online/crypto/handshake.test.ts`, and the test "a record from a channel with other keys" in `record.test.ts`. For the app signals END, CANCEL and START, `web/src/online/crypto/signalling.test.ts` exists, but it was not read.
+- **State:** checked for records; unchecked for app signals until someone confirms that `signalling.test.ts` covers their authenticity.
+
+### A4: store before send
+
+- **Assumption:** a side stores a move before it sends the MOVE or the ACK for it. The stored history survives a crash and a reload. The store never drops or changes a stored move.
+- **Stated in:** `Mesh.dfy`, step `Crash` keeps `hist`; `Session.dfy`, `Init` (each side holds all moves of its own seats) and `LeaveA`.
+- **Source:** P5 spec, "Moves: validation and answers" ("stores the new history … Only then does it send MOVE"); spec, "Storage of the levels" (forward-only).
+- **Reason:** in the code at commit `3efa728`, `playLocal` awaits `#persist` before `#send`, and `#onMove` and `#onSync` persist before the ACK ([README, Model and code](README.md#model-and-code)).
+- **Check:** the test "with a store that answers late the MOVE leaves only after the write" in `runner.game.test.ts`, and the test "replaces a running record by the same game with the same or more moves, and refuses fewer moves or a changed earlier move" in `web/src/online/contacts/store.games.test.ts`.
+- **State:** checked for two players and moves. Unchecked for the levels (`help`), `pendingHelp` and three players: spec criteria 11, 36 and 45 will check them, and they are not built.
+
+### A5: one message at a time
+
+- **Assumption:** a side handles one message at a time. The history change, the store write and the reply to one message form one step. A crash inside the step has the same effect as a crash before the message.
+- **Stated in:** every step function of `Session.dfy` and `Mesh.dfy`.
+- **Source:** P5 spec, "Session protocol" ("processes received game messages one at a time").
+- **Reason:** the runner queues each message until the previous one is handled. For a crash between the store write and the reply, the next session's SYNC carries the stored move, so the peer learns it anyway.
+- **Check:** the test "a message that arrives while the previous play still waits is handled after it: the ACK of the first move leaves before the answer to the second" in `runner.game.test.ts`. No test injects a crash between the store write and the reply.
+- **State:** one message at a time: checked. A crash inside the step: unchecked.
+
+### A6: the same start for all sides
+
+- **Assumption:** all sides of a game start with the same start position, seats, AI seat and variant.
+- **Stated in:** `Mesh.Init`, `Session.Init`; one `Config` per model state.
+- **Source:** spec, "Invitation with two guests", rule 2 (the same game ID and start position to both guests); the HELLO check.
+- **Reason:** the host sends the same CHALLENGE values to each guest, and HELLO compares the variant at each session start.
+- **Check:** for three players, spec criteria 16 and 23, which are not built. For two players, `web/src/online/game/runner.invitation.test.ts` exists, but it was not read.
+- **State:** unchecked for three players; unchecked for two players until someone reads `runner.invitation.test.ts`.
+
+### A7: the seat order
+
+- **Assumption:** the seat of a ply is the ply modulo the player count, also in a continued game; no seat is ever skipped.
+- **Stated in:** `Rules.dfy`, `SeatOf`, `OwnerOf`.
+- **Source:** spec, "Seats and what the host decides" ("Seat 0 moves first, then 1, then 2"; ranking rule `first`).
+- **Reason:** with the ranking rule `first` the game ends when the first seat finishes, so no finished seat has to be skipped (inference from the spec section above).
+- **Check:** spec criterion 15, which is not built.
+- **State:** unchecked.
+
+### A8: one game
+
+- **Assumption:** a message of another game never reaches this game.
+- **Stated in:** not modelled; the model has one game.
+- **Source:** the game ID in HELLO and in every app signal.
+- **Reason:** a receiver compares the game ID of every HELLO and app signal with its own game (inference from the source).
+- **Check:** the test "a START of an unknown game is ignored" in `web/src/online/game/runner.resume.test.ts`.
+- **State:** partly checked: for START, not for every message.
+
+### A9: the Session model's environment covers the real mesh
+
+- **Assumption:** in `Session.dfy` the third side and each side's other link are environment steps (`ThirdMove`, `AdvanceA`) that allow more than the real mesh. The third side moves whenever its seat is on turn. A side can learn the next move of the canonical list at any time in a game of three people, and while it is outside this session in the other kinds of game.
+- **Stated in:** `Session.dfy`, `CanThird`, `CanAdvance`.
+- **Source:** an argument, not a proof. Every history change of a real side is a local move, a delivery on this session, or a move learned on another link or session, and each maps to one model step. An END app signal maps to "leave the session, game over".
+- **Reason:** an environment that allows more steps than the real one can only add runs, so a safety result over the larger set holds for the real runs too.
+- **Check:** none. A conformance check would replay recorded traces of three instances (spec criterion 30) against `Session.dfy`.
+- **State:** unchecked; argued, not machine-checked.
+
+### A10: the Mesh model covers the tables
+
+- **Assumption:** the abstract side of `Mesh.dfy` accepts every history change that the tables of `Node.dfy` can make.
+- **Stated in:** `Mesh.dfy`, `Recv`, `MaySend`.
+- **Source:** proved per message by `Node.ReceiveSound` and `Node.ReleaseSound`: a history changes only by the MOVE at the next ply from the seat's link, or by the merge of a SYNC. That whole runs map in the same way is an argument.
+- **Reason:** if every single message keeps the history within what the abstract side allows, then every sequence of messages does too; that step from messages to runs is the argued part.
+- **Check:** none against the real system.
+- **State:** proved at the level of one message; argued at the level of runs; unchecked against the system.
+
+### A11: no time and no rate limits
+
+- **Assumption:** the model has no time. A timer is a step that may happen at any time: a session end, the start deadline. Rate limits and flood bounds are not modelled: 10 copies per 5,000 ms, 10 HELP per 5,000 ms, 8 waiting messages, the `room.open` budget.
+- **Stated in:** all model files.
+- **Source:** spec, Part D.
+- **Reason:** a timer that may fire at any time covers every real timing, so results about histories do not depend on the numbers. The bounds themselves stay unproved.
+- **Check:** none.
+- **State:** unchecked; outside the model. The README's finding F8 shows that the flood bounds can end an honest game after an interruption.
+
+### A12: the tables are the spec, not the code
+
+- **Assumption:** the tables of `Node.dfy` are the spec of 2026-12-14, written from the spec text. The code at commit `3efa728` implements the P5 tables for two players only (`web/src/online/game/match.ts`, `runner.ts`).
+- **Stated in:** `Node.dfy`.
+- **Source:** spec, "Status": "Nothing of this spec is built".
+- **Reason:** there is no code of this spec to model yet, so the tables follow the spec text.
+- **Check:** none yet. When the spec is built, the tests of spec criteria 25, 34, 37, 38 and 40 to 43 check the code against the tables. A stronger check compiles `Node.dfy` to JavaScript and uses it as the oracle of a property test of `match.ts`.
+- **State:** unchecked; open work.
+
+### A13: at most one faulty side
+
+- **Assumption:** at most one side is faulty or malicious. That side can send any message at any time on its own links.
+- **Stated in:** `Mesh.dfy`, `MCtx.byz`; `Start.dfy`, `SCtx.byz`.
+- **Source:** the task statement of the step that built the model.
+- **Reason:** a limit of the result, chosen for the model, not a claim about the real system.
+- **Check:** none applies.
+- **State:** a limit of the result.
+
+### A14: no fairness and no liveness
+
+- **Assumption:** nothing is assumed about fairness, and nothing is proved about "eventually". P5 is proved as "an exit step is always enabled", not as "every game ends".
+- **Stated in:** `Start.dfy`, `P5_Exit`; `SessionTheorems.dfy`, `P5_LinkActions`.
+- **Source:** none; a limit chosen for the model.
+- **Reason:** a limit of the result, not a claim about the real system.
+- **Check:** none applies.
+- **State:** a limit of the result.
+
+### A15: the tools that check the proofs
+
+- **Assumption:** the trusted base is sound: Dafny 4.11.0 and Z3 5.4.1, the Z3 that the nixpkgs Dafny wrapper puts on the `PATH`, from nixpkgs revision `e713fda5ec9fad59317d86214b1ee646a11896ea` (registry entry `nixpkgs`).
+- **Stated in:** none; the tools are outside the model.
+- **Source:** none.
+- **Reason:** a proof is only as sound as the tools that check it.
+- **Check:** rerun the verify command of [README, How to rerun the proofs](README.md#how-to-rerun-the-proofs) after every tool upgrade.
+- **State:** not a check of the system; rerun after an upgrade.
+
+## Open work
+
+These rows have no check against the real system yet, and count as open findings of the ledger:
+
+- A1 across two builds; A5 for a crash inside a step; A6 for three players; A7; A9; A11; A12.
+- A2 and A3: nobody read `web/src/online/transport/session.test.ts` and `web/src/online/crypto/signalling.test.ts` during this work. A reader must confirm that they cover "once, in order, or the session ends" at session level, and the authenticity of app signals.
+
+## When a row re-opens
+
+- A change of a file or rule that a row names re-opens that row in the same change.
+- A change of the MOVE table, the ACK rules, the sync window, the RESIGN ply rule, the LINKED rule or the confirmed-ply rule in the spec re-opens the model itself: `Node.dfy`, `Start.dfy` or `Mesh.dfy` must follow, and the verify command must run again.
+
+Origin: written by the step that built the model, on 2026-12-14; the spec adopts the second item as a proposal in its section "Formal model". Not an owner decision.
+Rationale: a check or a proof holds for the file and rule it was made against. After a change, a row that stays closed claims a check that nobody made for the new version.
+Limits: the rule covers the files and rules named in the rows, and the spec rules listed above. A change of the spec outside the model, such as HELP, byte layouts, bounds or texts, re-opens no row and not the model.
