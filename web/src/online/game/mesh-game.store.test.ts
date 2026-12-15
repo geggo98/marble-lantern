@@ -520,6 +520,22 @@ describe('a suspended game of three resumes (criterion 29: after B\'s resume all
     expect(signalsToOf(fresh, 'A', 'end').map((e) => (e.type === 'end' ? e.kind : null))).toEqual(['left']);
   });
 
+  it('a game that resumes into a network where nobody answers waits since the moment of "Resume", and its automatic attempts last 600,000 ms (P5, "Sessions and reconnect")', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    for (const s of [r.a, r.c]) s.online.reachable = false;
+    const fresh = await restartSide(r, 'B');
+    await r.clock.advance(5_000);
+    const t0 = r.clock.now();
+    await fresh.games.resume(only(fresh).id);
+    await settle();
+    expect(view(fresh)).toMatchObject({ phase: 'waiting-for-opponent', cause: 'lost', since: t0, auto: true });
+    await r.clock.advance(599_999);
+    expect(view(fresh)).toMatchObject({ auto: true });
+    await r.clock.advance(1);
+    expect(view(fresh)).toMatchObject({ auto: false });
+  });
+
   it('the host that is restarted attempts both guests; the guests wait for its seat and play on after it', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
