@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { encodeMessage, parseMessage } from './codec';
-import { endOf, historyOf, makeMeshRig, scriptedLink, startMeshGame } from './testing/mesh-fakes';
+import { endOf, historyOf, makeMeshRig, scriptedLink, signalsToOf, startMeshGame } from './testing/mesh-fakes';
 import type { MeshRig, MeshSide, Name } from './testing/mesh-fakes';
 import { CLOSED4 } from './testing/rig';
 import { settle } from './testing/fakes';
@@ -307,5 +307,43 @@ describe('what a co-player was compared to hold never falls (criterion 46)', () 
     await settle();
     const v = view(r.c)!;
     expect(v.phase === 'over' ? v.commonPly : null).toBe(1); // min(2 from A's END, 1 from B's second SYNC)
+  });
+});
+
+describe('levels survive a merge, and a REJECT of a co-player is the cause (criteria 45 and 47, for a game of three)', () => {
+  it('a SYNC merge of a rebuilt link changes no stored level and not the window of the next move: the move still carries `ai`', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.a.games.setHelpLevel('ai');
+    await r.a.games.setHelpLevel('none');
+    await settle();
+    r.a.games.rebuild(r.a.id('C'));
+    await r.clock.advance(3_000);
+    await settle();
+    expect(view(r.a)!.phase).toBe('playing');
+    await play(r.a);
+    expect(view(r.c)!.levels).toEqual([2]);
+    expect(view(r.a)!.levels).toEqual([2]);
+  });
+
+  it('a REJECT of a co-player ends the game as `desync`, `peer-reported`, with its code as the cause', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    void endOf(r, 'B', 'A').send(encodeMessage({ type: 'reject', ply: 0, code: 'illegal-move' })).catch(() => undefined);
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'peer-reported', cause: 'illegal-move', by: 1 });
+  });
+
+  it('a second END after the game is over changes nothing and is not relayed (criterion 42)', async () => {
+    const r = await makeMeshRig();
+    await startMeshGame(r);
+    await r.b.games.resign();
+    await settle();
+    const ends = signalsToOf(r.a, 'C', 'end').length;
+    const { injectSignal } = await import('./testing/mesh-fakes');
+    injectSignal(r.a, 'B', { type: 'end', gameId: (signalsToOf(r.b, 'A', 'end')[0] as { gameId: Uint8Array }).gameId, kind: 'left', by: 1, moves: [], levels: [] }); // another kind, later
+    await settle();
+    expect(view(r.a)).toMatchObject({ phase: 'over', reason: 'opponent-resigned', by: 1 });
+    expect(signalsToOf(r.a, 'C', 'end')).toHaveLength(ends);
   });
 });
