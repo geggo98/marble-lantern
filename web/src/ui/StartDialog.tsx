@@ -41,7 +41,8 @@ export type StartDialogModel =
       sideToMove: Side;
       /** The side that the link names as the human's, if it does; this one gets the first focus. */
       preferred?: Side | undefined;
-      onContinueAs: (humanSide: Side) => void;
+      /** The two-player buttons "Continue as the side on move" and "... the other side"; absent for a link of three players, which has no such seating. */
+      onContinueAs?: ((humanSide: Side) => void) | undefined;
       onNew: () => void;
       /** The variant of the linked game and the selection of the net engines: the dialog warns when the selected net or model cannot play it. */
       variant?: Variant | undefined;
@@ -102,26 +103,27 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
           <p data-testid="link-camps">{t('link_camps', { rule: t(CAMPS_LABEL[campsOf(model.variant)]) })}</p>
         )}
         {model.variant && <p data-testid="link-rows">{t('link_rows', { rows: rowsOf(model.variant) })}</p>}
-        <p className="ml-hint">{t('link_as_hint')}</p>
+        {model.onContinueAs && <p className="ml-hint">{t('link_as_hint')}</p>}
       </>
     );
     const other: Side = model.sideToMove === 0 ? 1 : 0;
     const focusSide: Side = model.preferred ?? model.sideToMove;
+    const onContinueAs = model.onContinueAs;
     const asButton = (side: Side, choice: string): React.JSX.Element => (
       <button
         type="button"
         className={side === focusSide ? 'ml-btn ml-btn--primary' : 'ml-btn'}
         data-choice={choice}
         {...(side === focusSide ? { 'data-autofocus': true } : {})}
-        onClick={() => model.onContinueAs(side)}
+        onClick={() => onContinueAs?.(side)}
       >
         {t(choice === 'link-side-to-move' ? 'link_as_mover' : 'link_as_other')}
       </button>
     );
     actions = (
       <>
-        {asButton(model.sideToMove, 'link-side-to-move')}
-        {asButton(other, 'link-other-side')}
+        {onContinueAs && asButton(model.sideToMove, 'link-side-to-move')}
+        {onContinueAs && asButton(other, 'link-other-side')}
         <button type="button" className="ml-btn" data-choice="link-new" onClick={model.onNew}>
           {t('link_new')}
         </button>

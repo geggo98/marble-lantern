@@ -370,3 +370,65 @@ describe('the board size (4 or 5 rows) through the dialog and links', () => {
     expect(nav.hash).not.toContain('t=');
   });
 });
+
+// Criterion 21 and Part E of docs/plans/2026-12-14-online-help-and-three-players.spec.md: "An address with `p=3` and without `s` opens
+// "Continue this game?", like a two-player link without `h`", and the failure-mode row "A page with a game of three reloads: the board
+// returns from `#g=…&p=3` with "Continue this game?"". The dialog has no component for three players yet (P6: step control, "Challenge a
+// contact"); what the spec fixes now is that the dialog opens, that it is not the broken-link dialog, that nothing starts before an answer,
+// and that no answer starts a game of two players on the position of a game of three.
+// Contribution: `continuesAtOnce`/`decideContinuation` for three players without seats, `setupFromLink` fallback, and the link dialog
+// without the two-player buttons.
+describe('a three-player link without seats', () => {
+  const choice = (name: string): HTMLElement | null => q(`[data-choice="${name}"]`);
+
+  it('opens "Continue this game?" and starts nothing before an answer', async () => {
+    const nav = new FakeNavigation(`#g=v1.${encodeMoves(legalGame(3, THREE))}&p=3`);
+    await mount(nav);
+    const d = dialog()!;
+    expect(d.textContent).toContain('Continue this game?');
+    expect(d.textContent).not.toContain('do not make a valid game');
+    expect(d.textContent).toContain('ply 3 of 300'); // the move limit of three players on 4 rows
+    await until(() => q('.ml-engine__head') !== null && !q('.ml-loading'), 'engine ready behind the dialog');
+    expect(plies()).toBe(0);
+    expect(nav.pushes).toEqual([]);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('offers no "side on move" button of a two-player game, only "Start a new game"', async () => {
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves(legalGame(3, THREE))}&p=3`));
+    expect(choice('link-side-to-move')).toBeNull();
+    expect(choice('link-other-side')).toBeNull();
+    expect(choice('link-new')).not.toBeNull();
+    expect(dialog()!.textContent).not.toContain('The engine plays the other side.'); // the hint belongs to those two buttons
+  });
+
+  it('a two-player link keeps the two buttons and their hint (the contrast to the case above)', async () => {
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves(legalGame(3, { jump: 'adjacent', players: 2 }))}`));
+    expect(choice('link-side-to-move')).not.toBeNull();
+    expect(choice('link-other-side')).not.toBeNull();
+    expect(dialog()!.textContent).toContain('The engine plays the other side.');
+  });
+
+  it('names the variant of the link: 5 rows and its move limit', async () => {
+    const variant: Variant = { jump: 'long', players: 3, camps: 'open', rows: 5 };
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves(legalGame(2, variant))}&j=long&p=3&c=open&t=5`));
+    expect(dialog()!.textContent).toContain('ply 2 of 375');
+    expect(q('[data-testid="link-rows"]')?.textContent).toContain('5');
+  });
+
+  it('"Start a new game" leads to the start question', async () => {
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves(legalGame(3, THREE))}&p=3`));
+    await click(choice('link-new')!);
+    expect(dialog()!.textContent).toContain('Do you want to begin?');
+  });
+
+  it('a link with illegal moves and no seats is a broken link, as with seats', async () => {
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves([1 | (2 << 8), 3 | (4 << 8)])}&p=3`));
+    await until(() => (dialog()?.textContent ?? '').includes('do not make a valid game'), 'broken link');
+  });
+
+  it('a link that names its seats still opens no dialog (unchanged)', async () => {
+    await mount(new FakeNavigation(`#g=v1.${encodeMoves(legalGame(3, THREE))}&p=3&s=hhe`));
+    expect(dialog()).toBeNull();
+  });
+});

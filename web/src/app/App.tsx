@@ -19,6 +19,7 @@ import { controllerSeats, humanSeatOf, humanSideOf, humanVsEngine, isDemo, level
 import { DEFAULT_VARIANT, campsOf, rankingOf, rowsOf, variantKey, withRanking, withRows } from '../game/variant';
 import type { Player } from '../game/variant';
 import { loadChoice, saveChoice, setupOfChoice } from './start-choice';
+import { decideContinuation } from '../game/continuation';
 import { isVariantLink, setupFromLink, snapshotOf, snapshotOfLink, urlSnapshotOf } from './link-setup';
 import type { GameSetup } from '../game/setup';
 import { isNetEngine } from '../engines/engine';
@@ -121,8 +122,8 @@ function whenIdle(game: GameController): Promise<void> {
   });
 }
 
-/** A link for three players names its seats, so it needs no dialog: the app continues it at once. */
-const continuesAtOnce = (link: GameLink): boolean => (link.variant?.players ?? 2) === 3;
+/** A link for three players that names its seats needs no dialog: the app continues it at once. Without `s` it opens "Continue this game?" (spec "Part E", criterion 21). */
+const continuesAtOnce = (link: GameLink): boolean => decideContinuation(link, { online: false }).opens === 'at-once';
 
 export function App({ manifestLoader, benchRunner = null, navigation, ledgerStore, initialSetup, netSelection, pwa }: AppProps): React.JSX.Element {
   const nav = useMemo(() => navigation ?? browserNavigation(), [navigation]);
@@ -546,7 +547,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       net: netStore,
       sideToMove: sideToMove(link.moves.length),
       preferred: link.humanSide,
-      onContinueAs: (side) => startGame(side, link.moves, link.level, variantOfLink(link)),
+      // the two buttons against the engine are for two players; a link of three players has none until P6 builds its dialog
+      ...(variantOfLink(link).players === 2 ? { onContinueAs: (side: Side) => startGame(side, link.moves, link.level, variantOfLink(link)) } : {}),
       onNew: () => {
         // the linked game stays reachable with Back: its entry becomes an entry of this page
         const landing = snapshotOfLink(link, { humanSide: lastHuman.current, level: levelRef.current });
