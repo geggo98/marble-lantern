@@ -27,7 +27,14 @@ import type { EngineId } from '../engines/engine';
 import type { Sims } from '../engines/warnings';
 import type { EnginesManifest } from '../engines/registry';
 import { Footer, Header } from '../ui/Chrome';
-import type { Screen } from '../ui/Chrome';
+import type { HeaderShell, Screen } from '../ui/Chrome';
+import { FooterPrivacyLink } from '../online-shell/FooterPrivacyLink';
+import { OnlineChip } from '../online-shell/OnlineChip';
+import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
+import { OnlineTab } from '../online-shell/OnlineTab';
+import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
+import { parseOnlineRoute } from '../online-shell/routes';
+import type { OnlineRoute } from '../online-shell/routes';
 import { hrefForAbout } from '../ui/Chrome';
 import type { AboutRoute } from '../about/routes';
 import { DEFAULT_LEVEL, NODE_LEVELS } from '../ui/Panels';
@@ -79,7 +86,13 @@ interface Plan {
   moves?: readonly number[];
 }
 
+/** The online route of an address, only in a build with a valid signal URL (an offline build treats `#/online` as any unknown address: the play screen). */
+function onlineRouteFromHash(hash: string): OnlineRoute | null {
+  return __ML_SIGNAL__ ? parseOnlineRoute(hash) : null;
+}
+
 function screenFromHash(hash: string): Screen {
+  if (onlineRouteFromHash(hash)) return 'online';
   const parsed = parseHash(hash);
   return parsed.kind === 'screen' ? parsed.screen : 'play';
 }
@@ -128,6 +141,7 @@ const continuesAtOnce = (link: GameLink): boolean => decideContinuation(link, { 
 export function App({ manifestLoader, benchRunner = null, navigation, ledgerStore, initialSetup, netSelection, pwa }: AppProps): React.JSX.Element {
   const nav = useMemo(() => navigation ?? browserNavigation(), [navigation]);
   const [screen, setScreen] = useState<Screen>(() => screenFromHash(nav.hash));
+  const [onlineRoute, setOnlineRoute] = useState<OnlineRoute | null>(() => onlineRouteFromHash(nav.hash));
   const [about, setAboutState] = useState<AboutRoute>(() => aboutFromHash(nav.hash));
   const setAbout = (next: AboutRoute): void => setAboutState((current) => (sameAbout(current, next) ? current : next));
   /** A jump in the "On this page" list: the entry is replaced, so that Back leaves the topic instead of stepping through its sections. */
@@ -258,9 +272,11 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const onNav = (event: NavEvent): void => {
     const parsed = parseHash(event.hash);
     if (parsed.kind === 'screen') {
-      setScreen(parsed.screen);
+      const target = screenFromHash(event.hash);
+      setScreen(target);
+      setOnlineRoute(onlineRouteFromHash(event.hash));
       setAbout(aboutFromHash(event.hash));
-      if (parsed.screen === 'play'&& flowRef.current.kind === 'playing' && !isDemo(setupRef.current)) {
+      if (target === 'play' && flowRef.current.kind === 'playing' && !isDemo(setupRef.current)) {
         nav.replace(formatGameFragment(snapshot())); // the way back from another screen: the address shows the game again
       }
       return;
@@ -290,6 +306,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   useEffect(() => {
     const onHash = (): void => {
       setScreen(screenFromHash(nav.hash));
+      setOnlineRoute(onlineRouteFromHash(nav.hash));
       setAbout(aboutFromHash(nav.hash));
     };
     window.addEventListener('hashchange', onHash);
@@ -429,6 +446,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const playing = flow.kind === 'playing';
 
   const model: PlayModel = {
+    ...(__ML_SIGNAL__ ? { privacyRow: <PrivacyMenuRow /> } : {}),
     game,
     session,
     netSelection: netStore,
@@ -563,15 +581,20 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const showDialog = screen === 'play' && dialogModel !== null;
 
   const online = __ONLINE__;
+  // The online mode's own parts of the page: only a build with a valid signal URL has them (the constant makes the rest dead code in every other build).
+  const shell: HeaderShell | undefined = __ML_SIGNAL__
+    ? { chip: <OnlineChip />, tab: <OnlineTab current={screen === 'online' && (onlineRoute === 'lobby' || onlineRoute === 'games')} /> }
+    : undefined;
   return (
     <>
       <div className="ml-app" data-screen={screen} {...(showDialog ? { inert: true } : {})}>
         <Sprite />
-        <Header screen={screen} online={online} />
+        <Header screen={screen} online={online} shell={shell} />
+        {screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} />}
         {screen === 'play' && <PlayScreen model={model} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} />}
-        <Footer />
+        <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : undefined} />
         <UpdateNotice {...(pwa ? { pwa } : {})} />
       </div>
       {showDialog && dialogModel && <StartDialog model={dialogModel} onCancel={started.current ? keepGame : undefined} />}

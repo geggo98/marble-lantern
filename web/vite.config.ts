@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 import { pwaPlugin } from './tooling/pwa-plugin.ts'; // with extension: Vite's native config loader needs it
 import { buildPolicy, inlineScriptHashes, insertPolicyMeta } from './tooling/csp.ts';
 import { privacyValuesPlugin } from './tooling/privacy-values.ts';
-import { isValidSignalUrl } from './src/online/gate.ts'; // the same rule as the gate: a signal-URL build has a valid URL
+import { isValidSignalUrl } from './src/online/signal-url.ts'; // the same rule as the gate: a signal-URL build has a valid URL
 
 /**
  * The invite page of the online mode is built only when the build has a signal URL (docs/plans/2026-12-08-online-contacts.spec.md, "Join page"; ADR 0006,

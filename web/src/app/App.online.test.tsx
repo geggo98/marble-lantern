@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+// The shell of the online mode inside the app (UI spec, "Online parts inside eager components" and flows 1 and 9; criteria 1, 11 (DOM part), 56 and 84 (`privacyRow`)).
+// Oracle: criterion 11: "An offline build has no tab 'Online'"; criterion 1: "the chip says 'Offline'"; criterion 56: layer 3 opens from the footer; state 9.1: the menu row "Online privacy"
+// in every page of a signal-URL build; "With every optional prop absent ... render as before P6". The local tier is replaced by a double that records when it loads.
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearEngines, registerEngine } from '../engines/registry';
+import { App } from './App';
+import { registerFakeEngine } from './dev-fake';
+import { FakeNavigation } from './fake-navigation';
+
+vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
+const loaded = vi.hoisted(() => ({ routes: [] as string[] }));
+vi.mock('../online/ui/local-entry', () => {
+  return { OnlineScreens: ({ route }: { route: string }) => (loaded.routes.push(route), <div data-testid="online-screens" data-route={route} /> ) };
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let host: HTMLElement;
+let root: Root;
+const q = <T extends Element = HTMLElement>(s: string): T | null => host.querySelector<T>(s);
+
+async function open(hash: string): Promise<FakeNavigation> {
+  const navigation = new FakeNavigation(hash);
+  await act(async () => {
+    root.render(<App navigation={navigation} manifestLoader={async () => ({ v: 1, version: 't', engines: {} })} />);
+  });
+  await act(async () => new Promise((r) => setTimeout(r, 20)));
+  return navigation;
+}
+
+beforeEach(() => {
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduced'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+  localStorage.setItem('ml.start-choice', '{"v":3,"rows":4}');
+  clearEngines();
+  registerFakeEngine(0);
+  registerEngine({ id: 'java-wasmgc', labelKey: 'engine.javaWasmGc', runtime: 'wasm-gc', language: 'Java', isAvailable: () => false, create: () => { throw new Error('unavailable'); } });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  loaded.routes = [];
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('an offline build (__ML_SIGNAL__ is false; criterion 11, DOM part)', () => {
+  it('has no tab "Online", no chip, no footer link to layer 3 and no menu row; the page looks as before P6', async () => {
+    await open('#/play');
+    expect(q('a[href="#/online"]')).toBeNull();
+    expect(q('.ml-ol-chip')).toBeNull();
+    expect(q('a[href="#/privacy-notice"]')).toBeNull();
+    expect(q('a[href="#/online/privacy"]')).toBeNull();
+    expect(q('.ml-badge')?.textContent).toBe('offline'); // the old badge of the static build
+    expect([...host.querySelectorAll('.ml-nav__link')].map((a) => a.textContent)).toEqual(['Play', 'Benchmark', 'About']);
+  });
+  it('treats #/online as an unknown address: the play screen, and the local tier never loads', async () => {
+    await open('#/online');
+    expect(q('[data-testid="online-screens"]')).toBeNull();
+    expect(loaded.routes).toEqual([]); // no online screen was ever rendered
+    expect(q('.ml-play')).not.toBeNull();
+  });
+});
+
+describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
+  beforeEach(() => vi.stubGlobal('__ML_SIGNAL__', true));
+
+  it('shows the chip "Offline" in place of the old badge, the tab "Online" between Play and Benchmark, and the footer link; nothing of the online mode loads at start (criterion 1)', async () => {
+    await open('#/play');
+    expect(q('.ml-ol-chip')?.textContent).toBe('Offline');
+    expect(q('.ml-header .ml-badge:not(.ml-ol-chip)')).toBeNull(); // the chip replaces the badge (open question 4, recommendation)
+    expect([...host.querySelectorAll('.ml-nav__link')].map((a) => a.textContent)).toEqual(['Play', 'Online', 'Benchmark', 'About']);
+    expect(q('.ml-footer a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice');
+    expect(loaded.routes).toEqual([]); // no online screen was ever rendered
+  });
+  it('shows the row "Online privacy" in the side column of the play screen (state 9.1)', async () => {
+    await open('#/play');
+    expect(q('.ml-play__side a[href="#/online/privacy"]')?.textContent).toBe('Online privacy');
+  });
+  it.each([
+    ['#/online', 'lobby'],
+    ['#/online/privacy', 'privacy'],
+    ['#/online/games', 'games'],
+    ['#/privacy-notice', 'notice'],
+  ])('%s opens the online screens with the route %s; the local tier loads then', async (hash, route) => {
+    await open(hash);
+    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')?.getAttribute('data-route')).toBe(route));
+    expect(loaded.routes.length).toBeGreaterThan(0);
+    expect(q('.ml-play')).toBeNull();
+  });
+  it('the tab is current on #/online and not on the play screen', async () => {
+    await open('#/online');
+    expect(q('.ml-nav__link[href="#/online"]')?.getAttribute('aria-current')).toBe('page');
+    expect(q('.ml-nav__link[href="#/play"]')?.getAttribute('aria-current')).toBeNull();
+  });
+  it('a click on the tab changes the route without a reload, and a click on the brand returns to the play screen', async () => {
+    const nav = await open('#/play');
+    expect(q('[data-testid="online-screens"]')).toBeNull();
+    nav.entries[nav.index]!.hash = '#/online';
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')));
+    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
+    nav.entries[nav.index]!.hash = '#/play';
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')));
+    expect(q('[data-testid="online-screens"]')).toBeNull();
+  });
+});

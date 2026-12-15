@@ -60,6 +60,8 @@ import { InstallEntry } from '../ui/PwaUi';
 import type { PwaPort } from '../pwa/pwa';
 
 export interface PlayModel {
+  /** The row "Online privacy" of the online mode (a signal-URL build only); it stands in the menu and in the side column. Absent offline: the screen is as before. */
+  privacyRow?: React.ReactNode;
   game: GameController;
   session: EngineSession;
   /** The selection of the net engines (model, simulations) with its state hook useNetSelection; the model picker of the next UI step binds to it. */
@@ -593,6 +595,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
           {notice}
           {controls('all')}
           {cards}
+          {model.privacyRow}
         </div>
       ) : (
         <ActionBar
@@ -611,6 +614,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
         <Menu id="ml-menu" onClose={() => setMenu(false)} inert={sheet} returnFocusTo={menuButton}>
           {controls('secondary')}
           {cards}
+          {model.privacyRow}
           <div className="ml-menu__foot">
             <ThemeSwitch />
             <LanguageToggle inDialog />

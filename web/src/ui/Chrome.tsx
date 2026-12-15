@@ -1,5 +1,5 @@
 // App frame: header (brand, navigation, mode badge, language switch) and footer (note, source link, theme switch).
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LanguageToggle } from './LanguageToggle';
 import { Icon } from './primitives';
 import type { IconName } from './primitives';
@@ -8,7 +8,7 @@ import type { UiKey } from './texts';
 import type { AboutTopic } from '../about/routes';
 import './start-dialog.css';
 
-export type Screen = 'play' | 'bench' | 'about';
+export type Screen = 'play' | 'bench' | 'about' | 'online';
 
 const NAV: { screen: Screen; key: UiKey }[] = [
   { screen: 'play', key: 'nav_play' },
@@ -26,7 +26,13 @@ export function hrefForAbout(topic?: AboutTopic, section?: string): string {
   return section === undefined ? `#/about/${topic}` : `#/about/${topic}/${section}`;
 }
 
-export function Header({ screen, online }: { screen: Screen; online: boolean }): React.JSX.Element {
+/** The parts of the online mode that stand in the header (a signal-URL build only): the chip in place of the badge, and the tab after "Play". */
+export interface HeaderShell {
+  chip: React.ReactNode;
+  tab: React.ReactNode;
+}
+
+export function Header({ screen, online, shell }: { screen: Screen; online: boolean; shell?: HeaderShell | undefined }): React.JSX.Element {
   const { t, language } = useT();
   const base = import.meta.env.BASE_URL;
   return (
@@ -37,21 +43,27 @@ export function Header({ screen, online }: { screen: Screen; online: boolean }):
       </a>
       <nav className="ml-nav" aria-label={t('nav_label')}>
         {NAV.map((item) => (
-          <a
-            key={item.screen}
-            className="ml-nav__link"
-            href={hrefFor(item.screen)}
-            {...(screen === item.screen ? { 'aria-current': 'page' as const } : {})}
-          >
-            {t(item.key)}
-          </a>
+          <Fragment key={item.screen}>
+            <a
+              className="ml-nav__link"
+              href={hrefFor(item.screen)}
+              {...(screen === item.screen ? { 'aria-current': 'page' as const } : {})}
+            >
+              {t(item.key)}
+            </a>
+            {item.screen === 'play' && shell?.tab}
+          </Fragment>
         ))}
       </nav>
       <div className="ml-header__tools">
-        <span className={online ? 'ml-badge ml-badge--online' : 'ml-badge'}>
-          <Icon name={online ? 'online' : 'offline'} />
-          <span className="ml-badge__text">{online ? t('mode.online') : t('mode.offline')}</span>
-        </span>
+        {shell ? (
+          shell.chip
+        ) : (
+          <span className={online ? 'ml-badge ml-badge--online' : 'ml-badge'}>
+            <Icon name={online ? 'online' : 'offline'} />
+            <span className="ml-badge__text">{online ? t('mode.online') : t('mode.offline')}</span>
+          </span>
+        )}
         <LanguageToggle />
       </div>
     </header>
@@ -131,12 +143,13 @@ export function ThemeSwitch(): React.JSX.Element {
   );
 }
 
-export function Footer(): React.JSX.Element {
+export function Footer({ privacyLink }: { privacyLink?: React.ReactNode } = {}): React.JSX.Element {
   const { t } = useT();
   return (
     <footer className="ml-footer">
       <span>
         {t('footer_note')} · <a href={REPO_URL} rel="noreferrer">{t('source_code')}</a>
+        {privacyLink && <> · {privacyLink}</>}
       </span>
       <ThemeSwitch />
     </footer>
