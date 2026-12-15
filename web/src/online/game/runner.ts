@@ -1634,7 +1634,9 @@ export class Runner {
     const run = g.chain.then(() => this.#handle(g, s, body));
     g.chain = run.then(() => undefined, () => undefined).then(() => {
       g.queued--;
-      this.#kickAi(g); // a check of the AI seat that found a message waiting is made again when the last one is handled
+      // after every handled message, and so after the ACK that settles a link and after the ACK of a move of the peer: the AI seat may be on turn now, or a
+      // check that found a message waiting is made again
+      this.#kickAi(g);
     });
   }
 
@@ -1769,7 +1771,6 @@ export class Runner {
         this.#untimer(g, 'sync');
         this.#queueHelp(g);
         this.#emit();
-        this.#kickAi(g); // the link plays: the AI seat may be on turn
         return;
       case 'confirmed':
         g.ackQ.shift();
@@ -1812,7 +1813,6 @@ export class Runner {
     await this.#send(g, s, { type: 'ack', n: c.state.history.length });
     if (this.#boardOver()) await this.#finishBoard(g);
     this.#emit();
-    this.#kickAi(g); // after the ACK of the move: the AI seat may be on turn now
   }
 
   // ---- HELP (spec, "When HELP and the levels travel") ----

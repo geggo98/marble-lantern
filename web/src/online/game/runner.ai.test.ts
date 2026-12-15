@@ -509,6 +509,24 @@ describe('RESIGN and LEAVE in a game with an AI seat (criterion 22)', () => {
     expect(over(s.a)).toMatchObject({ reason: 'opponent-left', by: 2 });
   });
 
+  it('with two players the range stays L - 1 to L: a RESIGN at L - 2 is REJECT protocol, one at L - 1 is accepted', async () => {
+    const play = async (): Promise<Scripted> => {
+      const s = await startScripted(0);
+      await s.a.games.playLocal(firstLegal(s.a)); // ply 0
+      await s.send({ type: 'ack', n: 1 });
+      await s.send({ type: 'move', ply: 1, move: s.a.controller.state.legal[0]!, help: 0 });
+      await s.a.games.playLocal(firstLegal(s.a)); // ply 2: L = 3
+      await s.clock.advance(5);
+      return s;
+    };
+    const s = await play();
+    await s.send({ type: 'resign', ply: 1 });
+    expect(over(s.a)).toMatchObject({ reason: 'desync', detail: 'protocol' });
+    const t = await play();
+    await t.send({ type: 'resign', ply: 2 });
+    expect(over(t.a)).toMatchObject({ reason: 'opponent-resigned', by: 1 });
+  });
+
   it('a RESIGN at L - 3 is REJECT protocol; at L + 1 too', async () => {
     const s = await fiveUp();
     await s.send({ type: 'resign', ply: 2 });
