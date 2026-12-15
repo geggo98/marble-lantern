@@ -439,7 +439,8 @@ export class MeshGame {
       this.#fromEnd = false;
       if (merged !== 'ok' || this.#gone()) return;
       if (e.kind === 'finished') {
-        if (this.#boardOver()) return this.#finishBoard(false);
+        // "END to all": the END goes on to the other co-player with the kind and the `by` that it came with, so that every side reaches `over` without a session to the sender
+        if (this.#boardOver()) return this.#endGame({ reason: 'board', end: { kind: 'finished', by: e.by, to: this.#links.filter((x) => x !== l).map((x) => x.seat) }, controller: null });
         return this.#endGame({ reason: 'desync', detail: 'rules', cause: 'rules', by: null, controller: { kind: 'stopped' } });
       }
       this.#coPlayerEnded(l, e.kind, e.by);
@@ -947,7 +948,7 @@ export class MeshGame {
     l.mergedLen = this.#levels.length; // counted before a held MOVE that the merge releases (finding F9)
     await this.#send(l, s, { type: 'ack', n: l.mergedLen });
     await this.#releaseHeld();
-    if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+    if (this.#boardOver() && this.phase === 'started') await this.#finishBoard();
   }
 
   /**
@@ -1132,7 +1133,7 @@ export class MeshGame {
       for (const l of this.#links) await this.#sendOwnMove(l, ply, move, level);
       for (const l of this.#links) this.#queueHelp(l); // the level in force may have fallen back with the move
       // no held MOVE can wait here: a MOVE is held only while the seat of the next ply is the third side's, and this side's seat was on turn
-      if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+      if (this.#boardOver() && this.phase === 'started') await this.#finishBoard();
       this.#env.emit();
     });
   }
@@ -1167,7 +1168,7 @@ export class MeshGame {
       case 'apply':
         if ((await this.#applyRemote(l, s, m.move, m.help)) === 'ok') {
           await this.#releaseHeld();
-          if (this.#boardOver() && this.phase === 'started') await this.#finishBoard(true);
+          if (this.#boardOver() && this.phase === 'started') await this.#finishBoard();
           this.#env.emit();
         }
     }
@@ -1215,9 +1216,9 @@ export class MeshGame {
     }
   }
 
-  /** The board reports an outcome: END `finished` to both co-players (also after a final MOVE or its ACK); `sendEnd` false when a co-player told us. */
-  #finishBoard(sendEnd: boolean): Promise<void> {
-    return this.#endGame({ reason: 'board', ...(sendEnd ? { end: { kind: 'finished' as const, by: NO_SEAT, to: this.#links.map((x) => x.seat) } } : {}), controller: null });
+  /** The board reports an outcome after a MOVE of this side or a co-player's MOVE: END `finished` to both co-players (also after a final MOVE or its ACK). */
+  #finishBoard(): Promise<void> {
+    return this.#endGame({ reason: 'board', end: { kind: 'finished', by: NO_SEAT, to: this.#links.map((x) => x.seat) }, controller: null });
   }
 
   // ---- the controller ----

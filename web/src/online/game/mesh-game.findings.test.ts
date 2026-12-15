@@ -11,7 +11,8 @@
  * a `room.open` slot at the moment of the check.
  */
 import { describe, expect, it } from 'vitest';
-import { encodeMessage, parseMessage } from './codec';
+import { SIGNAL_TYPE, encodeMessage, parseMessage } from './codec';
+import { moveLimit } from '../../game/variant';
 import { ID, endOf, historyOf, makeMeshRig, messagesOf, signalsToOf, startMeshGame } from './testing/mesh-fakes';
 import type { MeshLink, MeshRig, MeshSide, Name } from './testing/mesh-fakes';
 import { settle } from './testing/fakes';
@@ -163,4 +164,34 @@ describe('finding 2: a link waits until its session is open (spec, "Phases and t
     await expect(r.a.games.playLocal(r.a.controller.state.legal[0]!)).rejects.toThrow();
     expect(historyOf(r.a)).toEqual([]);
   });
+});
+
+describe('finding 3: a side that receives END `finished` for a live game relays it once, unchanged ("END to all")', () => {
+  it('C finishes the board; its MOVE and its END reach A only; A ends as `board` and relays END `finished` with `by` 0xFF to B, which ends as `board` with the same outcome', async () => {
+    const r = await makeMeshRig();
+    const variant = { jump: 'adjacent', players: 3, rows: 4, camps: 'closed' } as never;
+    const limit = moveLimit({ jump: 'adjacent', players: 3, rows: 4, camps: 'closed', ranking: 'first' } as never);
+    // a continued game one ply before the move limit: the seat of ply limit - 1 is on turn (C, seat 2), and its move ends the game
+    const start: number[] = [];
+    while (start.length < limit - 1) start.push((await r.a.engine.legalMoves(start, variant))[0]!);
+    await startMeshGame(r, { start });
+    expect(view(r.c)).toMatchObject({ phase: 'playing', turn: 'local' });
+    endOf(r, 'C', 'A').lose = true; // C's MOVE and ACKs never reach A or B, so each learns the end from an END
+    endOf(r, 'C', 'B').lose = true;
+    const deliver = r.b.online.deliver.bind(r.b.online);
+    r.b.online.deliver = (from, m) => {
+      if (from === 'C' && m.type === SIGNAL_TYPE.end) return; // C's END does not reach B
+      deliver(from, m);
+    };
+    await r.c.games.playLocal(r.c.controller.state.legal[0]!);
+    await settle();
+    for (const s of [r.a, r.b, r.c]) expect(view(s), s.name).toMatchObject({ phase: 'over', reason: 'board' });
+    expect(historyOf(r.b)).toHaveLength(limit);
+    expect(r.b.controller.state.outcome).not.toBeNull();
+    expect(r.b.controller.state.outcome).toEqual(r.c.controller.state.outcome);
+    // A relays the END to the other co-player, with the kind and the `by` that it received, and sends none back to C
+    expect(signalsToOf(r.a, 'B', 'end').map((e) => (e.type === 'end' ? [e.kind, e.by, e.moves.length] : null))).toEqual([['finished', 0xff, limit]]);
+    expect(signalsToOf(r.a, 'C', 'end')).toEqual([]);
+    expect(signalsToOf(r.b, 'A', 'end')).toEqual([]);
+  }, 60_000);
 });
