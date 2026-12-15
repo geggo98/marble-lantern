@@ -12,11 +12,19 @@ import { encodeMessage, encodeSignal, parseMessage, parseSignal } from '../codec
 import { createOnlineGames } from '../index';
 import type { OnlineGames } from '../index';
 import type { Ids } from '../ids';
-import type { AppSignal, GameMessage, LevelCode, OnlineVariant, Seat, StoredLevel } from '../types';
+import type { AppSignal, GameMessage, LevelCode, OnlineVariant, Seat, SeatChoice, StoredLevel } from '../types';
 import { FakeClock, FakeOnline, MemoryStore, pairOnline, settle } from './fakes';
 import type { Link } from './fakes';
 
 export const CLOSED4: OnlineVariant = { jump: 'adjacent', rows: 4, camps: 'closed' };
+
+/** The seats of a game of two that this side hosts at `hostSeat` against the contact `peer` (spec, "Phases and the view for three": `challenge({ variant, seats, start })`). */
+export const twoSeats = (peer: string, hostSeat: 0 | 1): SeatChoice[] => (hostSeat === 0 ? [{ kind: 'me' }, { kind: 'contact', contactId: peer }] : [{ kind: 'contact', contactId: peer }, { kind: 'me' }]);
+
+/** The seats of a game of three with the AI that this side hosts at `hostSeat`, the contact `peer` on `guestSeat` and the AI on the third seat. */
+export function aiSeats(peer: string, hostSeat: Seat, guestSeat: Seat, strength = 2): SeatChoice[] {
+  return [0, 1, 2].map((i): SeatChoice => (i === hostSeat ? { kind: 'me' } : i === guestSeat ? { kind: 'contact', contactId: peer } : { kind: 'ai', strength }));
+}
 
 export async function makeController(): Promise<{ controller: GameController; engine: WorkerEngine }> {
   const core = new FakeEngineCore(7);
@@ -54,6 +62,7 @@ export interface Side {
   ids: ReturnType<typeof seqIds>;
   ensureVariant: ReturnType<typeof vi.fn<(v: Variant) => Promise<boolean>>>;
   checkPosition: ReturnType<typeof vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>>;
+  chooseMove: ReturnType<typeof vi.fn<(v: Variant, history: readonly number[], strength: number) => Promise<number>>>;
   /** The contact ID under which this side knows the other. */
   peer: string;
   views: ReturnType<OnlineGames['view']>[];
@@ -67,8 +76,10 @@ export async function makeSide(label: 'A' | 'B', online: FakeOnline, store: Memo
   const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
   const checkPosition = vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>(async () => 'playable');
   const ids = seqIds(seed);
-  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, clock, ids, estimate: null });
-  const side: Side = { label, online, store, controller, engine, games, ids, ensureVariant, checkPosition, peer: online.peerId, views: [] };
+  // the AI of a game that this side hosts: the first legal move of the position (the rules come from the engine, as for every other call)
+  const chooseMove = vi.fn<(v: Variant, history: readonly number[], strength: number) => Promise<number>>(async (v, history) => (await engine.legalMoves(history, v))[0]!);
+  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null });
+  const side: Side = { label, online, store, controller, engine, games, ids, ensureVariant, checkPosition, chooseMove, peer: online.peerId, views: [] };
   games.subscribe((v) => side.views.push(v));
   return side;
 }
@@ -91,7 +102,7 @@ export async function makeRig(): Promise<Rig> {
 
 /** A challenges B, B accepts, the first session opens and both sides sync: both reach `playing`. */
 export async function startGame(r: Rig, hostSeat: 0 | 1 = 0, variant: OnlineVariant = CLOSED4, start: readonly number[] = []): Promise<void> {
-  expect_(await r.a.games.challenge(r.a.peer, { variant, hostSeat, start })).toBe('sent');
+  expect_(await r.a.games.challenge({ variant, seats: twoSeats(r.a.peer, hostSeat), start })).toBe('sent');
   await settle();
   await r.b.games.answer(r.b.peer, true);
   await r.clock.advance(2_500); // past the 2,000 ms between two attempts
@@ -168,7 +179,7 @@ export async function startScripted(hostSeat: 0 | 1 = 0, handshake = true): Prom
   onB.expectAll = true;
   const storeA = new MemoryStore(FP_A, [{ id: onA.peerId, fp: FP_B }]);
   const a = await makeSide('A', onA, storeA, clock, 1);
-  expect_(await a.games.challenge(a.peer, { variant: CLOSED4, hostSeat, start: [] })).toBe('sent');
+  expect_(await a.games.challenge({ variant: CLOSED4, seats: twoSeats(a.peer, hostSeat), start: [] })).toBe('sent');
   await settle();
   const gameId = (sentSignals(a)[0] as { gameId: Uint8Array }).gameId;
   inject(a, { type: 'accept', gameId });

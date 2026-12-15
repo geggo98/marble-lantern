@@ -97,7 +97,11 @@ export interface OnlineGameRecord {
   contactId: string | null; // 43 characters while the contact exists; null after "Keep the games" or a reset of the identity
   label: string; // the contact's name at the last write, not empty
   role: 'host' | 'guest';
-  hostSeat: 0 | 1;
+  /** The player count: 2, or 3 with an AI seat (a game of three people ships with step 3). */
+  players: 2 | 3;
+  hostSeat: 0 | 1 | 2;
+  /** The AI seat of a game of three players and its strength (0 to 4); `null` in a game of two. Step 3 replaces it by the seats of the record (spec, "Storage for three players"). */
+  ai: { seat: 0 | 1 | 2; strength: number } | null;
   variant: OnlineVariant;
   kind: 'new' | 'continued';
   startPly: number; // 0 for a new game; 1 to moveLimit - 1 for a continued one
@@ -112,12 +116,12 @@ export interface OnlineGameRecord {
   updatedAt: number;
 }
 
-const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'hostSeat', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
+const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'players', 'hostSeat', 'ai', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
 const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error'];
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-/** `moveLimit` of a two-player game of this variant: 200 on 4 rows, 250 on 5. */
-export const gameMoveLimit = (v: OnlineVariant): number => (v.rows === 5 ? 250 : 200);
+/** `moveLimit` of a game of this variant with its player count: 200 or 250 for two players, 300 or 375 for three (web/src/game/variant.ts). */
+export const gameMoveLimit = (v: OnlineVariant, players: 2 | 3 = 2): number => (players === 3 ? (v.rows === 5 ? 375 : 300) : v.rows === 5 ? 250 : 200);
 
 /**
  * The moves of a stored text: canonical base64url, a whole number of 14-bit moves, at most `limit`, every cell 0 to 120, zero padding. Throws RangeError.
@@ -142,13 +146,27 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     if (v.contactId !== null && (typeof v.contactId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(v.contactId))) return null;
     if (typeof v.label !== 'string' || v.label.length === 0) return null;
     if (v.role !== 'host' && v.role !== 'guest') return null;
-    if (v.hostSeat !== 0 && v.hostSeat !== 1) return null;
+    if (v.players !== 2 && v.players !== 3) return null;
+    const players = v.players;
+    if (v.hostSeat !== 0 && v.hostSeat !== 1 && v.hostSeat !== 2) return null;
+    if (v.hostSeat >= players) return null;
+    // two players: no AI seat; three players: the AI seat, not the host's, with a strength of 0 to 4 (a game of three people is step 3)
+    let ai: OnlineGameRecord['ai'] = null;
+    if (players === 3) {
+      const a = v.ai as Record<string, unknown> | null;
+      if (typeof a !== 'object' || a === null || Object.keys(a).length !== 2) return null;
+      if (a.seat !== 0 && a.seat !== 1 && a.seat !== 2) return null;
+      if (a.seat === v.hostSeat || typeof a.strength !== 'number' || !Number.isInteger(a.strength) || a.strength < 0 || a.strength > 4) return null;
+      ai = { seat: a.seat, strength: a.strength };
+    } else if (v.ai !== null) {
+      return null;
+    }
     const vr = v.variant as Record<string, unknown> | null;
     if (typeof vr !== 'object' || vr === null || Object.keys(vr).length !== 3) return null;
     if ((vr.jump !== 'adjacent' && vr.jump !== 'long') || (vr.rows !== 4 && vr.rows !== 5)) return null;
     if (vr.camps !== 'closed' && vr.camps !== 'pass-through' && vr.camps !== 'open') return null;
     const variant: OnlineVariant = { jump: vr.jump, rows: vr.rows, camps: vr.camps };
-    const limit = gameMoveLimit(variant);
+    const limit = gameMoveLimit(variant, players);
     if (v.kind !== 'new' && v.kind !== 'continued') return null;
     if (typeof v.startPly !== 'number' || !Number.isInteger(v.startPly)) return null;
     if (v.kind === 'new' ? v.startPly !== 0 : v.startPly < 1 || v.startPly > limit - 1) return null;
@@ -172,7 +190,7 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     }
     if (!isTime(v.createdAt) || !isTime(v.updatedAt)) return null;
     return {
-      id: v.id, contactId: v.contactId, label: v.label, role: v.role, hostSeat: v.hostSeat, variant, kind: v.kind, startPly: v.startPly,
+      id: v.id, contactId: v.contactId, label: v.label, role: v.role, players, hostSeat: v.hostSeat, ai, variant, kind: v.kind, startPly: v.startPly,
       moves: v.moves, help: v.help, pendingHelp: v.pendingHelp, status: v.status, end, createdAt: v.createdAt, updatedAt: v.updatedAt,
     };
   } catch {

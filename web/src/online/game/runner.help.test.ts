@@ -13,7 +13,7 @@ import { gameAddress } from './index';
 import { parseMessage, parseSignal } from './codec';
 import { encodeLevels } from './levels';
 import { settle } from './testing/fakes';
-import { CLOSED4, challengeSig, firstLegal, inject, makeRig, makeSide, peerHello, sentOfType, startGame, startScripted } from './testing/rig';
+import { CLOSED4, challengeSig, firstLegal, inject, makeRig, makeSide, peerHello, sentOfType, startGame, startScripted, twoSeats } from './testing/rig';
 import type { Rig, Side } from './testing/rig';
 import type { GameMessage, GameView, StoredLevel } from './types';
 
@@ -73,7 +73,7 @@ describe('the level of a move (criteria 3 and 4)', () => {
 
   it('a level that changes while the challenge waits for its answer is the level at the start of the game', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     await r.a.games.setHelpLevel('ai'); // while A waits: no game has started
     await r.b.games.answer(r.b.peer, true);
@@ -188,7 +188,7 @@ describe('the level of a move (criteria 3 and 4)', () => {
   it('"Continue from here" before any game is loaded, or while the own challenge waits for its answer, puts nothing in force: the game that starts later has the guide level', async () => {
     const r = await makeRig();
     await r.a.games.continueFromHere(); // no game at all
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(gv(r.a)).toMatchObject({ phase: 'challenging' });
     await r.a.games.continueFromHere(); // a challenge is not a live game
@@ -312,7 +312,7 @@ describe('levels survive merges (criterion 45, the merge part)', () => {
 describe('HELP (criterion 7)', () => {
   it('right after the session opens, 5 level changes within 1,000 ms of the HELLO send one HELP with the last level, when the 1,000 ms are over', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     await r.b.games.answer(r.b.peer, true);
     await r.clock.advance(100);
@@ -435,7 +435,7 @@ describe('the level in HELLO and the badge (criterion 8)', () => {
   it('before the first HELLO the peer\'s level is null; after a drop and a new session the new HELLO replaces it, and lastKnown is true between the drop and that HELLO', async () => {
     const r = await makeRig();
     await r.b.games.setHelpLevel('targets');
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(gv(r.a)!.seats.find((x) => x.who === 'contact')).toMatchObject({ help: null, lastKnown: true });
     await r.b.games.answer(r.b.peer, true);
@@ -592,9 +592,11 @@ describe('the levels in END, the record and the view', () => {
   });
 });
 
-describe('a CHALLENGE for three players (criterion 17)', () => {
+// Criterion 17 said: before step 2 ships, a CHALLENGE with three players gets DECLINE `unsupported`. Step 2 ships the third seat that the AI plays; a person on
+// the third seat (a game of three people) stays `unsupported` until step 3 (spec, "Stages").
+describe('a CHALLENGE for three people (criterion 17; the third seat is a person)', () => {
   const three = (gameId: Uint8Array) => ({
-    type: 'challenge' as const, gameId, variant: CLOSED4, players: 3 as const, hostSeat: 0 as const, yourSeat: 1 as const, third: { kind: 'ai' as const, strength: 2 }, start: [],
+    type: 'challenge' as const, gameId, variant: CLOSED4, players: 3 as const, hostSeat: 0 as const, yourSeat: 1 as const, third: { kind: 'person' as const, fingerprint: new Uint8Array(32).fill(0xaa) }, start: [],
   });
   it('gets DECLINE unsupported and no prompt, no stored game, no need for the network', async () => {
     const r = await makeRig();
@@ -631,7 +633,7 @@ describe('a CHALLENGE for three players (criterion 17)', () => {
   });
   it('a CHALLENGE for two players goes out in the final layout: 60 bytes, players 2, third seat none', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 1, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 1), start: [] });
     await settle();
     const sig = r.a.online.sent[0]!;
     const parsed = parseSignal(sig.type, sig.payload);

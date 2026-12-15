@@ -6,7 +6,6 @@
  * Limits: P6 loads this module with a dynamic `import()` after the activation of the tab, creates the instance after `openOnline()`
  * returned `ready`, calls `reconnect()` and `resume()` only from a click handler and `shutdown()` before `leaveOnline()`.
  */
-import type { Side } from '../../game/board-state';
 import type { GameController } from '../../game/game';
 import { withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
@@ -17,16 +16,20 @@ import { defaultIds } from './ids.ts';
 import type { Ids } from './ids.ts';
 import { Runner } from './runner.ts';
 import type { RunnerStore } from './runner.ts';
-import type { OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant } from './types.ts';
+import type { OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant, Seat, SeatChoice } from './types.ts';
 
-export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameStorePort, OverReason, OverDetail, RelayLine, SeatView, DesyncCause, StoredLevel } from './types.ts';
+export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameStorePort, OverReason, OverDetail, RelayLine, SeatView, SeatChoice, Seat, DesyncCause, StoredLevel } from './types.ts';
 export type { HelpLevel } from '../../game/hints-policy';
 
 export interface OnlineGames {
   view(): OnlineGamesView;
   subscribe(listener: (v: OnlineGamesView) => void): () => void;
-  /** `start`: [] for a new game, the start position (1 to moveLimit - 1 moves) for a continued one. */
-  challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'>;
+  /**
+   * `seats`: one entry per seat, in seat order: exactly one `me`, one `{ kind: 'contact', contactId }`, and in a game of three the `{ kind: 'ai', strength }` (0 to 4) on the
+   * third seat. Two contacts make a game of three people (step 3): `unsupported`. `start`: [] for a new game, the start position (1 to moveLimit - 1 moves of the variant with
+   * its player count) for a continued one.
+   */
+  challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'>;
   /** Sends CANCEL `withdrawn`; the game ends as not-started, `cancelled`. */
   cancelChallenge(): void;
   answer(contactId: string, accept: boolean): Promise<void>;
@@ -72,7 +75,9 @@ export interface OnlineGames {
 export interface RestartOffer {
   contactId: string;
   variant: OnlineVariant;
-  hostSeat: Side;
+  hostSeat: Seat;
+  /** The seats of the new game, as `challenge` takes them: this side where it sat, the contact and the AI where they sat. */
+  seats: SeatChoice[];
   /** The moves of the start position: empty for a new game (k = 0), else the first k moves of this side's history. */
   start: number[];
   /** k: the common ply, or the length of this side's own history. */
@@ -89,6 +94,11 @@ export interface OnlineGamesDeps {
   ensureVariant(variant: Variant): Promise<boolean>;
   /** The app shell replays the moves with the engine under the variant (rule 13); it never touches the controller's game. */
   checkPosition(variant: Variant, moves: readonly number[]): Promise<'playable' | 'illegal' | 'finished'>;
+  /**
+   * The move of the AI seat of a game of three that this side hosts (spec, Part C): the engine of the session, at `strength` 0 to 4, plays the position after `history`
+   * under `variant`. It never touches the controller's game. Called only on the host, only when the AI seat is on turn; a rejection ends the game as `local-error`.
+   */
+  chooseMove(variant: Variant, history: readonly number[], strength: number): Promise<number>;
   clock?: Clock;
   /** `navigator.storage.estimate`; the default is the browser's where it exists. Pass `null` for none. */
   estimate?: (() => Promise<{ usage?: number; quota?: number }>) | null;
@@ -108,9 +118,11 @@ const browserEstimate = (): (() => Promise<{ usage?: number; quota?: number }>) 
   typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function' ? () => navigator.storage.estimate() : null;
 
 /** The address of a saved game: `#g=v1.<moves>` with the variant fields, nothing else (spec, "Retention of saved games", "The link of a saved game"). */
-export function gameAddress(record: Pick<OnlineGameRecord, 'moves' | 'variant'>): string {
+export function gameAddress(record: Pick<OnlineGameRecord, 'moves' | 'variant'> & { players?: 2 | 3 }): string {
   const { jump, rows, camps } = record.variant;
-  return formatOnlineFragment({ moves: decodeMoves(record.moves, rows === 5 ? 250 : 200), variant: withCamps(withRows({ jump, players: 2 }, rows), camps) });
+  const players = record.players ?? 2;
+  const limit = players === 3 ? (rows === 5 ? 375 : 300) : rows === 5 ? 250 : 200;
+  return formatOnlineFragment({ moves: decodeMoves(record.moves, limit), variant: withCamps(withRows({ jump, players }, rows), camps) });
 }
 
 /**
@@ -127,12 +139,12 @@ export async function sweepSavedGames(store: Pick<RunnerStore, 'sweepGames'>, de
 }
 
 export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGames> {
-  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, checkPosition: deps.checkPosition, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds, estimate: deps.estimate === undefined ? browserEstimate() : deps.estimate });
+  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, checkPosition: deps.checkPosition, chooseMove: deps.chooseMove, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds, estimate: deps.estimate === undefined ? browserEstimate() : deps.estimate });
   await runner.start();
   return {
     view: () => runner.view(),
     subscribe: (l) => runner.subscribe(l),
-    challenge: (c, o) => runner.challenge(c, o),
+    challenge: (o) => runner.challenge(o),
     cancelChallenge: () => runner.cancelChallenge(),
     answer: (c, a) => runner.answer(c, a),
     playLocal: (m) => runner.playLocal(m),
@@ -144,7 +156,7 @@ export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGa
     continueFromHere: () => runner.continueFromHere(),
     restartOffer: (from) => {
       const o = runner.restartOffer(from);
-      return o && { ...o, address: gameAddress({ moves: encodeMoves(o.start), variant: o.variant }) };
+      return o && { ...o, address: gameAddress({ moves: encodeMoves(o.start), variant: o.variant, players: o.seats.length as 2 | 3 }) };
     },
     resume: (g) => runner.resume(g),
     relayChoice: (c) => runner.relayChoice(c),

@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { encodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
 import { settle } from './testing/fakes';
-import { CLOSED4, challengeSig, firstLegal, inject, makeRig, peerHello, sentOfType, startGame, startScripted } from './testing/rig';
+import { CLOSED4, challengeSig, firstLegal, inject, makeRig, peerHello, sentOfType, startGame, startScripted, twoSeats } from './testing/rig';
 import type { Scripted, Side } from './testing/rig';
 import type { GameMessage, GameView, RejectCode } from './types';
 
@@ -231,7 +231,7 @@ describe('copies of the game-ending messages and of the app signals (criterion 4
 
   it('a copy of a CHALLENGE gives one prompt with an unchanged answerBy; the same game ID with another variant is dropped and the first stays', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     const first = r.b.games.view().incoming;
     expect(first).toHaveLength(1);
@@ -278,7 +278,7 @@ describe('copies of the game-ending messages and of the app signals (criterion 4
   it('a copy of START while its offer is awaited calls no second expectOffer; a START with another session ID does', async () => {
     const r = await makeRig();
     r.a.online.connect = () => new Promise(() => undefined); // the host\'s connect never gets through: the offer of the START is awaited, no session arrives
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     await r.b.games.answer(r.b.peer, true);
     await r.clock.advance(100);
@@ -412,7 +412,7 @@ describe('"Rebuild connection" (criterion 43)', () => {
     // starting after the first START: the session does not open; a click within 2,000 ms of the attempt waits for the floor and then makes the next one
     const r = await makeRig();
     r.a.online.autoOpen = false;
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     await r.b.games.answer(r.b.peer, true);
     await r.clock.advance(100);
@@ -426,7 +426,7 @@ describe('"Rebuild connection" (criterion 43)', () => {
 
   it('before the first START nothing happens: a challenge, and a guest that has accepted but heard no START', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     r.a.games.rebuild(); // only a challenge
     expect(r.a.online.connects).toHaveLength(0);
@@ -740,7 +740,7 @@ describe('the restart after a desync (criterion 47)', () => {
     const oldId = [...s.a.store.games.keys()][0]!;
     const before = structuredClone(s.a.store.games.get(oldId)!);
     const offer = s.a.games.restartOffer('common')!;
-    expect(await s.a.games.challenge(offer.contactId, { variant: offer.variant, hostSeat: offer.hostSeat, start: offer.start })).toBe('sent');
+    expect(await s.a.games.challenge({ variant: offer.variant, seats: offer.seats, start: offer.start })).toBe('sent');
     await settle();
     const sigs = sentOfType(s.a, 'challenge') as { gameId: Uint8Array; start: number[] }[];
     const sig = sigs.at(-1)!;
@@ -756,7 +756,7 @@ describe('the restart after a desync (criterion 47)', () => {
     await s.send({ type: 'reject', ply: 0, code: 'conflict' });
     const offer = s.a.games.restartOffer('common')!;
     expect(offer).toMatchObject({ ply: 0, start: [] });
-    expect(await s.a.games.challenge(offer.contactId, { variant: offer.variant, hostSeat: offer.hostSeat, start: offer.start })).toBe('sent');
+    expect(await s.a.games.challenge({ variant: offer.variant, seats: offer.seats, start: offer.start })).toBe('sent');
     expect(gv(s.a)).toMatchObject({ phase: 'challenging', kind: 'new', startPly: 0 });
   });
 });

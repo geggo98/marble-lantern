@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { encodeSignal } from './codec';
-import { makeRig, phaseOf, startGame, inject, sentOfType, sentSignals, CLOSED4, challengeSig } from './testing/rig';
+import { makeRig, phaseOf, startGame, inject, sentOfType, sentSignals, CLOSED4, challengeSig, twoSeats } from './testing/rig';
 import { hexOf, settle } from './testing/fakes';
 import type { GameView } from './types';
 
@@ -25,7 +25,7 @@ describe('happy path (criterion 8)', () => {
     const iStart = log.indexOf('signal:0x14');
     expect(log[iStart - 1]).toBe('probe');
     expect(log[iStart + 1]).toBe('connect');
-    expect(game(r.a)).toMatchObject({ phase: 'playing', role: 'host', localSeat: 1, turn: 'remote' });
+    expect(game(r.a)).toMatchObject({ phase: 'playing', role: 'host', localSeat: 1, turn: 0 }); // the seat on turn is B's seat 0
     expect(game(r.b)).toMatchObject({ phase: 'playing', role: 'guest', localSeat: 0, turn: 'local' });
     expect(r.a.controller.state.history).toEqual([]);
     expect(r.b.controller.state.history).toEqual([]);
@@ -37,7 +37,7 @@ describe('happy path (criterion 8)', () => {
 
   it('the challenge carries the variant and the seat, and the guest sees them in its incoming list', async () => {
     const r = await makeRig();
-    expect(await r.a.games.challenge(r.a.peer, { variant: { jump: 'long', rows: 5, camps: 'open' }, hostSeat: 0, start: [] })).toBe('sent');
+    expect(await r.a.games.challenge({ variant: { jump: 'long', rows: 5, camps: 'open' }, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('sent');
     await settle();
     expect(r.b.games.view().incoming).toMatchObject([{ contactId: r.b.peer, variant: { jump: 'long', rows: 5, camps: 'open' }, hostSeat: 0 }]);
     await r.b.games.answer(r.b.peer, true);
@@ -49,7 +49,7 @@ describe('happy path (criterion 8)', () => {
   it('challenge() returns offline and sends nothing when the probe says offline', async () => {
     const r = await makeRig();
     r.a.online.peerReachable = false;
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('offline');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('offline');
     expect(r.a.online.sent).toHaveLength(0);
     expect(game(r.a)).toBeNull();
     expect(r.a.online.needHeld).toBe(0);
@@ -58,7 +58,7 @@ describe('happy path (criterion 8)', () => {
   it('challenge() maps a refused send to its outcome and leaves no game behind', async () => {
     const r = await makeRig();
     r.a.online.connection = { kind: 'waiting', cause: 'network', retryAt: 0 };
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('not-connected');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('not-connected');
     expect(game(r.a)).toBeNull();
     expect(r.a.online.needHeld).toBe(0);
   });
@@ -67,7 +67,7 @@ describe('happy path (criterion 8)', () => {
 describe('answer window (criterion 9)', () => {
   it('an ACCEPT 119,999 ms after the CHALLENGE left starts the game', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(game(r.a)).toMatchObject({ phase: 'challenging', answerBy: r.clock.now() + 120_000 });
     await r.clock.advance(119_999);
@@ -82,7 +82,7 @@ describe('answer window (criterion 9)', () => {
     const r = await makeRig();
     r.a.online.sendDelayMs = 3_000; // `sent` comes 3,000 ms after the call
     const t0 = r.clock.now();
-    const call = r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    const call = r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await r.clock.advance(3_000);
     expect(await call).toBe('sent');
     const gid = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
@@ -104,7 +104,7 @@ describe('answer window (criterion 9)', () => {
   it('an ACCEPT 129,999 ms after `sent` starts the game', async () => {
     const r = await makeRig();
     r.a.online.sendDelayMs = 3_000;
-    const call = r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    const call = r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await r.clock.advance(3_000);
     await call;
     const gid = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
@@ -118,7 +118,7 @@ describe('answer window (criterion 9)', () => {
   it('the host starts its clock at `sent`, not at the call: with `sent` 3,000 ms late the CANCEL does not leave at 130,000 ms after the call', async () => {
     const r = await makeRig();
     r.a.online.sendDelayMs = 3_000;
-    const call = r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    const call = r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await r.clock.advance(3_000);
     await call;
     await r.clock.advance(127_000); // 130,000 ms after the call, 127,000 after `sent`
@@ -155,7 +155,7 @@ describe('answer window (criterion 9)', () => {
 
   it('the guest removes an incoming challenge when the host cancels it', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(1);
     r.a.games.cancelChallenge();
@@ -167,7 +167,7 @@ describe('answer window (criterion 9)', () => {
 
   it('a DECLINE within the window ends the host as not-started with its reason; the guest declines or the player declines', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     await r.b.games.answer(r.b.peer, false);
     await settle();
@@ -182,8 +182,8 @@ describe('glare (criterion 10)', () => {
   it('both challenge at once: the side with the smaller fingerprint keeps its challenge; the other withdraws its own and takes the peer\'s as incoming', async () => {
     const r = await makeRig(); // fp of A is smaller
     const [ra, rb] = await Promise.all([
-      r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] }),
-      r.b.games.challenge(r.b.peer, { variant: CLOSED4, hostSeat: 1, start: [] }),
+      r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] }),
+      r.b.games.challenge({ variant: CLOSED4, seats: twoSeats(r.b.peer, 1), start: [] }),
     ]);
     expect([ra, rb]).toEqual(['sent', 'sent']);
     await settle();
@@ -236,7 +236,7 @@ describe('busy side and incoming challenges (criterion 11)', () => {
 
   it('an outgoing challenge does not make a side busy: a challenge of the contact is still taken', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(sentOfType(r.a, 'decline')).toHaveLength(0);
   });
@@ -244,14 +244,14 @@ describe('busy side and incoming challenges (criterion 11)', () => {
   it('challenge() refuses with busy while a game is loaded and not over', async () => {
     const r = await makeRig();
     await startGame(r);
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('busy');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('busy');
   });
 });
 
 describe('start window (criterion 12)', () => {
   it('without a passed HELLO both sides end as not-started/start-failed 300,000 ms after the ACCEPT, and not at 299,999 ms', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     r.a.online.peerReachable = false; // A's probe finds nobody: no session comes up (B can still reach A with its ACCEPT)
     await r.b.games.answer(r.b.peer, true);
@@ -275,7 +275,7 @@ describe('a variant the engine cannot play (criterion 13)', () => {
   it('the guest answers DECLINE unsupported and shows no prompt; the host ends as not-started/unsupported', async () => {
     const r = await makeRig();
     r.b.ensureVariant.mockResolvedValue(false);
-    await r.a.games.challenge(r.a.peer, { variant: { jump: 'long', rows: 5, camps: 'open' }, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: { jump: 'long', rows: 5, camps: 'open' }, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(0);
     expect(sentOfType(r.b, 'decline')).toMatchObject([{ reason: 'unsupported' }]);
@@ -286,7 +286,7 @@ describe('a variant the engine cannot play (criterion 13)', () => {
   it('challenge() returns unsupported when the host\'s engine cannot play the variant, and sends nothing', async () => {
     const r = await makeRig();
     r.a.ensureVariant.mockResolvedValue(false);
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('unsupported');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('unsupported');
     expect(r.a.online.sent).toHaveLength(0);
   });
 
@@ -304,7 +304,7 @@ describe('one channel ID per contact and instance (criterion 33)', () => {
   it('200 CHALLENGEs with distinct game IDs carry one and the same channel ID, and never a game ID or session ID', async () => {
     const r = await makeRig();
     for (let i = 0; i < 200; i++) {
-      expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] })).toBe('sent');
+      expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] })).toBe('sent');
       r.a.games.cancelChallenge();
       await settle(2);
     }

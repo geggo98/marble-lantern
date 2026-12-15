@@ -8,10 +8,13 @@
  * docs/verification/online-mesh/Node.dfy (`OnMove`, `OnAck`, `OnSync`, `OnResign`) with the rule set `FixedRules(TwoPlayers)`.
  * Rationale: every rule is one function without clock, store or controller, so a test can walk every row of its table. The runner applies
  * the verdicts; it decides nothing that is not in this file.
- * Limits: this build plays two players, so the rows of the held move and of the sync window tolerance (games of three people) are not here.
+ * Limits: this build plays games with one link (two players, or an AI seat), so the rows of the held move and of the sync window tolerance (games of three people) are not here.
  * `relateHistories` compares moves and levels, not rules; whether an extension is legal is for `GameController.play(move, 'remote')`.
  */
-import type { GameMessage, OverDetail, RejectCode, Seat, StoredLevel } from './types.ts';
+import type { GameMessage, OverDetail, RejectCode, StoredLevel } from './types.ts';
+
+/** The side that owns each seat: `owner[seat]` is 0 for the host and 1 for the guest. The host owns the AI seat (spec, "Terms": seat owner). */
+export type SeatOwners = readonly (0 | 1)[];
 
 /** The history of a game: the moves, and the level of each move (`3` for a move of a start position). Both have one entry per ply. */
 export interface History {
@@ -66,26 +69,47 @@ export type MoveVerdict = { kind: 'apply' } | { kind: 'copy'; ack: number } | { 
 
 const reject = (code: RejectCode): MoveVerdict => ({ kind: 'reject', code, detail: code as OverDetail });
 
-/** The first matching row of the MOVE table that does not need the controller (a game with one link: rows 1 to 3, 5 and 6; `OnMove` of Node.dfy). */
+/** The seat of a ply: the ply modulo the player count. */
+const seatOfPly = (owner: SeatOwners, ply: number): number => ply % owner.length;
+
+/**
+ * The first matching row of the MOVE table that does not need the controller (a game with one link: rows 1 to 3 and 5 to 7; `OnMove` of Node.dfy).
+ * `owner` binds each seat to a side and `peer` is the side of the link: a seat that the peer does not own is not bound to this link (spec, "Seat binding
+ * and validation"). `aiSeat` is the AI seat or `NO_SEAT`; its moves carry the level `ai`.
+ */
 export function moveVerdict(c: {
   ply: number;
   move: number;
   level: StoredLevel;
   local: History;
-  peerSeat: Seat;
-  players: 2 | 3;
-  remoteOnTurn: boolean;
+  owner: SeatOwners;
+  peer: 0 | 1;
+  aiSeat: number;
   ackQueueLength: number;
 }): MoveVerdict {
   const length = c.local.moves.length;
   // rows 1 and 2: a ply that this side has, owned by the peer: the same move and level are a copy, anything else a conflict
-  if (c.ply < length && c.ply % c.players === c.peerSeat) {
+  if (c.ply < length && c.owner[seatOfPly(c.owner, c.ply)] === c.peer) {
     return c.local.moves[c.ply] === c.move && c.local.levels[c.ply] === c.level ? { kind: 'copy', ack: c.ply + 1 } : reject('conflict');
   }
   if (c.ackQueueLength > 0) return reject('protocol'); // row 3, a game with one link only
   if (c.ply !== length) return reject('wrong-ply');
-  if (!c.remoteOnTurn) return reject('not-your-turn');
+  const seat = seatOfPly(c.owner, length);
+  if (c.owner[seat] !== c.peer) return reject('not-your-turn');
+  if (seat === c.aiSeat && c.level !== 2) return reject('protocol'); // a move of the AI seat carries the level ai
   return { kind: 'apply' };
+}
+
+/**
+ * What an added move of a SYNC or an END must satisfy before `GameController.play` sees it (`ExtVerdict` of Node.dfy): a move of a seat that this
+ * side owns is a conflict (a side stores each move of its own seats before it sends it; the host owns the AI seat), and a move of the AI seat whose
+ * level is not `ai` is a protocol violation. The legality of the move is for the controller.
+ */
+export function entryVerdict(c: { ply: number; level: StoredLevel; owner: SeatOwners; me: 0 | 1; aiSeat: number }): 'ok' | 'conflict' | 'protocol' {
+  const seat = seatOfPly(c.owner, c.ply);
+  if (c.owner[seat] === c.me) return 'conflict';
+  if (seat === c.aiSeat && c.level !== 2) return 'protocol';
+  return 'ok';
 }
 
 export type AckVerdict = { kind: 'settled' | 'confirmed' | 'copy' | 'violation' };
@@ -112,20 +136,24 @@ export function syncCopyVerdict(c: { first: History; local: History; incoming: H
   return { kind: 'violation', code: 'conflict' };
 }
 
-/** RESIGN and LEAVE are accepted when their ply is L, or L - 1 while a local move is in flight (two players). */
-export function acceptedPly(ply: number, length: number): boolean {
-  return ply === length || (length > 0 && ply === length - 1);
+/**
+ * RESIGN and LEAVE are accepted when their ply is from L - `back` to L (`OnResign` of Node.dfy): `back` is 1 with two players (a local move is in flight),
+ * and 2 with an AI seat (the host's move and the AI's move can both be in flight towards the guest; finding F6).
+ */
+export function acceptedPly(ply: number, length: number, back = 1): boolean {
+  return ply + back >= length && ply <= length;
 }
 
 /**
  * The confirmed ply of a co-player, on this side: the largest of source 1 (every ply up to and including the co-player's last own move in
  * this side's history), source 2 (the n of an ACK of the co-player that this side accepted) and source 3 (the longest common prefix of a SYNC
- * or END history of the co-player with this side's history), at least the start ply and at most this side's history length.
+ * or END history of the co-player with this side's history), at least the start ply and at most this side's history length. The co-player's own moves
+ * are those of the seats it owns; the host owns the AI seat.
  */
-export function confirmedPly(c: { start: number; length: number; peerSeat: Seat; players: 2 | 3; maxAck: number; compared: number }): number {
+export function confirmedPly(c: { start: number; length: number; owner: SeatOwners; peer: 0 | 1; maxAck: number; compared: number }): number {
   let own = 0;
   for (let ply = c.length - 1; ply >= 0; ply--) {
-    if (ply % c.players === c.peerSeat) {
+    if (c.owner[seatOfPly(c.owner, ply)] === c.peer) {
       own = ply + 1;
       break;
     }

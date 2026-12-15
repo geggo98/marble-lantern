@@ -19,7 +19,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { acceptedPly, ackVerdict, allowedInPhase, moveVerdict, relateHistories, syncCopyVerdict } from './match';
-import type { History, MoveVerdict, SessionPhase } from './match';
+import type { History, MoveVerdict, SeatOwners, SessionPhase } from './match';
+import { NO_SEAT } from './types';
 import type { GameMessage, RejectCode, StoredLevel } from './types';
 
 type Pair = [number, number];
@@ -71,11 +72,10 @@ describe('vectors from the Dafny model (Node.dfy, FixedRules(TwoPlayers))', () =
   it('moveVerdict: the MOVE table (rows 1, 2, 3, 5, 6; the level and legality rows go on to the codec and the controller)', () => {
     const failures = run(['move'], (v, g) => {
       const msg = v.msg as Extract<Wire, { t: 'move' }>;
-      const peerSeat = v.owner.indexOf(g.peer);
       const length = v.hist.length;
       const got = moveVerdict({
-        ply: msg.ply, move: msg.m, level: msg.l as StoredLevel, local: history(v.hist), peerSeat: peerSeat as 0 | 1,
-        players: v.owner.length as 2, remoteOnTurn: v.owner[length % v.owner.length] === g.peer, ackQueueLength: (v.end.ackQ ?? []).length,
+        ply: msg.ply, move: msg.m, level: msg.l as StoredLevel, local: history(v.hist), owner: v.owner as SeatOwners, peer: g.peer as 0 | 1, aiSeat: NO_SEAT,
+        ackQueueLength: (v.end.ackQ ?? []).length,
       });
       let expected: MoveVerdict | 'delegated-apply';
       const bad = v.res.bad;

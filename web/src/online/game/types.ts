@@ -87,6 +87,9 @@ export interface OnlineVariant {
   camps: ForeignCamps;
 }
 
+/** One seat of an offer (spec, "Phases and the view for three": `challenge({ variant, seats, start })`): this side, a contact, or the AI with a strength of 0 to 4. */
+export type SeatChoice = { kind: 'me' } | { kind: 'contact'; contactId: string } | { kind: 'ai'; strength: number };
+
 export type DeclineReason = 'declined' | 'busy' | 'unsupported';
 export type CancelReason = 'withdrawn' | 'no-answer' | 'start-failed';
 export type EndKind = 'resigned' | 'left' | 'desync' | 'finished';
@@ -134,11 +137,13 @@ export type OverDetail =
 /** What a received REJECT code, or the rule that failed, says about a desync; `null` in the view when the side learned of it from an END (spec, "Restarting a desynced game"). */
 export type DesyncCause = RejectCode | 'rules';
 
-/** One seat of the game, with the help level that its player uses (R12). */
+/** One seat of the game, with the help level that its player uses (R12). The AI seat has no player and so no level; it shows its strength. */
 export interface SeatView {
   seat: Seat;
-  who: 'local' | 'contact';
+  who: 'local' | 'contact' | 'ai';
   contactId: string | null;
+  /** The strength of the AI seat, 0 to 4; `null` for a seat of a person. */
+  strength: number | null;
   /** The level in force of that seat's player, or `null` before the first HELLO of the co-player. */
   help: HelpLevel | null;
   /** True while the level is the last one received and the link has not delivered a HELLO since the connection dropped. */
@@ -150,7 +155,10 @@ interface GameBase {
   gameId: string;
   role: 'host' | 'guest';
   variant: OnlineVariant;
-  localSeat: Side;
+  /** The player count: 2, or 3 with an AI seat (a game of three people is step 3). */
+  players: 2 | 3;
+  localSeat: Seat;
+  hostSeat: Seat;
   /** `new`: the game began with no move. `continued`: it began with the first `startPly` moves of another game (owner decision R5). */
   kind: 'new' | 'continued';
   startPly: number;
@@ -166,7 +174,8 @@ export type GameView = GameBase &
     | { phase: 'challenging'; answerBy: number }
     | { phase: 'starting'; session: SessionState | null; relayBusy: RelayLine | null }
     | { phase: 'syncing' }
-    | { phase: 'playing'; turn: 'local' | 'remote'; path: 'direct' | 'relay' | 'ws'; interrupted: boolean; unconfirmed: boolean }
+    /** `turn`: `'local'` while this side's seat is on turn, else the seat on turn (a person's or the AI's). */
+    | { phase: 'playing'; turn: 'local' | Seat; path: 'direct' | 'relay' | 'ws'; interrupted: boolean; unconfirmed: boolean }
     | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null }
     | {
         phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean;
@@ -184,7 +193,9 @@ export interface OnlineGamesView {
   connection: ConnectionState;
   /** At most one per contact; only challenges whose start position passed rule 13. `answerBy` = `arrivedAt` + 120,000 ms (rule 5). */
   incoming: {
-    contactId: string; gameId: string; variant: OnlineVariant; hostSeat: Side;
+    contactId: string; gameId: string; variant: OnlineVariant; players: 2 | 3; hostSeat: Seat;
+    /** The receiver's seat, and the third seat: none (two players) or the AI with its strength. */
+    seat: Seat; third: { kind: 'none' } | { kind: 'ai'; strength: number };
     kind: 'new' | 'continued'; start: readonly number[]; arrivedAt: number; answerBy: number;
   }[];
   game: GameView | null;

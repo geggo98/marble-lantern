@@ -319,10 +319,10 @@ function detach(value: Record<string, unknown>, now: number): Record<string, unk
 function extendsGame(stored: OnlineGameRecord, next: OnlineGameRecord): boolean {
   if (stored.status === 'over') return false;
   const same =
-    stored.role === next.role && stored.hostSeat === next.hostSeat && stored.kind === next.kind && stored.startPly === next.startPly && stored.createdAt === next.createdAt &&
+    stored.role === next.role && stored.players === next.players && stored.hostSeat === next.hostSeat && stored.ai?.seat === next.ai?.seat && stored.ai?.strength === next.ai?.strength && stored.kind === next.kind && stored.startPly === next.startPly && stored.createdAt === next.createdAt &&
     stored.variant.jump === next.variant.jump && stored.variant.rows === next.variant.rows && stored.variant.camps === next.variant.camps;
   if (!same) return false;
-  const limit = gameMoveLimit(stored.variant);
+  const limit = gameMoveLimit(stored.variant, stored.players);
   const a = decodeStoredMoves(stored.moves, limit);
   const b = decodeStoredMoves(next.moves, limit);
   if (b.length < a.length || !a.every((m, i) => b[i] === m)) return false;

@@ -11,7 +11,7 @@ import { decodeMoves, encodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
 import { parseMessage } from './codec';
 import { FakeSession, settle } from './testing/fakes';
-import { firstLegal, peerHello, makeRig, makeSide, sentOfType, startGame, startScripted } from './testing/rig';
+import { firstLegal, peerHello, makeRig, makeSide, sentOfType, startGame, startScripted, twoSeats } from './testing/rig';
 import type { GameView } from './types';
 
 const gv = (s: { games: { view(): { game: GameView | null } } }): GameView | null => s.games.view().game;
@@ -175,7 +175,7 @@ describe('a stored history that the engine refuses ends the game as local-error 
     await r.b.games.leave();
     await r.clock.advance(11_000);
     expect(fresh.games.view().suspended).toEqual([]);
-    expect(await fresh.games.challenge(fresh.peer, { variant: { jump: 'adjacent', rows: 4, camps: 'closed' }, hostSeat: 0, start: [] })).toBe('sent');
+    expect(await fresh.games.challenge({ variant: { jump: 'adjacent', rows: 4, camps: 'closed' }, seats: twoSeats(fresh.peer, 0), start: [] })).toBe('sent');
     await settle();
     await r.b.games.answer(r.b.peer, true);
     await r.clock.advance(2_500);

@@ -14,7 +14,7 @@ import { FakeClock, MemoryStore, hexOf, pairOnline, settle } from './testing/fak
 import { sweepSavedGames } from './index';
 import { parseMessage } from './codec';
 import { encodeLevels } from './levels';
-import { CLOSED4, FP_A, FP_B, firstLegal, inject, makeController, makeRig, makeSide, phaseOf, sentOfType, sentSignals, startGame, challengeSig } from './testing/rig';
+import { CLOSED4, FP_A, FP_B, firstLegal, inject, makeController, makeRig, makeSide, phaseOf, sentOfType, sentSignals, startGame, challengeSig, twoSeats } from './testing/rig';
 import type { GameView, StoredLevel } from './types';
 
 const MOVES30 = wonGame2().history.slice(0, 30);
@@ -24,7 +24,7 @@ const gid = (n: number): Uint8Array => Uint8Array.from({ length: 16 }, () => n);
 describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () => {
   it('goes out with kind continued and n = 30, the guest lists it with these moves, and after "Accept" both controllers hold exactly them', async () => {
     const r = await makeRig();
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 1, start: MOVES30 })).toBe('sent');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 1), start: MOVES30 })).toBe('sent');
     await settle();
     expect(r.a.checkPosition).toHaveBeenCalledWith({ jump: 'adjacent', players: 2 }, MOVES30);
     expect(sentOfType(r.a, 'challenge')).toMatchObject([{ start: MOVES30 }]);
@@ -38,7 +38,7 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     }
     expect(r.a.controller.state.sideToMove).toBe(0); // ply 30 is even: seat 0 moves
     // host seat 1: A plays seat 1, so A waits and B moves first
-    expect(game(r.a)).toMatchObject({ turn: 'remote' });
+    expect(game(r.a)).toMatchObject({ turn: 0 }); // the seat on turn: B's seat 0
     expect(game(r.b)).toMatchObject({ turn: 'local' });
   });
 
@@ -47,7 +47,7 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     await startGame(r, 0, CLOSED4, MOVES30);
     const rec = [...r.a.store.games.values()][0]!;
     expect(rec).toMatchObject({ kind: 'continued', startPly: 30, moves: encodeMoves(MOVES30), status: 'running', contactId: r.a.peer, label: `Contact ${r.a.peer}`, role: 'host' });
-    expect(Object.keys(rec).sort()).toEqual(['contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(Object.keys(rec).sort()).toEqual(['ai', 'contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'players', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
     // the start position has no levels: every move of it is 3 "not recorded" (spec, "The level of a move"); 30 moves: 8 bytes of 2-bit levels, all 0xFF but the last 2 levels
     expect(rec.help).toBe(encodeLevels(new Array<StoredLevel>(30).fill(3)));
     const guest = [...r.b.store.games.values()][0]!;
@@ -66,7 +66,7 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
 
   it('a challenge from ply 0 goes out as a new game: n = 0 and no replay', async () => {
     const r = await makeRig();
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(sentOfType(r.a, 'challenge')).toMatchObject([{ start: [] }]);
     expect(r.a.checkPosition).not.toHaveBeenCalled();
@@ -78,14 +78,14 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     const r = await makeRig();
     for (const answer of ['illegal', 'finished'] as const) {
       r.a.checkPosition.mockResolvedValueOnce(answer);
-      expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: MOVES30 })).toBe('unsupported');
+      expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: MOVES30 })).toBe('unsupported');
     }
     expect(r.a.online.sent).toHaveLength(0);
     expect(game(r.a)).toBeNull();
     const walk = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: walk(200) })).toBe('unsupported'); // moveLimit
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: walk(200) })).toBe('unsupported'); // moveLimit
     expect(r.a.online.sent).toHaveLength(0);
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: walk(199) })).toBe('sent'); // moveLimit - 1
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: walk(199) })).toBe('sent'); // moveLimit - 1
   });
 });
 
@@ -155,8 +155,8 @@ describe('glare for every pair of kinds (criterion 10, rule 9)', () => {
   ] as const)('%s against %s: the smaller fingerprint keeps its challenge, the other ends as `crossed`, sees the kept one with its kind and start, and no game starts without its answer', async (_ka, _kb, startA, startB) => {
     const r = await makeRig(); // the fingerprint of A is smaller
     const [ra, rb] = await Promise.all([
-      r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: startA }),
-      r.b.games.challenge(r.b.peer, { variant: CLOSED4, hostSeat: 1, start: startB }),
+      r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: startA }),
+      r.b.games.challenge({ variant: CLOSED4, seats: twoSeats(r.b.peer, 1), start: startB }),
     ]);
     expect([ra, rb]).toEqual(['sent', 'sent']);
     await r.clock.advance(3_000);
@@ -177,15 +177,15 @@ describe('glare for every pair of kinds (criterion 10, rule 9)', () => {
 describe('glare when the peer\'s challenge will not be listed (spec rule 9 and criterion 10: the own challenge is withdrawn only when the kept one is listed)', () => {
   it('the contact\'s prompt stamp is still taken: the yielding side keeps its own challenge and sends no CANCEL', async () => {
     const r = await makeRig(); // the fingerprint of A is smaller
-    await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] });
+    await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] });
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(1); // B took its prompt stamp for A at t0
     r.a.games.cancelChallenge();
     await r.clock.advance(3_000);
     const before = sentOfType(r.b, 'cancel').length;
     await Promise.all([
-      r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: [] }),
-      r.b.games.challenge(r.b.peer, { variant: CLOSED4, hostSeat: 1, start: [] }),
+      r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: [] }),
+      r.b.games.challenge({ variant: CLOSED4, seats: twoSeats(r.b.peer, 1), start: [] }),
     ]);
     await r.clock.advance(1_000);
     expect(sentOfType(r.b, 'cancel')).toHaveLength(before);
@@ -196,8 +196,8 @@ describe('glare when the peer\'s challenge will not be listed (spec rule 9 and c
     const r = await makeRig();
     r.b.checkPosition.mockResolvedValue('illegal');
     await Promise.all([
-      r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 0, start: MOVES30 }),
-      r.b.games.challenge(r.b.peer, { variant: CLOSED4, hostSeat: 1, start: [] }),
+      r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 0), start: MOVES30 }),
+      r.b.games.challenge({ variant: CLOSED4, seats: twoSeats(r.b.peer, 1), start: [] }),
     ]);
     await r.clock.advance(1_000);
     expect(sentOfType(r.b, 'cancel')).toHaveLength(0);

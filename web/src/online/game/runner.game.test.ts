@@ -36,7 +36,7 @@ describe('two instances play (criterion 36 in small, and the happy path of the m
     await r.clock.advance(5);
     expect(r.a.controller.state.history).toEqual([move]);
     expect(r.b.controller.state.history).toEqual([move]);
-    expect(view({ a: r.a })).toMatchObject({ phase: 'playing', turn: 'remote', unconfirmed: false });
+    expect(view({ a: r.a })).toMatchObject({ phase: 'playing', turn: 1, unconfirmed: false }); // A moved at seat 0: B's seat 1 is on turn
     expect(view({ a: r.b })).toMatchObject({ phase: 'playing', turn: 'local' });
     const stored = await r.b.store.getGame([...r.b.store.games.keys()][0]!);
     expect(stored).toMatchObject({ status: 'running', role: 'guest', hostSeat: 0 });

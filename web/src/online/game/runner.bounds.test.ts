@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMoves } from '../../app/game-url';
 import { settle } from './testing/fakes';
-import { CLOSED4, challengeSig, firstLegal, inject, makeRig, sentOfType, startGame } from './testing/rig';
+import { CLOSED4, challengeSig, firstLegal, inject, makeRig, sentOfType, startGame, twoSeats } from './testing/rig';
 
 const gid = (n: number, m = 0): Uint8Array => Uint8Array.from({ length: 16 }, (_, i) => (i === 0 ? n : i === 1 ? m : 3));
 
@@ -96,7 +96,7 @@ describe('a new game after one that is over', () => {
     await r.a.games.resign();
     await r.clock.advance(10);
     expect(r.a.games.view().game).toMatchObject({ phase: 'over', reason: 'resigned' });
-    expect(await r.a.games.challenge(r.a.peer, { variant: CLOSED4, hostSeat: 1, start: [] })).toBe('sent');
+    expect(await r.a.games.challenge({ variant: CLOSED4, seats: twoSeats(r.a.peer, 1), start: [] })).toBe('sent');
     expect(r.a.games.view().game).toMatchObject({ phase: 'challenging' });
   });
 });

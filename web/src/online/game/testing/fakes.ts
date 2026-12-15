@@ -331,8 +331,10 @@ export class MemoryStore implements GameStorePort {
       if (running && record.status === 'running') return 'refused';
     } else {
       if (stored.status === 'over') return 'refused';
-      const a = decodeMoves(stored.moves, 250);
-      const b = decodeMoves(record.moves, 250);
+      // the game itself is the same (spec, "Storage": forward only): player count, host seat and AI seat stay
+      if (stored.players !== record.players || stored.hostSeat !== record.hostSeat || stored.ai?.seat !== record.ai?.seat || stored.ai?.strength !== record.ai?.strength) return 'refused';
+      const a = decodeMoves(stored.moves, 375);
+      const b = decodeMoves(record.moves, 375);
       if (b.length < a.length || a.some((m, i) => b[i] !== m)) return 'refused';
       // the levels are forward only too (P6 spec, "Storage of the levels"): every stored level stays
       const la = levelsOf(stored.help, a.length);

@@ -43,7 +43,7 @@ const contact = contactOf(1);
 
 /** The `help` text for a moves text: 3 "not recorded" for each of the first `startPly` moves, `level` for the others. */
 function helpFor(moves: string, startPly: number, level: StoredLevel = 0): string {
-  const n = decodeMoves(moves, 250).length;
+  const n = decodeMoves(moves, 1000).length;
   return encodeLevels(Array.from({ length: n }, (_, i): StoredLevel => (i < startPly ? 3 : level)));
 }
 
@@ -51,7 +51,7 @@ function rec(n: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord 
   const moves = over.moves ?? encodeMoves(MOVES.slice(0, 2));
   const startPly = over.startPly ?? 0;
   return {
-    id: gid(n), contactId: contact.id, label: 'Ada', role: 'host', hostSeat: 0, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
+    id: gid(n), contactId: contact.id, label: 'Ada', role: 'host', players: 2, hostSeat: 0, ai: null, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
     kind: 'new', startPly: 0, moves, help: helpFor(moves, startPly), pendingHelp: 0, status: 'running', end: null, createdAt: NOW - 1000, updatedAt: NOW, ...over,
   };
 }
@@ -106,7 +106,7 @@ describe('records: what is stored', () => {
     expect(await s.putGame(rec(1))).toBe('stored');
     const raw = await rawGet<Record<string, unknown>>('games', gid(1));
     expect(raw).toEqual(rec(1));
-    expect(Object.keys(raw!).sort()).toEqual(['contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(Object.keys(raw!).sort()).toEqual(['ai', 'contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'players', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
     expect(await s.getGame(gid(1))).toEqual(rec(1));
   });
   it('refuses to write a record with a field of an identity, key, session or address: the call rejects and nothing is stored', async () => {
@@ -161,6 +161,13 @@ describe('records: what is stored', () => {
     expect(await s.listGames()).toEqual([]);
     expect(s.skippedGames()).toBe(1);
   });
+  it('a record of the layout before step 2 (no players, no ai) is skipped as invalid', async () => {
+    const s = await store();
+    const { players: _p, ai: _a, ...old } = rec(3);
+    await rawPut('games', old);
+    expect(await s.listGames()).toEqual([]);
+    expect(s.skippedGames()).toBe(1);
+  });
   it('accepts a continued game at start ply 1 and 199 (ON points of 1 to moveLimit - 1) and a null contact', async () => {
     const s = await store();
     expect(await s.putGame(rec(1, { kind: 'continued', startPly: 1 }))).toBe('stored');
@@ -174,6 +181,61 @@ describe('records: what is stored', () => {
     expect((await s.listGames()).map((g) => g.id)).toEqual([gid(2), gid(1)]);
     expect(s.skippedGames()).toBe(1);
     expect(await s.getGame(gid(3))).toBeNull();
+  });
+});
+
+// Games with an AI seat (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Storage for three players": `players`, `hostSeat` 0 to 2, the move bound
+// of the variant with its player count; the AI seat as `ai` until step 3 replaces the record's seats). Three players: 300 moves on 4 rows, 375 on 5.
+describe('records of a game with an AI seat (step 2)', () => {
+  const ai = (over: Partial<OnlineGameRecord> = {}): OnlineGameRecord => rec(1, { players: 3, hostSeat: 0, ai: { seat: 2, strength: 3 }, ...over });
+  const walk = (n: number): number[] => Array.from({ length: n }, () => cell(1, 2));
+  it('stores and returns a game of three players with its AI seat and strength', async () => {
+    const s = await store();
+    expect(await s.putGame(ai())).toBe('stored');
+    expect(await s.getGame(gid(1))).toEqual(ai());
+    expect(await s.putGame(saved(2, NOW, { role: 'guest', players: 3, hostSeat: 2, ai: { seat: 0, strength: 0 } }))).toBe('stored'); // one running record at a time
+  });
+  it.each<[string, Partial<OnlineGameRecord>]>([
+    ['three players without an AI seat (a game of three people is step 3)', { ai: null }],
+    ['two players with an AI seat', { players: 2, hostSeat: 0, ai: { seat: 1, strength: 2 } }],
+    ['four players', { players: 4 as 3 }],
+    ['a host seat that does not exist in a game of two', { players: 2, hostSeat: 2, ai: null }],
+    ['a host seat 3', { hostSeat: 3 as 2 }],
+    ['the AI on the host seat', { hostSeat: 1, ai: { seat: 1, strength: 3 } }],
+    ['an AI seat 3', { ai: { seat: 3 as 2, strength: 3 } }],
+    ['an AI strength 5', { ai: { seat: 2, strength: 5 } }],
+    ['an AI strength -1', { ai: { seat: 2, strength: -1 } }],
+    ['an AI strength 1.5', { ai: { seat: 2, strength: 1.5 } }],
+  ])('refuses %s', async (_name, change) => {
+    const s = await store();
+    await expect(s.putGame(ai(change))).rejects.toBeInstanceOf(RangeError);
+    expect(await rawAll('games')).toEqual([]);
+  });
+  it('the move bound of the variant with its player count: 300 on 4 rows and 375 on 5 rows are stored, one more is refused; two players keep 200 and 250', async () => {
+    const s = await store();
+    expect(await s.putGame(ai({ moves: encodeMoves(walk(300)), help: helpFor(encodeMoves(walk(300)), 0) }))).toBe('stored'); // ON point
+    await expect(s.putGame(ai({ id: gid(2), moves: encodeMoves(walk(301)), help: helpFor(encodeMoves(walk(301)), 0) }))).rejects.toBeInstanceOf(RangeError); // OFF point
+    const five = { jump: 'adjacent', rows: 5, camps: 'closed' } as const;
+    expect(await s.putGame(saved(3, NOW, { players: 3, hostSeat: 0, ai: { seat: 2, strength: 3 }, variant: five, moves: encodeMoves(walk(375)), help: helpFor(encodeMoves(walk(375)), 0) }))).toBe('stored');
+    await expect(s.putGame(ai({ id: gid(4), variant: five, moves: encodeMoves(walk(376)), help: helpFor(encodeMoves(walk(376)), 0) }))).rejects.toBeInstanceOf(RangeError);
+    await expect(s.putGame(rec(5, { moves: encodeMoves(walk(201)), help: helpFor(encodeMoves(walk(201)), 0) }))).rejects.toBeInstanceOf(RangeError); // two players, 4 rows
+  });
+  it('a continued game of three starts at ply 1 to 299 on 4 rows: 299 is stored, 300 is refused', async () => {
+    const s = await store();
+    const moves = encodeMoves(walk(299));
+    expect(await s.putGame(ai({ kind: 'continued', startPly: 299, moves, help: helpFor(moves, 299) }))).toBe('stored');
+    const m300 = encodeMoves(walk(300));
+    await expect(s.putGame(ai({ id: gid(2), kind: 'continued', startPly: 300, moves: m300, help: helpFor(m300, 300) }))).rejects.toBeInstanceOf(RangeError);
+  });
+  it('forward only: a running record keeps its player count, host seat and AI seat and strength; a changed one is refused', async () => {
+    const s = await store();
+    await s.putGame(ai());
+    expect(await s.putGame(ai({ updatedAt: NOW + 1 }))).toBe('stored');
+    expect(await s.putGame(ai({ ai: { seat: 1, strength: 3 }, hostSeat: 0, updatedAt: NOW + 2 }))).toBe('refused'); // the AI moves to seat 1
+    expect(await s.putGame(ai({ ai: { seat: 2, strength: 4 }, updatedAt: NOW + 3 }))).toBe('refused'); // another strength
+    expect(await s.putGame(ai({ hostSeat: 1, ai: { seat: 2, strength: 3 }, updatedAt: NOW + 4 }))).toBe('refused'); // another host seat
+    expect(await s.putGame(ai({ players: 2, ai: null, updatedAt: NOW + 5 }))).toBe('refused'); // another player count
+    expect((await s.getGame(gid(1)))!.ai).toEqual({ seat: 2, strength: 3 });
   });
 });
 

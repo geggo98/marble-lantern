@@ -25,12 +25,12 @@ import {
   HELP_SEND_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES, RATE_MS, RETRY_MS, ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS, ArrivalWindow, RateStamps,
   RoomBudget, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
 } from './invitation.ts';
-import { acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, moveVerdict, relateHistories, syncCopyVerdict } from './match.ts';
-import type { History, SessionPhase } from './match.ts';
+import { acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, entryVerdict, moveVerdict, relateHistories, syncCopyVerdict } from './match.ts';
+import type { History, SeatOwners, SessionPhase } from './match.ts';
 import { NO_SEAT } from './types.ts';
 import type {
   AppSignal, CancelReason, DesyncCause, EndKind, GameMessage, GameStorePort, GameView, LevelCode, OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant,
-  OverDetail, OverReason, PeerSessionLike, RejectCode, RelayLine, SeatView, SessionState, StoredEndReason, StoredLevel,
+  OverDetail, OverReason, PeerSessionLike, RejectCode, RelayLine, Seat, SeatChoice, SeatView, SessionState, StoredEndReason, StoredLevel,
 } from './types.ts';
 
 /** The store of P2 with the games extension; only the calls that P5 makes. */
@@ -47,6 +47,8 @@ export interface RunnerDeps {
   ensureVariant(variant: Variant): Promise<boolean>;
   /** Replays the moves with the engine under the variant (rule 13); never touches the controller's game. */
   checkPosition(variant: Variant, moves: readonly number[]): Promise<'playable' | 'illegal' | 'finished'>;
+  /** The move of the AI seat: the engine of the session, at the strength 0 to 4, for the position after `history` (spec, Part C). Never touches the controller's game. */
+  chooseMove(variant: Variant, history: readonly number[], strength: number): Promise<number>;
   clock: Clock;
   ids: Ids;
   /** `navigator.storage.estimate` where the browser has it, else null (retention under storage pressure). */
@@ -61,8 +63,20 @@ interface Loaded {
   idText: string;
   role: 'host' | 'guest';
   variant: OnlineVariant;
-  hostSeat: Side;
-  localSeat: Side;
+  /** Who sits where (spec, "Seat binding and validation"). The seat owner of the AI seat is the host; `owner` maps each seat to a side (0 host, 1 guest). */
+  players: 2 | 3;
+  hostSeat: Seat;
+  guestSeat: Seat;
+  localSeat: Seat;
+  /** The seat of the person on the other end of the link: the guest's for the host, the host's for the guest. The AI seat is the host's too. */
+  peerSeat: Seat;
+  /** The AI seat, or `NO_SEAT`; its strength 0 to 4 (0 without one). */
+  aiSeat: number;
+  aiStrength: number;
+  owner: SeatOwners;
+  /** This side: 0 for the host, 1 for the guest; and the side of the link's peer. */
+  me: 0 | 1;
+  peer: 0 | 1;
   /** The start position: no move for a new game, the first `startPly` moves for a continued one (owner decision R5). */
   start: number[];
   /** The contact's name at the last write; the label of the record. */
@@ -151,7 +165,10 @@ interface Loaded {
   over: { reason: OverReason; detail: OverDetail | null; by: number | null; cause: DesyncCause | null } | null;
 }
 
-interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; hostSeat: Side; start: number[]; arrivedAt: number; cancel: () => void }
+/** Who sits where in a game: the host's seat, the guest's, and the AI seat of a game of three (`NO_SEAT` for none). */
+interface Seating { players: 2 | 3; hostSeat: Seat; guestSeat: Seat; aiSeat: number; aiStrength: number }
+
+interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; seating: Seating; start: number[]; arrivedAt: number; cancel: () => void }
 
 interface EndSpec {
   reason: OverReason;
@@ -168,16 +185,16 @@ interface EndSpec {
   /** The cause of a desync (a REJECT code, or `rules`), when it is known. */
   cause?: DesyncCause | null;
   /** What the controller shows: `resigned` side, `stopped`, or nothing (a board outcome stands already). */
-  controller?: { kind: 'resigned'; side: Side } | { kind: 'stopped' } | null;
+  controller?: { kind: 'resigned'; side: Seat } | { kind: 'stopped' } | null;
 }
 
 const HELP_NAMES: readonly HelpLevel[] = ['none', 'targets', 'ai'];
 const hexOf = (b: Bytes): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const STORED_REASONS: ReadonlySet<string> = new Set(['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error']);
 
-/** The variant of the rules engine for an online variant: two players, ranking `first`. */
-export function toVariant(v: OnlineVariant): Variant {
-  return withCamps(withRows({ jump: v.jump, players: 2 }, v.rows), v.camps);
+/** The variant of the rules engine for an online variant: two or three players, ranking `first`. */
+export function toVariant(v: OnlineVariant, players: 2 | 3 = 2): Variant {
+  return withCamps(withRows({ jump: v.jump, players }, v.rows), v.camps);
 }
 
 export class Runner {
@@ -241,8 +258,9 @@ export class Runner {
       active: this.#active && !this.#dead,
       connection: this.#d.online.state().connection,
       incoming: [...this.#incoming.values()].map((i) => ({
-        contactId: i.contactId, gameId: i.idText, variant: i.variant, hostSeat: i.hostSeat, kind: i.start.length === 0 ? ('new' as const) : ('continued' as const),
-        start: [...i.start], arrivedAt: i.arrivedAt, answerBy: i.arrivedAt + ANSWER_WINDOW_MS,
+        contactId: i.contactId, gameId: i.idText, variant: i.variant, players: i.seating.players, hostSeat: i.seating.hostSeat, seat: i.seating.guestSeat,
+        third: i.seating.aiSeat === NO_SEAT ? ({ kind: 'none' } as const) : ({ kind: 'ai', strength: i.seating.aiStrength } as const),
+        kind: i.start.length === 0 ? ('new' as const) : ('continued' as const), start: [...i.start], arrivedAt: i.arrivedAt, answerBy: i.arrivedAt + ANSWER_WINDOW_MS,
       })),
       game: g ? this.#viewOf(g) : null,
       suspended: this.#suspended.map((s) => ({ ...s })),
@@ -256,7 +274,7 @@ export class Runner {
 
   #viewOf(g: Loaded): GameView {
     const base = {
-      contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, localSeat: g.localSeat,
+      contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, players: g.players, localSeat: g.localSeat, hostSeat: g.hostSeat,
       kind: g.start.length === 0 ? ('new' as const) : ('continued' as const), startPly: g.start.length,
       seats: this.#seatViews(g), levels: [...g.levels], rebuildAt: g.rebuildAt,
     };
@@ -268,7 +286,7 @@ export class Runner {
       case 'syncing':
         return { ...base, phase: 'syncing' };
       case 'playing':
-        return { ...base, phase: 'playing', turn: this.#d.controller.isHumanTurn() ? 'local' : 'remote', path: g.path, interrupted: g.interrupted, unconfirmed: g.unconfirmed };
+        return { ...base, phase: 'playing', turn: this.#d.controller.isHumanTurn() ? 'local' : (this.#d.controller.state.sideToMove as Seat), path: g.path, interrupted: g.interrupted, unconfirmed: g.unconfirmed };
       case 'waiting':
         return { ...base, phase: 'waiting-for-opponent', cause: g.cause, since: g.since, auto: g.auto, relayBusy: g.relayBusy };
       case 'over':
@@ -276,13 +294,14 @@ export class Runner {
     }
   }
 
-  /** The two seats with their help levels: this side's own level in force, and the last level that the peer reported (R12). */
+  /** The seats with their help levels: this side's own level in force, the last level that the peer reported (R12), and the AI seat, which has no level. */
   #seatViews(g: Loaded): SeatView[] {
-    const own: SeatView = { seat: g.localSeat, who: 'local', contactId: null, help: HELP_NAMES[this.#levelInForce(g)]!, lastKnown: false };
-    const peer: SeatView = {
-      seat: (1 - g.localSeat) as Side, who: 'contact', contactId: g.contactId, help: g.peerHelp === null ? null : HELP_NAMES[g.peerHelp]!, lastKnown: !g.peerFresh,
-    };
-    return g.localSeat === 0 ? [own, peer] : [peer, own];
+    return Array.from({ length: g.players }, (_, i): SeatView => {
+      const seat = i as Seat;
+      if (seat === g.localSeat) return { seat, who: 'local', contactId: null, strength: null, help: HELP_NAMES[this.#levelInForce(g)]!, lastKnown: false };
+      if (seat === g.aiSeat) return { seat, who: 'ai', contactId: null, strength: g.aiStrength, help: null, lastKnown: false };
+      return { seat, who: 'contact', contactId: g.contactId, strength: null, help: g.peerHelp === null ? null : HELP_NAMES[g.peerHelp]!, lastKnown: !g.peerFresh };
+    });
   }
 
   #emit(): void {
@@ -296,10 +315,13 @@ export class Runner {
 
   // ---- public operations ----
 
-  async challenge(contactId: string, offer: { variant: OnlineVariant; hostSeat: Side; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'> {
+  async challenge(offer: { variant: OnlineVariant; seats: readonly SeatChoice[]; start: readonly number[] }): Promise<'sent' | 'offline' | 'hidden' | 'busy' | 'not-connected' | 'unsupported'> {
     this.#requireActive();
+    const plan = this.#planSeats(offer.seats);
+    if (plan === 'unsupported') return 'unsupported';
+    const { contactId, seating } = plan;
     if (this.#busy() || this.#outgoing()) return 'busy';
-    const variant = toVariant(offer.variant);
+    const variant = toVariant(offer.variant, seating.players);
     const start = [...offer.start];
     if (start.length > moveLimit(variant) - 1) return 'unsupported'; // a start position of 1 to moveLimit - 1 moves, or none
     if (!(await this.#d.ensureVariant(variant))) return 'unsupported';
@@ -313,13 +335,14 @@ export class Runner {
     await this.#endSuspendedGames();
     const now = this.#d.clock.now();
     const gameId = this.#d.ids.newGameId();
-    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, offer.hostSeat, 'challenging', start, await this.#labelOf(contactId));
+    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, seating, 'challenging', start, await this.#labelOf(contactId));
     g.sentAt = now; // provisional, until the service has handed the CHALLENGE over
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#emit();
     const out = await this.#sendSignal(contactId, {
-      type: 'challenge', gameId, variant: offer.variant, players: 2, hostSeat: offer.hostSeat, yourSeat: (1 - offer.hostSeat) as Side, third: { kind: 'none' }, start,
+      type: 'challenge', gameId, variant: offer.variant, players: seating.players, hostSeat: seating.hostSeat, yourSeat: seating.guestSeat,
+      third: seating.aiSeat === NO_SEAT ? { kind: 'none' } : { kind: 'ai', strength: seating.aiStrength }, start,
     });
     if (out !== 'sent') {
       if (this.#game === g && g.phase === 'challenging') this.#drop(g);
@@ -335,6 +358,27 @@ export class Runner {
       this.#emit();
     }
     return 'sent';
+  }
+
+  /**
+   * The seats of an offer (spec, "Seats and what the host decides"): exactly one `me`, one contact, and in a game of three the AI on the third seat. A game with two
+   * contacts is a game of three people (step 3): `unsupported`. Any other shape is a call of the app that cannot be right and throws.
+   */
+  #planSeats(seats: readonly SeatChoice[]): { contactId: string; seating: Seating } | 'unsupported' {
+    const players = seats.length;
+    const me = seats.flatMap((s, i) => (s.kind === 'me' ? [i] : []));
+    const contacts = seats.flatMap((s, i) => (s.kind === 'contact' ? [i] : []));
+    const ais = seats.flatMap((s, i) => (s.kind === 'ai' ? [i] : []));
+    if ((players !== 2 && players !== 3) || me.length !== 1) throw new RangeError('an offer has two or three seats and exactly one is `me`');
+    if (contacts.length === 2 && players === 3) return 'unsupported';
+    if (contacts.length !== 1 || ais.length !== players - 2) throw new RangeError('an offer has one contact, and in a game of three the AI on the third seat');
+    const contact = seats[contacts[0]!] as Extract<SeatChoice, { kind: 'contact' }>;
+    const ai = ais.length === 1 ? (seats[ais[0]!] as Extract<SeatChoice, { kind: 'ai' }>) : null;
+    if (ai && (!Number.isInteger(ai.strength) || ai.strength < 0 || ai.strength > 4)) throw new RangeError('the AI strength is 0 to 4');
+    return {
+      contactId: contact.contactId,
+      seating: { players: players as 2 | 3, hostSeat: me[0] as Seat, guestSeat: contacts[0] as Seat, aiSeat: ai ? ais[0]! : NO_SEAT, aiStrength: ai ? ai.strength : 0 },
+    };
   }
 
   cancelChallenge(): void {
@@ -357,7 +401,7 @@ export class Runner {
       await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'busy' });
       return;
     }
-    if (!(await this.#d.ensureVariant(toVariant(inc.variant)))) {
+    if (!(await this.#d.ensureVariant(toVariant(inc.variant, inc.seating.players)))) {
       await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'unsupported' });
       return;
     }
@@ -365,7 +409,7 @@ export class Runner {
     await this.#endSuspendedGames();
     const own = this.#game;
     if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
-    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.hostSeat, 'starting', inc.start, await this.#labelOf(contactId));
+    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.seating, 'starting', inc.start, await this.#labelOf(contactId));
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
@@ -536,12 +580,16 @@ export class Runner {
    * After a desync: the position of a new game, from the common ply c or from this side's own history (spec, "Restarting a desynced game"). The caller
    * challenges with it; `challenge` draws a new game ID, and this game stays stored as it ended.
    */
-  restartOffer(from: 'common' | 'mine'): { contactId: string; variant: OnlineVariant; hostSeat: Side; start: number[]; ply: number } | null {
+  restartOffer(from: 'common' | 'mine'): { contactId: string; variant: OnlineVariant; hostSeat: Seat; seats: SeatChoice[]; start: number[]; ply: number } | null {
     const g = this.#game;
     const c = g ? this.#commonPlyOf(g) : null;
     if (!g || g.phase !== 'over' || c === null || g.finalMoves === null) return null;
     const ply = from === 'common' ? c : g.finalMoves.length;
-    return { contactId: g.contactId, variant: { ...g.variant }, hostSeat: g.localSeat, start: g.finalMoves.slice(0, ply), ply };
+    // the side that restarts is the host of the new game and keeps its seat; the contact keeps its seat, and the AI seat stays where it was
+    const seats = Array.from({ length: g.players }, (_, i): SeatChoice => (
+      i === g.localSeat ? { kind: 'me' } : i === g.aiSeat ? { kind: 'ai', strength: g.aiStrength } : { kind: 'contact', contactId: g.contactId }
+    ));
+    return { contactId: g.contactId, variant: { ...g.variant }, hostSeat: g.localSeat, seats, start: g.finalMoves.slice(0, ply), ply };
   }
 
   /** The first START of the game was sent (host) or honoured (guest). */
@@ -554,7 +602,7 @@ export class Runner {
     const rec = await this.#d.store.getGame(gameId);
     if (!rec || rec.status !== 'running' || rec.contactId === null) throw new Error('no suspended game');
     if (this.#busy()) throw new Error('another game is loaded');
-    const variant = toVariant(rec.variant);
+    const variant = toVariant(rec.variant, rec.players);
     if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
     this.#requireActive();
     const gameBytes = base64urlDecodeBytes(rec.id);
@@ -564,7 +612,7 @@ export class Runner {
     } catch {
       /* a damaged text: the game ends as `local-error` below */
     }
-    const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, rec.hostSeat, 'waiting', stored?.slice(0, rec.startPly) ?? [], rec.label);
+    const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, seatingOf(rec), 'waiting', stored?.slice(0, rec.startPly) ?? [], rec.label);
     // the levels and the window of the next local move come back with the record (spec, "The level of a move": the window starts at `resume()`)
     g.levels = (stored !== null ? decodeLevels(rec.help, stored.length) : null) ?? [];
     g.pendingHelp = Math.max(rec.pendingHelp, g.pendingHelp) as LevelCode;
@@ -672,13 +720,16 @@ export class Runner {
     }
   }
 
-  #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, hostSeat: Side, phase: Phase, start: number[], label: string): Loaded {
+  #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, seating: Seating, phase: Phase, start: number[], label: string): Loaded {
     const now = this.#d.clock.now();
     // the window of the first local move starts when the game starts, with the level in force then (spec, "The level of a move")
     const pending = this.#levelInForce(null);
     return {
-      contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, hostSeat, start: [...start], label, saved: true,
-      localSeat: role === 'host' ? hostSeat : ((1 - hostSeat) as Side), phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
+      contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, start: [...start], label, saved: true,
+      players: seating.players, hostSeat: seating.hostSeat, guestSeat: seating.guestSeat, aiSeat: seating.aiSeat, aiStrength: seating.aiStrength,
+      localSeat: role === 'host' ? seating.hostSeat : seating.guestSeat, peerSeat: role === 'host' ? seating.guestSeat : seating.hostSeat,
+      owner: Array.from({ length: seating.players }, (_, i): 0 | 1 => (i === seating.hostSeat || i === seating.aiSeat ? 0 : 1)),
+      me: role === 'host' ? 0 : 1, peer: role === 'host' ? 1 : 0, phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
       interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false,
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, forcedAi: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
@@ -689,8 +740,9 @@ export class Runner {
     };
   }
 
+  /** The person on this device plays `localSeat`; every other seat, the AI seat included, is a remote seat whose moves arrive over the link (spec, "Seat binding and validation"). */
   #seats(g: Loaded): ControllerSeat[] {
-    return g.localSeat === 0 ? ['human', 'remote'] : ['remote', 'human'];
+    return Array.from({ length: g.players }, (_, i): ControllerSeat => (i === g.localSeat ? 'human' : 'remote'));
   }
 
   /** The history of this game: empty until the game is on the controller (the first HELLO passed); the stored one if the controller holds another game. */
@@ -704,7 +756,7 @@ export class Runner {
     if (!g.held) return false;
     const s = this.#d.controller.state;
     const seats = this.#seats(g);
-    return s.seats.length === seats.length && s.seats.every((x, i) => x === seats[i]) && variantKey(s.variant) === variantKey(toVariant(g.variant));
+    return s.seats.length === seats.length && s.seats.every((x, i) => x === seats[i]) && variantKey(s.variant) === variantKey(toVariant(g.variant, g.players));
   }
 
   /** The app put another game on the controller: this game stops as a suspended game and leaves the controller alone (spec "Interplay", rule 4). */
@@ -832,7 +884,7 @@ export class Runner {
     }
     this.#suspended = this.#suspended.filter((s) => s.gameId !== gameId);
     this.#emit();
-    const moves = decodeMoves(rec.moves, 250);
+    const moves = decodeMoves(rec.moves, moveLimit(toVariant(rec.variant, rec.players)));
     await this.#sendSignal(rec.contactId, {
       type: 'end', gameId: base64urlDecodeBytes(rec.id), kind: 'left', by: localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
     });
@@ -882,7 +934,8 @@ export class Runner {
     const s = parsed.signal;
     switch (s.type) {
       case 'challenge':
-        if (s.players === 3) return this.#declineThreePlayers(contactId, s.gameId); // games of three players ship with step 2: no prompt, DECLINE `unsupported`
+        // a game of three with the AI is step 2; a game of three people (a person on the third seat) is step 3: no prompt, DECLINE `unsupported`
+        if (s.players === 3 && s.third.kind !== 'ai') return this.#declineThreePlayers(contactId, s.gameId);
         return this.#onChallenge(contactId, s, arrivedAt);
       case 'accept':
         return this.#onAccept(contactId, s.gameId);
@@ -899,7 +952,7 @@ export class Runner {
     }
   }
 
-  /** A CHALLENGE for three players: no prompt, no record; one DECLINE `unsupported` per contact in 10,000 ms (criterion 17). */
+  /** A CHALLENGE for three people (a person on the third seat): no prompt, no record; one DECLINE `unsupported` per contact in 10,000 ms (criterion 17). */
   async #declineThreePlayers(contactId: string, gameId: Bytes): Promise<void> {
     if (this.#rates.take(contactId, 'decline-three', this.#d.clock.now())) await this.#sendSignal(contactId, { type: 'decline', gameId, reason: 'unsupported' });
   }
@@ -935,7 +988,7 @@ export class Runner {
     if (!existing && this.#incoming.size >= MAX_INCOMING) return;
     // rule 3: the rate stamp comes first; the replay of a start position (rule 13) is bounded by it, one per contact in 10,000 ms
     if (!this.#rates.take(contactId, 'prompt', this.#d.clock.now())) return;
-    const variant = toVariant(c.variant);
+    const variant = toVariant(c.variant, c.players);
     const unsupported = async (): Promise<void> => {
       if (this.#rates.take(contactId, 'decline-unsupported', this.#d.clock.now())) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'unsupported' });
     };
@@ -959,7 +1012,11 @@ export class Runner {
         this.#emit();
       }
     });
-    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, hostSeat: c.hostSeat as Side, start: c.start, arrivedAt, cancel });
+    const seating: Seating = {
+      players: c.players, hostSeat: c.hostSeat, guestSeat: c.yourSeat,
+      aiSeat: c.third.kind === 'ai' ? 3 - c.hostSeat - c.yourSeat : NO_SEAT, aiStrength: c.third.kind === 'ai' ? c.third.strength : 0,
+    };
+    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, seating, start: c.start, arrivedAt, cancel });
     this.#emit();
   }
 
@@ -1057,7 +1114,7 @@ export class Runner {
     const kind = kinds[rec.end.reason];
     if (kind === undefined) return; // opponent-resigned, opponent-left: the peer itself ended that game
     if (!this.#rates.take(contactId, 'end-reply', this.#d.clock.now())) return;
-    const moves = decodeMoves(rec.moves, 250);
+    const moves = decodeMoves(rec.moves, moveLimit(toVariant(rec.variant, rec.players)));
     await this.#sendSignal(contactId, {
       type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
     });
@@ -1068,8 +1125,8 @@ export class Runner {
     if (!g || g.phase === 'challenging') return;
     // the history of an END must hold one level per move, "not recorded" only for the start position, and a seat that exists (a game of two players)
     const hist: History = { moves: e.moves, levels: e.levels };
-    if (e.moves.length > moveLimit(toVariant(g.variant)) || e.levels.some((l, i) => l === 3 && i >= g.start.length)) return;
-    if (e.by !== NO_SEAT && e.by > 1) return;
+    if (e.moves.length > moveLimit(toVariant(g.variant, g.players)) || e.levels.some((l, i) => l === 3 && i >= g.start.length)) return;
+    if (e.by !== NO_SEAT && e.by >= g.players) return;
     if (g.phase === 'over') {
       // after a desync the histories of later ENDs still raise the peer's confirmed ply; nothing stored changes (spec, "Confirmed ply and common position")
       if (g.over?.reason === 'desync' && g.finalMoves !== null) {
@@ -1092,7 +1149,7 @@ export class Runner {
       if (merged !== 'ok' || this.#gone(g)) return;
       switch (e.kind) {
         case 'resigned':
-          return this.#endGame(g, { reason: 'opponent-resigned', by: e.by, controller: { kind: 'resigned', side: (1 - g.localSeat) as Side } });
+          return this.#endGame(g, { reason: 'opponent-resigned', by: e.by, controller: { kind: 'resigned', side: g.peerSeat } });
         case 'left':
           return this.#endGame(g, { reason: 'opponent-left', by: e.by, controller: { kind: 'stopped' } });
         case 'desync':
@@ -1118,7 +1175,7 @@ export class Runner {
    */
   async #merge(g: Loaded, peer: History): Promise<'ok' | 'ended'> {
     const c = this.#d.controller;
-    const limit = moveLimit(toVariant(g.variant));
+    const limit = moveLimit(toVariant(g.variant, g.players));
     const rel = relateHistories(this.#hist(g), peer, limit);
     if (rel.kind === 'too-long') {
       await this.#violation(g, 'protocol', 'protocol');
@@ -1131,12 +1188,15 @@ export class Runner {
     }
     if (rel.kind === 'peer-ahead') {
       for (const [i, move] of rel.extension.moves.entries()) {
-        if (!c.isRemoteTurn()) {
-          await this.#violation(g, 'conflict', 'conflict');
+        // an added move of a seat that this side owns is a conflict, the AI seat of the host included; one of the AI seat with a level other than `ai` is a violation
+        const ply = c.state.history.length;
+        const verdict = entryVerdict({ ply, level: rel.extension.levels[i]!, owner: g.owner, me: g.me, aiSeat: g.aiSeat });
+        if (verdict !== 'ok') {
+          await this.#violation(g, verdict, verdict);
           return 'ended';
         }
         try {
-          await c.play(move, { remote: (1 - g.localSeat) as Side });
+          await c.play(move, { remote: (ply % g.players) as Seat });
         } catch (e) {
           if (e instanceof IllegalMoveError) await this.#violation(g, 'conflict', 'conflict');
           else await this.#localError(g);
@@ -1268,7 +1328,7 @@ export class Runner {
       const help = this.#levelInForce(g);
       g.helpSent = help;
       g.helpSentAt = this.#d.clock.now(); // the HELLO carries the level and counts as the first HELP of the session
-      void this.#send(g, s, { type: 'hello', gameId: g.gameId, players: 2, seat: g.localSeat, hostSeat: g.hostSeat, aiSeat: NO_SEAT, variant: g.variant, help });
+      void this.#send(g, s, { type: 'hello', gameId: g.gameId, players: g.players, seat: g.localSeat, hostSeat: g.hostSeat, aiSeat: g.aiSeat, variant: g.variant, help });
       void this.#send(g, s, { type: 'sync', moves: [...moves], levels: [...levels] });
     }).catch(() => undefined);
   }
@@ -1281,7 +1341,7 @@ export class Runner {
     g.unconfirmed = false;
     g.interrupted = false;
     if (st.kind === 'closed' && st.reason === 'player-left') {
-      void this.#endGame(g, { reason: 'opponent-left', by: (1 - g.localSeat) as Side, controller: { kind: 'stopped' } });
+      void this.#endGame(g, { reason: 'opponent-left', by: g.peerSeat, controller: { kind: 'stopped' } });
       return;
     }
     let cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden' = 'lost';
@@ -1517,7 +1577,7 @@ export class Runner {
 
   async #handle(g: Loaded, s: PeerSessionLike, body: Uint8Array): Promise<void> {
     if (this.#game !== g || g.session !== s || g.phase === 'over') return;
-    const limit = moveLimit(toVariant(g.variant));
+    const limit = moveLimit(toVariant(g.variant, g.players));
     const m = parseMessage(body, limit, g.start.length);
     if (m === null) return this.#violation(g, 'protocol', 'protocol');
     if (!allowedInPhase(g.sessionPhase, m.type)) return this.#violation(g, 'protocol', 'protocol');
@@ -1536,13 +1596,14 @@ export class Runner {
         return this.#violation(g, 'protocol', 'protocol'); // LINKED exists in games of three people only
       case 'resign':
       case 'leave': {
-        if (!acceptedPly(m.ply, this.#d.controller.state.history.length)) return this.#violation(g, 'protocol', 'protocol');
-        const by = (1 - g.localSeat) as Side;
+        // L - 1 to L with two players; L - 2 to L with an AI seat, because the host's move and the AI's move can both be in flight (finding F6)
+        if (!acceptedPly(m.ply, this.#d.controller.state.history.length, g.aiSeat === NO_SEAT ? 1 : 2)) return this.#violation(g, 'protocol', 'protocol');
+        const by = g.peerSeat;
         if (m.type === 'resign') return this.#endGame(g, { reason: 'opponent-resigned', by, controller: { kind: 'resigned', side: by } });
         return this.#endGame(g, { reason: 'opponent-left', by, controller: { kind: 'stopped' } });
       }
       case 'reject':
-        return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', by: (1 - g.localSeat) as Side, cause: m.code, controller: { kind: 'stopped' } });
+        return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', by: g.peerSeat, cause: m.code, controller: { kind: 'stopped' } });
     }
   }
 
@@ -1559,9 +1620,9 @@ export class Runner {
 
   async #onHello(g: Loaded, s: PeerSessionLike, m: Extract<GameMessage, { type: 'hello' }>): Promise<void> {
     const v = g.variant;
-    const peerSeat = (1 - g.localSeat) as Side;
+    // the sender's seat is the seat that this side binds to the link; the player count, the host seat and the AI seat are the game's
     const ok =
-      hexOf(m.gameId) === hexOf(g.gameId) && m.players === 2 && m.seat === peerSeat && m.hostSeat === g.hostSeat && m.aiSeat === NO_SEAT &&
+      hexOf(m.gameId) === hexOf(g.gameId) && m.players === g.players && m.seat === g.peerSeat && m.hostSeat === g.hostSeat && m.aiSeat === g.aiSeat &&
       m.variant.jump === v.jump && m.variant.rows === v.rows && m.variant.camps === v.camps;
     if (!ok) return this.#violation(g, 'mismatch', 'mismatch');
     if (g.sessionPhase !== 'before-hello') {
@@ -1575,8 +1636,8 @@ export class Runner {
       g.createdAt = this.#d.clock.now();
       try {
         // a new game starts empty; a continued one starts from exactly the moves of its CHALLENGE, on both sides (spec, "Session protocol", step 2)
-        if (g.start.length === 0) await this.#d.controller.newGame({ seats: this.#seats(g), variant: toVariant(g.variant) });
-        else await this.#d.controller.loadGame(g.start, { seats: this.#seats(g), variant: toVariant(g.variant) });
+        if (g.start.length === 0) await this.#d.controller.newGame({ seats: this.#seats(g), variant: toVariant(g.variant, g.players) });
+        else await this.#d.controller.loadGame(g.start, { seats: this.#seats(g), variant: toVariant(g.variant, g.players) });
       } catch {
         return this.#endGame(g, { reason: 'local-error', by: g.localSeat, message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: null });
       }
@@ -1656,7 +1717,7 @@ export class Runner {
   async #onMove(g: Loaded, s: PeerSessionLike, m: Extract<GameMessage, { type: 'move' }>): Promise<void> {
     const c = this.#d.controller;
     const verdict = moveVerdict({
-      ply: m.ply, move: m.move, level: m.help, local: this.#hist(g), peerSeat: (1 - g.localSeat) as Side, players: 2, remoteOnTurn: c.isRemoteTurn(), ackQueueLength: g.ackQ.length,
+      ply: m.ply, move: m.move, level: m.help, local: this.#hist(g), owner: g.owner, peer: g.peer, aiSeat: g.aiSeat, ackQueueLength: g.ackQ.length,
     });
     if (verdict.kind === 'reject') return this.#violation(g, verdict.code, verdict.detail);
     if (verdict.kind === 'copy') {
@@ -1666,7 +1727,7 @@ export class Runner {
       return;
     }
     try {
-      await c.play(m.move, { remote: (1 - g.localSeat) as Side });
+      await c.play(m.move, { remote: (m.ply % g.players) as Seat });
     } catch (e) {
       if (e instanceof IllegalMoveError) return this.#violation(g, 'illegal-move', 'illegal-move');
       return this.#localError(g);
@@ -1739,7 +1800,7 @@ export class Runner {
   #commonPlyOf(g: Loaded): number | null {
     if (g.over?.reason !== 'desync' || g.finalMoves === null) return null;
     return commonPly([
-      confirmedPly({ start: g.start.length, length: g.finalMoves.length, peerSeat: (1 - g.localSeat) as Side, players: 2, maxAck: g.maxAck, compared: g.compared }),
+      confirmedPly({ start: g.start.length, length: g.finalMoves.length, owner: g.owner, peer: g.peer, maxAck: g.maxAck, compared: g.compared }),
     ]);
   }
 
@@ -1840,7 +1901,8 @@ export class Runner {
     const text = holds || !g.confirmed ? encodeMoves(moves) : g.confirmed.text;
     const help = holds || !g.confirmed ? encodeLevels(g.levels) : g.confirmed.help;
     const record: OnlineGameRecord = {
-      id: g.idText, contactId: g.contactId, label: g.label, role: g.role, hostSeat: g.hostSeat, variant: { ...g.variant },
+      id: g.idText, contactId: g.contactId, label: g.label, role: g.role, players: g.players, hostSeat: g.hostSeat,
+      ai: g.aiSeat === NO_SEAT ? null : { seat: g.aiSeat as Seat, strength: g.aiStrength }, variant: { ...g.variant },
       kind: g.start.length === 0 ? 'new' : 'continued', startPly: g.start.length,
       moves: text, help, pendingHelp: g.pendingHelp, status, end, createdAt: g.createdAt, updatedAt: now,
     };
@@ -1863,9 +1925,17 @@ export class Runner {
   }
 }
 
-/** The seat of this side in a stored game: the host seat for the host, the other seat for the guest. */
-function localSeatOf(rec: Pick<OnlineGameRecord, 'role' | 'hostSeat'>): Side {
-  return rec.role === 'host' ? rec.hostSeat : ((1 - rec.hostSeat) as Side);
+/** Who sits where in a stored game: the guest's seat is the one that is neither the host's nor the AI's. */
+function seatingOf(rec: Pick<OnlineGameRecord, 'players' | 'hostSeat' | 'ai'>): Seating {
+  const aiSeat = rec.ai ? rec.ai.seat : NO_SEAT;
+  const guestSeat = ([0, 1, 2] as const).find((seat) => seat < rec.players && seat !== rec.hostSeat && seat !== aiSeat)!;
+  return { players: rec.players, hostSeat: rec.hostSeat, guestSeat, aiSeat, aiStrength: rec.ai ? rec.ai.strength : 0 };
+}
+
+/** The seat of this side in a stored game: the host seat for the host, the guest's seat for the guest. */
+function localSeatOf(rec: Pick<OnlineGameRecord, 'role' | 'players' | 'hostSeat' | 'ai'>): Seat {
+  const seating = seatingOf(rec);
+  return rec.role === 'host' ? seating.hostSeat : seating.guestSeat;
 }
 
 function base64urlDecodeBytes(text: string): Bytes {
