@@ -48,3 +48,72 @@ describe('RateStamps: at most one per contact and kind per interval', () => {
     expect(r.size).toBe(1);
   });
 });
+
+// ---- the bounds of part F (retries) and of the help messages ----
+import { ArrivalWindow, COPY_SEND_MS, FLOOD_GRACE_MS, FLOOD_MAX, FLOOD_WINDOW_MS, HELP_SEND_MS, ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS, RoomBudget } from './invitation';
+
+describe('the numbers of the spec, "Part D" and "Rate limits for retries"', () => {
+  it('HELP once per 1,000 ms; more than 10 arrivals in 5,000 ms; one copy per 2,000 ms; 4 room.open per 60,000 ms; the grace of 5,000 ms (open question 17, delegated: proposal)', () => {
+    expect([HELP_SEND_MS, FLOOD_MAX, FLOOD_WINDOW_MS, COPY_SEND_MS, ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS, FLOOD_GRACE_MS]).toEqual([1_000, 10, 5_000, 2_000, 4, 60_000, 5_000]);
+  });
+});
+
+describe('ArrivalWindow: more than `max` arrivals within `windowMs` (criteria 7 and 44)', () => {
+  it('10 arrivals within 5,000 ms are fine, the 11th is over the bound', () => {
+    const w = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 10; i++) expect(w.arrive(i * 100)).toBe(false);
+    expect(w.arrive(1_000)).toBe(true);
+  });
+  it('the 11th arrival exactly 5,000 ms after the first is outside the window; 4,999 ms after is inside', () => {
+    const a = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 10; i++) a.arrive(i === 0 ? 0 : 4_000 + i);
+    expect(a.arrive(4_999)).toBe(true);
+    const b = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 10; i++) b.arrive(i === 0 ? 0 : 4_000 + i);
+    expect(b.arrive(5_000)).toBe(false);
+  });
+  it('slow arrivals never exceed: one per 1,000 ms for a long time', () => {
+    const w = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 100; i++) expect(w.arrive(i * 1_000)).toBe(false);
+  });
+  it('forgets arrivals outside the window, so the table stays small', () => {
+    const w = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 1000; i++) w.arrive(i * 6_000);
+    expect(w.size).toBe(1);
+  });
+  it('a pause: arrivals that do not count are not recorded when `skip` is true', () => {
+    const w = new ArrivalWindow(10, 5_000);
+    for (let i = 0; i < 50; i++) expect(w.arrive(i, true)).toBe(false);
+    expect(w.size).toBe(0);
+  });
+});
+
+describe('RoomBudget: at most 4 room.open per 60,000 ms for a side (spec "Rate limits for retries")', () => {
+  it('a free slot is now; after four spends the next slot is 60,000 ms after the oldest', () => {
+    const b = new RoomBudget(4, 60_000);
+    for (const t of [0, 15_000, 30_000, 45_000]) {
+      expect(b.slotAt(t)).toBe(t);
+      b.spend(t);
+    }
+    expect(b.slotAt(45_000)).toBe(60_000);
+    expect(b.slotAt(59_999)).toBe(60_000);
+    expect(b.slotAt(60_000)).toBe(60_000);
+  });
+  it('the fifth spend is at 60,000, not 59,999: a spend counts for 60,000 ms', () => {
+    const b = new RoomBudget(4, 60_000);
+    for (const t of [0, 1, 2, 3]) b.spend(t);
+    expect(b.slotAt(59_999)).toBe(60_000);
+    b.spend(60_000);
+    expect(b.slotAt(60_000)).toBe(60_001);
+  });
+  it('three spends leave a slot free', () => {
+    const b = new RoomBudget(4, 60_000);
+    for (const t of [0, 1, 2]) b.spend(t);
+    expect(b.slotAt(3)).toBe(3);
+  });
+  it('holds at most `max` stamps', () => {
+    const b = new RoomBudget(4, 60_000);
+    for (let i = 0; i < 100; i++) b.spend(i * 100_000);
+    expect(b.size).toBe(1);
+  });
+});

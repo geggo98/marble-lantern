@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { encodeSignal } from './codec';
-import { makeRig, phaseOf, startGame, inject, sentOfType, sentSignals, CLOSED4 } from './testing/rig';
+import { makeRig, phaseOf, startGame, inject, sentOfType, sentSignals, CLOSED4, challengeSig } from './testing/rig';
 import { hexOf, settle } from './testing/fakes';
 import type { GameView } from './types';
 
@@ -129,7 +129,7 @@ describe('answer window (criterion 9)', () => {
   it('the guest\'s prompt counts from the ARRIVAL: answerBy is the arrival plus 120,000 ms, also when the blob\'s sentAt is 60,000 ms older; listed at 119,999 ms, gone at 120,000 ms (criterion 9)', async () => {
     const r = await makeRig();
     const t0 = r.clock.now();
-    const sig = { type: 'challenge', gameId: Uint8Array.from({ length: 16 }, () => 9), variant: CLOSED4, hostSeat: 0, start: [] } as const;
+    const sig = challengeSig(Uint8Array.from({ length: 16 }, () => 9), CLOSED4, 0, []);
     const { type, payload } = encodeSignal({ ...sig, start: [] });
     r.b.online.deliver(r.b.peer, { type, sessionId: new Uint8Array(16), sentAt: t0 - 60_000, payload });
     await settle();
@@ -144,7 +144,7 @@ describe('answer window (criterion 9)', () => {
     const r = await makeRig();
     const t0 = r.clock.now();
     r.b.ensureVariant.mockImplementation(() => new Promise((resolve) => r.clock.setTimer(5_000, () => resolve(true))));
-    inject(r.b, { type: 'challenge', gameId: Uint8Array.from({ length: 16 }, () => 9), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(Uint8Array.from({ length: 16 }, () => 9), CLOSED4, 0, []));
     await r.clock.advance(5_000);
     expect(r.b.games.view().incoming).toMatchObject([{ arrivedAt: t0, answerBy: t0 + 120_000 }]);
     await r.clock.advance(114_999);
@@ -204,15 +204,15 @@ describe('busy side and incoming challenges (criterion 11)', () => {
   it('a busy side answers 20 CHALLENGEs of one contact within 10,000 ms with exactly one DECLINE busy', async () => {
     const r = await makeRig();
     await startGame(r);
-    for (let i = 0; i < 20; i++) inject(r.b, { type: 'challenge', gameId: Uint8Array.from({ length: 16 }, () => 100 + i), variant: CLOSED4, hostSeat: 0, start: [] });
+    for (let i = 0; i < 20; i++) inject(r.b, challengeSig(Uint8Array.from({ length: 16 }, () => 100 + i), CLOSED4, 0, []));
     await settle();
     expect(sentOfType(r.b, 'decline')).toMatchObject([{ reason: 'busy' }]);
     await r.clock.advance(9_000);
-    inject(r.b, { type: 'challenge', gameId: Uint8Array.from({ length: 16 }, () => 200), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(Uint8Array.from({ length: 16 }, () => 200), CLOSED4, 0, []));
     await settle();
     expect(sentOfType(r.b, 'decline')).toHaveLength(1);
     await r.clock.advance(1_000);
-    inject(r.b, { type: 'challenge', gameId: Uint8Array.from({ length: 16 }, () => 201), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(Uint8Array.from({ length: 16 }, () => 201), CLOSED4, 0, []));
     await settle();
     expect(sentOfType(r.b, 'decline')).toHaveLength(2);
     expect(r.b.games.view().incoming).toHaveLength(0);
@@ -221,14 +221,14 @@ describe('busy side and incoming challenges (criterion 11)', () => {
   it('a side that is not busy keeps one incoming challenge per contact; a newer one replaces it at most once in 10,000 ms', async () => {
     const r = await makeRig();
     const g = (n: number): Uint8Array => Uint8Array.from({ length: 16 }, () => n);
-    inject(r.b, { type: 'challenge', gameId: g(1), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(g(1), CLOSED4, 0, []));
     await settle();
-    inject(r.b, { type: 'challenge', gameId: g(2), variant: CLOSED4, hostSeat: 1, start: [] });
+    inject(r.b, challengeSig(g(2), CLOSED4, 1, []));
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(1);
     expect(r.b.games.view().incoming[0]!.hostSeat).toBe(0); // the second one came sooner than 10,000 ms: dropped
     await r.clock.advance(10_000);
-    inject(r.b, { type: 'challenge', gameId: g(3), variant: CLOSED4, hostSeat: 1, start: [] });
+    inject(r.b, challengeSig(g(3), CLOSED4, 1, []));
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(1);
     expect(r.b.games.view().incoming[0]!.hostSeat).toBe(1); // replaced

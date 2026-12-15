@@ -11,7 +11,7 @@ import { decodeMoves, encodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
 import { parseMessage } from './codec';
 import { FakeSession, settle } from './testing/fakes';
-import { firstLegal, makeRig, makeSide, sentOfType, startGame, startScripted } from './testing/rig';
+import { firstLegal, peerHello, makeRig, makeSide, sentOfType, startGame, startScripted } from './testing/rig';
 import type { GameView } from './types';
 
 const gv = (s: { games: { view(): { game: GameView | null } } }): GameView | null => s.games.view().game;
@@ -227,7 +227,7 @@ describe('the runner never touches a controller that holds another game (spec "I
     expect(gv(s.a)).toBeNull();
     expect(s.a.games.view().suspended).toHaveLength(1);
     const offline = [...c.state.history];
-    await s.send({ type: 'move', ply: 0, move: 0 }).catch(() => undefined);
+    await s.send({ type: 'move', ply: 0, move: 0, help: 0 }).catch(() => undefined);
     await settle();
     expect(c.state.outcome).toBeNull();
     expect(c.state.history).toEqual(offline);
@@ -241,13 +241,13 @@ describe('an engine that fails while HELLO sets the game up is a local fault, no
     const legal = await s.a.engine.legalMoves([], s.a.controller.state.variant);
     const spy = vi.spyOn(s.a.engine, 'legalMoves').mockRejectedValueOnce(new Error('worker crashed'));
     try {
-      await s.send({ type: 'hello', gameId: s.gameId, role: 'guest', hostSeat: 1, variant: { jump: 'adjacent', rows: 4, camps: 'closed' } });
+      await s.send(peerHello(s.gameId, 1, { jump: 'adjacent', rows: 4, camps: 'closed' }));
     } finally {
       spy.mockRestore();
     }
-    await s.send({ type: 'sync', moves: [] }).catch(() => undefined);
+    await s.send({ type: 'sync', moves: [], levels: [] }).catch(() => undefined);
     await s.send({ type: 'ack', n: 0 }).catch(() => undefined);
-    await s.send({ type: 'move', ply: 0, move: legal[0]! }).catch(() => undefined);
+    await s.send({ type: 'move', ply: 0, move: legal[0]!, help: 0 }).catch(() => undefined);
     await s.clock.advance(100);
     expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'local-error' });
     const types = s.received().map((m) => m.type);

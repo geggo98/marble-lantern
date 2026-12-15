@@ -15,6 +15,7 @@ import {
   STORE_CHANNEL, MAX_ACTIVE_PAIRINGS_AND_CONTACTS,
   type Clock, type ConsentRecord, type ContactRecord, type OfferDecision, type OnlineSettings, type StoreChange, type StorePort,
 } from '../contract.ts';
+import { decodeLevels } from '../game/levels.ts';
 import { forwardOk } from './forward.ts';
 import { MIGRATIONS } from './migrations.ts';
 import { b64url, validContact, validGame, validPairing, type OnlineGameRecord, type PairingRecord } from './records.ts';
@@ -324,7 +325,11 @@ function extendsGame(stored: OnlineGameRecord, next: OnlineGameRecord): boolean 
   const limit = gameMoveLimit(stored.variant);
   const a = decodeStoredMoves(stored.moves, limit);
   const b = decodeStoredMoves(next.moves, limit);
-  return b.length >= a.length && a.every((m, i) => b[i] === m);
+  if (b.length < a.length || !a.every((m, i) => b[i] === m)) return false;
+  // the levels are forward only too: every stored level stays; `help` and `moves` hold one level per move (validGame checks that)
+  const la = decodeLevels(stored.help, a.length);
+  const lb = decodeLevels(next.help, b.length);
+  return la !== null && lb !== null && la.every((l, i) => lb[i] === l);
 }
 
 export type PairingPut = 'stored' | 'exists' | 'refused' | 'limit';

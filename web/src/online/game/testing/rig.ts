@@ -12,7 +12,7 @@ import { encodeMessage, encodeSignal, parseMessage, parseSignal } from '../codec
 import { createOnlineGames } from '../index';
 import type { OnlineGames } from '../index';
 import type { Ids } from '../ids';
-import type { AppSignal, GameMessage, OnlineVariant } from '../types';
+import type { AppSignal, GameMessage, LevelCode, OnlineVariant, Seat, StoredLevel } from '../types';
 import { FakeClock, FakeOnline, MemoryStore, pairOnline, settle } from './fakes';
 import type { Link } from './fakes';
 
@@ -107,6 +107,19 @@ export const phaseOf = (s: Side): string | null => s.games.view().game?.phase ??
 export const firstLegal = (s: Side): number => s.controller.state.legal[0]!;
 
 
+/** The levels of a history with no help: 3 "not recorded" for the first `startPly` moves, 0 for the others. */
+export const zeros = (moves: readonly number[], startPly = 0): StoredLevel[] => moves.map((_, i): StoredLevel => (i < startPly ? 3 : 0));
+
+/** The HELLO of the guest of a game that A hosts at `hostSeat`: seat `1 - hostSeat`, no AI seat (spec, "Game messages"). */
+export const peerHello = (gameId: Uint8Array, hostSeat: 0 | 1, variant: OnlineVariant = CLOSED4, help: LevelCode = 0): GameMessage => ({
+  type: 'hello', gameId, players: 2, seat: (1 - hostSeat) as Seat, hostSeat, aiSeat: 0xff, variant, help,
+});
+
+/** A CHALLENGE of two players from a host on `hostSeat` to a receiver on the other seat (spec, "The CHALLENGE"). */
+export const challengeSig = (gameId: Uint8Array, variant: OnlineVariant, hostSeat: 0 | 1, start: readonly number[]): Extract<AppSignal, { type: 'challenge' }> => ({
+  type: 'challenge', gameId, variant, players: 2, hostSeat, yourSeat: (1 - hostSeat) as Seat, third: { kind: 'none' }, start: [...start],
+});
+
 /** An app signal arrives at `to` as if the peer sent it (no check of the sender's state). */
 export function inject(to: Side, sig: AppSignal, fromContactId: string = to.peer): void {
   const { type, payload } = encodeSignal(sig);
@@ -171,11 +184,11 @@ export async function startScripted(hostSeat: 0 | 1 = 0, handshake = true): Prom
     },
     send: async (m) => { await script.link.responder.send(encodeMessage(m)); await settle(); },
     sendRaw: async (bytes) => { await script.link.responder.send(bytes); await settle(); },
-    received: () => script.link.initiator.sent.map((b) => parseMessage(b, 250)!),
+    received: () => script.link.initiator.sent.map((b) => parseMessage(b, 250, 0)!),
   };
   if (handshake) {
-    await script.send({ type: 'hello', gameId, role: 'guest', hostSeat, variant: CLOSED4 });
-    await script.send({ type: 'sync', moves: [] });
+    await script.send(peerHello(gameId, hostSeat, CLOSED4));
+    await script.send({ type: 'sync', moves: [], levels: [] });
     await script.send({ type: 'ack', n: 0 });
     await clock.advance(10);
   }

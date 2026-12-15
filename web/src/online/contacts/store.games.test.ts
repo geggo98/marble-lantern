@@ -10,7 +10,9 @@
  */
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { encodeMoves } from '../../app/game-url';
+import { decodeMoves, encodeMoves } from '../../app/game-url';
+import { encodeLevels } from '../game/levels.ts';
+import type { StoredLevel } from '../game/types.ts';
 import { makeMove } from '../../engines/engine';
 import { CONSENT_VERSION, TEXT_REVISION } from '../consent.ts';
 import { testIdentity } from '../crypto/testkit.ts';
@@ -39,10 +41,18 @@ const cell = (a: number, b: number): number => makeMove(a, b);
 const MOVES = [cell(1, 2), cell(120, 0), cell(3, 4), cell(5, 6)];
 const contact = contactOf(1);
 
+/** The `help` text for a moves text: 3 "not recorded" for each of the first `startPly` moves, `level` for the others. */
+function helpFor(moves: string, startPly: number, level: StoredLevel = 0): string {
+  const n = decodeMoves(moves, 250).length;
+  return encodeLevels(Array.from({ length: n }, (_, i): StoredLevel => (i < startPly ? 3 : level)));
+}
+
 function rec(n: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord {
+  const moves = over.moves ?? encodeMoves(MOVES.slice(0, 2));
+  const startPly = over.startPly ?? 0;
   return {
     id: gid(n), contactId: contact.id, label: 'Ada', role: 'host', hostSeat: 0, variant: { jump: 'adjacent', rows: 4, camps: 'closed' },
-    kind: 'new', startPly: 0, moves: encodeMoves(MOVES.slice(0, 2)), status: 'running', end: null, createdAt: NOW - 1000, updatedAt: NOW, ...over,
+    kind: 'new', startPly: 0, moves, help: helpFor(moves, startPly), pendingHelp: 0, status: 'running', end: null, createdAt: NOW - 1000, updatedAt: NOW, ...over,
   };
 }
 const saved = (n: number, endAt: number, over: Partial<OnlineGameRecord> = {}): OnlineGameRecord =>
@@ -96,7 +106,7 @@ describe('records: what is stored', () => {
     expect(await s.putGame(rec(1))).toBe('stored');
     const raw = await rawGet<Record<string, unknown>>('games', gid(1));
     expect(raw).toEqual(rec(1));
-    expect(Object.keys(raw!).sort()).toEqual(['contactId', 'createdAt', 'end', 'hostSeat', 'id', 'kind', 'label', 'moves', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(Object.keys(raw!).sort()).toEqual(['contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
     expect(await s.getGame(gid(1))).toEqual(rec(1));
   });
   it('refuses to write a record with a field of an identity, key, session or address: the call rejects and nothing is stored', async () => {
@@ -119,6 +129,37 @@ describe('records: what is stored', () => {
   ])('refuses %s', async (_name, change) => {
     const s = await store();
     await expect(s.putGame({ ...rec(1), ...change })).rejects.toBeInstanceOf(RangeError);
+  });
+  it('stores the levels: the text `help` holds one level per move, 3 "not recorded" for a start position, and `pendingHelp` 0 to 2 (criterion 11)', async () => {
+    const s = await store();
+    const moves = encodeMoves(MOVES);
+    const r = rec(1, { kind: 'continued', startPly: 2, moves, help: encodeLevels([3, 3, 2, 1]), pendingHelp: 2 });
+    expect(await s.putGame(r)).toBe('stored');
+    expect(await s.getGame(gid(1))).toEqual(r);
+  });
+  it.each<[string, Partial<OnlineGameRecord>]>([
+    // 2 bits per level: the form shows the number of levels to the byte; five moves need two bytes of levels
+    ['fewer levels than moves (5 moves, 4 levels)', { moves: encodeMoves([...MOVES, cell(7, 8)]), help: encodeLevels([0, 0, 0, 0]) }],
+    ['more levels than moves (2 moves, 5 levels)', { help: encodeLevels([0, 0, 0, 0, 0]) }],
+    ['no help text at all for moves', { help: '' }],
+    ['a help text that is not canonical base64url', { help: 'IA=' }],
+    ['a set padding bit in the levels', { help: 'IQ' }], // 0x21 for two levels
+    ['a level 3 at a ply from the start ply on', { help: encodeLevels([0, 3]) }],
+    ['a level other than 3 below the start ply', { kind: 'continued', startPly: 1, help: encodeLevels([0, 0]) }],
+    ['pendingHelp 3', { pendingHelp: 3 as 0 }],
+    ['pendingHelp -1', { pendingHelp: -1 as 0 }],
+    ['pendingHelp 1.5', { pendingHelp: 1.5 as 0 }],
+  ])('refuses %s: the call rejects and nothing is stored (criterion 11)', async (_name, change) => {
+    const s = await store();
+    await expect(s.putGame({ ...rec(1), ...change })).rejects.toBeInstanceOf(RangeError);
+    expect(await rawAll('games')).toEqual([]);
+  });
+  it('a record of the layout before this spec (no help, no pendingHelp) is skipped as invalid', async () => {
+    const s = await store();
+    const { help: _h, pendingHelp: _p, ...old } = rec(3);
+    await rawPut('games', old);
+    expect(await s.listGames()).toEqual([]);
+    expect(s.skippedGames()).toBe(1);
   });
   it('accepts a continued game at start ply 1 and 199 (ON points of 1 to moveLimit - 1) and a null contact', async () => {
     const s = await store();
@@ -146,12 +187,28 @@ describe('criterion 31: forward only', () => {
     expect(await s.putGame(rec(1, { moves: encodeMoves([MOVES[0]!, cell(9, 10), MOVES[2]!]) }))).toBe('refused');
     expect((await s.getGame(gid(1)))!.moves).toBe(encodeMoves(MOVES.slice(0, 3)));
   });
+  it('refuses a write that changes the level of a stored ply, at the first, a middle and the last stored ply (criterion 11)', async () => {
+    const s = await store();
+    const base = rec(1, { moves: encodeMoves(MOVES.slice(0, 3)), help: encodeLevels([0, 1, 2]) });
+    await s.putGame(base);
+    for (const changed of [[1, 1, 2], [0, 0, 2], [0, 1, 1], [0, 1, 0]] as StoredLevel[][]) {
+      expect(await s.putGame({ ...base, help: encodeLevels(changed), updatedAt: NOW + 1 })).toBe('refused');
+    }
+    expect((await s.getGame(gid(1)))!.help).toBe(encodeLevels([0, 1, 2]));
+  });
+  it('lets a running record grow with the levels of the added moves, and change `pendingHelp` (criterion 11)', async () => {
+    const s = await store();
+    await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 2)), help: encodeLevels([0, 1]), pendingHelp: 0 }));
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES.slice(0, 2)), help: encodeLevels([0, 1]), pendingHelp: 2 }))).toBe('stored');
+    expect(await s.putGame(rec(1, { moves: encodeMoves(MOVES), help: encodeLevels([0, 1, 2, 0]), pendingHelp: 1 }))).toBe('stored');
+    expect(await s.getGame(gid(1))).toMatchObject({ help: encodeLevels([0, 1, 2, 0]), pendingHelp: 1 });
+  });
   it.each<[string, Partial<OnlineGameRecord>]>([
     ['role', { role: 'guest' }],
     ['hostSeat', { hostSeat: 1 }],
     ['variant', { variant: { jump: 'long', rows: 4, camps: 'closed' } }],
-    ['kind', { kind: 'new', startPly: 0 }],
-    ['startPly', { kind: 'continued', startPly: 2 }],
+    ['kind', { kind: 'new', startPly: 0, help: helpFor(encodeMoves(MOVES.slice(0, 2)), 0) }],
+    ['startPly', { kind: 'continued', startPly: 2, help: helpFor(encodeMoves(MOVES.slice(0, 2)), 2) }],
     ['createdAt', { createdAt: NOW - 999 }],
   ])('refuses a running record whose %s changes', async (_f, change) => {
     const s = await store();
@@ -339,7 +396,7 @@ describe('a record of a contact that is gone (P5 spec, "Storage": the safety net
     expect(await s.putGame(rec(1))).toBe('stored');
     await s.deleteContact(contact.id, { games: 'delete' });
     expect(await s.listGames()).toEqual([]);
-    expect(await s.putGame({ ...rec(1), moves: encodeMoves([...MOVES, cell(7, 8)]) })).toBe('refused');
+    expect(await s.putGame(rec(1, { moves: encodeMoves([...MOVES, cell(7, 8)]) }))).toBe('refused');
     expect(await s.putGame(saved(1, NOW))).toBe('refused');
     expect(await s.listGames()).toEqual([]);
   });

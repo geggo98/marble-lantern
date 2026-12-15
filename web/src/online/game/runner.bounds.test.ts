@@ -4,14 +4,14 @@
 import { describe, expect, it } from 'vitest';
 import { encodeMoves } from '../../app/game-url';
 import { settle } from './testing/fakes';
-import { CLOSED4, firstLegal, inject, makeRig, sentOfType, startGame } from './testing/rig';
+import { CLOSED4, challengeSig, firstLegal, inject, makeRig, sentOfType, startGame } from './testing/rig';
 
 const gid = (n: number, m = 0): Uint8Array => Uint8Array.from({ length: 16 }, (_, i) => (i === 0 ? n : i === 1 ? m : 3));
 
 describe('incoming challenges: 1 per contact, 96 in total', () => {
   it('the 96th contact gets a prompt, the 97th does not', async () => {
     const r = await makeRig();
-    for (let i = 0; i < 97; i++) inject(r.b, { type: 'challenge', gameId: gid(i + 1), variant: CLOSED4, hostSeat: 0, start: [] }, `contact-${i}`);
+    for (let i = 0; i < 97; i++) inject(r.b, challengeSig(gid(i + 1), CLOSED4, 0, []), `contact-${i}`);
     await settle(20);
     expect(r.b.games.view().incoming).toHaveLength(96);
     expect(r.b.games.view().incoming.some((i) => i.contactId === 'contact-96')).toBe(false);
@@ -23,7 +23,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
     await r.a.games.leave();
     await r.clock.advance(10);
     const g = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
-    inject(r.b, { type: 'challenge', gameId: g, variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(g, CLOSED4, 0, []));
     await settle();
     expect(r.b.games.view().incoming).toHaveLength(0);
   });
@@ -38,7 +38,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
   });
   it('a CANCEL for an incoming challenge removes it; one with another game ID does not', async () => {
     const r = await makeRig();
-    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(gid(1), CLOSED4, 0, []));
     await settle();
     inject(r.b, { type: 'cancel', gameId: gid(2), reason: 'withdrawn' });
     await settle();
@@ -49,7 +49,7 @@ describe('incoming challenges: 1 per contact, 96 in total', () => {
   });
   it('the guest removes a challenge 120,000 ms after it arrived: present at 119,999, gone at 120,000', async () => {
     const r = await makeRig();
-    inject(r.b, { type: 'challenge', gameId: gid(1), variant: CLOSED4, hostSeat: 0, start: [] });
+    inject(r.b, challengeSig(gid(1), CLOSED4, 0, []));
     await settle();
     await r.clock.advance(119_999);
     expect(r.b.games.view().incoming).toHaveLength(1);

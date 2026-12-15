@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { hexOf, settle } from './testing/fakes';
-import { CLOSED4, firstLegal, inject, makeRig, makeSide, phaseOf, sentOfType, startGame, startScripted } from './testing/rig';
+import { CLOSED4, firstLegal, peerHello, zeros, inject, makeRig, makeSide, phaseOf, sentOfType, startGame, startScripted } from './testing/rig';
 import type { Rig, Side } from './testing/rig';
 import type { GameView } from './types';
 
@@ -372,8 +372,8 @@ describe('resume merges the histories (criteria 15 and 25)', () => {
     async function resync(s: Awaited<ReturnType<typeof startScripted>>, peerMoves: number[]): Promise<void> {
       s.link.initiator.set({ kind: 'closed', reason: 'lost' });
       await s.nextLink();
-      await s.send({ type: 'hello', gameId: s.gameId, role: 'guest', hostSeat: 0, variant: CLOSED4 });
-      await s.send({ type: 'sync', moves: peerMoves });
+      await s.send(peerHello(s.gameId, 0, CLOSED4));
+      await s.send({ type: 'sync', moves: peerMoves, levels: zeros(peerMoves) });
     }
     it('equal histories: ACK with n, then playing', async () => {
       const s = await afterMove();
@@ -424,14 +424,14 @@ describe('resume merges the histories (criteria 15 and 25)', () => {
       const s = await afterMove();
       s.link.initiator.set({ kind: 'closed', reason: 'lost' });
       await s.nextLink();
-      await s.send({ type: 'hello', gameId: s.gameId, role: 'guest', hostSeat: 0, variant: CLOSED4 });
-      await s.sendRaw(Uint8Array.from([1, 2, 0, 201, ...new Array(Math.ceil((14 * 201) / 8)).fill(0)]));
+      await s.send(peerHello(s.gameId, 0, CLOSED4));
+      await s.sendRaw(Uint8Array.from([1, 2, 0, 201, ...new Array(Math.ceil((14 * 201) / 8) + Math.ceil(201 / 4)).fill(0)]));
       expect(gv(s.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'protocol' });
       const t = await afterMove();
       t.link.initiator.set({ kind: 'closed', reason: 'lost' });
       await t.nextLink();
-      await t.send({ type: 'hello', gameId: t.gameId, role: 'guest', hostSeat: 0, variant: CLOSED4 });
-      await t.sendRaw(Uint8Array.from([1, 2, 0, 200, ...new Array(Math.ceil((14 * 200) / 8)).fill(0)]));
+      await t.send(peerHello(t.gameId, 0, CLOSED4));
+      await t.sendRaw(Uint8Array.from([1, 2, 0, 200, ...new Array(Math.ceil((14 * 200) / 8) + Math.ceil(200 / 4)).fill(0)]));
       expect(gv(t.a)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'conflict' }); // all-zero moves are no extension of the history
     });
   });
@@ -462,7 +462,7 @@ describe('the 15 s sync window', () => {
     const s = await startScripted(0, false);
     const first = s.link;
     s.a.online.peerReachable = false;
-    await s.send({ type: 'hello', gameId: s.gameId, role: 'guest', hostSeat: 0, variant: CLOSED4 });
+    await s.send(peerHello(s.gameId, 0, CLOSED4));
     await s.clock.advance(15_000);
     expect(first.initiator.closeCalls).toEqual(['normal']);
     expect(gv(s.a)).toMatchObject({ phase: 'waiting-for-opponent', cause: 'lost' });
@@ -521,7 +521,7 @@ describe('END as a reply and as news (criterion 28)', () => {
     lastLink(r.a).drop();
     await settle();
     r.a.online.peerReachable = false;
-    inject(r.b, { type: 'end', gameId, kind: 'finished', moves: [] });
+    inject(r.b, { type: 'end', gameId, kind: 'finished', by: 0xff, moves: [], levels: zeros([]) });
     await settle();
     expect(gv(r.b)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'rules' });
   });
@@ -531,7 +531,7 @@ describe('END as a reply and as news (criterion 28)', () => {
     const gameId = (sentOfType(r.a, 'challenge')[0] as { gameId: Uint8Array }).gameId;
     await r.a.games.playLocal(firstLegal(r.a));
     await r.clock.advance(10);
-    inject(r.b, { type: 'end', gameId, kind: 'resigned', moves: [firstOtherFirstMove(r.a.controller.state.history[0]!)] });
+    inject(r.b, { type: 'end', gameId, kind: 'resigned', by: 1, moves: [firstOtherFirstMove(r.a.controller.state.history[0]!)], levels: [0] });
     await settle();
     expect(gv(r.b)).toMatchObject({ phase: 'over', reason: 'desync', detail: 'conflict' });
     const q = await makeRig();
@@ -540,13 +540,13 @@ describe('END as a reply and as news (criterion 28)', () => {
     q.a.online.peerReachable = false;
     await q.b.games.answer(q.b.peer, true);
     await settle();
-    inject(q.b, { type: 'end', gameId: (sentOfType(q.a, 'challenge')[0] as { gameId: Uint8Array }).gameId, kind: 'left', moves: [] });
+    inject(q.b, { type: 'end', gameId: (sentOfType(q.a, 'challenge')[0] as { gameId: Uint8Array }).gameId, kind: 'left', by: 1, moves: [], levels: [] });
     await settle();
     expect(gv(q.b)).toMatchObject({ phase: 'over', reason: 'not-started', detail: 'opponent-cancelled' });
   });
   it('an END for a suspended or unknown game is ignored', async () => {
     const r = await makeRig();
-    inject(r.a, { type: 'end', gameId: new Uint8Array(16).fill(4), kind: 'left', moves: [] });
+    inject(r.a, { type: 'end', gameId: new Uint8Array(16).fill(4), kind: 'left', by: 1, moves: [], levels: zeros([]) });
     await settle();
     expect(gv(r.a)).toBeNull();
     expect(r.a.online.sent).toHaveLength(0);
@@ -575,7 +575,7 @@ describe('reload and suspended games (criterion 27, owner decision D8)', () => {
       expect(fresh.games.view().game).toBeNull();
       inject(fresh, { type: 'start', gameId, sessionId: new Uint8Array(16).fill(5) });
       inject(fresh, { type: 'retry', gameId });
-      inject(fresh, { type: 'end', gameId, kind: 'resigned', moves: [] });
+      inject(fresh, { type: 'end', gameId, kind: 'resigned', by: 1, moves: [], levels: zeros([]) });
       await r.clock.advance(600_000);
       expect(old.online.networkCalls).toBe(base);
       expect(fresh.online.needHeld).toBe(0);

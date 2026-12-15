@@ -12,20 +12,25 @@ import { base64urlEncode, decodeMoves, encodeMoves } from '../../app/game-url';
 import type { Side } from '../../game/board-state';
 import { GameController, IllegalMoveError } from '../../game/game';
 import type { ControllerSeat } from '../../game/game';
+import { helpLevelOf } from '../../game/hints-policy';
+import type { HelpLevel } from '../../game/hints-policy';
 import { moveLimit, variantKey, withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
 import type { Bytes, Clock } from '../contract.ts';
 import { encodeMessage, encodeSignal, parseMessage, parseSignal } from './codec.ts';
+import { decodeLevels, encodeLevels } from './levels.ts';
 import type { Ids } from './ids.ts';
 import {
-  ANSWER_WINDOW_MS, HOST_ANSWER_WAIT_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, DEMAND_ATTEMPT_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES,
-  RATE_MS, RETRY_MS, RateStamps, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
+  ANSWER_WINDOW_MS, HOST_ANSWER_WAIT_MS, AUTO_ATTEMPT_MS, AUTO_WINDOW_MS, COPY_SEND_MS, DEMAND_ATTEMPT_MS, FLOOD_GRACE_MS, FLOOD_MAX, FLOOD_WINDOW_MS,
+  HELP_SEND_MS, LEAVE_WAIT_MS, MAX_INCOMING, MAX_QUEUED_MESSAGES, RATE_MS, RETRY_MS, ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS, ArrivalWindow, RateStamps,
+  RoomBudget, START_HONOUR_MS, START_WINDOW_MS, SYNC_WINDOW_MS, UNCONFIRMED_MS, answerCounts, keepsOwnChallenge,
 } from './invitation.ts';
-import { acceptedPly, allowedInPhase, moveVerdict, relateHistories } from './match.ts';
-import type { SessionPhase } from './match.ts';
+import { acceptedPly, ackVerdict, allowedInPhase, commonPly, commonPrefix, confirmedPly, moveVerdict, relateHistories, syncCopyVerdict } from './match.ts';
+import type { History, SessionPhase } from './match.ts';
+import { NO_SEAT } from './types.ts';
 import type {
-  AppSignal, CancelReason, EndKind, GameMessage, GameStorePort, GameView, OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant, OverDetail, OverReason,
-  PeerSessionLike, RejectCode, RelayLine, SessionState, StoredEndReason,
+  AppSignal, CancelReason, DesyncCause, EndKind, GameMessage, GameStorePort, GameView, LevelCode, OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant,
+  OverDetail, OverReason, PeerSessionLike, RejectCode, RelayLine, SeatView, SessionState, StoredEndReason, StoredLevel,
 } from './types.ts';
 
 /** The store of P2 with the games extension; only the calls that P5 makes. */
@@ -78,7 +83,7 @@ interface Loaded {
   /** The controller holds this game: set when `newGame` (first HELLO) or `loadGame` (resume) went through. */
   held: boolean;
   /** The history that the store holds for this game, as the last write or the loaded record has it; what a controller that holds another game cannot give. */
-  confirmed: { text: string; moves: number[] } | null;
+  confirmed: { text: string; help: string; moves: number[] } | null;
   createdAt: number;
   // the session
   session: PeerSessionLike | null;
@@ -97,20 +102,54 @@ interface Loaded {
   queued: number;
   /** The length of the history that the peer knows of: what the last SYNC, MOVE or ACK of this side carried. RESIGN, LEAVE and REJECT name it. */
   knownLen: number;
-  waitingAck: boolean;
+  /** The plies of the local MOVEs of this session that wait for an ACK, oldest first: the ACK queue of the link (spec, "Moves and ACKs"). */
+  ackQ: number[];
+  /** The highest n of an ACK that this side accepted on this session. */
+  hiAck: number;
   unconfirmed: boolean;
   directOnce: boolean;
   attempting: boolean;
+  // levels (spec, "The level of a move"): one per move of the history; 3 "not recorded" for the moves of the start position
+  levels: StoredLevel[];
+  /** The highest help level since the last local move: the window of the next local move. Stored with the game. */
+  pendingHelp: LevelCode;
+  /** The peer's level in force, or null before its first HELLO; `peerFresh` is false from the end of a session until the next HELLO. */
+  peerHelp: LevelCode | null;
+  peerFresh: boolean;
+  /** The level that this side sent last on this session (HELLO or HELP) and when. */
+  helpSent: LevelCode | null;
+  helpSentAt: number | null;
+  /** The peer's first SYNC of this session, and this side's length right after the merge (the n of its ACK). */
+  peerSync: History | null;
+  mergedLen: number;
+  /** The SYNC that this side sent first on this session: a copy of it is always this one, never the current history. */
+  firstSync: GameMessage | null;
+  // the arrivals on this session: HELP, and copies of game messages
+  helpWin: ArrivalWindow;
+  copyWin: ArrivalWindow;
+  /** Arrivals do not count before this time: an ICE restart delivers what it held in one burst. */
+  graceUntil: number;
+  // the confirmed ply of the peer (spec, "Confirmed ply and common position"): sources 2 and 3; source 1 is the history itself
+  maxAck: number;
+  compared: number;
+  /** The moves of the history at the end of the game, for the common position. */
+  finalMoves: number[] | null;
+  /** The time at which a "Rebuild connection" that waits for a free `room.open` slot may start; `rebuildWanted`: the host has clicked and its attempt has not started yet. */
+  rebuildAt: number | null;
+  rebuildWanted: boolean;
   // rate stamps of this game
   lastAutoAt: number | null;
   lastAttemptAt: number | null;
   lastStartHonouredAt: number | null;
   lastRetrySentAt: number | null;
   lastRetryHonouredAt: number | null;
+  /** A START that waits for a free `room.open` slot: its session ID (hex) and bytes. */
+  pendingStart: string | null;
+  pendingStartSession: Bytes | null;
   // timers and needs
   cancels: Map<string, () => void>;
   releaseNeed: (() => void) | null;
-  over: { reason: OverReason; detail: OverDetail | null } | null;
+  over: { reason: OverReason; detail: OverDetail | null; by: number | null; cause: DesyncCause | null } | null;
 }
 
 interface Incoming { contactId: string; gameId: Bytes; idText: string; variant: OnlineVariant; hostSeat: Side; start: number[]; arrivedAt: number; cancel: () => void }
@@ -125,10 +164,15 @@ interface EndSpec {
   /** A CANCEL app signal instead (a game that did not start). */
   cancel?: CancelReason;
   closeReason?: 'normal' | 'player-left';
+  /** The seat that resigned, left or found the desync; for a game that this side's player or the peer's END ended without one, null. */
+  by?: number | null;
+  /** The cause of a desync (a REJECT code, or `rules`), when it is known. */
+  cause?: DesyncCause | null;
   /** What the controller shows: `resigned` side, `stopped`, or nothing (a board outcome stands already). */
   controller?: { kind: 'resigned'; side: Side } | { kind: 'stopped' } | null;
 }
 
+const HELP_NAMES: readonly HelpLevel[] = ['none', 'targets', 'ai'];
 const hexOf = (b: Bytes): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const STORED_REASONS: ReadonlySet<string> = new Set(['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error']);
 
@@ -151,6 +195,13 @@ export class Runner {
   #sendChains = new Map<string, Promise<unknown>>();
   #signalChain: Promise<void> = Promise.resolve();
   #rates = new RateStamps(RATE_MS);
+  /** The sent copies of game messages: at most one of a kind per link per 2,000 ms (spec, "Rate limits for retries"). */
+  #copyStamps = new RateStamps(COPY_SEND_MS);
+  /** The help level that the guide level of the play screen shows, as P6 reports it (`setHelpLevel`); `continueFromHere` puts `ai` in force until the next local move. */
+  #guide: LevelCode = 0;
+  #forcedAi = false;
+  /** The `room.open` calls of this side: at most 4 in 60,000 ms over all links (spec, "Rate limits for retries"). */
+  #budget = new RoomBudget(ROOM_OPEN_MAX, ROOM_OPEN_WINDOW_MS);
 
   constructor(deps: RunnerDeps) {
     this.#d = deps;
@@ -211,6 +262,7 @@ export class Runner {
     const base = {
       contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, localSeat: g.localSeat,
       kind: g.start.length === 0 ? ('new' as const) : ('continued' as const), startPly: g.start.length,
+      seats: this.#seatViews(g), levels: [...g.levels], rebuildAt: g.rebuildAt,
     };
     switch (g.phase) {
       case 'challenging':
@@ -224,8 +276,17 @@ export class Runner {
       case 'waiting':
         return { ...base, phase: 'waiting-for-opponent', cause: g.cause, since: g.since, auto: g.auto, relayBusy: g.relayBusy };
       case 'over':
-        return { ...base, phase: 'over', reason: g.over!.reason, detail: g.over!.detail, saved: g.saved };
+        return { ...base, phase: 'over', reason: g.over!.reason, detail: g.over!.detail, saved: g.saved, by: g.over!.by, commonPly: this.#commonPlyOf(g), cause: g.over!.cause };
     }
+  }
+
+  /** The two seats with their help levels: this side's own level in force, and the last level that the peer reported (R12). */
+  #seatViews(g: Loaded): SeatView[] {
+    const own: SeatView = { seat: g.localSeat, who: 'local', contactId: null, help: HELP_NAMES[this.#levelInForce()]!, lastKnown: false };
+    const peer: SeatView = {
+      seat: (1 - g.localSeat) as Side, who: 'contact', contactId: g.contactId, help: g.peerHelp === null ? null : HELP_NAMES[g.peerHelp]!, lastKnown: !g.peerFresh,
+    };
+    return g.localSeat === 0 ? [own, peer] : [peer, own];
   }
 
   #emit(): void {
@@ -261,7 +322,9 @@ export class Runner {
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#emit();
-    const out = await this.#sendSignal(contactId, { type: 'challenge', gameId, variant: offer.variant, hostSeat: offer.hostSeat, start });
+    const out = await this.#sendSignal(contactId, {
+      type: 'challenge', gameId, variant: offer.variant, players: 2, hostSeat: offer.hostSeat, yourSeat: (1 - offer.hostSeat) as Side, third: { kind: 'none' }, start,
+    });
     if (out !== 'sent') {
       if (this.#game === g && g.phase === 'challenging') this.#drop(g);
       return out;
@@ -321,28 +384,78 @@ export class Runner {
     return this.#serial(g, async () => {
       if (this.#game !== g || (g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to move in');
       const c = this.#d.controller;
+      // the level of the move: the highest level in force since the previous local move (spec, "The level of a move")
+      const level = Math.max(g.pendingHelp, this.#levelInForce()) as LevelCode;
       await c.play(move); // IllegalMoveError and a wrong turn reject here and change nothing
       if (c.state.error) return this.#localError(g);
       if (this.#gone(g)) return;
       const ply = c.state.history.length - 1;
+      g.levels.push(level);
+      // the window of the next move starts with the level in force right after this one, not with `none`; `Continue from here` ends with the move
+      this.#forcedAi = false;
+      g.pendingHelp = this.#levelInForce();
       const w = await this.#persist(g, 'running');
       if (w === 'failed') return this.#localError(g);
       if (w === 'refused') return this.#stopGame(g);
       if (this.#gone(g)) return;
       if (g.phase === 'playing' && g.session) {
-        await this.#send(g, g.session, { type: 'move', ply, move });
+        await this.#send(g, g.session, { type: 'move', ply, move, help: level });
         g.knownLen = ply + 1;
         if (!this.#boardOver()) {
-          g.waitingAck = true;
+          g.ackQ.push(ply);
           this.#timer(g, 'unconfirmed', UNCONFIRMED_MS, () => {
-            if (g.waitingAck && g.phase === 'playing') {
+            if (g.ackQ.length > 0 && g.phase === 'playing') {
               g.unconfirmed = true;
               this.#emit();
             }
           });
         }
       }
+      this.#queueHelp(g); // the level in force may have fallen back with the move
       if (this.#boardOver()) await this.#finishBoard(g);
+      this.#emit();
+    });
+  }
+
+  /**
+   * The play screen reports the help level that its guide level shows (`helpLevelOf`). The level in force is the guide level, or `ai` after
+   * `continueFromHere`. A raise is stored in `pendingHelp` before the promise resolves, so the engine output may appear only after it; the new
+   * level goes to the peer as HELP (spec, "When HELP and the levels travel").
+   */
+  async setHelpLevel(level: HelpLevel): Promise<void> {
+    this.#guide = HELP_NAMES.indexOf(level) as LevelCode;
+    return this.#levelChanged();
+  }
+
+  /** "Continue from here" during a live game: `ai` is in force until the player's next local move. */
+  async continueFromHere(): Promise<void> {
+    this.#forcedAi = true;
+    return this.#levelChanged();
+  }
+
+  #levelInForce(): LevelCode {
+    return this.#forcedAi ? 2 : this.#guide;
+  }
+
+  async #levelChanged(): Promise<void> {
+    const g = this.#game;
+    if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') {
+      this.#emit();
+      return;
+    }
+    await this.#serial(g, async () => {
+      if (this.#gone(g)) return;
+      const level = this.#levelInForce();
+      if (level > g.pendingHelp) {
+        g.pendingHelp = level;
+        if (g.stored) {
+          const w = await this.#persist(g, 'running');
+          if (w === 'failed') return this.#localError(g);
+          if (w === 'refused') return this.#stopGame(g);
+          if (this.#gone(g)) return;
+        }
+      }
+      this.#queueHelp(g);
       this.#emit();
     });
   }
@@ -353,6 +466,7 @@ export class Runner {
     if (!g || (g.phase !== 'syncing' && g.phase !== 'playing' && g.phase !== 'waiting')) throw new Error('no game to resign');
     await this.#endGame(g, {
       reason: 'resigned',
+      by: g.localSeat,
       message: { type: 'resign', ply: g.knownLen },
       end: 'resigned',
       controller: { kind: 'resigned', side: g.localSeat },
@@ -372,6 +486,7 @@ export class Runner {
       }
       await this.#endGame(g, {
         reason: 'left',
+        by: g.localSeat,
         message: { type: 'leave', ply: g.knownLen },
         end: 'left',
         closeReason: 'player-left',
@@ -387,6 +502,31 @@ export class Runner {
     if (['waiting', 'unreachable', 'ended'].includes(this.#d.online.state().connection.kind)) this.#d.online.retryNow();
     if (g.phase === 'playing' || g.phase === 'syncing') return;
     this.#demand(g);
+  }
+
+  /**
+   * "Rebuild connection" (R13): in `starting` after the first START, `syncing`, `playing` and `waiting-for-opponent`, also while a move is
+   * unconfirmed and the path is interrupted. It closes the session; the host starts a new attempt (probe, START with a new session ID,
+   * `connect`), the guest sends RETRY. The new session's SYNC settles the state; nothing is sent again, and nothing stored changes. Over the
+   * `room.open` budget the attempt waits (`rebuildAt` in the view); a further click while it waits adds nothing.
+   */
+  rebuild(): void {
+    const g = this.#game;
+    if (!this.#active || !g || g.phase === 'over' || g.phase === 'challenging') return;
+    if (g.phase === 'starting' && !this.#hasStarted(g)) return;
+    if (['waiting', 'unreachable', 'ended'].includes(this.#d.online.state().connection.kind)) this.#d.online.retryNow();
+    if (g.rebuildAt !== null) return;
+    if (g.role === 'host') g.rebuildWanted = true;
+    if (g.session) {
+      this.#closeSession(g, g.session, 'normal');
+      this.#toWaitingIfPlaying(g);
+    }
+    this.#demand(g);
+  }
+
+  /** The first START of the game was sent (host) or honoured (guest). */
+  #hasStarted(g: Loaded): boolean {
+    return g.role === 'host' ? g.lastAttemptAt !== null || g.session !== null : g.lastStartHonouredAt !== null || g.session !== null || g.expected !== null;
   }
 
   async resume(gameId: string): Promise<void> {
@@ -405,13 +545,16 @@ export class Runner {
       /* a damaged text: the game ends as `local-error` below */
     }
     const g = this.#newLoaded(rec.contactId, gameBytes, rec.role, rec.variant, rec.hostSeat, 'waiting', stored?.slice(0, rec.startPly) ?? [], rec.label);
+    // the levels and the window of the next local move come back with the record (spec, "The level of a move": the window starts at `resume()`)
+    g.levels = (stored !== null ? decodeLevels(rec.help, stored.length) : null) ?? [];
+    g.pendingHelp = Math.max(rec.pendingHelp, g.pendingHelp) as LevelCode;
     g.stored = true;
     g.helloPassed = true;
     g.createdAt = rec.createdAt;
     g.since = this.#d.clock.now();
     g.episode = true;
     g.auto = true;
-    g.confirmed = { text: rec.moves, moves: [] };
+    g.confirmed = { text: rec.moves, help: rec.help, moves: [] };
     this.#game = g;
     this.#suspended = this.#suspended.filter((s) => s.gameId !== gameId);
     g.releaseNeed = this.#d.online.need('game');
@@ -419,7 +562,7 @@ export class Runner {
     try {
       const moves = stored;
       if (moves === null) throw new RangeError('the stored moves are damaged');
-      g.confirmed = { text: rec.moves, moves };
+      g.confirmed = { text: rec.moves, help: rec.help, moves };
       await c.loadGame(moves, { seats: this.#seats(g), variant });
     } catch {
       // the controller keeps the game it had; the record and END carry the stored moves
@@ -511,12 +654,17 @@ export class Runner {
 
   #newLoaded(contactId: string, gameId: Bytes, role: 'host' | 'guest', variant: OnlineVariant, hostSeat: Side, phase: Phase, start: number[], label: string): Loaded {
     const now = this.#d.clock.now();
+    // the window of the first local move starts when the game starts, with the level in force then (spec, "The level of a move")
+    const pending = this.#levelInForce();
     return {
       contactId, gameId, idText: base64urlEncode(gameId), role, variant: { ...variant }, hostSeat, start: [...start], label, saved: true,
       localSeat: role === 'host' ? hostSeat : ((1 - hostSeat) as Side), phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
-      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, waitingAck: false, unconfirmed: false, directOnce: false, attempting: false,
-      lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null,
+      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false,
+      levels: start.map((): StoredLevel => 3), pendingHelp: pending, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
+      firstSync: null, helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
+      compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
+      lastAutoAt: null, lastAttemptAt: null, lastStartHonouredAt: null, lastRetrySentAt: null, lastRetryHonouredAt: null, pendingStart: null, pendingStartSession: null,
       cancels: new Map(), releaseNeed: null, over: null,
     };
   }
@@ -645,7 +793,7 @@ export class Runner {
   }
 
   #endLeft(g: Loaded): Promise<void> {
-    return this.#endGame(g, { reason: 'left', message: { type: 'leave', ply: g.knownLen }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
+    return this.#endGame(g, { reason: 'left', by: g.localSeat, message: { type: 'leave', ply: g.knownLen }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
   }
 
   async #endSuspendedGames(): Promise<void> {
@@ -664,7 +812,10 @@ export class Runner {
     }
     this.#suspended = this.#suspended.filter((s) => s.gameId !== gameId);
     this.#emit();
-    await this.#sendSignal(rec.contactId, { type: 'end', gameId: base64urlDecodeBytes(rec.id), kind: 'left', moves: decodeMoves(rec.moves, 250) });
+    const moves = decodeMoves(rec.moves, 250);
+    await this.#sendSignal(rec.contactId, {
+      type: 'end', gameId: base64urlDecodeBytes(rec.id), kind: 'left', by: localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
+    });
   }
 
   // ---- sending ----
@@ -711,6 +862,7 @@ export class Runner {
     const s = parsed.signal;
     switch (s.type) {
       case 'challenge':
+        if (s.players === 3) return this.#declineThreePlayers(contactId, s.gameId); // games of three players ship with step 2: no prompt, DECLINE `unsupported`
         return this.#onChallenge(contactId, s, arrivedAt);
       case 'accept':
         return this.#onAccept(contactId, s.gameId);
@@ -727,6 +879,11 @@ export class Runner {
     }
   }
 
+  /** A CHALLENGE for three players: no prompt, no record; one DECLINE `unsupported` per contact in 10,000 ms (criterion 17). */
+  async #declineThreePlayers(contactId: string, gameId: Bytes): Promise<void> {
+    if (this.#rates.take(contactId, 'decline-three', this.#d.clock.now())) await this.#sendSignal(contactId, { type: 'decline', gameId, reason: 'unsupported' });
+  }
+
   #own(contactId: string, gameId: Bytes): Loaded | null {
     const g = this.#game;
     return g && g.contactId === contactId && hexOf(g.gameId) === hexOf(gameId) ? g : null;
@@ -736,6 +893,8 @@ export class Runner {
     const now = this.#d.clock.now();
     const idText = base64urlEncode(c.gameId);
     if (this.#game?.idText === idText || (await this.#d.store.getGame(idText))) return; // a game of that ID exists: a replay
+    // a copy of a CHALLENGE that is listed already: the first one stays, and its answer window counts from its own arrival (spec, "Retries without double processing")
+    if (this.#incoming.get(contactId)?.idText === idText) return;
     if (this.#busy()) {
       if (this.#rates.take(contactId, 'decline-busy', now)) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'busy' });
       return;
@@ -780,7 +939,7 @@ export class Runner {
         this.#emit();
       }
     });
-    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, hostSeat: c.hostSeat, start: c.start, arrivedAt, cancel });
+    this.#incoming.set(contactId, { contactId, gameId: c.gameId, idText, variant: c.variant, hostSeat: c.hostSeat as Side, start: c.start, arrivedAt, cancel });
     this.#emit();
   }
 
@@ -828,14 +987,36 @@ export class Runner {
     const now = this.#d.clock.now();
     if (!g || g.phase === 'over') return this.#replyEnd(contactId, s.gameId);
     if (g.role !== 'guest' || g.phase === 'challenging') return;
+    // a copy of the START that this side honours or has honoured: its session is open, or its offer is awaited; nothing changes (R13)
+    const id = hexOf(s.sessionId);
+    if (g.expected === id || (g.session !== null && hexOf(g.session.sessionId) === id) || g.pendingStart === id) return;
     if (g.lastStartHonouredAt !== null && now - g.lastStartHonouredAt < START_HONOUR_MS) return;
+    // the `room.open` of the new session counts against the budget of this side: a START over it is honoured when a slot is free, not dropped
+    const slot = this.#budget.slotAt(now);
+    if (slot > now) {
+      g.pendingStart = id;
+      g.pendingStartSession = s.sessionId;
+      this.#timer(g, 'start-budget', slot - now, () => {
+        const sid = g.pendingStartSession;
+        g.pendingStart = null;
+        g.pendingStartSession = null;
+        if (sid && this.#game === g && g.phase !== 'over') this.#honourStart(g, sid);
+      });
+      return;
+    }
+    this.#honourStart(g, s.sessionId);
+  }
+
+  #honourStart(g: Loaded, sessionId: Bytes): void {
+    const now = this.#d.clock.now();
     g.lastStartHonouredAt = now;
+    this.#budget.spend(now);
     if (g.session) {
       this.#closeSession(g, g.session, 'normal');
       this.#toWaitingIfPlaying(g);
     }
-    g.expected = hexOf(s.sessionId);
-    this.#d.online.expectOffer(contactId, s.sessionId, now, { directOnce: g.directOnce });
+    g.expected = hexOf(sessionId);
+    this.#d.online.expectOffer(g.contactId, sessionId, now, { directOnce: g.directOnce });
   }
 
   async #onRetry(contactId: string, gameId: Bytes): Promise<void> {
@@ -843,6 +1024,7 @@ export class Runner {
     const now = this.#d.clock.now();
     if (!g || g.phase === 'over') return this.#replyEnd(contactId, gameId);
     if (g.role !== 'host' || g.phase === 'challenging') return;
+    if (this.#attemptRunning(g)) return; // a copy of a RETRY while the attempt for this game runs, from START until its session opens or fails: nothing (R13)
     if (g.lastRetryHonouredAt !== null && now - g.lastRetryHonouredAt < RETRY_MS) return;
     g.lastRetryHonouredAt = now;
     this.#demand(g);
@@ -856,52 +1038,80 @@ export class Runner {
     const kind = kinds[rec.end.reason];
     if (kind === undefined) return; // opponent-resigned, opponent-left: the peer itself ended that game
     if (!this.#rates.take(contactId, 'end-reply', this.#d.clock.now())) return;
-    await this.#sendSignal(contactId, { type: 'end', gameId, kind, moves: decodeMoves(rec.moves, 250) });
+    const moves = decodeMoves(rec.moves, 250);
+    await this.#sendSignal(contactId, {
+      type: 'end', gameId, kind, by: kind === 'finished' ? NO_SEAT : localSeatOf(rec), moves, levels: decodeLevels(rec.help, moves.length) ?? moves.map((): StoredLevel => 0),
+    });
   }
 
   async #onEnd(contactId: string, e: Extract<AppSignal, { type: 'end' }>): Promise<void> {
     const g = this.#own(contactId, e.gameId);
-    if (!g || g.phase === 'over' || g.phase === 'challenging') return;
+    if (!g || g.phase === 'challenging') return;
+    // the history of an END must hold one level per move, "not recorded" only for the start position, and a seat that exists (a game of two players)
+    const hist: History = { moves: e.moves, levels: e.levels };
+    if (e.moves.length > moveLimit(toVariant(g.variant)) || e.levels.some((l, i) => l === 3 && i >= g.start.length)) return;
+    if (e.by !== NO_SEAT && e.by > 1) return;
+    if (g.phase === 'over') {
+      // after a desync the histories of later ENDs still raise the peer's confirmed ply; nothing stored changes (spec, "Confirmed ply and common position")
+      if (g.over?.reason === 'desync' && g.finalMoves !== null) {
+        const local: History = { moves: g.finalMoves, levels: g.levels.slice(0, g.finalMoves.length) };
+        const common = commonPrefix(local, hist);
+        if (common > g.compared) {
+          g.compared = common;
+          this.#emit();
+        }
+      }
+      return;
+    }
     if (!g.stored) {
       await this.#endGame(g, { reason: 'not-started', detail: 'opponent-cancelled', controller: null });
       return;
     }
-    if (e.moves.length > moveLimit(toVariant(g.variant))) return;
     await this.#serial(g, async () => {
       if (this.#gone(g)) return;
-      const merged = await this.#merge(g, e.moves);
+      const merged = await this.#merge(g, hist);
       if (merged !== 'ok' || this.#gone(g)) return;
       switch (e.kind) {
         case 'resigned':
-          return this.#endGame(g, { reason: 'opponent-resigned', controller: { kind: 'resigned', side: (1 - g.localSeat) as Side } });
+          return this.#endGame(g, { reason: 'opponent-resigned', by: e.by, controller: { kind: 'resigned', side: (1 - g.localSeat) as Side } });
         case 'left':
-          return this.#endGame(g, { reason: 'opponent-left', controller: { kind: 'stopped' } });
+          return this.#endGame(g, { reason: 'opponent-left', by: e.by, controller: { kind: 'stopped' } });
         case 'desync':
-          return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', controller: { kind: 'stopped' } });
+          return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', by: e.by, cause: null, controller: { kind: 'stopped' } });
         case 'finished':
           if (this.#boardOver()) return this.#finishBoard(g, false);
-          return this.#endGame(g, { reason: 'desync', detail: 'rules', controller: { kind: 'stopped' } });
+          return this.#endGame(g, { reason: 'desync', detail: 'rules', cause: 'rules', by: null, controller: { kind: 'stopped' } });
       }
     });
   }
 
   // ---- merge ----
 
-  /** Merges the peer's history into the controller. Ends the game itself on a conflict; returns whether the merge went through. */
-  async #merge(g: Loaded, peer: number[]): Promise<'ok' | 'ended'> {
+  /** The history of the loaded game with its levels; one level per move. */
+  #hist(g: Loaded): History {
+    const moves = this.#history(g);
+    return { moves, levels: g.levels.slice(0, moves.length) };
+  }
+
+  /**
+   * Merges the peer's history into the controller. Ends the game itself on a conflict; returns whether the merge went through. Each added
+   * move comes with its level and passes `GameController.play(move, 'remote')`; every level that is stored stays (forward only).
+   */
+  async #merge(g: Loaded, peer: History): Promise<'ok' | 'ended'> {
     const c = this.#d.controller;
     const limit = moveLimit(toVariant(g.variant));
-    const rel = relateHistories(c.state.history, peer, limit);
+    const rel = relateHistories(this.#hist(g), peer, limit);
     if (rel.kind === 'too-long') {
       await this.#violation(g, 'protocol', 'protocol');
       return 'ended';
     }
+    g.compared = Math.max(g.compared, rel.common); // source 3 of the confirmed ply: what this comparison showed the peer to hold
     if (rel.kind === 'conflict') {
       await this.#violation(g, 'conflict', 'conflict');
       return 'ended';
     }
     if (rel.kind === 'peer-ahead') {
-      for (const move of rel.extension) {
+      for (const [i, move] of rel.extension.moves.entries()) {
         if (!c.isRemoteTurn()) {
           await this.#violation(g, 'conflict', 'conflict');
           return 'ended';
@@ -918,6 +1128,7 @@ export class Runner {
           return 'ended';
         }
         if (this.#gone(g)) return 'ended';
+        g.levels.push(rel.extension.levels[i]!);
       }
       const w = await this.#persist(g, 'running');
       if (w === 'failed') {
@@ -946,7 +1157,17 @@ export class Runner {
     this.#detachSession(g, false);
     g.session = s;
     g.sessionPhase = 'before-hello';
-    g.waitingAck = false;
+    // a new session starts with a fresh state: no move waits for an ACK, nothing was accepted or received yet (`Fresh` of Node.dfy)
+    g.ackQ = [];
+    g.hiAck = 0;
+    g.peerSync = null;
+    g.mergedLen = 0;
+    g.firstSync = null;
+    g.helpSent = null;
+    g.helpSentAt = null;
+    g.helpWin = new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS);
+    g.copyWin = new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS);
+    g.graceUntil = 0;
     g.unconfirmed = false;
     g.interrupted = false;
     g.queued = 0;
@@ -963,7 +1184,9 @@ export class Runner {
     g.offs = [];
     const s = g.session;
     g.session = null;
+    g.peerFresh = false; // the peer's level is the last one that it reported, until the HELLO of the next session
     this.#untimer(g, 'sync');
+    this.#untimer(g, 'help');
     if (s && close) void s.close('normal').catch(() => undefined);
   }
 
@@ -983,6 +1206,8 @@ export class Runner {
           this.#beginSync(g, s);
         } else if (g.interrupted) {
           g.interrupted = false;
+          // an ICE restart ends: what it held comes in one burst, so arrivals do not count for a while (spec, open question 17, delegated: 5,000 ms)
+          g.graceUntil = this.#d.clock.now() + FLOOD_GRACE_MS;
           this.#emit();
         }
         return;
@@ -1019,11 +1244,16 @@ export class Runner {
     // resolves only after the record is sealed.
     void this.#serial(g, async () => {
       if (this.#game !== g || g.session !== s || g.phase !== 'syncing') return;
-      const moves = this.#history(g);
+      const { moves, levels } = this.#hist(g);
       g.knownLen = moves.length;
       g.syncSent = true;
-      void this.#send(g, s, { type: 'hello', gameId: g.gameId, role: g.role, hostSeat: g.hostSeat, variant: g.variant });
-      void this.#send(g, s, { type: 'sync', moves });
+      const help = this.#levelInForce();
+      g.helpSent = help;
+      g.helpSentAt = this.#d.clock.now(); // the HELLO carries the level and counts as the first HELP of the session
+      const sync: GameMessage = { type: 'sync', moves: [...moves], levels: [...levels] };
+      g.firstSync = sync;
+      void this.#send(g, s, { type: 'hello', gameId: g.gameId, players: 2, seat: g.localSeat, hostSeat: g.hostSeat, aiSeat: NO_SEAT, variant: g.variant, help });
+      void this.#send(g, s, sync);
     }).catch(() => undefined);
   }
 
@@ -1031,11 +1261,11 @@ export class Runner {
   #sessionEnded(g: Loaded, s: PeerSessionLike, st: Extract<SessionState, { kind: 'closed' | 'failed' }>): void {
     this.#detachSession(g, false);
     this.#untimer(g, 'unconfirmed');
-    g.waitingAck = false;
+    g.ackQ = [];
     g.unconfirmed = false;
     g.interrupted = false;
     if (st.kind === 'closed' && st.reason === 'player-left') {
-      void this.#endGame(g, { reason: 'opponent-left', controller: { kind: 'stopped' } });
+      void this.#endGame(g, { reason: 'opponent-left', by: (1 - g.localSeat) as Side, controller: { kind: 'stopped' } });
       return;
     }
     let cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden' = 'lost';
@@ -1140,7 +1370,18 @@ export class Runner {
     const wait = Math.max(0, cadence, floor);
     const run = (): void => {
       if (this.#game !== g || !(g.phase === 'starting' || (g.phase === 'waiting' && g.auto))) return;
-      g.lastAutoAt = this.#d.clock.now();
+      // over the `room.open` budget of this side the automatic attempt waits for a free slot; the cadence of 15,000 ms counts from the attempt that is made
+      const at = this.#d.clock.now();
+      const slot = this.#budget.slotAt(at);
+      if (slot > at) {
+        if (g.rebuildWanted) {
+          g.rebuildAt = slot;
+          this.#emit();
+        }
+        this.#timer(g, 'auto', slot - at, run);
+        return;
+      }
+      g.lastAutoAt = at;
       void this.#attempt(g, 'auto');
       this.#timer(g, 'auto', AUTO_ATTEMPT_MS, () => this.#kickAuto(g));
     };
@@ -1171,14 +1412,28 @@ export class Runner {
       this.#closeSession(g, g.session, 'normal');
       this.#toWaitingIfPlaying(g);
     }
+    // the budget of this side: at most 4 `room.open` in 60,000 ms over all links; an attempt over it waits for a free slot instead of failing the session
+    const now = this.#d.clock.now();
+    const slot = this.#budget.slotAt(now);
+    if (slot > now && kind !== 'auto') {
+      if (g.rebuildWanted) {
+        g.rebuildAt = slot;
+        this.#emit();
+      }
+      if (!g.cancels.has('budget')) this.#timer(g, 'budget', slot - now, () => void this.#attempt(g, kind));
+      return;
+    }
     g.attempting = true;
-    g.lastAttemptAt = this.#d.clock.now();
+    g.lastAttemptAt = now;
     try {
       const probe = await this.#d.online.probe(g.contactId);
       if (this.#gone(g) || probe !== 'online') return;
       const sessionId = this.#d.ids.newSessionId();
       const out = await this.#sendSignal(g.contactId, { type: 'start', gameId: g.gameId, sessionId });
       if (this.#gone(g) || out !== 'sent') return;
+      this.#budget.spend(this.#d.clock.now());
+      g.rebuildWanted = false;
+      g.rebuildAt = null;
       const s = await this.#d.online.connect(g.contactId, sessionId, { directOnce: g.directOnce });
       if (this.#gone(g)) {
         void s.close('normal').catch(() => undefined);
@@ -1190,6 +1445,13 @@ export class Runner {
     } finally {
       g.attempting = false;
     }
+  }
+
+  /** An attempt for this game runs: from the probe and START until its session opens or fails. */
+  #attemptRunning(g: Loaded): boolean {
+    if (g.attempting) return true;
+    const k = g.session?.state().kind;
+    return k === 'signalling' || k === 'connecting' || k === 'handshake';
   }
 
   #toWaitingIfPlaying(g: Loaded): void {
@@ -1205,7 +1467,9 @@ export class Runner {
 
   #onMessage(g: Loaded, s: PeerSessionLike, body: Uint8Array): void {
     if (this.#game !== g || g.session !== s || g.phase === 'over') return;
-    if (g.queued >= MAX_QUEUED_MESSAGES) {
+    // right after an interruption the bound is wider: an ICE restart delivers what it held in one burst (open question 17)
+    const bound = this.#d.clock.now() < g.graceUntil ? MAX_QUEUED_MESSAGES * 8 : MAX_QUEUED_MESSAGES;
+    if (g.queued >= bound) {
       void this.#violation(g, 'protocol', 'protocol');
       return;
     }
@@ -1214,37 +1478,67 @@ export class Runner {
     g.chain = run.then(() => undefined, () => undefined).then(() => void g.queued--);
   }
 
+  /** A copy that arrives: at most 10 within 5,000 ms on one session, outside the grace after an interruption (spec, "Rate limits for retries"). True when over the bound. */
+  #copyFlood(g: Loaded): boolean {
+    return g.copyWin.arrive(this.#d.clock.now(), this.#d.clock.now() < g.graceUntil);
+  }
+
   async #handle(g: Loaded, s: PeerSessionLike, body: Uint8Array): Promise<void> {
     if (this.#game !== g || g.session !== s || g.phase === 'over') return;
     const limit = moveLimit(toVariant(g.variant));
-    const m = parseMessage(body, limit);
+    const m = parseMessage(body, limit, g.start.length);
     if (m === null) return this.#violation(g, 'protocol', 'protocol');
-    if (!allowedInPhase(g.sessionPhase, m.type, g.waitingAck)) return this.#violation(g, 'protocol', 'protocol');
+    if (!allowedInPhase(g.sessionPhase, m.type)) return this.#violation(g, 'protocol', 'protocol');
     switch (m.type) {
       case 'hello':
         return this.#onHello(g, s, m);
       case 'sync':
-        return this.#onSync(g, s, m.moves);
+        return this.#onSync(g, s, m);
       case 'ack':
         return this.#onAck(g, m.n);
       case 'move':
         return this.#onMove(g, s, m);
+      case 'help':
+        return this.#onHelp(g, m.help);
+      case 'linked':
+        return this.#violation(g, 'protocol', 'protocol'); // LINKED exists in games of three people only
       case 'resign':
       case 'leave': {
         if (!acceptedPly(m.ply, this.#d.controller.state.history.length)) return this.#violation(g, 'protocol', 'protocol');
-        if (m.type === 'resign') return this.#endGame(g, { reason: 'opponent-resigned', controller: { kind: 'resigned', side: (1 - g.localSeat) as Side } });
-        return this.#endGame(g, { reason: 'opponent-left', controller: { kind: 'stopped' } });
+        const by = (1 - g.localSeat) as Side;
+        if (m.type === 'resign') return this.#endGame(g, { reason: 'opponent-resigned', by, controller: { kind: 'resigned', side: by } });
+        return this.#endGame(g, { reason: 'opponent-left', by, controller: { kind: 'stopped' } });
       }
       case 'reject':
-        return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', controller: { kind: 'stopped' } });
+        return this.#endGame(g, { reason: 'desync', detail: 'peer-reported', by: (1 - g.localSeat) as Side, cause: m.code, controller: { kind: 'stopped' } });
     }
+  }
+
+  /** The level that the peer reports counts as one HELP arrival: at most 10 within 5,000 ms. True when over the bound. */
+  #helpFlood(g: Loaded): boolean {
+    return g.helpWin.arrive(this.#d.clock.now(), this.#d.clock.now() < g.graceUntil);
+  }
+
+  async #onHelp(g: Loaded, help: LevelCode): Promise<void> {
+    if (this.#helpFlood(g)) return this.#violation(g, 'protocol', 'protocol');
+    g.peerHelp = help;
+    this.#emit();
   }
 
   async #onHello(g: Loaded, s: PeerSessionLike, m: Extract<GameMessage, { type: 'hello' }>): Promise<void> {
     const v = g.variant;
+    const peerSeat = (1 - g.localSeat) as Side;
     const ok =
-      hexOf(m.gameId) === hexOf(g.gameId) && m.role !== g.role && m.hostSeat === g.hostSeat && m.variant.jump === v.jump && m.variant.rows === v.rows && m.variant.camps === v.camps;
+      hexOf(m.gameId) === hexOf(g.gameId) && m.players === 2 && m.seat === peerSeat && m.hostSeat === g.hostSeat && m.aiSeat === NO_SEAT &&
+      m.variant.jump === v.jump && m.variant.rows === v.rows && m.variant.camps === v.camps;
     if (!ok) return this.#violation(g, 'mismatch', 'mismatch');
+    if (g.sessionPhase !== 'before-hello') {
+      // a copy of the HELLO: no change but its help byte, which counts as a HELP (spec, "Retries without double processing")
+      if (this.#copyFlood(g) || this.#helpFlood(g)) return this.#violation(g, 'protocol', 'protocol');
+      g.peerHelp = m.help;
+      this.#emit();
+      return;
+    }
     if (!g.stored) {
       g.createdAt = this.#d.clock.now();
       try {
@@ -1252,55 +1546,93 @@ export class Runner {
         if (g.start.length === 0) await this.#d.controller.newGame({ seats: this.#seats(g), variant: toVariant(g.variant) });
         else await this.#d.controller.loadGame(g.start, { seats: this.#seats(g), variant: toVariant(g.variant) });
       } catch {
-        return this.#endGame(g, { reason: 'local-error', message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: null });
+        return this.#endGame(g, { reason: 'local-error', by: g.localSeat, message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: null });
       }
       if (this.#gone(g)) return;
       g.held = true; // the controller holds this game from here on
       // the engine failed to list the legal moves: nobody could move, and the peer's first legal MOVE would be blamed on the peer
-      if (this.#d.controller.state.error) return this.#endGame(g, { reason: 'local-error', message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
+      if (this.#d.controller.state.error) {
+        return this.#endGame(g, { reason: 'local-error', by: g.localSeat, message: { type: 'leave', ply: 0 }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
+      }
       g.stored = true;
       const w = await this.#persist(g, 'running');
       if (this.#gone(g)) return;
       if (w !== 'ok') return this.#localError(g);
     }
     g.helloPassed = true;
+    g.peerHelp = m.help;
+    g.peerFresh = true;
     this.#untimer(g, 'start');
     g.sessionPhase = 'after-hello';
+    this.#queueHelp(g); // a level that changed since this side's HELLO goes out now
     this.#emit();
   }
 
-  async #onSync(g: Loaded, s: PeerSessionLike, moves: number[]): Promise<void> {
-    const r = await this.#merge(g, moves);
+  async #onSync(g: Loaded, s: PeerSessionLike, m: Extract<GameMessage, { type: 'sync' }>): Promise<void> {
+    const peer: History = { moves: m.moves, levels: m.levels };
+    if (g.sessionPhase !== 'after-hello') {
+      // a SYNC after the peer's first one on this session: the first one again gets its ACK again; anything else is compared with the history
+      if (this.#copyFlood(g)) return this.#violation(g, 'protocol', 'protocol');
+      const local = this.#hist(g);
+      g.compared = Math.max(g.compared, commonPrefix(local, peer));
+      const v = syncCopyVerdict({ first: g.peerSync ?? local, local, incoming: peer, mergedLen: g.mergedLen });
+      if (v.kind === 'violation') return this.#violation(g, v.code, v.code);
+      if (v.kind === 'ack') await this.#send(g, s, { type: 'ack', n: v.n });
+      return;
+    }
+    const r = await this.#merge(g, peer);
     if (r !== 'ok' || this.#gone(g) || g.session !== s) return;
     g.sessionPhase = 'after-sync';
+    g.peerSync = peer;
     g.knownLen = this.#d.controller.state.history.length;
+    g.mergedLen = g.knownLen;
     await this.#send(g, s, { type: 'ack', n: g.knownLen });
     if (this.#boardOver() && this.#game === g && g.phase !== 'over') await this.#finishBoard(g);
   }
 
   async #onAck(g: Loaded, n: number): Promise<void> {
-    const len = this.#d.controller.state.history.length;
-    if (g.sessionPhase === 'after-sync') {
-      if (n !== len) return this.#violation(g, 'protocol', 'protocol');
-      g.sessionPhase = 'playing';
-      g.phase = 'playing';
-      g.episode = false;
-      this.#untimer(g, 'sync');
-      this.#emit();
-      return;
+    const v = ackVerdict({ phase: g.sessionPhase === 'after-sync' ? 'after-sync' : 'playing', n, mergedLen: g.mergedLen, hiAck: g.hiAck, queue: g.ackQ });
+    switch (v.kind) {
+      case 'violation':
+        return this.#violation(g, 'protocol', 'protocol');
+      case 'copy':
+        if (this.#copyFlood(g)) return this.#violation(g, 'protocol', 'protocol');
+        return;
+      case 'settled':
+        g.sessionPhase = 'playing';
+        g.phase = 'playing';
+        g.episode = false;
+        g.hiAck = n;
+        g.maxAck = Math.max(g.maxAck, n);
+        g.ackQ = [];
+        this.#untimer(g, 'sync');
+        this.#queueHelp(g);
+        this.#emit();
+        return;
+      case 'confirmed':
+        g.ackQ.shift();
+        g.hiAck = Math.max(g.hiAck, n);
+        g.maxAck = Math.max(g.maxAck, n);
+        if (g.ackQ.length === 0) {
+          g.unconfirmed = false;
+          this.#untimer(g, 'unconfirmed');
+        }
+        this.#emit();
     }
-    // playing: the ACK of the local move that waits
-    if (n !== len) return this.#violation(g, 'protocol', 'protocol');
-    g.waitingAck = false;
-    g.unconfirmed = false;
-    this.#untimer(g, 'unconfirmed');
-    this.#emit();
   }
 
   async #onMove(g: Loaded, s: PeerSessionLike, m: Extract<GameMessage, { type: 'move' }>): Promise<void> {
     const c = this.#d.controller;
-    const verdict = moveVerdict({ ply: m.ply, length: c.state.history.length, localMoveWaiting: g.waitingAck, remoteOnTurn: c.isRemoteTurn() });
+    const verdict = moveVerdict({
+      ply: m.ply, move: m.move, level: m.help, local: this.#hist(g), peerSeat: (1 - g.localSeat) as Side, players: 2, remoteOnTurn: c.isRemoteTurn(), ackQueueLength: g.ackQ.length,
+    });
     if (verdict.kind === 'reject') return this.#violation(g, verdict.code, verdict.detail);
+    if (verdict.kind === 'copy') {
+      // a move that this side has: the same ACK again, nothing else changes (R13)
+      if (this.#copyFlood(g)) return this.#violation(g, 'protocol', 'protocol');
+      await this.#send(g, s, { type: 'ack', n: verdict.ack });
+      return;
+    }
     try {
       await c.play(m.move, 'remote');
     } catch (e) {
@@ -1309,6 +1641,7 @@ export class Runner {
     }
     if (c.state.error) return this.#localError(g);
     if (this.#gone(g)) return;
+    g.levels.push(m.help);
     const w = await this.#persist(g, 'running');
     if (w === 'failed') return this.#localError(g);
     if (w === 'refused') return this.#stopGame(g);
@@ -1319,6 +1652,35 @@ export class Runner {
     this.#emit();
   }
 
+  // ---- HELP (spec, "When HELP and the levels travel") ----
+
+  /**
+   * Tells the peer the level in force: at once if no HELLO or HELP of this session left in the last 1,000 ms, else when that time is over, with the
+   * latest level only. Only on a session that has passed the peer's HELLO and has sent its own SYNC; a link without one gets the level with its next HELLO.
+   */
+  #queueHelp(g: Loaded): void {
+    const s = g.session;
+    if (!s || !g.syncSent || g.sessionPhase === 'before-hello' || g.phase === 'over') return;
+    if (this.#levelInForce() === g.helpSent) {
+      this.#untimer(g, 'help');
+      return;
+    }
+    const now = this.#d.clock.now();
+    const at = g.helpSentAt === null ? now : g.helpSentAt + HELP_SEND_MS;
+    if (at <= now) return this.#sendHelp(g, s);
+    this.#timer(g, 'help', at - now, () => {
+      if (this.#game === g && g.session === s && g.phase !== 'over') this.#queueHelp(g);
+    });
+  }
+
+  #sendHelp(g: Loaded, s: PeerSessionLike): void {
+    this.#untimer(g, 'help');
+    const level = this.#levelInForce();
+    g.helpSent = level;
+    g.helpSentAt = this.#d.clock.now();
+    void this.#send(g, s, { type: 'help', help: level });
+  }
+
   // ---- ending ----
 
   /** The peer broke a rule: REJECT with the code, END desync, and the game is over. */
@@ -1326,6 +1688,8 @@ export class Runner {
     return this.#endGame(g, {
       reason: 'desync',
       detail,
+      by: g.localSeat,
+      cause: code,
       message: { type: 'reject', ply: g.knownLen, code },
       end: 'desync',
       controller: { kind: 'stopped' },
@@ -1333,7 +1697,18 @@ export class Runner {
   }
 
   #localError(g: Loaded): Promise<void> {
-    return this.#endGame(g, { reason: 'local-error', message: { type: 'leave', ply: g.knownLen }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
+    return this.#endGame(g, { reason: 'local-error', by: g.localSeat, message: { type: 'leave', ply: g.knownLen }, end: 'left', closeReason: 'player-left', controller: { kind: 'stopped' } });
+  }
+
+  /**
+   * The common ply c of an ended game after a `desync` (spec, "Confirmed ply and common position"): the confirmed ply of the one co-player, from the
+   * three sources, over the history that this side held at the end. `null` for every other reason.
+   */
+  #commonPlyOf(g: Loaded): number | null {
+    if (g.over?.reason !== 'desync' || g.finalMoves === null) return null;
+    return commonPly([
+      confirmedPly({ start: g.start.length, length: g.finalMoves.length, peerSeat: (1 - g.localSeat) as Side, players: 2, maxAck: g.maxAck, compared: g.compared }),
+    ]);
   }
 
   /** The board reports an outcome: END finished (also after a final MOVE or its ACK); `sendEnd` false when the peer told us. */
@@ -1347,9 +1722,12 @@ export class Runner {
     const c = this.#d.controller;
     const session = g.session;
     const wasStored = g.stored;
+    g.finalMoves = this.#history(g); // the common position of a desync is a prefix of it
+    g.rebuildAt = null;
+    g.rebuildWanted = false;
     g.phase = 'over';
-    g.over = { reason: spec.reason, detail: spec.detail ?? null };
-    g.waitingAck = false;
+    g.over = { reason: spec.reason, detail: spec.detail ?? null, by: spec.by ?? null, cause: spec.cause ?? null };
+    g.ackQ = [];
     g.unconfirmed = false;
     g.interrupted = false;
     this.#clearTimers(g);
@@ -1379,7 +1757,10 @@ export class Runner {
         })(),
       );
     }
-    if (spec.end) work.push(this.#sendSignal(g.contactId, { type: 'end', gameId: g.gameId, kind: spec.end, moves: this.#history(g) }));
+    if (spec.end) {
+      const { moves, levels } = this.#hist(g);
+      work.push(this.#sendSignal(g.contactId, { type: 'end', gameId: g.gameId, kind: spec.end, by: spec.end === 'finished' ? NO_SEAT : g.localSeat, moves: [...moves], levels: [...levels] }));
+    }
     if (spec.cancel) work.push(this.#sendSignal(g.contactId, { type: 'cancel', gameId: g.gameId, reason: spec.cancel }));
     if (wasStored && STORED_REASONS.has(spec.reason)) work.push(this.#persist(g, 'over', { reason: spec.reason as StoredEndReason, at: this.#d.clock.now() }));
     await Promise.all(work);
@@ -1422,11 +1803,14 @@ export class Runner {
     const holds = this.#holds(g);
     const moves = holds ? [...this.#d.controller.state.history] : (g.confirmed?.moves ?? null);
     if (moves === null) return 'refused';
+    // one level per move: a history and its levels that differ in length are a bug of this side, never written
+    if (holds && g.levels.length !== moves.length) return 'failed';
     const text = holds || !g.confirmed ? encodeMoves(moves) : g.confirmed.text;
+    const help = holds || !g.confirmed ? encodeLevels(g.levels) : g.confirmed.help;
     const record: OnlineGameRecord = {
       id: g.idText, contactId: g.contactId, label: g.label, role: g.role, hostSeat: g.hostSeat, variant: { ...g.variant },
       kind: g.start.length === 0 ? 'new' : 'continued', startPly: g.start.length,
-      moves: text, status, end, createdAt: g.createdAt, updatedAt: now,
+      moves: text, help, pendingHelp: g.pendingHelp, status, end, createdAt: g.createdAt, updatedAt: now,
     };
     try {
       const r = await this.#d.store.putGame(record);
@@ -1439,12 +1823,17 @@ export class Runner {
         return 'failed';
       }
       if (r !== 'stored') return 'refused';
-      g.confirmed = { text, moves };
+      g.confirmed = { text, help, moves };
       return 'ok';
     } catch {
       return 'failed';
     }
   }
+}
+
+/** The seat of this side in a stored game: the host seat for the host, the other seat for the guest. */
+function localSeatOf(rec: Pick<OnlineGameRecord, 'role' | 'hostSeat'>): Side {
+  return rec.role === 'host' ? rec.hostSeat : ((1 - rec.hostSeat) as Side);
 }
 
 function base64urlDecodeBytes(text: string): Bytes {

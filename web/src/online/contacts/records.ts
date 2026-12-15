@@ -13,6 +13,7 @@ import {
 import type { ContactRecord } from '../contract.ts';
 import { base64urlDecode } from '../../game/base64url';
 import { packedLength, unpackMoves } from '../../game/move-codec';
+import { decodeLevels } from '../game/levels.ts';
 import type { OnlineVariant } from '../game/types.ts';
 
 export type PairingRecord =
@@ -101,13 +102,17 @@ export interface OnlineGameRecord {
   kind: 'new' | 'continued';
   startPly: number; // 0 for a new game; 1 to moveLimit - 1 for a continued one
   moves: string; // encodeMoves(history), the start position included; '' for no move
+  /** `encodeLevels` of the level of each move: 0 none, 1 targets, 2 ai, 3 "not recorded" for the moves of a start position; one per move. */
+  help: string;
+  /** The highest help level since the last local move, 0 to 2 (P6 spec "The level of a move"): the window of the next local move. */
+  pendingHelp: 0 | 1 | 2;
   status: 'running' | 'over';
   end: { reason: StoredEndReason; at: number } | null;
   createdAt: number;
   updatedAt: number;
 }
 
-const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'hostSeat', 'variant', 'kind', 'startPly', 'moves', 'status', 'end', 'createdAt', 'updatedAt'];
+const GAME_KEYS: readonly string[] = ['id', 'contactId', 'label', 'role', 'hostSeat', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
 const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error'];
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
@@ -148,7 +153,14 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     if (typeof v.startPly !== 'number' || !Number.isInteger(v.startPly)) return null;
     if (v.kind === 'new' ? v.startPly !== 0 : v.startPly < 1 || v.startPly > limit - 1) return null;
     if (typeof v.moves !== 'string') return null;
-    if (decodeStoredMoves(v.moves, limit).length < v.startPly) return null; // throws RangeError for a bad text
+    const count = decodeStoredMoves(v.moves, limit).length; // throws RangeError for a bad text
+    if (count < v.startPly) return null;
+    // one level per move: "not recorded" (3) for the moves of the start position and for those only, 0 to 2 for the others
+    if (typeof v.help !== 'string') return null;
+    const levels = decodeLevels(v.help, count);
+    const startPly = v.startPly;
+    if (levels === null || levels.some((l, i) => (i < startPly) !== (l === 3))) return null;
+    if (v.pendingHelp !== 0 && v.pendingHelp !== 1 && v.pendingHelp !== 2) return null;
     if (v.status !== 'running' && v.status !== 'over') return null;
     let end: OnlineGameRecord['end'] = null;
     if (v.status === 'over') {
@@ -161,7 +173,7 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     if (!isTime(v.createdAt) || !isTime(v.updatedAt)) return null;
     return {
       id: v.id, contactId: v.contactId, label: v.label, role: v.role, hostSeat: v.hostSeat, variant, kind: v.kind, startPly: v.startPly,
-      moves: v.moves, status: v.status, end, createdAt: v.createdAt, updatedAt: v.updatedAt,
+      moves: v.moves, help: v.help, pendingHelp: v.pendingHelp, status: v.status, end, createdAt: v.createdAt, updatedAt: v.updatedAt,
     };
   } catch {
     return null;

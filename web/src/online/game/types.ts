@@ -8,6 +8,7 @@
  * `web/src/online/contacts/` and are re-exported here as types only.
  */
 import type { Side } from '../../game/board-state';
+import type { HelpLevel } from '../../game/hints-policy';
 import type { BoardRows, ForeignCamps, JumpRule } from '../../game/variant';
 
 export type Bytes = Uint8Array;
@@ -65,7 +66,21 @@ export interface OnlineLike {
   retryNow(): void;
 }
 
-/** What the host decides about the game's rules; the player count is 2 and the ranking rule is `first`. */
+/**
+ * A seat of a game of two or three players. Seat 0 moves first.
+ */
+export type Seat = 0 | 1 | 2;
+
+/** The help level of a move or of a player in the protocol: 0 none, 1 targets, 2 ai (docs/plans/2026-12-14-online-help-and-three-players.spec.md, "Game messages"). */
+export type LevelCode = 0 | 1 | 2;
+
+/** A level in a stored or synced history: a `LevelCode`, or 3 "not recorded" for a move of a start position. */
+export type StoredLevel = 0 | 1 | 2 | 3;
+
+/** The AI seat byte of HELLO for no AI seat, and the `by` byte of an END `finished`. */
+export const NO_SEAT = 0xff;
+
+/** What the host decides about the game's rules; the ranking rule is `first`. In this build every game has two players. */
 export interface OnlineVariant {
   jump: JumpRule;
   rows: BoardRows;
@@ -77,24 +92,30 @@ export type CancelReason = 'withdrawn' | 'no-answer' | 'start-failed';
 export type EndKind = 'resigned' | 'left' | 'desync' | 'finished';
 export type RejectCode = 'wrong-ply' | 'not-your-turn' | 'illegal-move' | 'conflict' | 'mismatch' | 'protocol';
 
+/** The seat that is neither the host's nor the receiver's: none (two players), a person (the co-guest's fingerprint) or the AI. */
+export type ThirdSeat = { kind: 'none' } | { kind: 'person'; fingerprint: Bytes } | { kind: 'ai'; strength: number };
+
 export type AppSignal =
   /** `start`: the moves of the start position; empty for a new game, 1 to moveLimit - 1 moves for a continued one (owner decision R5). */
-  | { type: 'challenge'; gameId: Bytes; variant: OnlineVariant; hostSeat: Side; start: number[] }
+  | { type: 'challenge'; gameId: Bytes; variant: OnlineVariant; players: 2 | 3; hostSeat: Seat; yourSeat: Seat; third: ThirdSeat; start: number[] }
   | { type: 'accept'; gameId: Bytes }
   | { type: 'decline'; gameId: Bytes; reason: DeclineReason }
   | { type: 'cancel'; gameId: Bytes; reason: CancelReason }
   | { type: 'start'; gameId: Bytes; sessionId: Bytes }
   | { type: 'retry'; gameId: Bytes }
-  | { type: 'end'; gameId: Bytes; kind: EndKind; moves: number[] };
+  /** `by`: the seat that resigned, left or found the desync; `NO_SEAT` for `finished`. `levels`: one per move. */
+  | { type: 'end'; gameId: Bytes; kind: EndKind; by: number; moves: number[]; levels: StoredLevel[] };
 
 export type GameMessage =
-  | { type: 'hello'; gameId: Bytes; role: 'host' | 'guest'; hostSeat: Side; variant: OnlineVariant }
-  | { type: 'sync'; moves: number[] }
-  | { type: 'move'; ply: number; move: number }
+  | { type: 'hello'; gameId: Bytes; players: 2 | 3; seat: Seat; hostSeat: Seat; aiSeat: number; variant: OnlineVariant; help: LevelCode }
+  | { type: 'sync'; moves: number[]; levels: StoredLevel[] }
+  | { type: 'move'; ply: number; move: number; help: LevelCode }
   | { type: 'ack'; n: number }
   | { type: 'resign'; ply: number }
   | { type: 'leave'; ply: number }
-  | { type: 'reject'; ply: number; code: RejectCode };
+  | { type: 'reject'; ply: number; code: RejectCode }
+  | { type: 'help'; help: LevelCode }
+  | { type: 'linked' };
 
 export type ParsedSignal = { kind: 'ok'; signal: AppSignal } | { kind: 'unsupported-challenge'; gameId: Bytes } | { kind: 'drop' };
 
@@ -110,6 +131,20 @@ export type OverDetail =
   | 'conflict' | 'illegal-move' | 'wrong-ply' | 'not-your-turn' | 'mismatch' | 'protocol' | 'rules' | 'peer-reported'
   | 'declined' | 'busy' | 'unsupported' | 'no-answer' | 'cancelled' | 'opponent-cancelled' | 'start-failed' | 'crossed';
 
+/** What a received REJECT code, or the rule that failed, says about a desync; `null` in the view when the side learned of it from an END (spec, "Restarting a desynced game"). */
+export type DesyncCause = RejectCode | 'rules';
+
+/** One seat of the game, with the help level that its player uses (R12). */
+export interface SeatView {
+  seat: Seat;
+  who: 'local' | 'contact';
+  contactId: string | null;
+  /** The level in force of that seat's player, or `null` before the first HELLO of the co-player. */
+  help: HelpLevel | null;
+  /** True while the level is the last one received and the link has not delivered a HELLO since the connection dropped. */
+  lastKnown: boolean;
+}
+
 interface GameBase {
   contactId: string;
   gameId: string;
@@ -119,6 +154,12 @@ interface GameBase {
   /** `new`: the game began with no move. `continued`: it began with the first `startPly` moves of another game (owner decision R5). */
   kind: 'new' | 'continued';
   startPly: number;
+  /** One entry per seat, in seat order: who plays it and which help it uses. */
+  seats: SeatView[];
+  /** The level of each move of the history: 0 none, 1 targets, 2 ai, 3 "not recorded" (a move of the start position). */
+  levels: readonly StoredLevel[];
+  /** The time at which a "Rebuild connection" that waits for the `room.open` budget may start, or `null`. */
+  rebuildAt: number | null;
 }
 export type GameView = GameBase &
   (
@@ -127,7 +168,15 @@ export type GameView = GameBase &
     | { phase: 'syncing' }
     | { phase: 'playing'; turn: 'local' | 'remote'; path: 'direct' | 'relay' | 'ws'; interrupted: boolean; unconfirmed: boolean }
     | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null }
-    | { phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean }
+    | {
+        phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean;
+        /** The seat that resigned, left or reported the desync; for a received END its byte `by`; `null` for a board end and a game that did not start. */
+        by: number | null;
+        /** After a desync: the common ply c, the length of the common position (spec, "Confirmed ply and common position"); `null` for every other reason. */
+        commonPly: number | null;
+        /** After a desync: what the apps disagree on, when known; `null` after an END. */
+        cause: DesyncCause | null;
+      }
   );
 
 export interface OnlineGamesView {

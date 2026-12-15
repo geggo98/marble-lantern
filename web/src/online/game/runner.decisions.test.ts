@@ -13,8 +13,9 @@ import { wonGame2 } from '../../engines/testing/won-game';
 import { FakeClock, MemoryStore, hexOf, pairOnline, settle } from './testing/fakes';
 import { sweepSavedGames } from './index';
 import { parseMessage } from './codec';
-import { CLOSED4, FP_A, FP_B, firstLegal, inject, makeController, makeRig, makeSide, phaseOf, sentOfType, sentSignals, startGame } from './testing/rig';
-import type { GameView } from './types';
+import { encodeLevels } from './levels';
+import { CLOSED4, FP_A, FP_B, firstLegal, inject, makeController, makeRig, makeSide, phaseOf, sentOfType, sentSignals, startGame, challengeSig } from './testing/rig';
+import type { GameView, StoredLevel } from './types';
 
 const MOVES30 = wonGame2().history.slice(0, 30);
 const game = (s: { games: { view(): { game: GameView | null } } }): GameView | null => s.games.view().game;
@@ -46,7 +47,9 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     await startGame(r, 0, CLOSED4, MOVES30);
     const rec = [...r.a.store.games.values()][0]!;
     expect(rec).toMatchObject({ kind: 'continued', startPly: 30, moves: encodeMoves(MOVES30), status: 'running', contactId: r.a.peer, label: `Contact ${r.a.peer}`, role: 'host' });
-    expect(Object.keys(rec).sort()).toEqual(['contactId', 'createdAt', 'end', 'hostSeat', 'id', 'kind', 'label', 'moves', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    expect(Object.keys(rec).sort()).toEqual(['contactId', 'createdAt', 'end', 'help', 'hostSeat', 'id', 'kind', 'label', 'moves', 'pendingHelp', 'role', 'startPly', 'status', 'updatedAt', 'variant']);
+    // the start position has no levels: every move of it is 3 "not recorded" (spec, "The level of a move"); 30 moves: 8 bytes of 2-bit levels, all 0xFF but the last 2 levels
+    expect(rec.help).toBe(encodeLevels(new Array<StoredLevel>(30).fill(3)));
     const guest = [...r.b.store.games.values()][0]!;
     expect(guest).toMatchObject({ kind: 'continued', startPly: 30, moves: encodeMoves(MOVES30), role: 'guest' });
   });
@@ -56,8 +59,8 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
     await startGame(r, 0, CLOSED4, MOVES30);
     const link = r.a.online.links[0]!;
     for (const end of [link.initiator, link.responder]) {
-      const syncs = end.sent.map((b) => parseMessage(b, 200)).filter((m) => m?.type === 'sync');
-      expect(syncs).toMatchObject([{ moves: MOVES30 }]);
+      const syncs = end.sent.map((b) => parseMessage(b, 200, 30)).filter((m) => m?.type === 'sync');
+      expect(syncs).toMatchObject([{ moves: MOVES30, levels: new Array(30).fill(3) }]);
     }
   });
 
@@ -87,7 +90,7 @@ describe('a continued challenge (criterion 42, owner decisions R4 and R5)', () =
 });
 
 describe('a hostile start position (criterion 43, rule 13)', () => {
-  const challenge = (n: number, start = MOVES30) => ({ type: 'challenge', gameId: gid(n), variant: CLOSED4, hostSeat: 0, start }) as const;
+  const challenge = (n: number, start = MOVES30) => challengeSig(gid(n), CLOSED4, 0, start);
 
   it.each(['illegal', 'finished'] as const)('a position that the check answers %s gets one DECLINE unsupported and no prompt', async (answer) => {
     const r = await makeRig();

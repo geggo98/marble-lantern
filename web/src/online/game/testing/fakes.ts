@@ -273,6 +273,12 @@ export function pairOnline(clock: Clock, ids = { aSeesB: 'contact-b', bSeesA: 'c
 
 // ---- store ----
 
+/** The n levels of a stored `help` text: base64url of 2-bit levels, first level in the top bits (P6 spec, "Game messages" and "Storage of the levels"). */
+const levelsOf = (text: string, n: number): number[] => {
+  const bytes = Buffer.from(text, 'base64url');
+  return Array.from({ length: n }, (_, i) => ((bytes[i >> 2] ?? 0) >> (6 - 2 * (i & 3))) & 3);
+};
+
 export class MemoryStore implements GameStorePort {
   readonly games = new Map<string, OnlineGameRecord>();
   readonly puts: OnlineGameRecord[] = [];
@@ -328,6 +334,10 @@ export class MemoryStore implements GameStorePort {
       const a = decodeMoves(stored.moves, 250);
       const b = decodeMoves(record.moves, 250);
       if (b.length < a.length || a.some((m, i) => b[i] !== m)) return 'refused';
+      // the levels are forward only too (P6 spec, "Storage of the levels"): every stored level stays
+      const la = levelsOf(stored.help, a.length);
+      const lb = levelsOf(record.help, b.length);
+      if (la.some((l, i) => lb[i] !== l)) return 'refused';
     }
     this.games.set(record.id, structuredClone(record));
     this.puts.push(structuredClone(record));

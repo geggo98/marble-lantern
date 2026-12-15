@@ -54,3 +54,60 @@ export class RateStamps {
     for (const k of [...this.#stamps.keys()]) if (k.startsWith(`${contactId}|`)) this.#stamps.delete(k);
   }
 }
+
+// ---- the bounds of part F (retries) and of the help messages ----
+// Origin: docs/plans/2026-12-14-online-help-and-three-players.spec.md, "When HELP and the levels travel", "Rate limits for retries" and Part D;
+// all of these numbers are proposals of that spec (open question 14), except the grace (open question 17, decided by delegation: the second fix,
+// 5,000 ms, to be revisited after the tests).
+/** A side sends at most one HELP per link in this time; a change within it waits, and only the latest level goes out. */
+export const HELP_SEND_MS = 1_000;
+/** More than this many HELP, or copies of game messages, arriving on one session within `FLOOD_WINDOW_MS` end the game with `desync`. */
+export const FLOOD_MAX = 10;
+export const FLOOD_WINDOW_MS = 5_000;
+/** Arrivals are not counted for this long after an interruption of the session ends: an ICE restart delivers what it held in one burst. */
+export const FLOOD_GRACE_MS = 5_000;
+/** A side sends at most one copy of a message per link per this time. */
+export const COPY_SEND_MS = 2_000;
+/** A side spends at most this many `room.open` per window, over all its links: attempts, attempts on demand and rebuilds. */
+export const ROOM_OPEN_MAX = 4;
+export const ROOM_OPEN_WINDOW_MS = 60_000;
+
+/** The arrivals of one kind on one session: `arrive` says whether more than `max` have come within `windowMs`. It holds at most `max + 1` stamps. */
+export class ArrivalWindow {
+  #stamps: number[] = [];
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+  ) {}
+  get size(): number {
+    return this.#stamps.length;
+  }
+  /** Records an arrival at `now` and returns true when it is over the bound. With `skip` the arrival does not count and is not recorded. */
+  arrive(now: number, skip = false): boolean {
+    if (skip) return false;
+    this.#stamps = this.#stamps.filter((t) => now - t < this.windowMs);
+    this.#stamps.push(now);
+    if (this.#stamps.length > this.max + 1) this.#stamps.shift();
+    return this.#stamps.length > this.max;
+  }
+}
+
+/** The `room.open` budget of a side: a spend counts for `windowMs`; `slotAt` is the first time at or after `now` when a spend fits. */
+export class RoomBudget {
+  #stamps: number[] = [];
+  constructor(
+    private readonly max: number,
+    private readonly windowMs: number,
+  ) {}
+  get size(): number {
+    return this.#stamps.length;
+  }
+  slotAt(now: number): number {
+    const live = this.#stamps.filter((t) => now - t < this.windowMs);
+    return live.length < this.max ? now : live[live.length - this.max]! + this.windowMs;
+  }
+  spend(now: number): void {
+    this.#stamps = this.#stamps.filter((t) => now - t < this.windowMs);
+    this.#stamps.push(now);
+  }
+}
