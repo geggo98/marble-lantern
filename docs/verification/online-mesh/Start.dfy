@@ -256,6 +256,67 @@ module Start {
     ensures s'.nodes[pk.to].ph != Starting && s'.nodes[pk.to].ph != Started
   {}
 
+  // ---- decision tables of one side (compiled by StartVectors.dfy, the oracle of web/src/online/game/mesh-start.test.ts) ----
+  //
+  // The same decisions as `Step`, as functions of one side's node. `Step` is ghost (it talks about the whole run); these are
+  // plain functions that a driver can call and print. The three lemmas below prove that they are the steps.
+
+  predicate NShape(n: SN) { |n.hello| == 3 && |n.sent| == 3 && |n.got| == 3 }
+
+  // Rule 9: a side starts when both of its links have passed a first HELLO and a LINKED has arrived on each.
+  function CanStart(r: SRules, n: SN, x: Side): bool requires x < 3 && NShape(n) {
+    n.ph == Starting && HelloBoth(n, x) && (r.linked ==> n.got[P1(x)] && n.got[P2(x)])
+  }
+
+  // "When the first HELLO of each of its two links has passed, a side sends LINKED."
+  function CanSendLinked(n: SN, x: Side): bool requires x < 3 && NShape(n) {
+    (n.ph == Starting || n.ph == Started) && HelloBoth(n, x)
+  }
+
+  // The start deadline of 300,000 ms.
+  function CanDeadline(r: SRules, n: SN, x: Side): bool requires x < 3 && NShape(n) {
+    n.ph == Starting && DeadlineCond(r, n, x)
+  }
+
+  // What a signal from `from` does to the receiver's node.
+  function OnRecv(r: SRules, n: SN, from: Side, sig: Sig): SN requires from < 3 && NShape(n) {
+    match sig
+    case Linked => if n.ph == Starting || n.ph == Started then n.(got := n.got[from := true]) else n
+    case Cancel => if n.ph == Starting then n.(ph := NotStarted) else if n.ph == Started && r.cancelEndsStarted then n.(ph := Over) else n
+    case End => if n.ph == Starting then n.(ph := NotStarted) else if n.ph == Started then n.(ph := Over) else n
+  }
+
+  lemma TablesDecideSteps(c: SCtx, s: SState, x: Side)
+    requires Shape(s) && Honest(c, x)
+    ensures CanStart(c.r, s.nodes[x], x) <==> exists s' :: Step(c, s, s', StartGame(x))
+    ensures CanDeadline(c.r, s.nodes[x], x) <==> exists s' :: Step(c, s, s', Deadline(x))
+  {
+    if CanStart(c.r, s.nodes[x], x) {
+      var s' := s.(nodes := s.nodes[x := s.nodes[x].(ph := Started, started := true)]);
+      assert Step(c, s, s', StartGame(x));
+    }
+    if CanDeadline(c.r, s.nodes[x], x) {
+      var s' := WithPh(s, x, NotStarted).(net := s.net + {Packet(x, P1(x), Cancel), Packet(x, P2(x), Cancel)});
+      assert Step(c, s, s', Deadline(x));
+    }
+  }
+
+  lemma TableDecidesSendLinked(c: SCtx, s: SState, x: Side, y: Side)
+    requires Shape(s) && Honest(c, x) && y < 3 && y != x
+    ensures CanSendLinked(s.nodes[x], x) <==> exists s' :: Step(c, s, s', SendLinked(x, y))
+  {
+    if CanSendLinked(s.nodes[x], x) {
+      var s' := s.(nodes := s.nodes[x := s.nodes[x].(sent := s.nodes[x].sent[y := true])], net := s.net + {Packet(x, y, Linked)});
+      assert Step(c, s, s', SendLinked(x, y));
+    }
+  }
+
+  lemma RecvIsTable(c: SCtx, s: SState, s': SState, pk: Packet)
+    requires Shape(s) && Step(c, s, s', Recv(pk))
+    ensures s'.nodes[pk.to] == OnRecv(c.r, s.nodes[pk.to], pk.from, pk.sig)
+    ensures forall z :: 0 <= z < 3 && z != pk.to ==> s'.nodes[z] == s.nodes[z]
+  {}
+
   // ---- runs ----
 
   lemma Ext(c: SCtx, tr: seq<SState>, s': SState, st: SStep)
