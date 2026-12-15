@@ -309,4 +309,17 @@ export async function scriptedLink(r: MeshRig, from: Name, to: Name, gameId: Uin
   return s;
 }
 
+/**
+ * Makes `who` a side that the test plays by hand and that only answers: its P5 instance is stopped, and every START that reaches it prepares the offer, so that the other
+ * side's `connect` gets a session. The sessions that the others open to it show up as the responder ends in `r.net.links` (`endOf(r, who, other)`).
+ */
+export function scriptedResponder(r: MeshRig, who: Name): void {
+  const side = r[who.toLowerCase() as 'a' | 'b' | 'c'];
+  side.games.shutdown();
+  side.online.onAppSignal((contactId, m) => {
+    const p = parseSignal(m.type, m.payload);
+    if (p.kind === 'ok' && p.signal.type === 'start') side.online.expectOffer(contactId, p.signal.sessionId, r.clock.now());
+  });
+}
+
 export { encodeMessage, settle };

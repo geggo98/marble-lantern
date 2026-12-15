@@ -179,6 +179,8 @@ export class MeshGame {
   #finalMoves: number[] | null = null;
   /** The seat of the link on which this side found the violation that ended the game, or `null`. */
   #faulty: Seat | null = null;
+  /** The merge in progress is the merge of the history of an END. */
+  #fromEnd = false;
   readonly #opened = new WeakSet<PeerSessionLike>();
 
   constructor(env: MeshEnv, p: MeshParams, phase: 'challenging' | 'starting') {
@@ -430,7 +432,10 @@ export class MeshGame {
     }
     await this.#serial(async () => {
       if (this.phase === 'over') return;
-      if ((await this.#merge(l, { moves: e.moves, levels: e.levels })) !== 'ok' || this.#gone()) return;
+      this.#fromEnd = true;
+      const merged = await this.#merge(l, { moves: e.moves, levels: e.levels });
+      this.#fromEnd = false;
+      if (merged !== 'ok' || this.#gone()) return;
       if (e.kind === 'finished') {
         if (this.#boardOver()) return this.#finishBoard(false);
         return this.#endGame({ reason: 'desync', detail: 'rules', cause: 'rules', by: null, controller: { kind: 'stopped' } });
@@ -1229,7 +1234,9 @@ export class MeshGame {
 
   /** The co-player broke a rule: REJECT with the code on its session, END `desync` to both, and the game is over. */
   #violation(l: MLink, code: RejectCode, detail: OverDetail): Promise<void> {
-    if (this.phase !== 'over') this.#faulty = l.seat;
+    // the seat of the link on which this side found the violation is the one that the restart offer preselects for the AI; a conflict found in the history of an END
+    // is learned from that END and preselects none (spec, "Restarting a desynced game")
+    if (this.phase !== 'over' && !this.#fromEnd) this.#faulty = l.seat;
     return this.#endGame({
       reason: 'desync', detail, by: this.localSeat, cause: code, message: { m: { type: 'reject', ply: this.#levels.length, code }, only: l },
       end: { kind: 'desync', by: this.localSeat, to: this.#links.map((x) => x.seat) }, controller: { kind: 'stopped' },
