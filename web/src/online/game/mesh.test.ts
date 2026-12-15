@@ -7,7 +7,7 @@
  * Contribution: these tests take every row of the functions of mesh.ts; mesh.runner tests (mesh-game.*.test.ts) use them through the runner.
  */
 import { describe, expect, it } from 'vitest';
-import { MESH_GUEST_AUTO_MS, MESH_HOST_AUTO_MS, coGuestSeat, contactIdOfFingerprint, honoursRetryFrom, honoursStartFrom, leadGuestSeat, linkPlan, meshPhase, pickAutoLink, planMeshSeats } from './mesh';
+import { MESH_GUEST_AUTO_MS, MESH_HOST_AUTO_MS, coGuestSeat, contactIdOfFingerprint, honoursRetryFrom, honoursStartFrom, leadGuestSeat, linkPlan, meshAcceptedPly, meshPhase, pickAutoLink, planMeshSeats } from './mesh';
 import type { LinkStatus } from './mesh';
 import type { Seat, SeatChoice } from './types';
 
@@ -115,5 +115,13 @@ describe('the contact ID of a fingerprint and the seats of an offer with two con
     expect(() => planMeshSeats([me, me, c('x')])).toThrow(RangeError);
     expect(() => planMeshSeats([me, c('x'), { kind: 'ai', strength: 2 }])).toThrow(RangeError);
     expect(() => planMeshSeats([me, c('x'), c('x')])).toThrow(RangeError);
+  });
+});
+
+describe('the ply of a RESIGN or LEAVE in a game of three people (spec, "Ending a three-player game")', () => {
+  it('is accepted from L - 2 to L + 2, because the histories of two honest sides can differ by two plies in flight', () => {
+    const accepted = [-3, -2, -1, 0, 1, 2, 3].map((d) => meshAcceptedPly(10 + d, 10));
+    expect(accepted).toEqual([false, true, true, true, true, true, false]);
+    expect([meshAcceptedPly(0, 0), meshAcceptedPly(2, 0), meshAcceptedPly(3, 0)]).toEqual([true, true, false]);
   });
 });
