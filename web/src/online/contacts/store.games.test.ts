@@ -342,6 +342,40 @@ describe('criterion 32: records of a game of three people', () => {
     await expect(s.putGame(people(change))).rejects.toBeInstanceOf(RangeError);
     expect(await rawAll('games')).toEqual([]);
   });
+  // The spec, "Ending a three-player game", item "END as a reply in a game of three people": a record with `opponent-resigned` or `opponent-left` answers with "the stored `by`", the seat
+  // that ended the game, which is below the player count ("a receiver drops an END whose `by` ... is not below the player count"). Only those two reasons hold one, in a game of three.
+  describe('the seat that ended the game, stored with `opponent-resigned` and `opponent-left`', () => {
+    const over = (reason: OnlineGameRecord['end'] extends infer E ? (E extends { reason: infer R } ? R : never) : never, by?: unknown): OnlineGameRecord =>
+      people({ status: 'over', end: { reason, at: NOW, ...(by === undefined ? {} : { by }) } as OnlineGameRecord['end'] });
+    it.each(['opponent-resigned', 'opponent-left'] as const)('a record with %s keeps `by` 0, 1 and 2', async (reason) => {
+      const s = await withSecond();
+      for (const by of [0, 1, 2] as const) {
+        const id = gid(by + 1);
+        expect(await s.putGame({ ...over(reason, by), id })).toBe('stored');
+        expect((await s.getGame(id))!.end).toEqual({ reason, at: NOW, by });
+      }
+    });
+    it('a record with opponent-left and no `by` stays valid: it is a record of an earlier build, and it gets no reply', async () => {
+      const s = await withSecond();
+      expect(await s.putGame(over('opponent-left'))).toBe('stored');
+      expect((await s.getGame(gid(1)))!.end).toEqual({ reason: 'opponent-left', at: NOW });
+    });
+    it.each<[string, OnlineGameRecord]>([
+      ['by with the reason left', over('left', 1)],
+      ['by with the reason board', over('board', 1)],
+      ['a `by` that is not below the player count (3)', over('opponent-left', 3)],
+      ['a negative `by`', over('opponent-left', -1)],
+      ['a `by` that is no integer', over('opponent-resigned', 1.5)],
+      ['a `by` that is no number', over('opponent-resigned', '1')],
+      ['another key beside `by`', people({ status: 'over', end: { reason: 'opponent-left', at: NOW, by: 1, extra: true } as unknown as OnlineGameRecord['end'] })],
+      ['another key without `by`', people({ status: 'over', end: { reason: 'board', at: NOW, extra: 1 } as unknown as OnlineGameRecord['end'] })],
+      ['a `by` in a game of two players', rec(1, { status: 'over', end: { reason: 'opponent-left', at: NOW, by: 1 } as OnlineGameRecord['end'] })],
+    ])('refuses %s', async (_n, record) => {
+      const s = await withSecond();
+      await expect(s.putGame(record)).rejects.toBeInstanceOf(RangeError);
+      expect(await rawAll('games')).toEqual([]);
+    });
+  });
   it('a guest record: the host seat is a contact, the local seat another seat', async () => {
     const s = await withSecond();
     expect(await s.putGame(people({ role: 'guest', hostSeat: 1, seats: [contactSeat(contact.id, 'Ada'), contactSeat(second.id, 'Bo'), LOCAL], contactIds: [contact.id, second.id] }))).toBe('stored');

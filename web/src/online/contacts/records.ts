@@ -114,7 +114,11 @@ export interface OnlineGameRecord {
   /** The highest help level since the last local move, 0 to 2 (P6 spec "The level of a move"): the window of the next local move. */
   pendingHelp: 0 | 1 | 2;
   status: 'running' | 'over';
-  end: { reason: StoredEndReason; at: number } | null;
+  /**
+   * How the game ended. `by`: the seat that resigned or left, kept for `opponent-resigned` and `opponent-left` of a game of three people, because a side that answers a START or RETRY
+   * with END gives that seat (spec, "Ending a three-player game", item "END as a reply in a game of three people"). A record of an earlier build has none.
+   */
+  end: { reason: StoredEndReason; at: number; by?: 0 | 1 | 2 } | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -221,8 +225,15 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     let end: OnlineGameRecord['end'] = null;
     if (v.status === 'over') {
       const e = v.end as Record<string, unknown> | null;
-      if (typeof e !== 'object' || e === null || Object.keys(e).length !== 2 || !END_REASONS.includes(e.reason as string) || !isTime(e.at)) return null;
-      end = { reason: e.reason as StoredEndReason, at: e.at };
+      if (typeof e !== 'object' || e === null || !END_REASONS.includes(e.reason as string) || !isTime(e.at)) return null;
+      if (Object.keys(e).length !== (e.by === undefined ? 2 : 3)) return null; // reason and at, and by when it is there
+      if (e.by === undefined) {
+        end = { reason: e.reason as StoredEndReason, at: e.at };
+      } else {
+        // the seat that ended the game: only `opponent-resigned` and `opponent-left` of a game of three people keep one, and it is a seat of that game (`typeof` narrows the type for the comparisons below)
+        if ((e.reason !== 'opponent-resigned' && e.reason !== 'opponent-left') || players !== 3 || typeof e.by !== 'number' || !Number.isInteger(e.by) || e.by < 0 || e.by >= players) return null;
+        end = { reason: e.reason, at: e.at, by: e.by as 0 | 1 | 2 };
+      }
     } else if (v.end !== null) {
       return null;
     }
