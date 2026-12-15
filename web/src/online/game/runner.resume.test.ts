@@ -583,6 +583,22 @@ describe('reload and suspended games (criterion 27, owner decision D8)', () => {
       void peerSide;
     }
   });
+  it('a running record whose contact is gone (`contactId` null) is no suspended game: resume() rejects, nothing is loaded, and it is not listed (spec "Storage": "Keep the games" ends a running game)', async () => {
+    const { fresh } = await reloaded('host');
+    const rec = [...fresh.store.games.values()][0]!;
+    fresh.store.games.set(rec.id, { ...rec, seats: [rec.seats[0]!, { kind: 'contact', contactId: null, label: 'Ada' }], contactIds: [] });
+    await expect(fresh.games.resume(rec.id)).rejects.toThrow('no suspended game');
+    expect(fresh.games.view().game).toBeNull();
+  });
+  it('"End game" on a suspended game of the guest (seat 1) sends END left with the guest\'s own seat as `by`, and the record ends as left', async () => {
+    const { r, fresh } = await reloaded('guest');
+    const rec = [...fresh.store.games.values()][0]!;
+    await fresh.games.leave(rec.id);
+    await settle();
+    expect(sentOfType(fresh, 'end')).toMatchObject([{ kind: 'left', by: 1 }]);
+    expect([...fresh.store.games.values()][0]).toMatchObject({ status: 'over', end: { reason: 'left' } });
+    void r;
+  });
   it('resume() loads the stored history; the host makes one attempt, the guest sends RETRY', async () => {
     const host = await reloaded('host');
     const key = [...host.fresh.store.games.keys()][0]!;
