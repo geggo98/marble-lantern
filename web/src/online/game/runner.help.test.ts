@@ -138,6 +138,16 @@ describe('the level of a move (criteria 3 and 4)', () => {
     expect(r.a.store.games.get(key)!.pendingHelp).toBe(1);
   });
 
+  it('a level that does not raise the window writes nothing to the store', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.a.games.setHelpLevel('ai');
+    const puts = r.a.store.puts.length;
+    await r.a.games.setHelpLevel('ai');
+    await r.a.games.setHelpLevel('targets');
+    expect(r.a.store.puts).toHaveLength(puts);
+  });
+
   it('the level in force at the start of the game opens the first window', async () => {
     const r = await makeRig();
     await r.a.games.setHelpLevel('ai'); // no game yet: the level is only remembered
