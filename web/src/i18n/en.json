@@ -517,11 +517,5 @@
   "explain_net_note": "The first time you choose “My game” there, the browser may download the net engine and a model, about 345 kB.",
   "explain_disabled_nogame": "Start a game first.",
   "explain_disabled_over": "The game is over, so there is no move left to explain.",
-  "explain_disabled_variant": "Only for the classic game: 2 players, neighbour jump, foreign triangles closed, 4 or 5 rows.",
-  "online.game.accept": "Accept",
-  "online.game.decline": "Decline",
-  "online.game.challenging_new": "You challenged {name} to a new game. Waiting for the answer. The challenge ends in {n} seconds.",
-  "online.game.challenging_continued": "You challenged {name} to continue a game from ply {k}. Waiting for the answer. The challenge ends in {n} seconds.",
-  "online.game.incoming_new": "{name} challenges you to a new game. You play {side}; {first} begins. The challenge ends in {n} seconds.",
-  "online.game.incoming_continued": "{name} challenges you to continue a game from ply {k}, shown above. This is not a new game. You play {side}; {sideToMove} moves next. The challenge ends in {n} seconds."
+  "explain_disabled_variant": "Only for the classic game: 2 players, neighbour jump, foreign triangles closed, 4 or 5 rows."
 }

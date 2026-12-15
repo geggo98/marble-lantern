@@ -1,0 +1,71 @@
+// The lazy catalogs of the online mode (UI spec docs/plans/2026-12-15-online-ui.spec.md, "Texts and languages", rules 2 to 5 and 9;
+// criteria 57 (both catalogs equal), 71 (key scheme), 72 (no online key in the eager catalogs), 74 (plural forms)).
+// Oracle: the spec's rule 2 (scheme and areas), rule 4 (same placeholders) and rule 5 (forms .one and .other).
+import { describe, expect, it } from 'vitest';
+import deEager from '../../i18n/de.json';
+import enEager from '../../i18n/en.json';
+import de from './de.json';
+import en from './en.json';
+
+const AREAS = ['consent', 'shell', 'strip', 'lobby', 'presence', 'contact', 'invite', 'join', 'pair', 'ip', 'challenge', 'starting', 'relay', 'game', 'help', 'restart', 'continue', 'saved', 'privacy', 'off', 'off_sheet', 'ios', 'error', 'notice', 'three', 'common'];
+const placeholders = (s: string): string[] => (s.match(/\{\w+\}/g) ?? []).sort();
+const keys = Object.keys(en);
+
+describe('both online catalogs (criterion 57)', () => {
+  it('have the same keys', () => {
+    expect(Object.keys(de).sort()).toEqual([...keys].sort());
+    expect(keys.length).toBeGreaterThan(100); // the catalogs are not empty: a filter that sees nothing would pass the checks below
+  });
+  it.each(keys)('%s has the same {placeholders} in German and English and is not empty', (key) => {
+    const e = (en as Record<string, string>)[key]!;
+    const d = (de as Record<string, string>)[key]!;
+    expect(e.trim()).not.toBe('');
+    expect(d.trim()).not.toBe('');
+    expect(placeholders(d), `${key}: German placeholders`).toEqual(placeholders(e));
+  });
+});
+
+describe('the key scheme (criterion 71)', () => {
+  it.each(keys)('%s is online.<area>.<item>[.<part>] with an area of the spec, in lower case', (key) => {
+    expect(key).toMatch(/^online\.[a-z_]+(\.[a-z0-9_]+)+$/);
+    expect(AREAS).toContain(key.split('.')[1]);
+  });
+  it('online.consent. keys belong to layers 1 and 2 and W-CHANGE only', () => {
+    for (const key of keys.filter((k) => k.startsWith('online.consent.'))) {
+      expect(key, key).toMatch(/^online\.consent\.(layer1|details|global|change)\./);
+    }
+    // and nothing outside online.consent. carries a text of layer 1, 2 or W-CHANGE under another area
+    expect(keys.filter((k) => k.startsWith('online.consent.')).length).toBeGreaterThan(50);
+  });
+  it('the six keys online.game.* keep their names', () => {
+    const six = ['accept', 'decline', 'challenging_new', 'challenging_continued', 'incoming_new', 'incoming_continued'].map((n) => `online.game.${n}`);
+    for (const k of six) expect(keys, k).toContain(k);
+  });
+});
+
+describe('the eager catalogs hold no online key (criterion 72, rule 3)', () => {
+  it('web/src/i18n/en.json and de.json have no key that starts with online.', () => {
+    expect(Object.keys(enEager).filter((k) => k.startsWith('online.'))).toEqual([]);
+    expect(Object.keys(deEager).filter((k) => k.startsWith('online.'))).toEqual([]);
+    expect(Object.keys(enEager).length).toBeGreaterThan(100); // the eager catalog is read, not empty
+  });
+});
+
+describe('plural forms (criterion 74, rule 5)', () => {
+  it('every key with a form .one has .other, and the other way round, in both languages with the same placeholders', () => {
+    for (const cat of [en, de] as Record<string, string>[]) {
+      for (const k of Object.keys(cat)) {
+        if (k.endsWith('.one')) expect(cat, `${k} needs .other`).toHaveProperty(k.replace(/\.one$/, '.other'));
+        if (k.endsWith('.other')) expect(cat, `${k} needs .one`).toHaveProperty(k.replace(/\.other$/, '.one'));
+      }
+    }
+  });
+});
+
+describe('the texts that an Opus writer has to fill (the report lists them)', () => {
+  it('a placeholder text is the same marker in both languages', () => {
+    const open = keys.filter((k) => (en as Record<string, string>)[k]!.includes('[[TEXT NEEDED'));
+    for (const k of open) expect((de as Record<string, string>)[k], k).toContain('[[TEXT NEEDED');
+    expect(open.sort()).toEqual(['online.consent.change.lines', 'online.privacy.reset.offline_hint']);
+  });
+});
