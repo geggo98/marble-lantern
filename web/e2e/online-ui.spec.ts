@@ -154,6 +154,25 @@ test('criterion 9: a reload and a new tab start offline; a click on "Go online" 
   await ctx.close();
 });
 
+test('criterion 9 (D8, back/forward cache): a page that comes back from the cache is offline again and opens no socket; the cache is simulated by the two events a browser fires', async ({ browser }) => {
+  // Oracle: ADR 0007, controls table, row "Go online, Go offline": "offline after every page load, a reload and a new tab included; not stored". A real restore cannot be forced here (Chromium keeps
+  // no page that holds a Web Lock; WebKit has its own rules), so the test dispatches what the browser dispatches: `pagehide` and then `pageshow`, both with `persisted: true`.
+  const { ctx, net } = await newContext(browser);
+  const p = await ctx.newPage();
+  await consent(p);
+  await expect(p.locator('.ml-ol-conn__title')).toHaveText('You are online', { timeout: 30_000 });
+  const before = net.service.length;
+  await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(chip(p)).toHaveText('Offline');
+  await expect(p.getByRole('button', { name: 'Go online' })).toBeVisible();
+  await p.waitForTimeout(5_000); // the backoff of the client would have reconnected within about 1 s
+  expect(net.service.length, 'no new request or socket without a click').toBe(before);
+  const open = await p.evaluate(() => (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((s) => s.readyState < 2).length);
+  expect(open).toBe(0);
+  await ctx.close();
+});
+
 test('criterion 9: a second tab after "Go online" shows the follower line and no "Challenge"; "Play online in this tab" takes the connection over', async ({ browser }) => {
   const { ctx } = await newContext(browser);
   const first = await ctx.newPage();

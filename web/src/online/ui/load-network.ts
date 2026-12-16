@@ -73,6 +73,14 @@ function dispose(): void {
 function watch(): void {
   if (watching) return;
   watching = true;
+  // A page restored from the back/forward cache keeps the memory of this module, so it would still be `online` and its client would reconnect by itself, without a click (owner decision D8:
+  // offline after every page load). `pagehide` with `persisted` closes every connection before the page is frozen; `pageshow` with `persisted` is the second guard.
+  // `globalThis.addEventListener` is absent outside a browser (the unit tests of other files run in node).
+  const leaveWhenCached = (e: Event): void => {
+    if ((e as PageTransitionEvent).persisted) goOffline();
+  };
+  globalThis.addEventListener?.('pagehide', leaveWhenCached);
+  globalThis.addEventListener?.('pageshow', leaveWhenCached);
   onActivation((a) => {
     if (a.kind === 'offline-default') dispose();
   });

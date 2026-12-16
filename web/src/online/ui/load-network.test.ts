@@ -2,7 +2,7 @@
 // Oracle: spec item 2: "`goOnline()` calls `openOnline()` of `gate.ts` before its first `await`, so the call stays in the task of the click. When `openOnline()` returns `ready`, `goOnline()` imports
 // `network-entry.ts` and creates the instances of this activation: one `createPairing({ store, mailbox: online.mailbox })` and one `createOnlineGames(deps)`. Any other result of `openOnline()` loads
 // nothing and resolves unchanged. When `onActivation()` reports `offline-default` again, `load-network.ts` disposes the pairing and the games and `session()` returns `null`."
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Activation, OpenOnlineResult } from '../gate.ts';
 
 const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], gameBridges: [] as Record<string, unknown>[], order: [] as string[] }));
@@ -307,5 +307,61 @@ describe('the end of an activation', () => {
     const { goOffline } = await fresh();
     goOffline();
     expect(calls.order).toEqual(['leaveOnline']);
+  });
+});
+
+// Finding "transport and gate / security", medium: a page restored from the back/forward cache came back online without a click.
+// Oracle: owner decision D8 as written in ADR 0007, controls table, row "Go online, Go offline": "offline after every page load, a reload and a new tab included; not stored";
+// a restore from the cache is a page load without a request for the page, and the tab must show `offline-default` ("Go online") again. The pair is the one of the finding:
+// `pagehide` with `persisted` closes every socket before the page is frozen; `pageshow` with `persisted` is the second guard. A page that is merely unloaded (`persisted: false`) needs neither.
+// Contribution: covers the two listeners that `watch()` registers; the gate itself is unchanged.
+describe('a page restored from the back/forward cache is offline again (owner decision D8)', () => {
+  const target = new EventTarget();
+  const send = (type: 'pagehide' | 'pageshow', persisted: boolean): void => void target.dispatchEvent(Object.assign(new Event(type), { persisted }));
+  const added: [string, EventListenerOrEventListenerObject][] = [];
+  beforeEach(() => {
+    vi.stubGlobal('addEventListener', (type: string, l: EventListenerOrEventListenerObject) => {
+      added.push([type, l]);
+      target.addEventListener(type, l);
+    });
+  });
+  afterEach(() => {
+    for (const [t, l] of added.splice(0)) target.removeEventListener(t, l);
+    vi.unstubAllGlobals();
+  });
+
+  it('a persisted pagehide of an online tab stops the games and leaves, like "Go offline"', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(host);
+    await goOnline();
+    calls.order = [];
+    send('pagehide', true);
+    expect(calls.order).toEqual(['games.shutdown', 'leaveOnline']);
+  });
+  it('a persisted pageshow of a tab that is still online leaves (the second guard)', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(host);
+    await goOnline();
+    calls.order = [];
+    send('pageshow', true);
+    expect(calls.order).toEqual(['games.shutdown', 'leaveOnline']);
+  });
+  it('a pagehide or pageshow of a page that is not in the cache leaves nothing: the first pageshow of every load has persisted false', async () => {
+    const { goOnline } = await fresh();
+    await goOnline();
+    calls.order = [];
+    send('pagehide', false);
+    send('pageshow', false);
+    expect(calls.order).toEqual([]);
+  });
+  it('the listeners are registered once, however often the user clicks "Go online"', async () => {
+    const { goOnline } = await fresh();
+    await goOnline();
+    await goOnline();
+    expect(added.map(([t]) => t).sort()).toEqual(['pagehide', 'pageshow']);
+  });
+  it('before the first click nothing listens: the module registers no listener at import', async () => {
+    await fresh();
+    expect(added).toEqual([]);
   });
 });
