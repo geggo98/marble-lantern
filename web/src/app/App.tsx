@@ -593,7 +593,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} />}
         {screen === 'play' && <PlayScreen model={model} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
-        {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} />}
+        {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} {...(__ML_SIGNAL__ ? { privacyLink: <FooterPrivacyLink /> } : {})} />}
         <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : undefined} />
         <UpdateNotice {...(pwa ? { pwa } : {})} />
       </div>

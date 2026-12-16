@@ -10,6 +10,7 @@ import { clearEngines, registerEngine } from '../engines/registry';
 import { App } from './App';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
+import { humanVsEngine } from '../game/setup';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
 const loaded = vi.hoisted(() => ({ routes: [] as string[] }));
@@ -22,10 +23,10 @@ let host: HTMLElement;
 let root: Root;
 const q = <T extends Element = HTMLElement>(s: string): T | null => host.querySelector<T>(s);
 
-async function open(hash: string): Promise<FakeNavigation> {
+async function open(hash: string, initialSetup?: ReturnType<typeof humanVsEngine>): Promise<FakeNavigation> {
   const navigation = new FakeNavigation(hash);
   await act(async () => {
-    root.render(<App navigation={navigation} manifestLoader={async () => ({ v: 1, version: 't', engines: {} })} />);
+    root.render(<App navigation={navigation} manifestLoader={async () => ({ v: 1, version: 't', engines: {} })} {...(initialSetup ? { initialSetup } : {})} />);
   });
   await act(async () => new Promise((r) => setTimeout(r, 20)));
   return navigation;
@@ -58,6 +59,11 @@ describe('an offline build (__ML_SIGNAL__ is false; criterion 11, DOM part)', ()
     expect(q('.ml-badge')?.textContent).toBe('offline'); // the old badge of the static build
     expect([...host.querySelectorAll('.ml-nav__link')].map((a) => a.textContent)).toEqual(['Play', 'Benchmark', 'About']);
   });
+  it('the About page has no link to layer 3', async () => {
+    await open('#/about');
+    await vi.waitFor(() => expect(q('.ml-page')).not.toBeNull());
+    expect(q('a[href="#/privacy-notice"]')).toBeNull();
+  });
   it('treats #/online as an unknown address: the play screen, and the local tier never loads', async () => {
     await open('#/online');
     expect(q('[data-testid="online-screens"]')).toBeNull();
@@ -81,6 +87,14 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     await open('#/play');
     expect(q('.ml-play__side a[href="#/online/privacy"]')?.textContent).toBe('Online privacy');
   });
+  it('shows the row "Online privacy" in the menu of a small screen (state 9.1)', async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes('reduced') || query.includes('max-width'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+    await open('#/play');
+    expect(q('.ml-play__side')).toBeNull(); // no side column on a small screen
+    const menuButton = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-haspopup') === 'dialog')!;
+    await act(async () => void menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(document.querySelector('#ml-menu a[href="#/online/privacy"]')?.textContent).toBe('Online privacy');
+  });
   it.each([
     ['#/online', 'lobby'],
     ['#/online/privacy', 'privacy'],
@@ -92,10 +106,31 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     expect(loaded.routes.length).toBeGreaterThan(0);
     expect(q('.ml-play')).toBeNull();
   });
+  it('the About page links to layer 3 (criterion 56); an offline build does not', async () => {
+    await open('#/about');
+    await vi.waitFor(() => expect(q('.ml-page a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice'));
+  });
   it('the tab is current on #/online and not on the play screen', async () => {
     await open('#/online');
     expect(q('.ml-nav__link[href="#/online"]')?.getAttribute('aria-current')).toBe('page');
     expect(q('.ml-nav__link[href="#/play"]')?.getAttribute('aria-current')).toBeNull();
+  });
+  it('the tab is not current on the play screen and not on "Online privacy" or layer 3', async () => {
+    for (const hash of ['#/play', '#/online/privacy', '#/privacy-notice']) {
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await open(hash);
+      expect(q('.ml-nav__link[href="#/online"]')?.getAttribute('aria-current'), hash).toBeNull();
+    }
+  });
+  it('leaving a running game for the Online tab keeps the address of the tab: the app does not write the game into it', async () => {
+    const nav = await open('#/play', humanVsEngine(1, 2));
+    await vi.waitFor(() => expect(q('.ml-play')).not.toBeNull());
+    const replaces = nav.replaces.length;
+    await act(async () => nav.userNavigates('#/online'));
+    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
+    expect(nav.hash).toBe('#/online');
+    expect(nav.replaces.length).toBe(replaces);
   });
   it('a click on the tab changes the route without a reload, and a click on the brand returns to the play screen', async () => {
     const nav = await open('#/play');

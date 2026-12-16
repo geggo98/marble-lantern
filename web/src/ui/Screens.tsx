@@ -248,6 +248,8 @@ export interface AboutScreenProps extends AboutRoute {
   onJumpSection?: (section: string) => void;
   /** The snapshot of the game and the engine sources of an "Explain this position" press; the live figures read it (about/live). */
   live?: LiveInput;
+  /** The link to the privacy notice (layer 3 of the online mode); only a build with a signal URL passes one. Absent: the page is as before. */
+  privacyLink?: React.ReactNode;
 }
 
 // The shell of the topic pages (lazy topic chunks, loading line, error boundary) is a chunk of its own: it adds about 2.8 kB to the main
@@ -292,7 +294,7 @@ function AboutTopicLoader(props: TopicPageProps): React.JSX.Element {
 }
 
 /** The hub (today's About content, then the topic cards), or a topic page when the route names one. */
-export function AboutScreen({ topic, section, notFound = false, onJumpSection, live }: AboutScreenProps = {}): React.JSX.Element {
+export function AboutScreen({ topic, section, notFound = false, onJumpSection, live, privacyLink }: AboutScreenProps = {}): React.JSX.Element {
   const { t } = useT();
   if (topic !== undefined) return <AboutTopicLoader topic={topic} section={section} onJumpSection={onJumpSection ?? (() => undefined)} {...(live ? { live } : {})} />;
   return (
@@ -313,6 +315,7 @@ export function AboutScreen({ topic, section, notFound = false, onJumpSection, l
         <p>{t('about_what')}</p>
         <p>{t('about_rules')}</p>
         <p>{t('about_engines')}</p>
+        {privacyLink && <p>{privacyLink}</p>}
       </div>
       <section>
         <p className="ml-kicker" style={{ marginBottom: '0.5rem' }}>{t('about_tech')}</p>
