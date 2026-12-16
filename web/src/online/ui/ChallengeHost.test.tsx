@@ -178,6 +178,44 @@ describe('sending a challenge (states 7.1, 7.29; criteria 28, 64 and 81)', () =>
     await settle();
     expect(fake.challenge).toHaveBeenCalledTimes(2);
   });
+  // Review finding (slice 3): "An error result after the dialog closed shows nothing." (UI spec, "Results of `challenge()`"). Oracle: that sentence; a dialog that opens afresh starts clean.
+  // Contribution: kills the mutants "the result is applied although the dialog closed" and "the pending flag survives a close".
+  it('a result that comes after the dialog closed shows nothing: cancel while the call is pending, an error result, then the dialog of another contact opens clean', async () => {
+    let resolve!: (r: 'not-connected') => void;
+    fake.challenge.mockImplementation(() => new Promise((r) => (resolve = r)));
+    await host({ challengeTo: 'o' });
+    await click(button('Send challenge'));
+    await host({ challengeTo: null }); // Cancel: the page closes the dialog
+    await act(async () => resolve('not-connected'));
+    await host({ challengeTo: 'g' });
+    expect(title()).toBe('Challenge Grandma');
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+    expect(text(dialog()!)).not.toContain('Checking whether');
+    expect(button('Send challenge').hasAttribute('aria-disabled')).toBe(false);
+  });
+  it('a dialog that opens while the call of an earlier one is still pending is not pending, and the late result of the earlier call does not reach it', async () => {
+    let resolve!: (r: 'busy') => void;
+    fake.challenge.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    await host({ challengeTo: 'o' });
+    await click(button('Send challenge'));
+    await host({ challengeTo: null });
+    await host({ challengeTo: 'g' });
+    expect(text(dialog()!)).not.toContain('Checking whether');
+    expect(button('Send challenge').hasAttribute('aria-disabled')).toBe(false);
+    await act(async () => resolve('busy'));
+    expect(dialog()!.querySelector('[role="alert"]')).toBeNull();
+    await click(button('Send challenge')); // the new dialog sends on its own
+    expect(fake.challenge).toHaveBeenCalledTimes(2);
+  });
+  it('"offline" after the dialog closed shows no card either', async () => {
+    let resolve!: (r: 'offline') => void;
+    fake.challenge.mockImplementation(() => new Promise((r) => (resolve = r)));
+    await host({ challengeTo: 'o' });
+    await click(button('Send challenge'));
+    await host({ challengeTo: null });
+    await act(async () => resolve('offline'));
+    expect(dialog()).toBeNull();
+  });
   it('"offline" closes the dialog and shows state 7.8', async () => {
     fake.challenge.mockImplementation(async () => 'offline');
     await host({ challengeTo: 'o' });

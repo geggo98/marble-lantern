@@ -93,8 +93,13 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- when the phase changes
   }, [g?.phase, props.challengeTo]);
+  // Every opening and every closing of the dialog ends the attempt before it: its late result is dropped, and the dialog starts clean (spec: "An error result after the dialog closed shows nothing")
+  const attempt = useRef(0);
   useEffect(() => {
-    if (props.challengeTo === null) setError(null);
+    attempt.current++;
+    sendingRef.current = false;
+    setSending(false);
+    setError(null);
   }, [props.challengeTo]);
   // an incoming challenge that the dialog showed and that left without an answer of this player: it ran out (state 7.19)
   useEffect(() => {
@@ -112,6 +117,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   const toStorageChoice = (mode: IpMode, hide: boolean): 'direct' | 'hidden' | null => (mode === 'first' ? (hide ? 'hidden' : 'direct') : null);
 
   const doChallenge = async (contactId: string, choice: ChallengeChoice): Promise<void> => {
+    const mine = attempt.current;
     const mode = ipModeOf(props.contacts.find((c) => c.id === contactId), props.globalHideIp);
     const ip = toStorageChoice(mode, choice.hide);
     try {
@@ -126,7 +132,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     } catch {
       r = 'not-connected';
     }
-    if (!live.current) return;
+    if (!live.current || mine !== attempt.current) return; // the dialog closed or opened again meanwhile: this result belongs to no dialog
     sendingRef.current = false;
     setSending(false);
     if (r === 'sent') props.onChallengeClosed();
