@@ -7,7 +7,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { CspGuard } from './csp-guard';
-import { openApp, playHumanMove, waitForHumanTurn } from './helpers';
+import { addCspSafeStyle, openApp, playHumanMove, useWideFont, waitForHumanTurn } from './helpers';
 
 declare global {
   interface Window {
@@ -28,6 +28,31 @@ test('the page carries a policy before every script, and its connect-src names t
   });
   expect(order.meta).toBeGreaterThan(-1);
   expect(order.meta).toBeLessThan(order.script);
+});
+
+// Oracle for the next two tests: CSP3 (https://www.w3.org/TR/CSP3/), `style-src 'self'` without 'unsafe-inline' refuses inline `<style>` elements and `style` attributes,
+// and does not govern a style sheet made through the CSSOM (`CSSStyleSheet`, `adoptedStyleSheets`). The product policy stays as it is: the specs that need an extra style use these helpers.
+test('a test style made through the CSSOM applies under style-src without a violation; a <style> element is refused (control: the reason for addCspSafeStyle)', async ({ page }) => {
+  const csp = new CspGuard(page);
+  await openApp(page);
+  await addCspSafeStyle(page, 'body { letter-spacing: 3px; }');
+  expect(await page.evaluate(() => getComputedStyle(document.body).letterSpacing), 'the CSSOM sheet applies').toBe('3px');
+  expect(csp.violations, 'the CSSOM sheet is no violation').toEqual([]);
+  await page.evaluate(() => {
+    const el = document.createElement('style');
+    el.textContent = 'body { word-spacing: 9px; }';
+    document.head.append(el);
+  });
+  await expect.poll(() => csp.violations.length, 'the <style> element is blocked and the guard records it').toBeGreaterThan(0);
+  expect(await page.evaluate(() => getComputedStyle(document.body).wordSpacing), 'the <style> element does not apply').not.toBe('9px');
+});
+
+test('the wide-font helper applies Verdana to the page under the policy, from the first script on', async ({ page }) => {
+  const csp = new CspGuard(page);
+  await useWideFont(page);
+  await openApp(page);
+  expect(await page.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('Verdana');
+  csp.expectNone();
 });
 
 test('negative control: an injected inline script is blocked, the guard records it and its expectNone fails', async ({ page }) => {

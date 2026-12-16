@@ -29,16 +29,24 @@ export type RowsOption = 4 | 5 | 'fresh';
  */
 export const WIDE_FONT_CSS = ':root, body, button, input, select, textarea { --ml-font-ui: Verdana, "DejaVu Sans", sans-serif !important; font-family: Verdana, "DejaVu Sans", sans-serif !important; }';
 
+/**
+ * Adds a style sheet to the page through a constructable stylesheet (`adoptedStyleSheets`). The app's policy has `style-src 'self'`, which blocks a `<style>` element
+ * with text, so `page.addStyleTag({ content })` and an element made by a script fail on the page; a sheet made through the CSSOM is not an inline style and passes.
+ * The policy stays as it is (e2e/csp.spec.ts pins it); no spec turns it off.
+ */
+export async function addCspSafeStyle(page: Page, css: string): Promise<void> {
+  await page.evaluate((text) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(text);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }, css);
+}
+
 export async function useWideFont(page: Page): Promise<void> {
   await page.addInitScript((css) => {
-    const apply = (): void => {
-      const style = document.createElement('style');
-      style.id = 'e2e-wide-font';
-      style.textContent = css;
-      document.head.appendChild(style);
-    };
-    if (document.head) apply();
-    else document.addEventListener('DOMContentLoaded', apply);
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }, WIDE_FONT_CSS);
 }
 

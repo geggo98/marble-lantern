@@ -3,7 +3,7 @@
 // Texts are not compared, so the checks run in both languages. Method of the stable-layout check as in about-stable-layout.spec.ts.
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { openApp } from './helpers';
+import { addCspSafeStyle, openApp } from './helpers';
 
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 320, height: 568 };
@@ -20,7 +20,7 @@ async function open(page: Page, size: Size, lang: 'en' | 'de' = 'en', scheme: 'l
   await page.setViewportSize(size);
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: motion });
   await openApp(page, lang, '#/about/java');
-  if (FONTS[font]) await page.addStyleTag({ content: FONTS[font] });
+  if (FONTS[font]) await addCspSafeStyle(page, FONTS[font]);
   const fig = page.locator(FIG);
   await fig.scrollIntoViewIfNeeded();
   await page.evaluate(() => document.fonts.ready);
