@@ -117,7 +117,7 @@ describe('the lobby (states 1.2, 1.4, 1.5, 1.6 and 4.3)', () => {
     ['online', 'Online'],
     ['offline', 'Offline'],
     ['probing', 'Checking …'],
-    ['unavailable', "Can't be reached right now"],
+    ['unavailable', 'Cannot be reached right now'],
     ['hidden', 'Hidden from each other'],
   ] as const)('a live presence %s reads "%s" as text, not by a colour alone (criterion 66)', async (state, word) => {
     await lobby({ presenceMode: 'live', presence: { a: state } });
@@ -132,7 +132,7 @@ describe('the lobby (states 1.2, 1.4, 1.5, 1.6 and 4.3)', () => {
     await lobby();
     const a = m.host.querySelector('a[href="#/online/privacy"]')!;
     expect(text(a)).toContain('Online privacy');
-    expect(text(a)).toContain('Hide your IP address, online mode, delete data');
+    expect(text(a)).toContain('Online mode, hide your IP address, delete data');
   });
 });
 
@@ -192,7 +192,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     const p = await render({ settings: { hideIp: true, lobbyOnly: false } });
     expect(m.host.querySelector('[data-testid="strip"]')).not.toBeNull();
     expect(sw('Online mode').checked).toBe(true);
-    expect(text(m.host)).toContain('On: you can go online with "Go online".');
+    expect(text(m.host)).toContain('On: you can go online with “Go online”.');
     expect(sw('Hide your IP address in all games').checked).toBe(true);
     expect(sw('Show me online only in the lobby').checked).toBe(false);
     await click(sw('Hide your IP address in all games'));
@@ -220,7 +220,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     const p = await render({ canReset: false });
     const reset = byText(m.host, 'button', 'Reset online identity')!;
     expect(reset.getAttribute('aria-disabled')).toBe('true');
-    expect(text(m.host)).toContain('[[TEXT NEEDED: why "Reset online identity" waits');
+    expect(text(m.host)).toContain('Reset works only while this tab is online, because the app first deletes your open invites on the server.');
     await click(reset);
     expect(p.onReset).not.toHaveBeenCalled();
     expect(byText(m.host, 'button', 'Delete all online data')?.getAttribute('aria-disabled')).toBeNull();
@@ -228,7 +228,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
   it('paused after a material change (9.4, criterion 6): the switch reads Paused, "Review the change" opens W-CHANGE, and the switch turns the mode off', async () => {
     const p = await render({ mode: 'paused' });
     expect(text(m.host.querySelector('.ml-ol-switchwrap__state'))).toBe('Paused');
-    expect(text(m.host)).toContain('Paused until you review a change to how online mode handles your data.');
+    expect(text(m.host)).toContain('Paused until you decide about a change in how online mode handles your data.');
     expect(sw('Online mode').checked).toBe(true);
     expect(m.host.querySelectorAll('input[role="switch"]')).toHaveLength(1);
     await click(byText(m.host, 'button', 'Review the change'));

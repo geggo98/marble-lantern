@@ -62,10 +62,11 @@ describe('plural forms (criterion 74, rule 5)', () => {
   });
 });
 
-describe('the texts that an Opus writer has to fill (the report lists them)', () => {
+describe('no text waits for a writer', () => {
   it('a placeholder text is the same marker in both languages', () => {
     const open = keys.filter((k) => (en as Record<string, string>)[k]!.includes('[[TEXT NEEDED'));
     for (const k of open) expect((de as Record<string, string>)[k], k).toContain('[[TEXT NEEDED');
-    expect(open.sort()).toEqual(['online.consent.change.lines', 'online.privacy.reset.offline_hint']);
+    expect(open).toEqual([]);
+    expect(keys.filter((k) => (de as Record<string, string>)[k]!.includes('[[TEXT NEEDED'))).toEqual([]);
   });
 });

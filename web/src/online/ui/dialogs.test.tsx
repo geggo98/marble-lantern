@@ -40,14 +40,14 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
     expect(d.getAttribute('aria-modal')).toBe('true');
     expect(text(document.getElementById(d.getAttribute('aria-labelledby')!))).toBe('Play online with your contacts');
     const t = text(d);
-    expect(t).toContain('Online mode lets you play with people you add as contacts. It stays off until you turn it on. Even then, the app always starts offline. It goes online only when you tap "Go online", each time you open it.');
+    expect(t).toContain('Online mode lets you play with people you add as contacts. It stays off until you turn it on. Even then, the app always starts offline. It goes online only when you tap “Go online”, each time you open it.');
     expect(t).toContain('What happens when you turn it on');
     expect(t).toContain('Cloudflare sees your IP address, your address on the internet.');
     expect(t).toContain('When three people play, both others can see it.');
     expect(t).toContain('The other players see which move help you use: none, targets or AI.');
     expect(t).toContain('Your online identity and your contacts are saved only on this device. There is no account.');
     expect(t).toContain('If you are under 16, a parent or guardian must agree first.');
-    expect(t).toContain('By tapping "Turn on online mode", you agree to this and go online now.');
+    expect(t).toContain('By tapping “Turn on online mode”, you agree to this and go online now.');
   });
   it('makes the page behind it inert while it is open (a screen reader and the keyboard cannot leave it) and gives it back when it closes', async () => {
     await m.render(<div />); // the sheet of the surrounding describe goes
@@ -151,9 +151,9 @@ describe('W-CHANGE (criteria 3 and 6)', () => {
     await click(answers[1]!);
     expect(onTurnOff).toHaveBeenCalledTimes(1);
   });
-  it('shows the line of what changed from the catalog (a text for the Opus writer until a change exists) and links to the full notice', async () => {
+  it('shows the line of what changed from the catalog (a pointer to "Changes to this notice" until a material change exists) and links to the full notice', async () => {
     await m.render(<ConsentChangeSheet onKeep={() => undefined} onTurnOff={() => undefined} />);
-    expect(text(dialog())).toContain('[[TEXT NEEDED: one to three short lines that say what changed');
+    expect(text(dialog())).toContain('The privacy notice lists what changed under “Changes to this notice”.');
     const link = [...dialog().querySelectorAll('a')].find((a) => text(a) === 'Full privacy notice')!;
     expect(link.getAttribute('href')).toBe('#/privacy-notice');
   });
