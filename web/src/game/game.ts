@@ -498,7 +498,8 @@ export class GameController {
   }
 
   private canPlayOnAfter(outcome: Outcome | null, history: readonly number[]): boolean {
-    return outcome?.kind === 'win' && this.variant.players === 3 && !playsOn(this.variant) && history.length < moveLimit(this.variant);
+    // an online game cannot play on: continuePlay() refuses every game with a remote seat (refuseRemote), so the state must not offer it
+    return outcome?.kind === 'win' && this.variant.players === 3 && !this.seats.includes('remote') && !playsOn(this.variant) && history.length < moveLimit(this.variant);
   }
 
   private patch(change: Partial<GameState>): void {

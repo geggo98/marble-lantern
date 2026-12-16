@@ -229,6 +229,35 @@ describe('GameController with one human and two remote seats (criterion 15)', ()
   });
 });
 
+describe('canPlayOn with a remote seat (review finding: canPlayOnAfter against continuePlay)', () => {
+  // Oracle: spec docs/plans/2026-12-10-online-game.spec.md, "The remote seat": "With a `remote` seat, `undo()`, `swapSides()`, `continuePlay()` ... reject and change nothing".
+  // GameState.canPlayOn is "'Play on for 2nd place' may be offered" (game.ts): a state that offers what continuePlay refuses is wrong.
+  // Contribution: closes the false-arm of the `!this.seats.includes('remote')` operand of canPlayOnAfter (branch coverage of that condition).
+  const V3 = { jump: 'adjacent' as const, players: 3 as const };
+
+  // The engine's verdict is scripted (as in game.ranking.test.ts): the board result is a win of seat 1 before the move limit.
+  async function wonThree(seats: ('human' | 'remote')[]) {
+    const { engine } = await fakeEngine();
+    vi.spyOn(engine, 'outcome').mockResolvedValue({ kind: 'win', winner: 1 });
+    const game = new GameController({ engine, nodes: [100, 100, 100] });
+    await game.newGame({ seats, variant: V3 });
+    return game;
+  }
+
+  it('a three-player online game that ends with a win on the board does not offer "Play on", and continuePlay rejects', async () => {
+    const game = await wonThree(['human', 'remote', 'remote']);
+    expect(game.state.outcome).toEqual({ kind: 'win', winner: 1 });
+    expect(game.state.canPlayOn).toBe(false);
+    await expect(game.continuePlay()).rejects.toThrow('an online game does not offer this');
+  });
+
+  it('control: the same win with three local human seats offers "Play on"', async () => {
+    const game = await wonThree(['human', 'human', 'human']);
+    expect(game.state.outcome).toEqual({ kind: 'win', winner: 1 });
+    expect(game.state.canPlayOn).toBe(true);
+  });
+});
+
 describe('GameController.end (criterion 4)', () => {
   it('end cancels a running search: the engine\'s signal aborts, and the late answer changes nothing', async () => {
     const core = new FakeEngineCore(5);
