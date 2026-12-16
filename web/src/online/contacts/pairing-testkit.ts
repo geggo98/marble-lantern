@@ -133,12 +133,15 @@ export interface Port extends MailboxPort {
   loseAck(slot: Slot): void;
   /** The next write of this slot is refused with rate_limited. */
   rateLimit(slot: Slot, retryAfterS: number): void;
+  /** The next write of this slot is refused with mailbox_full (the server's storage for invites is full): a retry that says so (UI spec, gap G8). */
+  mailboxFull(slot: Slot): void;
   deleteResult: DeleteOutcome | 'hang';
 }
 
 export function fakePort(server: FakeServer, now: () => number, wrap: (f: () => void) => void): Port {
   const lost = new Set<Slot>();
   const limited = new Map<Slot, number>();
+  const full = new Set<Slot>();
   const listeners = new Set<() => void>();
   const port: Port = {
     calls: [],
@@ -152,9 +155,11 @@ export function fakePort(server: FakeServer, now: () => number, wrap: (f: () => 
     },
     loseAck: (s) => void lost.add(s),
     rateLimit: (s, n) => void limited.set(s, n),
+    mailboxFull: (s) => void full.add(s),
     async write(mailboxId, slot, blob, auth): Promise<WriteOutcome> {
       port.calls.push({ fn: 'write', slot, blob, mailboxId });
       if (!port.connected) return { kind: 'retry', notBefore: now() };
+      if (full.delete(slot)) return { kind: 'retry', notBefore: now(), full: true };
       if (limited.has(slot)) {
         const s = limited.get(slot)!;
         limited.delete(slot);

@@ -38,6 +38,8 @@ export interface PairingView {
   acceptsEntries: boolean;
   triesLeft?: 1 | 2 | 3;
   needsReplaceDecision: boolean;
+  /** The server refused the write of the offer because its storage for invites is full, and the runner keeps trying (UI spec, gap G8; state 10.3). */
+  waitingForServer: boolean;
   deadline: number;
   text?: Text;
 }
@@ -97,6 +99,8 @@ interface Entry {
   added: boolean;
   text?: Text;
   needsReplace: boolean;
+  /** The last write of the offer was refused with `mailbox_full` and has not been accepted since (gap G8). */
+  serverFull: boolean;
   deadline: number;
   link?: string;
   qr?: PairingView['qr'];
@@ -139,7 +143,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     else if (e.stage === 'answered') phase = 'answered';
     else phase = e.side === 'invitee' && e.ownOk ? 'waiting' : 'comparing';
     const v: PairingView = {
-      id: e.id, side: e.side, name: e.name, phase, acceptsEntries: accepts, needsReplaceDecision: e.needsReplace && !e.ended, deadline: e.deadline,
+      id: e.id, side: e.side, name: e.name, phase, acceptsEntries: accepts, needsReplaceDecision: e.needsReplace && !e.ended, waitingForServer: phase === 'preparing' && e.serverFull, deadline: e.deadline,
     };
     if (phase === 'invite-open' && e.link !== undefined) {
       v.link = e.link;
@@ -165,7 +169,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
   function fromRecord(rec: PairingRecord, existing?: Entry): Entry {
     const base: Entry = existing ?? {
       id: rec.id, side: 'inviter', name: '', mailboxId: new Uint8Array(0), stage: 'invite', offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false,
-      needsReplace: false, deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve(),
+      needsReplace: false, serverFull: false, deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve(),
     };
     if (rec.kind === 'invite') {
       Object.assign(base, { side: 'inviter', name: rec.invite.name, mailboxId: rec.invite.mailboxId, stage: 'invite', deadline: rec.invite.expiresAt + DAY_MS });
@@ -615,6 +619,13 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
           const out = await mailbox.write(e.mailboxId, w.slot, w.blob, await w.auth());
           const kind = out.kind === 'accepted' ? 'accepted' : out.kind === 'final' ? out.reason : 'retry';
           if (out.kind === 'retry') scheduleRetry(e, out.notBefore);
+          if (w.slot === 'offer') {
+            const full = out.kind === 'retry' && out.full === true;
+            if (e.serverFull !== full) {
+              e.serverFull = full;
+              emit(); // the screen of state 10.3 follows the flag
+            }
+          }
           const r = await execute(e, decide(await machineState(e, rec), { t: 'write', slot: w.slot, outcome: kind }), {});
           if (e.ended) return;
           if (kind === 'retry') return;
@@ -759,7 +770,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       const known = entries.get(id);
       if (known && !known.ended) return viewOf(known);
       const e: Entry = {
-        id, side: 'invitee', name, mailboxId: mbx, stage: 'reading-offer', invite, offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false, needsReplace: false,
+        id, side: 'invitee', name, mailboxId: mbx, stage: 'reading-offer', invite, offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false, needsReplace: false, serverFull: false,
         deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve(),
       };
       adopt(e);
@@ -915,7 +926,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       if (known) continue;
       if (!p.record) {
         // a damaged record: end it as "pairing failed"; A deletes only if a 32-byte capA can be read
-        const e: Entry = { id: p.id, side: 'inviter', name: '', mailboxId: new Uint8Array(0), stage: 'invite', offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false, needsReplace: false, deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve() };
+        const e: Entry = { id: p.id, side: 'inviter', name: '', mailboxId: new Uint8Array(0), stage: 'invite', offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false, needsReplace: false, serverFull: false, deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve() };
         const raw = p.raw as { invite?: { mailboxId?: unknown }; comparison?: { mailboxId?: unknown; role?: unknown } };
         const mbx = raw.invite?.mailboxId ?? raw.comparison?.mailboxId;
         if (mbx instanceof Uint8Array && mbx.length === 32) e.mailboxId = mbx;

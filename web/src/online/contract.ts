@@ -53,7 +53,7 @@ export type WriteAuth = { verifier: Bytes } | { cap: Bytes };
 export type WriteOutcome =
   | { kind: 'accepted' } // ok, or the slot holds these bytes
   | { kind: 'final'; reason: 'taken' | 'gone' | 'bad-capability' }
-  | { kind: 'retry'; notBefore: number }; // every other refusal or no reply
+  | { kind: 'retry'; notBefore: number; full?: true }; // every other refusal or no reply; `full`: the refusal was mailbox_full, the server's storage for invites is full (UI spec, gap G8)
 export type ReadOutcome = { kind: 'slots'; slots: Record<Slot, Bytes | null> } | { kind: 'gone' } | { kind: 'retry'; notBefore: number };
 export type DeleteOutcome = { kind: 'deleted' } | { kind: 'gone' } | { kind: 'refused' } | { kind: 'unknown' };
 

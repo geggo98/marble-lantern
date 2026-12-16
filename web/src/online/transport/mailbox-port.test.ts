@@ -158,7 +158,7 @@ describe('write, criterion 21 (rules K2 and K3)', () => {
     expect(await r).toEqual({ kind: 'retry', notBefore: now + 7000 });
   });
 
-  it.each(['bad_request', 'unknown_type', 'too_large', 'mailbox_full', 'out_of_order', 'server_error', 'not_subscribed', 'no_peer', 'turn_unavailable'])(
+  it.each(['bad_request', 'unknown_type', 'too_large', 'out_of_order', 'server_error', 'not_subscribed', 'no_peer', 'turn_unavailable'])(
     '%s gives retry with notBefore = now (K2, K3)',
     async (code) => {
       const s = await setup();
@@ -170,6 +170,17 @@ describe('write, criterion 21 (rules K2 and K3)', () => {
       expect(await r).toEqual({ kind: 'retry', notBefore: now });
     },
   );
+
+  // UI spec, gap G8: the one refusal that says "the server's storage for invites is full" is a retry with `full: true`, so that state 10.3 can show; every other refusal stays a plain retry.
+  it('mailbox_full gives retry with notBefore = now and full: true (K2, K3, G8)', async () => {
+    const s = await setup();
+    s.port.needPairing();
+    const r = writeCall(s.port);
+    const { conn, id } = await frame(s, 'mailbox.write');
+    const now = s.clock.now();
+    answer(s, conn, err(id, 'mailbox_full'));
+    expect(await r).toEqual({ kind: 'retry', notBefore: now, full: true });
+  });
 
   it('no reply within 15 s gives retry; the write is not sent again on the next connection', async () => {
     const s = await setup();

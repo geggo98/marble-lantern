@@ -750,7 +750,8 @@ describe('criterion 33: no view and no store change carries a secret', () => {
         // a view shows its own code only (sasShown), and only while comparing
         if (v.phase !== 'comparing' && v.phase !== 'waiting') expect(v.code).toBeUndefined();
         if (v.link !== undefined) expect(v.phase).toBe('invite-open');
-        expect(Object.keys(v).sort().every((k) => ['id', 'side', 'name', 'phase', 'link', 'qr', 'code', 'acceptsEntries', 'triesLeft', 'needsReplaceDecision', 'deadline', 'text'].includes(k))).toBe(true);
+        // `waitingForServer` joined the list with gap G8 of the UI spec: a plain boolean that carries no secret
+        expect(Object.keys(v).sort().every((k) => ['id', 'side', 'name', 'phase', 'link', 'qr', 'code', 'acceptsEntries', 'triesLeft', 'needsReplaceDecision', 'waitingForServer', 'deadline', 'text'].includes(k))).toBe(true);
       }
     }
     expect(expected[0]).not.toBe(expected[1]);

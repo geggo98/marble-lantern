@@ -39,9 +39,10 @@ export function createMailboxPort(deps: MailboxPortDeps): MailboxPortHandle {
   const listeners = new Set<() => void>();
 
   /** Rule K3: `notBefore` is now plus `retryAfter` seconds after `rate_limited`, otherwise now. */
-  const retry = (r: Reply | null): { kind: 'retry'; notBefore: number } => ({
+  const retry = (r: Reply | null): { kind: 'retry'; notBefore: number; full?: true } => ({
     kind: 'retry',
     notBefore: clock.now() + (r !== null && r.kind === 'error' && r.code === 'rate_limited' ? (r.retryAfter ?? 0) * 1000 : 0),
+    ...(r !== null && r.kind === 'error' && r.code === 'mailbox_full' ? { full: true as const } : {}), // UI spec, gap G8: the one refusal that says "the server's storage is full"
   });
 
   /** Rule K6: the call ends within `PORT_CALL_MS`; a late result of the client is dropped. */
