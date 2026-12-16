@@ -36,15 +36,29 @@ const SECTIONS: { h: OnlineKey; blocks: Block[] }[] = [
   { h: D('responsible.heading'), blocks: [{ p: D('responsible.text') }] },
 ];
 
-/** A text with `[link]`: the in-app link to layer 3 (W-DETAILS). */
-function WithLink({ text, label }: { text: string; label: string }): React.JSX.Element {
+/**
+ * The link to layer 3. In the app it is the in-app route and stays in this tab. A container that cannot route that hash (the join page, which would take the new fragment for another invite and lose
+ * the one it shows) passes `noticeHref`: the link then opens that address in a new tab and leaves this page as it is (ADR 0007, row R2: layer 3 reachable from layers 1 and 2).
+ */
+export function NoticeLink({ label, noticeHref }: { label: string; noticeHref?: string | undefined }): React.JSX.Element {
+  return noticeHref === undefined ? (
+    <a href={hrefOf('notice')}>{label}</a>
+  ) : (
+    <a href={noticeHref} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  );
+}
+
+/** A text with `[link]`: the link to layer 3 (W-DETAILS). */
+function WithLink({ text, label, noticeHref }: { text: string; label: string; noticeHref?: string | undefined }): React.JSX.Element {
   const parts = text.split('[link]');
   return (
     <>
       {parts.map((part, i) => (
         <span key={i}>
           {part}
-          {i < parts.length - 1 && <a href={hrefOf('notice')}>{label}</a>}
+          {i < parts.length - 1 && <NoticeLink label={label} noticeHref={noticeHref} />}
         </span>
       ))}
     </>
@@ -52,7 +66,7 @@ function WithLink({ text, label }: { text: string; label: string }): React.JSX.E
 }
 
 /** Layer 2: "More details" with the seven sections of W-DETAILS, each its own native `<details>`; several may be open at once. */
-export function Layer2(): React.JSX.Element {
+export function Layer2({ noticeHref }: { noticeHref?: string | undefined } = {}): React.JSX.Element {
   const { t, language } = useOnlineT();
   const fill = (key: OnlineKey, dpf = false): string => fillConstants(t(key), language, dpf ? 'dpf' : 'revision');
   return (
@@ -71,7 +85,7 @@ export function Layer2(): React.JSX.Element {
                     ))}
                   </ul>
                 ) : (
-                  <p key={i}>{b.p === D('responsible.text') ? <WithLink text={fill(b.p)} label={t('online.consent.layer1.privacy_notice')} /> : fill(b.p, b.dpf)}</p>
+                  <p key={i}>{b.p === D('responsible.text') ? <WithLink text={fill(b.p)} label={t('online.consent.layer1.privacy_notice')} noticeHref={noticeHref} /> : fill(b.p, b.dpf)}</p>
                 ),
               )}
             </div>
@@ -82,7 +96,7 @@ export function Layer2(): React.JSX.Element {
   );
 }
 
-export function ConsentSheet(props: { onTurnOn: () => void; onNotNow: () => void }): React.JSX.Element {
+export function ConsentSheet(props: { onTurnOn: () => void; onNotNow: () => void; noticeHref?: string | undefined }): React.JSX.Element {
   const { t, language } = useOnlineT();
   const fill = (key: OnlineKey): string => fillConstants(t(key), language);
   return (
@@ -113,9 +127,9 @@ export function ConsentSheet(props: { onTurnOn: () => void; onNotNow: () => void
       </div>
       <p>{t('online.consent.layer1.age')}</p>
       <p>{t('online.consent.layer1.settings')}</p>
-      <Layer2 />
+      <Layer2 noticeHref={props.noticeHref} />
       <div className="ml-ol-links">
-        <a href={hrefOf('notice')}>{t('online.consent.layer1.privacy_notice')}</a>
+        <NoticeLink label={t('online.consent.layer1.privacy_notice')} noticeHref={props.noticeHref} />
       </div>
       <p className="ml-ol-fine">{fill('online.consent.layer1.operator')}</p>
     </OnlineDialog>

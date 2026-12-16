@@ -182,6 +182,46 @@ describe('the first visit, without consent (state 5.7, criterion 22)', () => {
   });
 });
 
+// Review finding (ui and shell, security, medium): on the join page the links to layer 3 of the consent sheets went to the same-document address `#/privacy-notice`, which the join page does not route and
+// which its inline script took for a new invite, so the invite was lost. Oracle: ADR 0007 row R2 ("layer 3 reachable from the footer, the About page, layer 1, W-DETAILS and Settings") and the row S12 for
+// W-CHANGE ("links to layer 3"); ADR 0006, "The invite page" (the invite stays in memory of this page, so the page must not navigate away from it); the join page's own rule that "the app's own
+// address" is `<base>` (`appAddress`); owner decision D8 (a link to the app loads no network tier, so it asks nothing of the service).
+// Contribution: the `noticeHref` of ConsentSheet and ConsentChangeSheet that the join page fills.
+describe('layer 3 from the consent sheets of the join page keeps the invite', () => {
+  const NOTICE = `${import.meta.env.BASE_URL}#/privacy-notice`;
+  const noticeLinks = (): HTMLAnchorElement[] => [...dialog()!.querySelectorAll<HTMLAnchorElement>('a')].filter((a) => ['Privacy notice', 'Full privacy notice'].includes(text(a)));
+  it('layer 1 and the section "Who is responsible" of layer 2 open the notice of the app in a new tab, never a hash of this page', async () => {
+    await page();
+    await until(() => button('Continue', m.host) !== null, 'the page');
+    await type('Grandma');
+    await click(button('Continue', m.host));
+    await until(() => dialog() !== null, 'layer 1');
+    const links = noticeLinks();
+    expect(links.length, 'control: the link of layer 1 and the link in the section "Who is responsible"').toBe(2);
+    for (const a of links) {
+      expect(a.getAttribute('href')).toBe(NOTICE);
+      expect(a.getAttribute('target')).toBe('_blank');
+      expect((a.getAttribute('rel') ?? '').split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+    }
+    expect(dialog()).not.toBeNull(); // the sheet and the page behind it stay as they were
+  });
+  it('W-CHANGE links to the notice of the app in a new tab', async () => {
+    await optIn('en');
+    const record = (await rawGet<{ consentVersion: number }>('meta', 'consent'))!;
+    await rawPut('meta', { ...record, consentVersion: CONSENT_VERSION - 1 }, 'consent');
+    await page();
+    await until(() => button('Continue', m.host) !== null, 'the page');
+    await type('Grandma');
+    await click(button('Continue', m.host));
+    await until(() => dialog() !== null, 'W-CHANGE');
+    const links = noticeLinks();
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe(NOTICE);
+    expect(links[0]!.getAttribute('target')).toBe('_blank');
+    expect((links[0]!.getAttribute('rel') ?? '').split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+  });
+});
+
 describe('with consent (state 5.8): the page starts offline like every page', () => {
   beforeEach(async () => {
     await optIn('en');

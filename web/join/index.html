@@ -12,9 +12,10 @@
         history.replaceState(null, '', location.pathname);
         globalThis.__mlJoinFragment = fragment;
         // A same-document navigation to another invite fires hashchange and adds a history entry: take the new fragment out of the address bar the same way and announce it.
+        // Only an invite (`#i=`, as `takeJoinInvite` reads it) counts: any other fragment, such as a link to a page of the app, must not replace the invite that the page shows.
         addEventListener('hashchange', function () {
           var next = location.hash;
-          if (next === '') return;
+          if (next.indexOf('#i=') !== 0) return;
           history.replaceState(null, '', location.pathname);
           globalThis.__mlJoinFragment = next;
           dispatchEvent(new Event('ml-join-fragment'));

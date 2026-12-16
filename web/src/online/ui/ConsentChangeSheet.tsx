@@ -3,11 +3,11 @@
  * It starts on no answer button; Enter does nothing until one has focus.
  */
 import { useOnlineT } from '../i18n/index';
-import { hrefOf } from '../../online-shell/routes';
 import { AnswerPair } from './AnswerPair';
+import { NoticeLink } from './ConsentSheet';
 import { OnlineDialog } from './OnlineDialog';
 
-export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () => void }): React.JSX.Element {
+export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () => void; noticeHref?: string | undefined }): React.JSX.Element {
   const { t } = useOnlineT();
   return (
     <OnlineDialog
@@ -26,7 +26,7 @@ export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () =>
       </ul>
       <p>{t('online.consent.change.paused')}</p>
       <div className="ml-ol-links">
-        <a href={hrefOf('notice')}>{t('online.consent.change.full_notice')}</a>
+        <NoticeLink label={t('online.consent.change.full_notice')} noticeHref={props.noticeHref} />
       </div>
     </OnlineDialog>
   );

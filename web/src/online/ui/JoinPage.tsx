@@ -223,8 +223,8 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
       {status !== null || invite === null ? page : <main className="ml-ol-page" aria-busy="true" />}
       <Announcer message={announce} />
       {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} />}
-      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} />}
-      {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void onTurnOff()} />}
+      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} noticeHref={appAddress('#/privacy-notice')} />}
+      {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void onTurnOff()} noticeHref={appAddress('#/privacy-notice')} />}
     </div>
   );
 }

@@ -27,6 +27,29 @@ const dialog = (): HTMLElement => document.querySelector<HTMLElement>('[role="di
 const key = (el: Element | Document, k: string): Promise<void> => act(async () => void el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })));
 const buttonsOf = (root: ParentNode): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>('button')];
 
+// Review finding (ui and shell, security, medium). Oracle: ADR 0007 row R2 (layer 3 reachable from layer 1, W-DETAILS and, by S4, W-CHANGE). In the app the links are the in-app route `#/privacy-notice`
+// (UI spec, "Routes and state"); a container that cannot route that hash, such as the join page, passes `noticeHref` and gets a link that opens that address in a new tab.
+describe('the links to layer 3 (R2)', () => {
+  const links = (): HTMLAnchorElement[] => [...dialog().querySelectorAll<HTMLAnchorElement>('a')].filter((a) => ['Privacy notice', 'Full privacy notice'].includes(text(a)));
+  it('layer 1: without `noticeHref` both links are the route of the app and stay in this tab', async () => {
+    await m.render(<ConsentSheet onTurnOn={vi.fn()} onNotNow={vi.fn()} />);
+    expect(links().map((a) => a.getAttribute('href'))).toEqual(['#/privacy-notice', '#/privacy-notice']);
+    expect(links().map((a) => a.getAttribute('target'))).toEqual([null, null]);
+  });
+  it('layer 1: with `noticeHref` both links (the footer link and the one in "Who is responsible") use it in a new tab', async () => {
+    await m.render(<ConsentSheet onTurnOn={vi.fn()} onNotNow={vi.fn()} noticeHref="/base/#/privacy-notice" />);
+    expect(links().map((a) => a.getAttribute('href'))).toEqual(['/base/#/privacy-notice', '/base/#/privacy-notice']);
+    expect(links().map((a) => a.getAttribute('target'))).toEqual(['_blank', '_blank']);
+    expect(links().map((a) => (a.getAttribute('rel') ?? '').split(' ').sort())).toEqual([['noopener', 'noreferrer'], ['noopener', 'noreferrer']]);
+  });
+  it('W-CHANGE: without `noticeHref` the link is the route of the app; with it, the address in a new tab', async () => {
+    await m.render(<ConsentChangeSheet onKeep={vi.fn()} onTurnOff={vi.fn()} />);
+    expect(links().map((a) => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([['#/privacy-notice', null]]);
+    await m.render(<ConsentChangeSheet onKeep={vi.fn()} onTurnOff={vi.fn()} noticeHref="/base/#/privacy-notice" />);
+    expect(links().map((a) => [a.getAttribute('href'), a.getAttribute('target')])).toEqual([['/base/#/privacy-notice', '_blank']]);
+  });
+});
+
 describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
   let onTurnOn: () => void;
   let onNotNow: () => void;
