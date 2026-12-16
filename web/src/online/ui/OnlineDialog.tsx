@@ -32,19 +32,33 @@ export function OnlineDialog(props: {
     if (props.focus === 'none') ref.current?.focus({ preventScroll: true }); // runs after the effect of useDialog, which focused the first control
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the dialog opens
   }, []);
-  // A sticky foot (`.ml-ol-sticky`: the two answers of layer 1 and of W-CHANGE) lies over the end of the scrolling sheet. The sheet keeps free as much room as the foot takes at the bottom edge, so that what the
-  // focus or a tap scrolls into view stands above the foot (WCAG 2.2 SC 2.4.11 Focus Not Obscured). The foot is as high as its wrapped text needs (about 330 px at 320 px, 200 % text and in German), so no
-  // fixed value fits. The property is set through the CSSOM, which the page's policy allows (it forbids only the parsing of a `style` attribute); the first measurement comes before the first paint.
+  // A sticky foot (`.ml-ol-sticky`: the two answers of layer 1 and of W-CHANGE) lies over the end of the scrolling sheet. What the focus or a tap scrolls into view must stand above it (WCAG 2.2
+  // SC 2.4.11 Focus Not Obscured). The foot is as high as its wrapped text needs (about 330 px at 320 px, 200 % text and in German), so no fixed value fits; the effect measures it.
+  // 1. `scroll-padding-block-end` keeps free as much room as the foot takes: Chromium and Safari scroll a focused or tapped control above the foot by it. The property is set through the CSSOM,
+  //    which the page's policy allows (it forbids only the parsing of a `style` attribute); the first measurement comes before the first paint.
+  // 2. Firefox does not scroll a focused control that already lies inside the scroll container's own box, although the foot covers part of it (measured with Playwright's Firefox with the third layer-2 summary at
+  //    320 px, 200 % text and German). So when a control takes the focus under the foot, the sheet scrolls by what is covered, but never further than the control's top edge, so that a control taller
+  //    than the free room keeps its first line in view.
   useLayoutEffect(() => {
     const sheet = ref.current;
     const foot = props.foot === undefined ? null : sheet?.querySelector<HTMLElement>(':scope > .ml-ol-sticky');
     if (!sheet || !foot) return undefined;
     const reserve = (): void => sheet.style.setProperty('scroll-padding-block-end', `${foot.offsetHeight}px`);
     reserve();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const watch = new ResizeObserver(reserve);
-    watch.observe(foot);
-    return () => watch.disconnect();
+    const clearFoot = (e: FocusEvent): void => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement) || foot.contains(t)) return;
+      const r = t.getBoundingClientRect();
+      const covered = r.bottom - foot.getBoundingClientRect().top;
+      if (covered > 0) sheet.scrollTop += Math.min(covered, Math.max(0, r.top - sheet.getBoundingClientRect().top));
+    };
+    sheet.addEventListener('focusin', clearFoot);
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reserve);
+    watch?.observe(foot);
+    return () => {
+      sheet.removeEventListener('focusin', clearFoot);
+      watch?.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the foot exists from the first render to the last; its size is watched, not its identity
   }, []);
   return createPortal(
