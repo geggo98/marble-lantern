@@ -60,7 +60,12 @@ const overflowing = (p: Page): Promise<string[]> =>
     const out: string[] = [];
     const de = document.documentElement;
     if (de.scrollWidth > de.clientWidth) out.push(`the page scrolls sideways: ${de.scrollWidth} > ${de.clientWidth}`);
-    for (const el of document.querySelectorAll<HTMLElement>(scope)) if (el.scrollWidth > el.clientWidth + 1) out.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`);
+    for (const el of document.querySelectorAll<HTMLElement>(scope)) {
+      if (el.scrollWidth <= el.clientWidth + 1) continue;
+      // name the widest children, so that the failure points at the element that overflows
+      const wide = [...el.querySelectorAll<HTMLElement>('*')].filter((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 4).map((c) => `${c.tagName.toLowerCase()}.${c.className instanceof SVGAnimatedString ? '' : c.className}`);
+      out.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth} (${wide.join(' ; ')})`);
+    }
     return out;
   }, SCOPE);
 const smallControls = (p: Page): Promise<string[]> =>

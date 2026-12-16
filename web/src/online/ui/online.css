@@ -443,3 +443,7 @@
 button.ml-ol-back { background: none; border: 0; padding: 0; font: inherit; font-size: var(--ml-text-sm); cursor: pointer; }
 /* the rows of the rules at 320 px and 200 % text: the name column shrinks and wraps, so the sheet never scrolls sideways (found by the browser test of criterion 58) */
 .ml-ol-facts > div { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+/* the compact strip inside a dialog: the dialog sits in the body, outside the container `ml-app`, so the container rule of the strip does not apply; on a narrow screen its button goes under the text */
+@media (max-width: 34rem) {
+  .ml-ol-sheet .ml-ol-conn--compact { grid-template-columns: 2rem minmax(0, 1fr); grid-template-areas: "icon text" "act act"; }
+}
