@@ -25,6 +25,7 @@ async function newContext(browser: Browser, reducedMotion: 'reduce' | 'no-prefer
   });
   guard(ctx);
   const p = await ctx.newPage();
+  p.setDefaultTimeout(45_000); // an action that cannot happen fails here, not at the end of the test
   await p.emulateMedia({ colorScheme: theme, reducedMotion });
   return { ctx, p };
 }
@@ -221,11 +222,21 @@ async function pairAndGoOnline(a: { p: Page }, b: { p: Page }, w: Words): Promis
   await expect(b.p.locator('.ml-ol-conn__title')).toHaveText(w.online, { timeout: 90_000 });
 }
 
-/** One move of the person at the board: a tap on a piece, then on a target. Returns when the move is on the board. */
+/** One move of the person at the board: a tap on a piece that can move, then on one of its targets. Returns when the move is on the board. */
 async function move(p: Page): Promise<void> {
   const before = await plies(p);
-  await p.locator('[data-cell][aria-label*="your piece"], [data-cell][aria-label*="deine Figur"]').first().click();
-  await p.locator('[data-cell][aria-label*="target"], [data-cell][aria-label*="Zielfeld"]').first().click();
+  const pieces = p.locator('[data-cell][aria-label*="your piece"], [data-cell][aria-label*="deine Figur"]');
+  const targets = p.locator('[data-cell][aria-label*="target"], [data-cell][aria-label*="Zielfeld"]');
+  const n = await pieces.count();
+  let tapped = false;
+  for (let i = n - 1; i >= 0 && !tapped; i--) {
+    await pieces.nth(i).click(); // the pieces at the back have no move: the board then shows no target
+    if (await targets.first().waitFor({ state: 'visible', timeout: 400 }).then(() => true, () => false)) {
+      await targets.first().click();
+      tapped = true;
+    }
+  }
+  expect(tapped, 'a piece with a target was found').toBe(true);
   await expect.poll(() => plies(p), { timeout: 30_000 }).toBe(before + 1);
 }
 
