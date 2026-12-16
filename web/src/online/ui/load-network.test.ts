@@ -29,7 +29,7 @@ const mockEntry = (): void => void vi.doMock('./network-entry.ts', () => {
   calls.entryLoaded++;
   return {
     createPairing: vi.fn((d: { mailbox: unknown }) => {
-      const p = { id: calls.pairings.length, mailbox: d.mailbox, close: vi.fn(() => calls.order.push('pairing.close')), resetIdentity: vi.fn() };
+      const p = { id: calls.pairings.length, mailbox: d.mailbox, start: vi.fn(async () => void calls.order.push('pairing.start')), close: vi.fn(() => calls.order.push('pairing.close')), resetIdentity: vi.fn() };
       calls.pairings.push(p);
       return p;
     }),
@@ -89,6 +89,27 @@ describe('goOnline (criterion 85)', () => {
     expect(session()).not.toBeNull();
     expect(session()!.online).toBe(online);
     expect(session()!.store).toBe(store);
+  });
+  // UI spec, slice 2: the runner picks up the pairings of earlier page loads (an invite that is still open, a comparison that waits) only after `start()`; the stored blob of each is written
+  // again once the tab is connected (contacts spec, "Failure modes": "after the next page load and the user's click on Go online"). So the session starts it, once, before it is published.
+  it('starts the pairing runner once, before the session is published, and a failure of the start does not stop the session', async () => {
+    const a = await fresh();
+    const seen: string[] = [];
+    a.onSession((s) => seen.push(s === null ? 'null' : `session after ${calls.order.join(',')}`));
+    await a.goOnline();
+    expect((calls.pairings[0] as { start: ReturnType<typeof vi.fn> }).start).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['session after openOnline,pairing.start']); // the start comes before the session is published
+    await a.goOnline(); // a second click: no second start
+    expect((calls.pairings[0] as { start: ReturnType<typeof vi.fn> }).start).toHaveBeenCalledTimes(1);
+    activationListener?.({ kind: 'offline-default', leaderGone: false });
+    calls.pairings = [];
+    const b = await fresh();
+    vi.doMock('./network-entry.ts', () => ({
+      createPairing: vi.fn(() => ({ start: vi.fn(async () => Promise.reject(new Error('no storage'))), close: vi.fn() })),
+      createOnlineGames: vi.fn(),
+    }));
+    expect((await b.goOnline()).kind).toBe('ready');
+    expect(b.session()).not.toBeNull();
   });
   it('creates one games instance when the app has registered its game host, and none without (the games need the controller of the app)', async () => {
     const a = await fresh();
@@ -154,7 +175,7 @@ describe('the end of an activation', () => {
     const { goOnline, session, setGameHost } = await fresh();
     vi.doMock('./network-entry.ts', () => ({
       createPairing: vi.fn(() => {
-        const p = { close: vi.fn(() => calls.order.push('pairing.close')) };
+        const p = { start: vi.fn(async () => undefined), close: vi.fn(() => calls.order.push('pairing.close')) };
         calls.pairings.push(p);
         return p;
       }),

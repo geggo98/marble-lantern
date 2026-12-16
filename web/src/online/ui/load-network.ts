@@ -69,6 +69,9 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
   const net = await import('./network-entry.ts');
   if (activation().kind !== 'online') return null; // the tab went offline while the tier loaded: nothing is created
   const pairing = net.createPairing({ store, mailbox: online.mailbox });
+  // The runner picks up the pairings of earlier page loads (an invite that is still open, a comparison that waits) and writes their stored blobs again once the tab is connected. A failure leaves
+  // the runner without them, not the session without a runner: the screens of a new invite work without the start.
+  await pairing.start().catch(() => undefined);
   const games = host ? await net.createOnlineGames({ ...host, online, store }) : null;
   if (activation().kind !== 'online') {
     pairing.close();
