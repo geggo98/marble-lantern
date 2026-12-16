@@ -156,7 +156,7 @@ describe('the eager shell (rule 1; criteria 11 and 84)', () => {
     expect(found).toEqual(['online-shell/load-local.ts: ../online/ui/local-entry (dynamic)']);
   });
   it('the eager components of the app import nothing from web/src/online/ (they reach the shell only)', () => {
-    for (const f of ['app/App.tsx', 'app/PlayScreen.tsx', 'ui/Chrome.tsx', 'ui/Panels.tsx', 'ui/Menu.tsx', 'ui/GuideSettings.tsx', 'ui/StartDialog.tsx']) {
+    for (const f of ['app/App.tsx', 'app/PlayScreen.tsx', 'ui/Chrome.tsx', 'ui/Panels.tsx', 'ui/Menu.tsx', 'ui/GuideSettings.tsx', 'ui/StartDialog.tsx', 'ui/ActionBar.tsx']) {
       const bad = importsOf(parse(join(SRC, f))).filter((i) => deep(i.spec));
       expect(bad, f).toEqual([]);
     }

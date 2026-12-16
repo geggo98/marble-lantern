@@ -1,0 +1,342 @@
+// Browser tests of the game screen of slice 4 (UI spec docs/plans/2026-12-15-online-ui.spec.md: flow 8; criteria 32 in full, 33 to 43, 58, 59, 61, 65, 67, 69 and 84).
+// The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges, B accepts.
+// They pair through the screens first (as online-ui-challenge.spec.ts does), A challenges B to a new game, B accepts, and both land on the game screen without a click: the strip, the card "Players" with the
+// help badges, the line where the advantage strip stands, the action bar and the note. Then each makes one move (criterion 32: "challenge, accept, start, and one move each"), A rebuilds the connection, Back
+// does not change the live game (criterion 42), B resigns, and A reads the result card. Two runs: English and light on a desktop window, and German and dark on a phone window (criteria 58 and 59 in both
+// languages and themes).
+// Expected values: the criteria, the game spec's and the help spec's draft texts and the gallery; nothing is computed from the code under test.
+import { expect, test } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
+import { line, scan } from './a11y-scan.ts';
+import { instrument } from './online-instrument.ts';
+import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
+
+const APP = '/app/';
+const CODE = /^\d{6}$/;
+type Theme = 'light' | 'dark';
+
+async function newContext(browser: Browser, reducedMotion: 'reduce' | 'no-preference', locale: string, theme: Theme): Promise<{ ctx: BrowserContext; p: Page }> {
+  const ctx = await browser.newContext({ locale });
+  await ctx.addInitScript(instrument);
+  await ctx.addInitScript((t) => localStorage.setItem('ml.theme', t), theme);
+  await ctx.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void ((window as unknown as { __copied: string }).__copied = t) } });
+  });
+  guard(ctx);
+  const p = await ctx.newPage();
+  await p.emulateMedia({ colorScheme: theme, reducedMotion });
+  return { ctx, p };
+}
+const dialog = (p: Page) => p.getByRole('dialog');
+const ownCode = async (p: Page): Promise<string> => (await p.locator('.ml-ol-code__digits .ml-visually-hidden').textContent())!.replaceAll(' ', '');
+
+/** The parts of the game screen that slice 4 builds: what criteria 58 and 59 measure. */
+const GAME_PARTS = '.ml-ol-conn--game, .ml-ol-gamenote, .ml-seats, .ml-play__adv[data-adv-state="line"], .ml-result, .ml-alert, .ml-ol-endacts, [role="dialog"]';
+const overflowing = (p: Page): Promise<string[]> =>
+  p.evaluate((scope) => {
+    const out: string[] = [];
+    const de = document.documentElement;
+    if (de.scrollWidth > de.clientWidth) out.push(`the page scrolls sideways: ${de.scrollWidth} > ${de.clientWidth}`);
+    for (const el of document.querySelectorAll<HTMLElement>(scope)) {
+      if (el.scrollWidth <= el.clientWidth + 1) continue;
+      const wide = [...el.querySelectorAll<HTMLElement>('*')].filter((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 4).map((c) => `${c.tagName.toLowerCase()}.${c.getAttribute('class') ?? ''}`);
+      out.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth} (${wide.join(' ; ')})`);
+    }
+    return out;
+  }, GAME_PARTS);
+const smallControls = (p: Page): Promise<string[]> =>
+  p.evaluate((scope) => {
+    const out: string[] = [];
+    for (const root of document.querySelectorAll(scope)) {
+      for (const el of root.querySelectorAll<HTMLElement>('button, a')) {
+        if (el.closest('[inert]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0) continue;
+        if (r.width < 43.5 || r.height < 43.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? el.getAttribute('aria-label') ?? '').trim().slice(0, 40)}" is ${Math.round(r.width)} by ${Math.round(r.height)} px`);
+      }
+    }
+    return out;
+  }, GAME_PARTS);
+/** Checks the screen that stands now at 200 % text and with the text spacing of SC 1.4.12, and puts the page back. */
+async function checkScreen(p: Page, screen: string, bad: string[]): Promise<void> {
+  for (const c of await smallControls(p)) bad.push(`${screen}: ${c}`);
+  await p.evaluate(() => {
+    document.documentElement.style.setProperty('font-size', '200%', 'important');
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('html { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }');
+    (window as unknown as { __sheets: CSSStyleSheet[] }).__sheets = [...document.adoptedStyleSheets];
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  for (const o of await overflowing(p)) bad.push(`${screen}: ${o}`);
+  await p.evaluate(() => {
+    document.documentElement.style.removeProperty('font-size');
+    document.adoptedStyleSheets = (window as unknown as { __sheets: CSSStyleSheet[] }).__sheets;
+  });
+}
+const animations = (p: Page): Promise<string[]> => p.evaluate(() => document.getAnimations().map((a) => `${a.constructor.name} ${(a as CSSAnimation).animationName ?? ''}`));
+const plies = async (p: Page): Promise<number> => Number(/(\d+)\//.exec((await p.locator('.ml-status__ply').textContent()) ?? '')?.[1] ?? -1);
+
+test.afterEach(() => expectNoRegisteredViolations());
+
+interface Words {
+  locale: string;
+  turnOn: string;
+  online: string;
+  invite: string;
+  nameLabel: string;
+  create: string;
+  copy: string;
+  joinName: string;
+  cont: string;
+  add: (name: string) => string;
+  codeLabel: RegExp;
+  check: string;
+  waiting: RegExp;
+  added: string;
+  back: string;
+  goOnline: string;
+  challengeTo: (name: string) => string;
+  send: string;
+  accept: string;
+  yourMove: string;
+  waitingFor: (name: string) => string;
+  direct: (name: string) => RegExp;
+  badges: string[];
+  line: RegExp;
+  resign: string;
+  endGame: string;
+  rebuild: string;
+  resigned: (name: string) => string;
+  newChallenge: string;
+  cont2: string;
+  copyLink: string;
+  continueTitle: string;
+  summary: RegExp;
+}
+const EN: Words = {
+  locale: 'en-US',
+  turnOn: 'Turn on online mode',
+  online: 'You are online',
+  invite: 'Invite a contact',
+  nameLabel: 'Name for this contact',
+  create: 'Create invite',
+  copy: 'Copy link',
+  joinName: 'Name for the person who invited you',
+  cont: 'Continue',
+  add: (n) => `Add ${n}`,
+  codeLabel: /^Code on .* device:$/,
+  check: 'Check',
+  waiting: /^Code correct\. Waiting for/,
+  added: 'Contact added.',
+  back: 'Back to the lobby',
+  goOnline: 'Go online',
+  challengeTo: (n) => `Challenge ${n}`,
+  send: 'Send challenge',
+  accept: 'Accept',
+  yourMove: 'Your move',
+  waitingFor: (n) => `Waiting for ${n}'s move.`,
+  direct: (n) => new RegExp(`^(Direct connection to ${n}|Via Cloudflare)$`),
+  badges: ['No help', 'Targets', 'AI help'],
+  line: /^In an online game, the advantage bar and "Explain this position" count as AI help\./,
+  resign: 'Resign',
+  endGame: 'End game',
+  rebuild: 'Rebuild connection',
+  resigned: (n) => `${n} resigned. You win.`,
+  newChallenge: 'New challenge',
+  cont2: 'Continue from here',
+  copyLink: 'Copy link',
+  continueTitle: 'Continue this game?',
+  summary: /^(You|Anna): AI help in \d+ of \d+ moves?$/,
+};
+const DE: Words = {
+  locale: 'de-DE',
+  turnOn: 'Online-Modus einschalten',
+  online: 'Du bist online',
+  invite: 'Kontakt einladen',
+  nameLabel: 'Name für diesen Kontakt',
+  create: 'Einladung erstellen',
+  copy: 'Link kopieren',
+  joinName: 'Name für die Person, die dich eingeladen hat',
+  cont: 'Weiter',
+  add: (n) => `${n} hinzufügen`,
+  codeLabel: /^Code auf .* Gerät:$/,
+  check: 'Prüfen',
+  waiting: /^Code richtig\. Warte auf/,
+  added: 'Kontakt hinzugefügt.',
+  back: 'Zurück zur Lobby',
+  goOnline: 'Online gehen',
+  challengeTo: (n) => `${n} herausfordern`,
+  send: 'Herausforderung senden',
+  accept: 'Annehmen',
+  yourMove: 'Du bist am Zug',
+  waitingFor: (n) => `Warte auf den Zug von ${n}.`,
+  direct: (n) => new RegExp(`^(Direkte Verbindung zu ${n}|Über Cloudflare)$`),
+  badges: ['Ohne Hilfe', 'Zielfelder', 'KI-Hilfe'],
+  line: /^In einem Online-Spiel zählen der Vorteilsbalken und „Diese Stellung erklären“ als KI-Hilfe\./,
+  resign: 'Aufgeben',
+  endGame: 'Spiel beenden',
+  rebuild: 'Verbindung neu aufbauen',
+  resigned: (n) => `${n} hat aufgegeben. Du gewinnst.`,
+  newChallenge: 'Neue Herausforderung',
+  cont2: 'Ab hier weiterspielen',
+  copyLink: 'Link kopieren',
+  continueTitle: 'Dieses Spiel fortsetzen?',
+  summary: /^(Du|Anna): KI-Hilfe bei \d+ von \d+ Zügen?$/,
+};
+
+/** Two people pair through the screens and both are online (as in online-ui-challenge.spec.ts). */
+async function pairAndGoOnline(a: { p: Page }, b: { p: Page }, w: Words): Promise<void> {
+  await mailboxWindow(a.p);
+  await a.p.goto(`${APP}#/online`);
+  await dialog(a.p).getByRole('button', { name: w.turnOn, exact: true }).click();
+  await expect(a.p.locator('.ml-ol-conn__title')).toHaveText(w.online, { timeout: 90_000 });
+  await a.p.getByRole('button', { name: w.invite }).click();
+  await a.p.getByRole('textbox', { name: w.nameLabel }).fill('Anna');
+  await a.p.getByRole('button', { name: w.create }).click();
+  await expect(a.p.getByRole('button', { name: w.copy })).toBeVisible({ timeout: 90_000 });
+  await a.p.getByRole('button', { name: w.copy }).click();
+  const link = await a.p.evaluate(() => (window as unknown as { __copied: string }).__copied);
+  await b.p.goto(link);
+  await b.p.getByRole('textbox', { name: w.joinName }).fill('Bea');
+  await b.p.getByRole('button', { name: w.cont }).click();
+  await dialog(b.p).getByRole('button', { name: w.turnOn, exact: true }).click();
+  await expect(a.p.getByRole('heading', { level: 1 })).toHaveText(w.add('Anna'), { timeout: 60_000 });
+  await expect(b.p.getByRole('heading', { level: 1 })).toHaveText(w.add('Bea'), { timeout: 60_000 });
+  const [codeA, codeB] = [await ownCode(a.p), await ownCode(b.p)];
+  expect(codeA).toMatch(CODE);
+  const typeIn = async (p: Page, code: string): Promise<void> => {
+    await p.getByRole('textbox', { name: w.codeLabel }).fill(code);
+    await p.getByRole('button', { name: w.check, exact: true }).click();
+  };
+  await typeIn(b.p, codeA);
+  await expect(b.p.locator('main').getByText(w.waiting)).toBeVisible({ timeout: 60_000 });
+  await typeIn(a.p, codeB);
+  await expect(a.p.getByText(w.added)).toBeVisible({ timeout: 60_000 });
+  await expect(b.p.getByText(w.added)).toBeVisible({ timeout: 60_000 });
+  usedMailbox();
+  await a.p.getByRole('button', { name: w.back }).click();
+  await b.p.getByRole('button', { name: w.back }).click();
+  await b.p.getByRole('button', { name: w.goOnline }).click();
+  await expect(b.p.locator('.ml-ol-conn__title')).toHaveText(w.online, { timeout: 90_000 });
+}
+
+/** One move of the person at the board: a tap on a piece, then on a target. Returns when the move is on the board. */
+async function move(p: Page): Promise<void> {
+  const before = await plies(p);
+  await p.locator('[data-cell][aria-label*="piece"]:not([aria-label*="other"])').first().click();
+  await p.locator('[data-cell][aria-label*="target"]').first().click();
+  await expect.poll(() => plies(p), { timeout: 30_000 }).toBe(before + 1);
+}
+
+type Run = { w: Words; theme: Theme; phone: boolean; name: string };
+const RUNS: Run[] = [
+  { w: EN, theme: 'light', phone: false, name: 'criteria 32, 33, 35, 38, 41, 42, 43 and 59 (en-US, light, desktop)' },
+  { w: DE, theme: 'dark', phone: true, name: 'criteria 58, 59 and 69 (de-DE, dark, 320 px)' },
+];
+for (const run of RUNS) {
+  const { w, theme } = run;
+  test(`${run.name}: two people pair, A challenges B, B accepts; both land on the game screen and make one move each; A rebuilds; B resigns`, async ({ browser }) => {
+    test.setTimeout(540_000);
+    const a = await newContext(browser, 'reduce', w.locale, theme); // reduced motion for the whole run (criterion 69)
+    const b = await newContext(browser, 'no-preference', w.locale, theme);
+    if (run.phone) await a.p.setViewportSize({ width: 320, height: 640 });
+    const bad: string[] = [];
+    const axe: string[] = [];
+    const lower: string[] = [];
+    const check = async (p: Page, screen: string): Promise<void> => {
+      const r = await scan(p, screen, GAME_PARTS);
+      axe.push(...r.failing.map(line));
+      lower.push(...r.others.map(line));
+      await checkScreen(p, screen, bad);
+    };
+
+    await pairAndGoOnline(a, b, w);
+    const challengeButton = a.p.getByRole('button', { name: w.challengeTo('Anna') });
+    await expect(challengeButton).toBeVisible({ timeout: 90_000 });
+
+    // ---- A challenges, B accepts: the offline game of both is still on their boards until the game starts (it is the app's, not the lobby's)
+    await challengeButton.click();
+    await dialog(a.p).getByRole('button', { name: w.send }).click();
+    await expect(dialog(b.p).getByRole('button', { name: w.accept })).toBeVisible({ timeout: 90_000 });
+    await dialog(b.p).getByRole('button', { name: w.accept }).click();
+
+    // ---- both land on the game screen with no click: the play screen of the app, not the lobby, and no question "Do you want to begin?"
+    for (const person of [a, b]) {
+      await expect(person.p.locator('.ml-play')).toBeVisible({ timeout: 120_000 });
+      await expect(person.p.locator('.ml-status')).toBeVisible();
+      await expect(person.p.getByRole('dialog')).toHaveCount(0);
+    }
+    // the strip: the path to the other player, one fixed row
+    await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 60_000 });
+    await expect(b.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Bea'), { timeout: 60_000 });
+    // criterion 33: every seat shows its help badge, the own seat too, and B reads what A uses
+    const badge = (p: Page, row: number): Locator => p.locator('.ml-seats__row').nth(row).locator('[data-help]');
+    const sees = async (p: Page, row: number): Promise<string> => (await badge(p, row).textContent())!.trim();
+    await expect(a.p.locator('.ml-seats__row')).toHaveCount(2);
+    for (const [p, row] of [[a.p, 0], [a.p, 1], [b.p, 0], [b.p, 1]] as const) expect(w.badges).toContain(await sees(p, row));
+    expect(await sees(b.p, 1)).toBe(await sees(a.p, 0)); // the row of the co-player on B's screen is A, whose own badge is the same text
+    // criterion 35: the line stands where the advantage strip stands (the default guide level shows no AI help)
+    if ((await sees(a.p, 0)) !== w.badges[2]) await expect(a.p.locator('.ml-play__adv[data-adv-state="line"]')).toHaveText(w.line);
+    // criterion 41: no Undo, "Resign" and "End game" stand in its place; criterion 38: "Rebuild connection" in the strip
+    if (!run.phone) {
+      const names = await a.p.locator('.ml-play__side .ml-controls button, .ml-play__side .ml-ol-conn__act button').allTextContents();
+      expect(names.map((x) => x.trim())).toContain(w.rebuild);
+      await expect(a.p.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+      await expect(a.p.getByRole('button', { name: w.resign, exact: true })).toBeVisible();
+      await expect(a.p.getByRole('button', { name: w.endGame, exact: true })).toBeVisible();
+    }
+    await expect(a.p.getByRole('button', { name: w.rebuild })).toBeVisible();
+    // criterion 67 and 69: one polite region says things, nothing runs under reduced motion
+    expect(await animations(a.p)).toEqual([]);
+    await check(a.p, 'game screen, A');
+    await test.info().attach('game screen, A', { body: await a.p.screenshot(), contentType: 'image/png' }); // for the comparison with the gallery (state 8.1)
+
+    // ---- criterion 32: one move each. A (the host) moves first
+    await expect(a.p.locator('.ml-status__who span')).toHaveText(w.yourMove, { timeout: 60_000 });
+    await expect(b.p.locator('.ml-status__who span')).toHaveText(w.waitingFor('Bea'), { timeout: 60_000 });
+    await move(a.p);
+    await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(1);
+    await expect(b.p.locator('.ml-status__who span')).toHaveText(w.yourMove);
+    await expect(a.p.locator('.ml-status__who span')).toHaveText(w.waitingFor('Anna'));
+    await move(b.p);
+    await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(2);
+    // the address holds the moves and the variant and no seat: one history entry for the game
+    expect(a.p.url()).toMatch(/#g=v1\.[A-Za-z0-9_-]+$/);
+    expect(a.p.url()).not.toMatch(/[&?]h=|&l=/);
+    expect(await a.p.evaluate(() => location.hash)).toBe(await b.p.evaluate(() => location.hash));
+
+    // ---- criterion 42: Back does not change a live game
+    await a.p.goBack();
+    await a.p.getByRole('link', { name: /^(Play|Spielen)$/ }).first().click();
+    await expect(a.p.locator('.ml-status')).toBeVisible();
+    expect(await plies(a.p)).toBe(2);
+
+    // ---- criterion 38: "Rebuild connection" in `playing`: the game goes on; the moves stay (the SYNC carries them)
+    await a.p.getByRole('button', { name: w.rebuild }).click();
+    await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 120_000 });
+    await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(2);
+    await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(2);
+    await move(a.p); // and it plays on after the rebuild
+    await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(3);
+
+    // ---- the end: B resigns (no question for "Resign"), A reads the card
+    await b.p.getByRole('button', { name: w.resign, exact: true }).click();
+    const card = a.p.locator('.ml-result');
+    await expect(card.locator('.ml-result__headline')).toHaveText(w.resigned('Anna'), { timeout: 60_000 });
+    const summary = await card.locator('[data-help-summary] li').allTextContents();
+    expect(summary).toHaveLength(2);
+    for (const s of summary) expect(s.trim()).toMatch(w.summary);
+    await expect(a.p.locator('.ml-ol-endacts button')).toHaveText([w.newChallenge, w.cont2, w.copyLink, w.back]);
+    await check(a.p, 'result card, A');
+    await test.info().attach('result card, A', { body: await a.p.screenshot({ fullPage: true }), contentType: 'image/png' }); // gallery state 8.10
+    await a.p.locator('.ml-ol-endacts button', { hasText: w.cont2 }).click();
+    await expect(a.p.getByRole('dialog')).toContainText(w.continueTitle);
+
+    expect(bad, bad.join('\n')).toEqual([]);
+    test.info().annotations.push({ type: 'moderate and minor findings of the scan (not failed)', description: lower.join('\n') || 'none' });
+    expect(axe, axe.join('\n')).toEqual([]);
+    await a.ctx.close();
+    await b.ctx.close();
+  });
+}
