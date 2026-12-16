@@ -4,11 +4,12 @@
  */
 import { useOnlineT } from '../i18n/index';
 
-export function OnlineOffPage({ onTurnOn }: { onTurnOn: () => void }): React.JSX.Element {
+export function OnlineOffPage({ onTurnOn, notice }: { onTurnOn: () => void; notice?: React.ReactNode }): React.JSX.Element {
   const { t } = useOnlineT();
   return (
     <main className="ml-ol-page">
       <h1 className="ml-ol-page__title">{t('online.lobby.title')}</h1>
+      {notice}
       <div className="ml-ol-cols ml-ol-cols--narrow">
         <div className="ml-ol-col ml-ol-prose">
           <h2 className="ml-ol-section__title">{t('online.off.heading')}</h2>

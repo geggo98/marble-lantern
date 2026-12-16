@@ -253,7 +253,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       />
     );
   } else if (status === 'none' || status === 'off') {
-    page = <OnlineOffPage onTurnOn={() => openConsent(status)} />;
+    page = <OnlineOffPage onTurnOn={() => openConsent(status)} notice={notice} />;
   } else {
     page = (
       <Lobby

@@ -197,6 +197,24 @@ describe('a request for persistent storage that stays pending (Firefox asks the 
   });
 });
 
+describe('data of a newer version of the app (state 10.8)', () => {
+  it('says so and connects nothing when the consent cannot be stored', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const r = indexedDB.open('marble-lantern-online', 99); // a database that a newer app wrote
+      r.onsuccess = () => (r.result.close(), resolve());
+      r.onerror = () => reject(r.error);
+    });
+    await open('lobby');
+    await until(() => dialog() !== null, 'layer 1');
+    await click(button('Turn on online mode'));
+    await until(() => text(m.host).includes('come from a newer version of the app.'), 'the notice');
+    expect(dialog()).toBeNull();
+    expect(net.created).toEqual([]);
+    expect(activation().kind).toBe('offline-default');
+    expect(button('Reload', m.host)).not.toBeNull();
+  });
+});
+
 describe('a visit with consent (owner decision D8, ADR 0007 "What the app never does", item 13)', () => {
   beforeEach(async () => {
     await optIn('en');
