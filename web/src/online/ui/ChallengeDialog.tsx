@@ -51,13 +51,13 @@ const ERROR_KEY = {
   'not-connected': 'online.challenge.result.not_connected',
 } as const;
 
-function Choice<T extends string>(props: { legend: string; name: string; value: T; options: { value: T; label: string; note?: string }[]; onChange: (v: T) => void }): React.JSX.Element {
+function Choice<T extends string>(props: { legend: string; name: string; value: T; options: { value: T; label: string; note?: string }[]; onChange: (v: T) => void; autofocus?: boolean }): React.JSX.Element {
   return (
     <fieldset className="ml-ol-fieldset">
       <legend className="ml-ol-field__label">{props.legend}</legend>
       {props.options.map((o) => (
         <label key={o.value} className="ml-ol-radio">
-          <input type="radio" name={props.name} checked={props.value === o.value} onChange={() => props.onChange(o.value)} />
+          <input type="radio" name={props.name} checked={props.value === o.value} onChange={() => props.onChange(o.value)} {...(props.autofocus && props.value === o.value ? { 'data-autofocus': '' } : {})} />
           <span>
             <b>{o.label}</b>
             {o.note !== undefined && <> <span className="ml-ol-muted">{o.note}</span></>}
@@ -130,7 +130,7 @@ export function ChallengeDialog(props: ChallengeDialogProps): React.JSX.Element 
       {continued && <BoardPreview variant={variant} start={props.start} localSeat={hostSeat} />}
       <GameFacts variant={variant} {...(continued ? {} : { begins: beginsText })} />
       {!continued && (
-        <button type="button" className="ml-ol-back" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>
+        <button type="button" className="ml-ol-back" onClick={() => setChanging((c) => !c)} aria-expanded={changing} data-autofocus="">
           <Ico name="edit" />
           {t('online.challenge.change_game')}
         </button>
@@ -159,6 +159,7 @@ export function ChallengeDialog(props: ChallengeDialogProps): React.JSX.Element 
         <Choice
           legend={t('online.challenge.side.legend')}
           name="side"
+          autofocus
           value={side}
           options={[
             { value: 'mover', label: t('online.challenge.side.mover'), note: t('online.challenge.side.you_next') },

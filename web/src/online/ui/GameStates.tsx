@@ -34,6 +34,7 @@ export function ChallengeWaiting(props: ChallengeWaitingProps): React.JSX.Elemen
   return (
     <OnlineDialog
       title={t('online.challenge.title', { name: props.name })}
+      focus="none"
       foot={
         <div className="ml-ol-stack">
           <button type="button" className="ml-btn" onClick={props.onWithdraw}>
@@ -90,7 +91,7 @@ export function NotStartedCard(props: NotStartedCardProps): React.JSX.Element {
       onEscape={props.onClose}
       foot={
         <div className="ml-ol-stack">
-          <button type="button" className="ml-btn ml-btn--primary" onClick={props.onClose}>
+          <button type="button" className="ml-btn ml-btn--primary" data-autofocus="" onClick={props.onClose}>
             <span>{t('online.pair.back')}</span>
           </button>
         </div>
@@ -128,6 +129,7 @@ export function StartingSteps(props: StartingStepsProps): React.JSX.Element {
   return (
     <OnlineDialog
       title={t('online.starting.title', { name: props.name })}
+      focus="none"
       foot={
         <div className="ml-ol-stack">
           <button type="button" className="ml-btn" onClick={props.onCancel}>

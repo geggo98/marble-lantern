@@ -52,6 +52,7 @@ export function IncomingChallengeDialog(props: IncomingChallengeDialogProps): Re
   return (
     <OnlineDialog
       title={t('online.challenge.incoming_title', { name: props.name })}
+      focus="none"
       foot={
         <div className="ml-ol-pair">
           <button type="button" className="ml-btn ml-btn--primary" onClick={() => props.onAccept({ hide })}>
@@ -93,6 +94,7 @@ export function RanOutDialog(props: RanOutDialogProps): React.JSX.Element {
     <OnlineDialog
       title={t('online.challenge.incoming_title', { name: props.name })}
       onEscape={props.onClose}
+      focus="none"
       foot={
         <div className="ml-ol-pair">
           <button type="button" className="ml-btn ml-btn--primary" onClick={props.onChallenge}>
