@@ -149,6 +149,9 @@ function tiers() {
   for (const r of rows.filter((x) => x.eager)) {
     const hit = Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && /src\/online\//.test(src)).map(([src]) => src);
     if (hit.length) problems.push(`the eager chunk ${r.file} holds source of web/src/online/: ${hit.join(', ')}`);
+    // criterion 72: no byte of the crypto library in an eager chunk
+    const noble = Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && /node_modules\/@noble\//.test(src)).map(([src]) => src);
+    if (noble.length) problems.push(`the eager chunk ${r.file} holds the crypto library: ${noble.slice(0, 3).join(', ')}`);
   }
   // control: the scan must see the network tier somewhere, outside the local tier's closure, or it reads the wrong files
   const networkSeen = rows.filter((r) => !closureFiles.includes(r.file) && Object.keys(r.sources ?? {}).some((src) => NETWORK.test(src)));

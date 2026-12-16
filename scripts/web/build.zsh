@@ -148,6 +148,17 @@ else
     my @missing = grep { index($all, $_) < 0 } @markers;
     die "web:build: the signal-URL build lacks markers of the online mode (the offline scan would see nothing): @missing\n" if @missing;
     print STDERR "web:build: signal-URL build holds all " . scalar(@markers) . " online markers\n";'
+  # Check 6b (UI spec criterion 72): the eager chunks of the signal-URL build (the entry chunk and the chunks that index.html preloads) hold no online text, except the texts of the shell
+  # (`online.shell.`), and no style of the online screens.
+  online_markers | perl -e '
+    my @markers = grep { $_ ne "online.shell.chip" } map { chomp; $_ } <STDIN>;
+    open my $h, "<", "dist/index.html" or die "dist/index.html: $!"; local $/; my $html = <$h>; close $h;
+    my %eager = map { $_ => 1 } ($html =~ m{(?:src|href)="[^"]*?(assets/[^"/]+\.js)"}g);
+    die "web:build: no eager chunk found in dist/index.html\n" unless %eager;
+    my @leaks;
+    for my $f (sort keys %eager) { open my $c, "<:raw", "dist/$f" or die "dist/$f: $!"; my $s = <$c>; close $c; for my $m (@markers) { push @leaks, "$f: $m" if index($s, $m) >= 0; } }
+    die "web:build: an eager chunk holds text of the online mode:\n  " . join("\n  ", @leaks) . "\n" if @leaks;
+    print STDERR "web:build: eager chunks (" . join(", ", sort keys %eager) . ") hold no text of the online mode but the shell\n";'
   # Check 7: the operator's details (UI spec, "Texts and languages", rule 10): ML_PRIVACY_VALUES_FILE is set, lies outside the repository, has a value for every placeholder in angle
   # brackets, and no chunk holds one.
   node tooling/privacy-release-check.ts dist
