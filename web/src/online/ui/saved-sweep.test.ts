@@ -52,6 +52,20 @@ describe('the count that the notice names: only the games that storage pressure 
   });
 });
 
+describe('the 90 days are exact (the ON and OFF points of the age rule: the store deletes at `now - end >= 90 days`)', () => {
+  const thirty = (): ReturnType<typeof savedRecord>[] => Array.from({ length: 30 }, (_, i) => fresh(i + 1));
+  it('a game that ended exactly 90 days ago is deleted by its age, so the pressure part is 10 of the 11 that the sweep took', async () => {
+    await seed([...thirty(), savedRecord(99, NOW - 90 * DAY)]);
+    expect(await startSweep({ now: clock, estimate: pressured })).toBe(10);
+    expect((await readSavedGames())!).toHaveLength(20);
+  });
+  it('a game one millisecond younger stays by its age, so storage pressure takes it with the 10 others: 11 named', async () => {
+    await seed([...thirty(), savedRecord(99, NOW - 90 * DAY + 1)]);
+    expect(await startSweep({ now: clock, estimate: pressured })).toBe(11);
+    expect((await readSavedGames())!).toHaveLength(20);
+  });
+});
+
 describe('one sweep per page load; a failure counts 0; no database counts 0', () => {
   it('runs once: the second call returns the first result and asks the storage estimate once', async () => {
     await seed(Array.from({ length: 30 }, (_, i) => fresh(i + 1)));

@@ -835,6 +835,26 @@ describe('"Challenge a contact" from the dialog "Continue this game?": the lobby
     await until(() => peekContinue() === null, 'the banner goes after "sent"');
     expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
   });
+  it('leaving the online screens drops the position: a later visit to the lobby shows no banner and challenges a new game', async () => {
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    await lobby(false);
+    expect(peekContinue()).not.toBeNull();
+    await m.unmount();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(peekContinue()).toBeNull();
+    m = mount(); // the afterEach unmounts this one
+  });
+  it('a component that is mounted again at once (a development build does that) keeps the position', async () => {
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    const { StrictMode } = await import('react');
+    await m.render(
+      <StrictMode>
+        <OnlineScreens route="lobby" />
+      </StrictMode>,
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(peekContinue()).not.toBeNull();
+  });
   it('a request for a start of 0 plies is a new game (the dialog sends none, but the lobby is robust)', async () => {
     net.presence = { a: 'online' };
     setGameHost({} as never);

@@ -309,6 +309,7 @@ for (const run of RUNS) {
     await expect(dialog(p).getByRole('button', { name: w.two })).toBeVisible();
     await expect(dialog(p).getByRole('button', { name: w.challenge })).toBeVisible({ timeout: 30_000 }); // the online mode is on
     await expect(dialog(p).getByText(w.reload)).toHaveCount(0); // a click on "Open" is no reload
+    expect(net.chunks, 'Open loads no chunk of the network tier either').toEqual([]);
     await check('Continue this game?, from a finished game');
     await dialog(p).getByRole('button', { name: w.back, exact: true }).click();
     await expect(dialog(p).locator('output.ml-start__stepper-value')).toHaveText(w.ply(117, 119));

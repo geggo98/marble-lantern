@@ -105,6 +105,18 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [stopped, setStopped] = useState<{ contactId: string; gameId: string }[]>([]);
   const [endAsk, setEndAsk] = useState<{ gameId: string; name: string } | null>(null);
   const bannerId = useId();
+  // the position of a continued challenge is the purpose of this visit to the lobby: whoever leaves the online screens drops it
+  // (a development build mounts, unmounts and mounts a component again at once: the drop waits one task, and a component that is back by then keeps the position)
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setTimeout(() => {
+        if (!mounted.current) clearContinue();
+      }, 0);
+    };
+  }, []);
   /** The sentence of the notice of an incoming challenge: the page's one polite region says it too, because the shell holds none beside it (criterion 67). */
   const noticeSentence = useNoticeAnnouncement();
   useEffect(() => {
