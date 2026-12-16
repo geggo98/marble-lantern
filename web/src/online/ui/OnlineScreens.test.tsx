@@ -29,6 +29,8 @@ const net = vi.hoisted(() => ({
   dialogsAtShutdown: [] as number[],
   pairingCloses: 0,
   pairingsCreated: 0,
+  needs: [] as string[],
+  heldNeeds: 0,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
@@ -40,7 +42,14 @@ vi.mock('../transport/index.ts', () => ({
       mailbox: { fake: true },
       state: () => state,
       subscribe: (l: (s: OnlineState) => void) => (listeners.add(l), () => void listeners.delete(l)),
-      need: () => () => undefined,
+      need: (kind: string) => {
+        net.needs.push(kind);
+        net.heldNeeds++;
+        let released = false;
+        return () => {
+          if (!released) (released = true), net.heldNeeds--;
+        };
+      },
       retryNow: vi.fn(),
       takeOver: vi.fn(async () => undefined),
       leaderGone: () => false,
@@ -110,6 +119,8 @@ beforeEach(() => {
   net.dialogsAtShutdown = [];
   net.pairingCloses = 0;
   net.pairingsCreated = 0;
+  net.needs = [];
+  net.heldNeeds = 0;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
   window.location.hash = '';
 });
@@ -289,6 +300,55 @@ describe('a visit with consent (owner decision D8, ADR 0007 "What the app never 
     await until(() => button('Go online', m.host) !== null, 'the button');
     await click(button('Go online', m.host));
     await until(() => text(m.host).includes('Not known while you are not connected'), 'not connected');
+  });
+});
+
+describe('the lobby holds the need "lobby" while it is visible (UI spec, state 4.2; review finding: the setting "only in the lobby" took no presence need, so the tab never connected)', () => {
+  beforeEach(async () => {
+    await optIn('en');
+  });
+  // Oracle: UI spec, flow 4, state 4.2: "the lobby holds `need('lobby')` while it is visible"; transport/index.ts applyPresenceNeed: with `lobbyOnly` the transport takes no presence need itself.
+  it('takes one need of the kind "lobby" once the tab is online, and gives it back when the tab goes offline', async () => {
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    expect(net.needs).toEqual([]); // a tab that is offline holds nothing
+    await click(button('Go online', m.host));
+    await until(() => net.needs.length > 0, 'the need');
+    expect(net.needs).toEqual(['lobby']);
+    expect(net.heldNeeds).toBe(1);
+    await click(button('Go offline', m.host));
+    await until(() => net.heldNeeds === 0, 'the need is given back');
+    expect(net.needs).toEqual(['lobby']);
+  });
+  it('does not hold it on "Online privacy", which is no lobby, and gives it back when the player leaves the lobby', async () => {
+    await open('privacy');
+    await until(() => button('Go online', m.host) !== null, 'go online');
+    await click(button('Go online', m.host));
+    await until(() => activation().kind === 'online', 'online');
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(net.needs).toEqual([]);
+    await open('lobby');
+    await until(() => net.heldNeeds === 1, 'the need of the lobby');
+    await open('privacy');
+    await until(() => net.heldNeeds === 0, 'the need is given back');
+  });
+  it('with "Show me online only in the lobby" on, "Go online" does not end in "You are online" while the instance holds no connection (idle)', async () => {
+    await open('privacy');
+    await until(() => m.host.querySelectorAll('input[role="switch"]').length === 3, 'three switches');
+    const lobbySwitch = [...m.host.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) => text(m.host.querySelector(`label[for="${i.id}"]`)) === 'Show me online only in the lobby')!;
+    await click(lobbySwitch);
+    await until(() => lobbySwitch.checked, 'the switch');
+    expect((await probeConsent())!.settings!.lobbyOnly).toBe(true);
+    net.connection = { kind: 'idle' };
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    await click(button('Go online', m.host));
+    await until(() => activation().kind === 'online', 'online');
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(text(m.host)).not.toContain('You are online');
+    expect(text(m.host)).toContain('Connecting');
+    expect(currentChipKind()).toBe('connecting');
+    expect(net.needs).toEqual(['lobby']); // the lobby takes the need that the setting leaves out, so the transport connects
   });
 });
 

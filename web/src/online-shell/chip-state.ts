@@ -18,7 +18,6 @@ export function chipKindOf(activation: ActivationLike, connection: string | null
   switch (connection) {
     case 'online':
     case 'follower':
-    case 'idle':
       return 'online';
     case 'waiting':
     case 'replaced':
@@ -29,7 +28,7 @@ export function chipKindOf(activation: ActivationLike, connection: string | null
     case 'not-configured':
       return 'offline';
     default:
-      return 'connecting'; // no instance yet, connecting, delayed
+      return 'connecting'; // no instance yet, connecting, delayed, idle (no socket is open: UI spec, flow 3)
   }
 }
 

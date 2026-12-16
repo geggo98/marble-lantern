@@ -149,6 +149,19 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     if (status !== 'current') openConsent(status);
   }, [route, status, openConsent]);
 
+  // The lobby holds `need('lobby')` while it is visible (UI spec, state 4.2): with "only in the lobby" the transport takes no presence need itself, so without this the tab never connects.
+  const lobbyShown = status !== null && status !== 'none' && status !== 'off' && route !== 'privacy';
+  useEffect(() => {
+    if (!lobbyShown || !sess) return undefined;
+    let release: () => void;
+    try {
+      release = sess.online.need('lobby');
+    } catch {
+      return undefined; // the instance is shut down or the consent is gone: there is nothing to hold
+    }
+    return release;
+  }, [lobbyShown, sess]);
+
   const lobbyOnly = meta?.settings?.lobbyOnly ?? false;
   const connection = state?.connection ?? null;
 

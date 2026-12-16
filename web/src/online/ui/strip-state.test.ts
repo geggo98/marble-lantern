@@ -22,8 +22,9 @@ const CASES: [string, Activation, ConnectionState | null, boolean, StripId, stri
   ['the waiting step (3.1)', ON, { kind: 'delayed', attempt: 1, readyAt: 5000 }, false, 'wait', ['go-offline']],
   ['online (3.3)', ON, { kind: 'online' }, false, 'online', ['go-offline']],
   ['online, only in the lobby (4.2)', ON, { kind: 'online' }, true, 'online-lobby', ['go-offline']],
-  ['idle without "only in the lobby"', ON, { kind: 'idle' }, false, 'online', ['go-offline']],
-  ['idle with "only in the lobby"', ON, { kind: 'idle' }, true, 'online-lobby', ['go-offline']],
+  // Oracle: UI spec, flow 3, below table 3.1-3.5: "`connection.kind === 'idle'` and `'connecting'` have no drawn state. The strip shows the title "Connecting" without seconds in both".
+  ['idle without "only in the lobby" (no socket is open: spec flow 3, "Connecting")', ON, { kind: 'idle' }, false, 'connecting', ['go-offline']],
+  ['idle with "only in the lobby" (no socket is open: spec flow 3, "Connecting")', ON, { kind: 'idle' }, true, 'connecting', ['go-offline']],
   ['follower (1.5)', ON, { kind: 'follower' }, false, 'follower', ['play-here', 'go-offline']],
   ['lost, waiting for the next try (3.4)', ON, { kind: 'waiting', cause: 'network', retryAt: 9000 }, false, 'lost', ['reconnect', 'go-offline']],
   ['unreachable (10.1)', ON, { kind: 'unreachable' }, false, 'unreachable', ['reconnect', 'go-offline']],

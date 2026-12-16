@@ -62,6 +62,7 @@ export function stripViewOf(input: { activation: Activation; connection: Connect
     case 'not-configured':
       return OFFLINE;
     case 'connecting':
+    case 'idle': // no socket is open (consent, but no need holds): no drawn state, the title is "Connecting" (UI spec, flow 3, below table 3.1 to 3.5)
       return connecting;
     case 'delayed':
       return view({
@@ -72,8 +73,7 @@ export function stripViewOf(input: { activation: Activation; connection: Connect
         actions: [off],
         countdownTo: connection.readyAt,
       });
-    case 'online':
-    case 'idle': {
+    case 'online': {
       const id = lobbyOnly ? 'online-lobby' : 'online';
       const key = lobbyOnly ? 'online_lobby' : 'online';
       return view({ id, titleKey: `online.strip.${key}.title`, detailKey: `online.strip.${key}.detail`, announce: { key: `online.strip.${key}.announce` }, actions: [off] });

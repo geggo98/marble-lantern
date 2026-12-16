@@ -15,8 +15,13 @@ describe('chipKindOf', () => {
     expect(chipKindOf({ kind: 'online' }, 'connecting')).toBe('connecting');
     expect(chipKindOf({ kind: 'online' }, 'delayed')).toBe('connecting');
   });
-  it('an activated tab that is connected, a follower and an idle one say online', () => {
-    for (const c of ['online', 'follower', 'idle']) expect(chipKindOf({ kind: 'online' }, c), c).toBe('online');
+  it('an activated tab that is connected and a follower say online', () => {
+    for (const c of ['online', 'follower']) expect(chipKindOf({ kind: 'online' }, c), c).toBe('online');
+  });
+  // Oracle: UI spec, flow 3, below table 3.1-3.5: "`connection.kind === 'idle'` and `'connecting'` have no drawn state" and show "Connecting"; transport/states.ts: `idle` is "consent, but no need holds",
+  // so no socket is open and the tab is not online.
+  it('an idle instance (no socket is open) says connecting, never online', () => {
+    expect(chipKindOf({ kind: 'online' }, 'idle')).toBe('connecting');
   });
   it('an activated tab that is not connected says not connected', () => {
     for (const c of ['waiting', 'replaced', 'unreachable', 'ended']) expect(chipKindOf({ kind: 'online' }, c), c).toBe('not-connected');
