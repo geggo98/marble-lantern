@@ -78,12 +78,11 @@ export function openOnline(): Promise<OpenOnlineResult> {
   if (current.kind === 'online' && active) return Promise.resolve(active.result);
   const mine = ++generation;
   set({ kind: 'activating' });
-  const run = start(mine).then((r) => {
-    if (pending === run) pending = null;
-    return r;
+  const click: Promise<OpenOnlineResult> = start(mine).finally(() => {
+    if (pending === click) pending = null; // a rejected click must not stay the answer of the next one
   });
-  pending = run;
-  return run;
+  pending = click;
+  return click;
 }
 
 /** "Go offline": synchronous. In `online` it shuts the instance down; in `activating` it withdraws the running click; in `offline-default` it does nothing. */
@@ -103,7 +102,22 @@ export function leaveOnline(): void {
   set(OFFLINE);
 }
 
+/**
+ * Runs one click. Whatever rejects before the instance exists (an `import()` that fails to load, `probeConsent()`), the tab leaves `activating`:
+ * a click that is still current sets it offline, a click that `leaveOnline()` withdrew leaves the state to whoever changed it. A `ConsentRequiredError` keeps
+ * its meaning (`consent-required`); any other error reaches the caller.
+ */
 async function start(mine: number): Promise<OpenOnlineResult> {
+  try {
+    return await run(mine);
+  } catch (e) {
+    if (generation === mine && current.kind === 'activating') set(OFFLINE);
+    if (e instanceof ConsentRequiredError) return { kind: 'consent-required' };
+    throw e;
+  }
+}
+
+async function run(mine: number): Promise<OpenOnlineResult> {
   const cancelled = (): boolean => generation !== mine;
   const back = (r: OpenOnlineResult): OpenOnlineResult => {
     if (!cancelled()) set(OFFLINE);

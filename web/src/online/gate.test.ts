@@ -8,11 +8,19 @@ const calls = { storeLoaded: 0, transportLoaded: 0, probe: 0, open: 0, create: [
 let probeResult: { record: unknown; settings: unknown } | null = null;
 let openError: unknown = null;
 let createdState: 'idle' | 'off' = 'idle';
+let probeError: unknown = null;
+let holdProbe = false;
+const heldProbes: { resolve: (m: typeof probeResult) => void; reject: (e: unknown) => void }[] = [];
 const fakeOnline = { fake: 'online', state: () => ({ connection: { kind: createdState }, contacts: {}, sessions: [] }), subscribe: () => () => undefined, shutdown: () => undefined };
 vi.mock('./contacts/store.ts', () => {
   calls.storeLoaded++;
   return {
-    probeConsent: async () => (calls.probe++, probeResult),
+    probeConsent: async () => {
+      calls.probe++;
+      if (probeError) throw probeError;
+      if (holdProbe) return new Promise((resolve, reject) => heldProbes.push({ resolve, reject }));
+      return probeResult;
+    },
     openStore: async () => {
       calls.open++;
       if (openError) throw openError;
@@ -33,6 +41,9 @@ beforeEach(() => {
   probeResult = GOOD;
   openError = null;
   createdState = 'idle';
+  probeError = null;
+  holdProbe = false;
+  heldProbes.length = 0;
   vi.resetModules();
 });
 afterEach(() => void vi.unstubAllEnvs());
@@ -128,5 +139,54 @@ describe('openOnline', () => {
     const { openOnline, activation } = await gate();
     await expect(openOnline()).rejects.toThrow('database broke');
     expect(activation()).toEqual({ kind: 'offline-default', leaderGone: false });
+  });
+});
+
+// Finding "transport and gate / general", important: if an await of start() that has no guard rejects, the tab stayed in `activating` for good.
+// Oracle: spec docs/plans/2026-12-15-online-ui.spec.md, state "activating" (line 254: "`activation().kind === 'activating'` shows the same" as "Connecting",
+// a state that ends); the gate's own rule for the store and createOnline errors (an unexpected error: "the tab is offline again, the caller sees the error", gate.ts start()).
+// Contribution: covers the throw paths of the three unguarded awaits of `start()` (store import, `probeConsent()`, transport import).
+describe('an unexpected failure before the instance exists (activation never hangs in `activating`)', () => {
+  const OFFLINE = { kind: 'offline-default', leaderGone: false };
+  const URL = 'wss://signal.example.test/v2/ws';
+
+  it('probeConsent() that rejects: the error reaches the caller, the tab is offline again, and a second click starts a new run', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', URL);
+    probeError = new Error('Connection to Indexed Database server lost');
+    const { openOnline, activation } = await gate();
+    await expect(openOnline()).rejects.toThrow('Connection to Indexed Database server lost');
+    expect(activation(), 'after a rejected probeConsent() the tab must not stay activating').toEqual(OFFLINE);
+    probeError = null;
+    const r = await openOnline();
+    expect(calls.probe, 'the second click must run the probe again, not return the rejected promise of the first').toBe(2);
+    expect(r.kind).toBe('ready');
+  });
+
+  it('a ConsentRequiredError from probeConsent() keeps its meaning: consent-required, tab offline', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', URL);
+    const { ConsentRequiredError } = await import('./consent.ts');
+    probeError = new ConsentRequiredError();
+    const { openOnline, activation } = await gate();
+    expect(await openOnline()).toEqual({ kind: 'consent-required' });
+    expect(activation()).toEqual(OFFLINE);
+  });
+
+  it('a failure of a click that leaveOnline() withdrew does not reset the newer activation that followed it', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', URL);
+    holdProbe = true;
+    const { openOnline, leaveOnline, activation } = await gate();
+    const first = openOnline();
+    await vi.waitFor(() => expect(heldProbes.length).toBe(1)); // the first probe is in flight
+    leaveOnline(); // withdraws the first click
+    expect(activation()).toEqual(OFFLINE);
+    const second = openOnline(); // a newer click
+    await vi.waitFor(() => expect(heldProbes.length).toBe(2));
+    expect(activation()).toEqual({ kind: 'activating' });
+    heldProbes[0]!.reject(new Error('late failure of the withdrawn click'));
+    await first.catch(() => undefined);
+    expect(activation(), 'the failed first click must not set the second click offline').toEqual({ kind: 'activating' });
+    heldProbes[1]!.resolve(GOOD);
+    expect((await second).kind).toBe('ready');
+    expect(activation()).toEqual({ kind: 'online' });
   });
 });
