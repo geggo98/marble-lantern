@@ -873,13 +873,12 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       if (!e || e.ended) return;
       const rec = await load(e);
       const state = await machineState(e, rec === 'gone' || rec === 'invalid' ? null : rec);
-      const s = await execute(e, decide(state, { t: 'replace', yes: replace }), {});
+      await execute(e, decide(state, { t: 'replace', yes: replace }), {});
       if (replace && !e.ended) {
         e.needsReplace = false;
         emit();
         void drive(e, true);
       }
-      void s;
     },
     async cancel(id) {
       await requireConsent();
