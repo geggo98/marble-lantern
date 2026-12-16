@@ -20,6 +20,8 @@ export interface NetworkSession {
   store: ContactsStore;
   pairing: Pairing;
   games: OnlineGames | null;
+  /** The screens of the network tier (`network-entry.ts`): the local tier renders them only once a session exists. */
+  screens: typeof import('./network-entry.ts');
 }
 export type GoOnlineResult = Exclude<OpenOnlineResult, { kind: 'ready' }> | { kind: 'ready'; session: NetworkSession };
 
@@ -78,7 +80,7 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
     games?.shutdown();
     return null;
   }
-  const s: NetworkSession = { online, store, pairing, games };
+  const s: NetworkSession = { online, store, pairing, games, screens: net };
   current = s;
   notify();
   return s;

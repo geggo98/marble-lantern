@@ -146,6 +146,14 @@ describe('JoinPageView (states 5.7 to 5.9)', () => {
     expect(text(m.host)).toContain('Opening the invite …');
     expect(m.host.querySelector('input')).toBeNull();
   });
+  it('a way back shows only when the caller gives one (the paste flow inside the app)', async () => {
+    const onBack = vi.fn();
+    await join();
+    expect(m.host.querySelector('.ml-ol-back')).toBeNull();
+    await join({ onBack });
+    await click(m.host.querySelector('.ml-ol-back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
   it('German', async () => {
     i18n.setLanguage('de');
     await join();

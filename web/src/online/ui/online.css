@@ -377,3 +377,6 @@
 .ml-ol-msg--good { border-color: var(--ml-color-ok); background: var(--ml-color-ok-bg); }
 .ml-ol-menurow { display: grid; gap: var(--ml-space-2); }
 .ml-ol-menurow .ml-btn { justify-content: flex-start; }
+
+/* "Show me how" inside a line of text (state 4.9): a button that looks like the link of running text; links inside running text are exempt from the 44 px target (UI spec, "Accessibility", rule 6) */
+.ml-ol-linkbutton { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }

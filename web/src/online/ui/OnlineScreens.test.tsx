@@ -83,7 +83,7 @@ vi.mock('../contacts/store.ts', async (orig) => {
 });
 vi.mock('./network-entry.ts', () => {
   return {
-    createPairing: vi.fn(() => (net.pairingsCreated++, { start: vi.fn(async () => undefined), close: () => net.pairingCloses++, resetIdentity: vi.fn(async () => undefined) })),
+    createPairing: vi.fn(() => (net.pairingsCreated++, { start: vi.fn(async () => undefined), close: () => net.pairingCloses++, resetIdentity: vi.fn(async () => undefined), list: () => [], subscribe: () => () => undefined, watch: () => () => undefined })),
     createOnlineGames: vi.fn(),
   };
 });

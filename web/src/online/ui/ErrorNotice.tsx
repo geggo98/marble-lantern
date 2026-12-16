@@ -6,19 +6,22 @@ import { useOnlineT } from '../i18n/index';
 import type { OnlineKey } from '../i18n/index';
 import { Ico } from './icons';
 
-const TEXT: Record<'delete-blocked' | 'identity-damaged' | 'too-new', OnlineKey> = {
+const TEXT: Record<'delete-blocked' | 'identity-damaged' | 'too-new' | 'contact-limit', OnlineKey> = {
   'delete-blocked': 'online.error.delete_blocked',
   'identity-damaged': 'online.error.identity_damaged',
   'too-new': 'online.error.too_new',
+  'contact-limit': 'online.error.contact_limit',
 };
 
-export function ErrorNotice(props: { kind: keyof typeof TEXT; onReset?: () => void; onReload?: () => void }): React.JSX.Element {
-  const { t } = useOnlineT();
+/** `count`: the number that the notices of the contacts name (the limit of 96; the damaged contacts). */
+export function ErrorNotice(props: { kind: keyof typeof TEXT | 'skipped-contacts'; count?: number; onReset?: () => void; onReload?: () => void }): React.JSX.Element {
+  const { t, tn } = useOnlineT();
+  const body = props.kind === 'skipped-contacts' ? tn('online.error.skipped_contacts', props.count ?? 0) : t(TEXT[props.kind], { n: props.count ?? 0 });
   return (
-    <div className={props.kind === 'identity-damaged' ? 'ml-ol-msg ml-ol-msg--bad' : 'ml-ol-msg'}>
-      <Ico name={props.kind === 'delete-blocked' ? 'wait' : props.kind === 'identity-damaged' ? 'alert' : 'info'} />
+    <div className={props.kind === 'identity-damaged' || props.kind === 'contact-limit' ? 'ml-ol-msg ml-ol-msg--bad' : 'ml-ol-msg'}>
+      <Ico name={props.kind === 'delete-blocked' ? 'wait' : props.kind === 'identity-damaged' || props.kind === 'skipped-contacts' || props.kind === 'contact-limit' ? 'alert' : 'info'} />
       <div className="ml-ol-msg__body">
-        <p>{t(TEXT[props.kind])}</p>
+        <p>{body}</p>
         {props.kind === 'identity-damaged' && props.onReset && (
           <div className="ml-ol-stack">
             <button type="button" className="ml-btn ml-btn--primary" onClick={props.onReset}>

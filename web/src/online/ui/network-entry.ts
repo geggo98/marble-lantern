@@ -6,3 +6,7 @@ export { createPairing } from '../contacts/pairing-runner.ts';
 export type { Pairing } from '../contacts/pairing-runner.ts';
 export { createOnlineGames } from '../game/index.ts';
 export type { OnlineGames, OnlineGamesDeps } from '../game/index.ts';
+// The screens of flows 5 and 6 that need the invite code of the contacts module (the share text, the paste field), which belongs to the network tier (UI spec, tier table): the local tier reaches them
+// only through `session().screens`.
+export { PairingScreen } from './PairingScreen';
+export { PasteInvite } from './PasteInvite';

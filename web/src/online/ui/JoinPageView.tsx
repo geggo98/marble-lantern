@@ -7,6 +7,7 @@
  * Limits: the name field keeps its own text, starting from `name`, and reports each change, so that the container has it when the strip's "Go online" is the next tap (state 5.8).
  */
 import { useState } from 'react';
+import { hrefOf } from '../../online-shell/routes';
 import { useOnlineT } from '../i18n/index';
 import { Field } from './Field';
 import { Ico } from './icons';
@@ -25,6 +26,8 @@ export interface JoinPageViewProps {
   /** ADR 0006 C4: the page names the address that it must come from; only in a browser tab. */
   originCheck: boolean;
   onOpenGame: () => void;
+  /** The paste flow inside the app has a way back to the lobby; the join page has none. */
+  onBack?: () => void;
 }
 
 export function JoinPageView(props: JoinPageViewProps): React.JSX.Element {
@@ -37,6 +40,19 @@ export function JoinPageView(props: JoinPageViewProps): React.JSX.Element {
   };
   const frame = (body: React.ReactNode): React.JSX.Element => (
     <main className="ml-ol-page">
+      {props.onBack && (
+        <a
+          className="ml-ol-back"
+          href={hrefOf('lobby')}
+          onClick={(e) => {
+            e.preventDefault();
+            props.onBack?.();
+          }}
+        >
+          <Ico name="back" />
+          {t('online.lobby.title')}
+        </a>
+      )}
       <div className="ml-ol-cols ml-ol-cols--narrow">
         <div className="ml-ol-col">{body}</div>
       </div>

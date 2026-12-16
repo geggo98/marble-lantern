@@ -10,7 +10,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { OnlineRoute } from '../../online-shell/routes';
 import { activation, onActivation } from '../gate.ts';
-import { deleteAllOnlineData, optIn, optOut, probeConsent, readContacts, StoreUnavailableError } from '../contacts/store.ts';
+import { deleteAllOnlineData, optIn, optOut, probeConsent, readContacts, readSavedGames, StoreUnavailableError } from '../contacts/store.ts';
+import { MAX_ACTIVE_PAIRINGS_AND_CONTACTS } from '../contract.ts';
+import type { PairingView } from '../contacts/pairing-runner.ts';
+import { b64url } from '../contacts/records.ts';
+import type { ParsedInvite } from '../crypto/index.ts';
 import { storageRisk } from '../contacts/storage-risk.ts';
 import type { ContactRecord } from '../contract.ts';
 import type { OnlineState } from '../gate.ts';
@@ -18,6 +22,13 @@ import { useOnlineT } from '../i18n/index';
 import { Announcer } from './Announcer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectionStrip } from './ConnectionStrip';
+import { ContactPage } from './ContactPage';
+import { DeleteContactDialog } from './DeleteContactDialog';
+import { InviteName } from './InviteName';
+import { IosHintLine } from './IosHintLine';
+import { JoinPageView } from './JoinPageView';
+import { presenceKindOf } from './presence-kind';
+import type { PresenceMode } from './presence-kind';
 import { ConsentChangeSheet } from './ConsentChangeSheet';
 import { ConsentSheet } from './ConsentSheet';
 import { consentStatusOf } from './consent-status';
@@ -28,15 +39,25 @@ import { IosStorageWarning } from './IosStorageWarning';
 import { iosWarningDue, markIosWarningShown } from './ios';
 import { goOffline, goOnline, onSession, session } from './load-network';
 import { Lobby } from './Lobby';
+import type { AddingRow } from './Lobby';
 import { OnlineOffPage } from './OnlineOffPage';
 import { OnlinePrivacyPage } from './OnlinePrivacyPage';
 import { PrivacyNoticePage } from './PrivacyNoticePage';
-import { writeSettings } from './settings-write';
+import { withStore, writeSettings } from './settings-write';
 import { WithdrawSheet } from './WithdrawSheet';
 import './online.css';
 
 type Meta = Awaited<ReturnType<typeof probeConsent>>;
-type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset';
+type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset' | 'paste' | 'delete-contact';
+/** The screens of the contacts that replace the page of the route; which contact or pairing is open is memory only (no address names it). */
+type FlowView =
+  | null
+  | { kind: 'contact'; id: string }
+  | { kind: 'invite-name' }
+  | { kind: 'limit' }
+  | { kind: 'pairing'; id: string }
+  | { kind: 'join'; invite: ParsedInvite; name: string };
+const DAY_MS = 86_400_000;
 type Problem = null | 'delete-blocked' | 'too-new' | 'identity-damaged';
 
 /**
@@ -78,6 +99,12 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [state, setState] = useState<OnlineState | null>(null);
   const [contacts, setContacts] = useState<ContactRecord[] | null>(null);
   const [risk, setRisk] = useState(false);
+  const [view, setView] = useState<FlowView>(null);
+  const [skipped, setSkipped] = useState(0);
+  const [pairings, setPairings] = useState<PairingView[]>([]);
+  const [contactsTick, setContactsTick] = useState(0);
+  const [deleting, setDeleting] = useState<{ id: string; games: number; running: boolean } | null>(null);
+  const [oldName, setOldName] = useState<string | null>(null);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
 
@@ -152,15 +179,67 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       alive = false;
       off?.();
     };
-  }, [sess, status]);
+  }, [sess, status, contactsTick]);
   useEffect(() => {
     void storageRisk().then((r) => live.current && setRisk(r === 'ios-safari-tab'));
   }, []);
   // The identity of an activated tab: a damaged one is shown with its way out (state 10.7).
   useEffect(() => {
     if (!sess) return;
-    void sess.store.health().then((h) => live.current && h.state === 'identity-damaged' && setProblem('identity-damaged'));
+    void sess.store.health().then((h) => {
+      if (!live.current) return;
+      if (h.state === 'identity-damaged') setProblem('identity-damaged');
+      setSkipped(h.skippedContacts);
+    });
+  }, [sess, contactsTick]);
+  useEffect(() => {
+    if (!sess) setSkipped(0);
   }, [sess]);
+  // The pairings of the runner: the lobby lists them, and the screen of one watches it while it is visible (the runner reads its mailbox only then).
+  useEffect(() => {
+    if (!sess) {
+      setPairings([]);
+      return undefined;
+    }
+    setPairings(sess.pairing.list());
+    return sess.pairing.subscribe(setPairings);
+  }, [sess]);
+  const pairingId = view?.kind === 'pairing' ? view.id : null;
+  useEffect(() => {
+    if (!sess || pairingId === null) return undefined;
+    return sess.pairing.watch(pairingId);
+  }, [sess, pairingId]);
+  // A page of the route replaces the screen of a contact or pairing; a tab that went offline loses the screens that need the runner.
+  useEffect(() => setView(null), [route]);
+  useEffect(() => setView((v) => (!sess && v && v.kind !== 'contact' ? null : v)), [sess]);
+  // The new screen takes the focus on its heading (the control that opened the old one is gone).
+  const viewKey = view === null ? '' : `${view.kind}:${'id' in view ? view.id : ''}`;
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) {
+      firstView.current = false;
+      return;
+    }
+    stableHeading()?.focus();
+  }, [viewKey]);
+  const shown = view?.kind === 'pairing' ? pairings.find((p) => p.id === view.id) : undefined;
+  // The contact that a pairing would replace: the stored comparison names the fingerprint of the other device.
+  useEffect(() => {
+    setOldName(null);
+    if (!sess || !shown?.needsReplaceDecision) return undefined;
+    let alive = true;
+    void (async () => {
+      const p = await sess.store.pairing(shown.id);
+      const rec = p?.record;
+      if (!rec || rec.kind !== 'comparing') return;
+      const id = b64url(rec.comparison.fpPeer);
+      const c = (await sess.store.contacts()).find((k) => k.id === id);
+      if (alive && c) setOldName(c.name);
+    })().catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [sess, shown?.id, shown?.needsReplaceDecision]);
 
   /** S1: the player opens an online feature or turns the switch on: the iOS warning first (once), then layer 1, or W-CHANGE after a material change. */
   const openConsent = useCallback((s: ConsentStatus | null) => {
@@ -249,6 +328,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     openSheet(null);
     await session()?.pairing.resetIdentity();
     setProblem((p) => (p === 'identity-damaged' ? null : p));
+    setContactsTick((n) => n + 1); // the contacts are gone: the lobby and the links of "Online privacy" read the store again
+    setView(null);
     await load();
   };
   const onSwitch = (on: boolean): void => {
@@ -258,6 +339,47 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const onSetting = (patch: { hideIp?: boolean; lobbyOnly?: boolean }): void => {
     void writeSettings(patch, session()).then(load);
   };
+  // ---- the contacts: every write starts in a click handler (UI spec, "Code splitting", rule 6); afterwards the page reads what the store holds
+  const afterWrite = async (): Promise<void> => {
+    setContactsTick((n) => n + 1);
+    await load();
+  };
+  const writeContact = async (fn: Parameters<typeof withStore>[1]): Promise<void> => {
+    try {
+      await withStore(session(), fn);
+    } catch {
+      // a refused write (consent gone, a closed store): the page shows what is stored
+    }
+    await afterWrite();
+  };
+  const askDelete = async (id: string): Promise<void> => {
+    const saved = (await readSavedGames().catch(() => null)) ?? [];
+    const game = session()?.games?.view().game ?? null;
+    const running = game !== null && game.phase !== 'over' && (game.contactId === id || (game.links?.some((l) => l.contactId === id) ?? false));
+    setDeleting({ id, games: saved.filter((g) => g.contactIds.includes(id)).length, running });
+    openSheet('delete-contact');
+  };
+  const confirmDelete = async (games: 'keep' | 'delete'): Promise<void> => {
+    const d = deleting;
+    openSheet(null);
+    if (!d) return;
+    if (d.running) {
+      try {
+        await session()?.games?.leave(); // a game that runs with this contact ends first; the other player sees that the player left
+      } catch {
+        // a game that cannot leave is gone with its connection
+      }
+    }
+    setDeleting(null);
+    await writeContact((store) => store.deleteContact(d.id, { games }));
+    setView(null);
+  };
+  const toPairing = (r: PairingView | 'contact-limit'): void => {
+    if (r === 'contact-limit') return setView({ kind: 'limit' });
+    if (sess) setPairings(sess.pairing.list());
+    setView({ kind: 'pairing', id: r.id });
+  };
+  const standalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
   const strip = (compact = false): React.JSX.Element => (
     <ConnectionStrip
       activation={act}
@@ -276,9 +398,89 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const notice = problem ? <ErrorNotice kind={problem} {...(problem === 'identity-damaged' ? { onReset: () => openSheet('reset') } : {})} {...(problem === 'too-new' ? { onReload: () => window.location.reload() } : {})} /> : undefined;
   const presenceMode = act.kind !== 'online' ? (act.kind === 'activating' ? 'not-connected' : 'offline') : connection?.kind === 'online' || connection?.kind === 'follower' ? 'live' : 'not-connected';
 
+  const contactOf = view?.kind === 'contact' ? contacts?.find((c) => c.id === view.id) : undefined;
+  const newest = (name: string) => (contacts ?? []).filter((c) => c.name === name).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const mode: PresenceMode = presenceMode;
+  const flowStatus = status === 'current' || status === 'change';
+
   let page: React.JSX.Element;
   if (status === null) {
     page = <main className="ml-ol-page" aria-busy="true" />;
+  } else if (flowStatus && contactOf) {
+    page = (
+      <ContactPage
+        contact={{ id: contactOf.id, name: contactOf.name, createdAt: contactOf.createdAt, hidePresence: contactOf.hidePresence, ipChoice: contactOf.ipChoice }}
+        presenceKind={presenceKindOf(contactOf, mode, state?.contacts ?? {})}
+        globalHideIp={meta?.settings?.hideIp ?? false}
+        {...(route === 'privacy' ? { backLabel: t('online.privacy.title') } : {})}
+        notice={notice}
+        onBack={() => setView(null)}
+        onRename={(name) => void writeContact((store) => store.renameContact(contactOf.id, name))}
+        onSetIpHidden={(hidden) => void writeContact((store) => store.setContactSettings(contactOf.id, { ipChoice: hidden ? 'hidden' : 'direct' }))}
+        onSetHidePresence={(hide) => void writeContact((store) => store.setContactSettings(contactOf.id, { hidePresence: hide }))}
+        onDelete={() => void askDelete(contactOf.id)}
+      />
+    );
+  } else if (flowStatus && sess && view?.kind === 'invite-name') {
+    page = (
+      <InviteName
+        strip={strip(true)}
+        notice={notice}
+        onBack={() => setView(null)}
+        onCreate={(name) => void sess.pairing.createInvite(name).then(toPairing)}
+      />
+    );
+  } else if (flowStatus && view?.kind === 'limit') {
+    page = (
+      <main className="ml-ol-page">
+        <h1 className="ml-ol-page__title">{t('online.invite.title')}</h1>
+        <div className="ml-ol-cols ml-ol-cols--narrow">
+          <div className="ml-ol-col">
+            <ErrorNotice kind="contact-limit" count={MAX_ACTIVE_PAIRINGS_AND_CONTACTS} />
+            <div className="ml-ol-stack">
+              <button type="button" className="ml-btn" onClick={() => setView(null)}>
+                <span>{t('online.pair.back')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  } else if (flowStatus && sess && view?.kind === 'join') {
+    page = (
+      <JoinPageView
+        stage="name"
+        name={view.name}
+        onName={() => undefined}
+        strip={null}
+        originCheck={false}
+        onBack={() => setView(null)}
+        onOpenGame={() => setView(null)}
+        onContinue={(name) => void sess.pairing.answerInvite(view.invite, name).then(toPairing)}
+      />
+    );
+  } else if (flowStatus && sess && shown) {
+    page = (
+      <sess.screens.PairingScreen
+        view={shown}
+        strip={strip(true)}
+        disconnected={connection !== null && connection.kind !== 'online' && connection.kind !== 'follower'}
+        host={window.location.host}
+        standalone={standalone}
+        oldName={oldName}
+        presenceKind={(() => {
+          const c = newest(shown.name);
+          return c ? presenceKindOf(c, mode, state?.contacts ?? {}) : 'unknown';
+        })()}
+        onBack={() => setView(null)}
+        onCancel={() => void sess.pairing.cancel(shown.id).then(() => setView(null))}
+        onEnter={(typed) => sess.pairing.enterCode(shown.id, typed)}
+        onDecideReplace={(replace) => void sess.pairing.decideReplace(shown.id, replace)}
+        onNewInvite={() => setView({ kind: 'invite-name' })}
+        onAnnounce={setAnnounce}
+        onOpenGame={() => setView(null)}
+      />
+    );
   } else if (route === 'privacy') {
     const mode = status === 'none' ? 'nothing' : status === 'off' ? 'off' : status === 'change' ? 'paused' : 'on';
     page = (
@@ -296,6 +498,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         onReview={() => openSheet('change')}
         onDeleteAll={() => openSheet('delete')}
         onReset={() => openSheet('reset')}
+        contacts={(contacts ?? []).map((c) => ({ id: c.id, name: c.name }))}
+        onOpenContact={(id) => setView({ kind: 'contact', id })}
       />
     );
   } else if (status === 'none' || status === 'off') {
@@ -308,7 +512,24 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         presenceMode={presenceMode}
         presence={state?.contacts ?? {}}
         follower={connection?.kind === 'follower'}
-        notice={notice}
+        notice={
+          <>
+            {notice}
+            {skipped > 0 && <ErrorNotice kind="skipped-contacts" count={skipped} />}
+          </>
+        }
+        onOpenContact={(id) => setView({ kind: 'contact', id })}
+        adding={pairings.flatMap((p): AddingRow[] =>
+          p.phase === 'preparing' || p.phase === 'invite-open'
+            ? [{ id: p.id, name: p.name, kind: 'invite' as const, until: p.deadline - DAY_MS }] // the invite lives 24 hours; the pairing deadline follows a day after it
+            : p.phase === 'answered' || p.phase === 'comparing' || p.phase === 'waiting'
+              ? [{ id: p.id, name: p.name, kind: 'compare' as const, until: p.deadline }]
+              : [],
+        )}
+        onOpenPairing={(id) => setView({ kind: 'pairing', id })}
+        invite={sess ? { onInvite: () => setView({ kind: 'invite-name' }), onPaste: () => openSheet('paste') } : null}
+        lobbyOnly={status === 'current' ? { checked: lobbyOnly, onChange: (v) => onSetting({ lobbyOnly: v }) } : null}
+        {...(risk ? { sideTop: <IosHintLine /> } : {})}
       />
     );
   }
@@ -328,6 +549,26 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           confirm={t('online.privacy.delete_all.confirm')}
           cancel={t('online.common.cancel')}
           onConfirm={() => void deleteAll()}
+          onCancel={() => openSheet(null)}
+        />
+      )}
+      {sheet === 'paste' && sess && (
+        <sess.screens.PasteInvite
+          onOpen={(invite) => {
+            openSheet(null);
+            setView({ kind: 'join', invite, name: '' });
+          }}
+          onCancel={() => openSheet(null)}
+        />
+      )}
+      {sheet === 'delete-contact' && deleting && (
+        <DeleteContactDialog
+          name={contacts?.find((c) => c.id === deleting.id)?.name ?? ''}
+          games={deleting.games}
+          runningGame={deleting.running}
+          onKeep={() => void confirmDelete('keep')}
+          onDeleteGames={() => void confirmDelete('delete')}
+          onDelete={() => void confirmDelete('keep')}
           onCancel={() => openSheet(null)}
         />
       )}

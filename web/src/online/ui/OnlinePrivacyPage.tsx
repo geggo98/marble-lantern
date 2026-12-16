@@ -29,6 +29,9 @@ export interface PrivacyPageProps {
   /** "Reset online identity" needs an activated tab (gap G10). */
   canReset: boolean;
   notice?: React.ReactNode;
+  /** The contacts, linked while the mode is on (ADR 0007, "Controls": the links to the contact pages appear only then). */
+  contacts?: { id: string; name: string }[];
+  onOpenContact?: (id: string) => void;
   onSwitch: (on: boolean) => void;
   onSetting: (patch: { hideIp?: boolean; lobbyOnly?: boolean }) => void;
   onReview: () => void;
@@ -118,6 +121,27 @@ export function OnlinePrivacyPage(props: PrivacyPageProps): React.JSX.Element {
           )}
         </div>
         <div className="ml-ol-col">
+          {props.mode === 'on' && props.contacts && props.contacts.length > 0 && (
+            <section className="ml-ol-section">
+              <h2 className="ml-ol-section__title">{t('online.lobby.contacts_heading')}</h2>
+              <div className="ml-ol-rows">
+                {props.contacts.map((c) => (
+                  <a
+                    key={c.id}
+                    className="ml-ol-row ml-ol-row--link"
+                    href={hrefOf('lobby')}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      props.onOpenContact?.(c.id);
+                    }}
+                  >
+                    <span className="ml-ol-row__label">{c.name}</span>
+                    <Ico name="chevron" />
+                  </a>
+                ))}
+              </div>
+            </section>
+          )}
           {props.iosRisk && (
             <section className="ml-ol-section">
               <h2 className="ml-ol-section__title">{t('online.privacy.storage_heading')}</h2>
