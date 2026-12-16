@@ -111,6 +111,8 @@ export interface OnlineGamesDeps {
   estimate?: (() => Promise<{ usage?: number; quota?: number }>) | null;
   /** The sources of random values; the default is the crypto module's (see `ids.ts`). */
   ids?: Ids;
+  /** The screens can show a game of three people (the co-guest, its IP choice, `blocked`). Default `false`: such a CHALLENGE is declined `unsupported` (see `RunnerDeps.threePeople`). */
+  threePeople?: boolean;
 }
 
 const realClock: Clock = {
@@ -138,7 +140,7 @@ export async function sweepSavedGames(store: Pick<RunnerStore, 'sweepGames'>, de
 }
 
 export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGames> {
-  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, checkPosition: deps.checkPosition, chooseMove: deps.chooseMove, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds, estimate: deps.estimate === undefined ? browserEstimate() : deps.estimate });
+  const runner = new Runner({ online: deps.online, store: deps.store, controller: deps.controller, ensureVariant: deps.ensureVariant, checkPosition: deps.checkPosition, chooseMove: deps.chooseMove, clock: deps.clock ?? realClock, ids: deps.ids ?? defaultIds, estimate: deps.estimate === undefined ? browserEstimate() : deps.estimate, threePeople: deps.threePeople ?? false });
   await runner.start();
   return {
     view: () => runner.view(),

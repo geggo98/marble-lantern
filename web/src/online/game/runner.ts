@@ -59,6 +59,11 @@ export interface RunnerDeps {
   ids: Ids;
   /** `navigator.storage.estimate` where the browser has it, else null (retention under storage pressure). */
   estimate: (() => Promise<{ usage?: number; quota?: number }>) | null;
+  /**
+   * The screens of this build can show a game of three people: the co-guest, the IP choice for the co-guest and a prompt that is `blocked` (ADR 0007, "The IP address in a game of
+   * three people", step 2). When `false`, a CHALLENGE that names a co-guest is declined `unsupported` and never listed, so no guest can accept a game it cannot see.
+   */
+  threePeople: boolean;
 }
 
 type Phase = 'challenging' | 'starting' | 'syncing' | 'playing' | 'waiting' | 'over';
@@ -359,9 +364,12 @@ export class Runner {
     if (probe === 'offline') return 'offline';
     if (this.#dead || this.#busy() || this.#outgoing()) return 'busy';
     await this.#endSuspendedGames();
+    const label = await this.#labelOf(contactId);
+    // the awaits since the checks above may have let another operation load a game or send a challenge (spec, "Invitation", rule 2: one loaded game): check again, right before the game is loaded
+    if (this.#dead || this.#busy() || this.#outgoing()) return 'busy';
     const now = this.#d.clock.now();
     const gameId = this.#d.ids.newGameId();
-    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, seating, 'challenging', start, await this.#labelOf(contactId));
+    const g = this.#newLoaded(contactId, gameId, 'host', offer.variant, seating, 'challenging', start, label);
     g.sentAt = now; // provisional, until the service has handed the CHALLENGE over
     this.#mesh = null;
     this.#game = g;
@@ -410,6 +418,7 @@ export class Runner {
     if (probes.includes('offline')) return 'offline';
     if (this.#dead || this.#busy() || this.#outgoing()) return 'busy';
     await this.#endSuspendedGames();
+    if (this.#dead || this.#busy() || this.#outgoing()) return 'busy'; // rule 2 again: another operation may have loaded a game during the await
     const mesh = new MeshGame(
       this.#meshEnv,
       { gameId: this.#d.ids.newGameId(), variant: offer.variant, role: 'host', hostSeat: plan.hostSeat, localSeat: plan.hostSeat, peers: guests.map((g) => ({ seat: g.seat, contactId: g.contactId, label: g.contact!.name })), start },
@@ -475,15 +484,35 @@ export class Runner {
     }
     this.#requireActive();
     await this.#endSuspendedGames();
-    const own = this.#game;
-    if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
-    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.seating, 'starting', inc.start, await this.#labelOf(contactId));
+    const label = await this.#labelOf(contactId);
+    for (let slot = this.#slot(); slot !== 'free'; slot = this.#slot()) {
+      if (slot === 'busy') {
+        await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'busy' });
+        return;
+      }
+      await this.#endGame(slot, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
+    }
+    const g = this.#newLoaded(contactId, inc.gameId, 'guest', inc.variant, inc.seating, 'starting', inc.start, label);
     this.#mesh = null;
     this.#game = g;
     g.releaseNeed = this.#d.online.need('game');
     this.#timer(g, 'start', START_WINDOW_MS, () => this.#startFailed(g));
     this.#emit();
     await this.#sendSignal(contactId, { type: 'accept', gameId: inc.gameId });
+  }
+
+  /**
+   * The last step before a guest loads its game, after its last await: no other operation may have loaded a game since the first check (spec, "Invitation", rule 2: one loaded game),
+   * and an outgoing challenge of this side is withdrawn first (rule 7). Synchronous, so that nothing can load a game between the answer of `'free'` and the caller's assignment:
+   * `'busy'` when a game is loaded (the caller answers DECLINE busy); the own challenging game, which the caller ends with `await` and asks again; else `'free'` (an outgoing
+   * challenge of three people is withdrawn at once).
+   */
+  #slot(): 'busy' | 'free' | Loaded {
+    if (this.#busy()) return 'busy';
+    const own = this.#game;
+    if (own && own.phase === 'challenging') return own;
+    if (this.#mesh?.phase === 'challenging') this.#mesh.cancelChallenge();
+    return 'free';
   }
 
   /** The guest's player accepted a game of three people: the game starts its two links; the host's START and the lead guest's follow (spec, "The mesh"). */
@@ -498,10 +527,14 @@ export class Runner {
     }
     this.#requireActive();
     await this.#endSuspendedGames();
-    if (this.#mesh?.phase === 'challenging') this.#mesh.cancelChallenge();
-    const own = this.#game;
-    if (own && own.phase === 'challenging') await this.#endGame(own, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
     const label = await this.#labelOf(contactId);
+    for (let slot = this.#slot(); slot !== 'free'; slot = this.#slot()) {
+      if (slot === 'busy') {
+        await this.#sendSignal(contactId, { type: 'decline', gameId: inc.gameId, reason: 'busy' });
+        return;
+      }
+      await this.#endGame(slot, { reason: 'not-started', detail: 'cancelled', cancel: 'withdrawn', controller: null });
+    }
     const coLabel = inc.co!.name ?? '?';
     const g = new MeshGame(
       this.#meshEnv,
@@ -796,6 +829,7 @@ export class Runner {
     const variant = toVariant(rec.variant, rec.players);
     if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
     this.#requireActive();
+    if (this.#busy()) throw new Error('another game is loaded'); // another operation may have loaded a game during the await
     const gameBytes = base64urlDecodeBytes(rec.id);
     let stored: number[] | null = null;
     try {
@@ -852,6 +886,7 @@ export class Runner {
     const variant = toVariant(rec.variant, 3);
     if (!(await this.#d.ensureVariant(variant))) throw new Error('the engine cannot play this variant');
     this.#requireActive();
+    if (this.#busy()) throw new Error('another game is loaded'); // another operation may have loaded a game during the await
     let moves: number[];
     try {
       moves = decodeMoves(rec.moves, moveLimit(variant));
@@ -1228,6 +1263,11 @@ export class Runner {
     const now = this.#d.clock.now();
     const idText = base64urlEncode(c.gameId);
     if (this.#game?.idText === idText || this.#mesh?.idText === idText || (await this.#d.store.getGame(idText))) return; // a game of that ID exists: a replay
+    // this build cannot show a co-guest: the answer is the same for every co-guest, so it reveals nothing of this side's contacts (ADR 0006, "Who learns what")
+    if (c.third.kind === 'person' && !this.#d.threePeople) {
+      if (this.#rates.take(contactId, 'decline-unsupported', now)) await this.#sendSignal(contactId, { type: 'decline', gameId: c.gameId, reason: 'unsupported' });
+      return;
+    }
     // a game of three people: the co-guest is named by its fingerprint, which is neither this side's nor the host's (spec, "The CHALLENGE": the receiver drops the signal otherwise)
     let co: Incoming['co'] = null;
     let blocked: Incoming['blocked'] = null;

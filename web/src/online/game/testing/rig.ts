@@ -71,14 +71,14 @@ export interface Side {
 export const FP_A = Uint8Array.from({ length: 32 }, () => 1);
 export const FP_B = Uint8Array.from({ length: 32 }, () => 2);
 
-export async function makeSide(label: 'A' | 'B', online: FakeOnline, store: MemoryStore, clock: FakeClock, seed: number, controllerAndEngine?: { controller: GameController; engine: WorkerEngine }): Promise<Side> {
+export async function makeSide(label: 'A' | 'B', online: FakeOnline, store: MemoryStore, clock: FakeClock, seed: number, controllerAndEngine?: { controller: GameController; engine: WorkerEngine }, threePeople = true): Promise<Side> {
   const { controller, engine } = controllerAndEngine ?? (await makeController());
   const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
   const checkPosition = vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>(async () => 'playable');
   const ids = seqIds(seed);
   // the AI of a game that this side hosts: the first legal move of the position (the rules come from the engine, as for every other call)
   const chooseMove = vi.fn<(v: Variant, history: readonly number[], strength: number) => Promise<number>>(async (v, history) => (await engine.legalMoves(history, v))[0]!);
-  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null });
+  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null, threePeople });
   const side: Side = { label, online, store, controller, engine, games, ids, ensureVariant, checkPosition, chooseMove, peer: online.peerId, views: [] };
   games.subscribe((v) => side.views.push(v));
   return side;

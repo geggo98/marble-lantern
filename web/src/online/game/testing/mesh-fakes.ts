@@ -216,26 +216,28 @@ export interface MeshRig {
   a: MeshSide;
   b: MeshSide;
   c: MeshSide;
+  /** The capability that every side of the rig was made with. */
+  threePeople: boolean;
 }
 
 /** A P5 instance with its own controller and engine on a P4 instance and a store. */
-async function attachSide(name: Name, online: MeshOnline, store: MemoryStore, clock: FakeClock, seed: number): Promise<MeshSide> {
+async function attachSide(name: Name, online: MeshOnline, store: MemoryStore, clock: FakeClock, seed: number, threePeople = true): Promise<MeshSide> {
   const { controller, engine } = await makeController();
   const ensureVariant = vi.fn<(v: Variant) => Promise<boolean>>(async () => true);
   const checkPosition = vi.fn<(v: Variant, moves: readonly number[]) => Promise<'playable' | 'illegal' | 'finished'>>(async () => 'playable');
   const ids = seqIds(seed);
   const chooseMove = vi.fn<(v: Variant, history: readonly number[], strength: number) => Promise<number>>(async (v, history) => (await engine.legalMoves(history, v))[0]!);
-  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null });
+  const games = await createOnlineGames({ online: online as never, store: store as never, controller, ensureVariant, checkPosition, chooseMove, clock, ids, estimate: null, threePeople });
   const side: MeshSide = { name, online, store, controller, engine, games, ids, ensureVariant, checkPosition, views: [], id: (of) => ID[of] };
   games.subscribe((v) => side.views.push(v));
   return side;
 }
 
-async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: number, knows: Name[]): Promise<MeshSide> {
+async function makeMeshSide(name: Name, net: MeshNet, clock: FakeClock, seed: number, knows: Name[], threePeople: boolean): Promise<MeshSide> {
   const online = new MeshOnline(clock, name, net);
   net.nodes.set(name, online);
   const store = new MemoryStore(FP[name], [...knows.map((k) => ({ id: ID[k], fp: FP[k], name: `Contact ${k}` })), { id: ID.D, fp: FP.D, name: 'Contact D' }]);
-  return attachSide(name, online, store, clock, seed);
+  return attachSide(name, online, store, clock, seed, threePeople);
 }
 
 /**
@@ -247,19 +249,23 @@ export async function restartSide(r: MeshRig, name: Name, seed = 9): Promise<Mes
   const old = r[key];
   for (const l of [...r.net.links]) if ((l.from === name || l.to === name) && (l.initiator.isLive || l.responder.isLive)) l.drop();
   old.games.shutdown();
-  const fresh = await attachSide(name, old.online, old.store, r.clock, seed);
+  const fresh = await attachSide(name, old.online, old.store, r.clock, seed, r.threePeople);
   r[key] = fresh;
   return fresh;
 }
 
-/** Three sides that are contacts of each other, over one fake clock. */
-export async function makeMeshRig(): Promise<MeshRig> {
+/**
+ * Three sides that are contacts of each other, over one fake clock. `threePeople` is the runner capability of that name (on for every side by default, as the tests of the
+ * mesh need it; `false` makes every side decline an incoming game of three people as this build of the UI does).
+ */
+export async function makeMeshRig(opts: { threePeople?: boolean } = {}): Promise<MeshRig> {
+  const threePeople = opts.threePeople ?? true;
   const clock = new FakeClock();
   const net = new MeshNet();
-  const a = await makeMeshSide('A', net, clock, 1, ['B', 'C']);
-  const b = await makeMeshSide('B', net, clock, 2, ['A', 'C']);
-  const c = await makeMeshSide('C', net, clock, 3, ['A', 'B']);
-  return { clock, net, a, b, c };
+  const a = await makeMeshSide('A', net, clock, 1, ['B', 'C'], threePeople);
+  const b = await makeMeshSide('B', net, clock, 2, ['A', 'C'], threePeople);
+  const c = await makeMeshSide('C', net, clock, 3, ['A', 'B'], threePeople);
+  return { clock, net, a, b, c, threePeople };
 }
 
 /** The seats of a game of three people that `host` hosts at `hostSeat`, with `first` on the lower and `second` on the higher of the other two seats. */
