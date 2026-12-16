@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Activation, OpenOnlineResult } from '../gate.ts';
 
-const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], order: [] as string[] }));
+const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], order: [] as string[] }));
 let activationNow: Activation = { kind: 'offline-default', leaderGone: false };
 let activationListener: ((a: Activation) => void) | null = null;
 let openResult: Promise<OpenOnlineResult>;
@@ -38,11 +38,18 @@ const mockEntry = (): void => void vi.doMock('./network-entry.ts', () => {
       calls.games.push(g);
       return g;
     }),
+    // the bridge of the notice of an incoming challenge (state 7.10): started with the games, stopped with them
+    startNoticeBridge: vi.fn((d: { games: unknown; contacts: () => Promise<unknown> }) => {
+      calls.bridges.push(d);
+      calls.order.push('bridge.start');
+      return () => void calls.order.push('bridge.stop');
+    }),
   };
 });
 
 const online = { mailbox: { fake: 'mailbox' } } as never;
-const store = { fake: 'store' } as never;
+const contactsOfStore = vi.fn(async () => [{ id: 'g', name: 'Grandma' }]);
+const store = { fake: 'store', contacts: contactsOfStore } as never;
 const ready: OpenOnlineResult = { kind: 'ready', online, store };
 
 async function fresh() {
@@ -55,6 +62,7 @@ beforeEach(() => {
   calls.entryLoaded = 0;
   calls.pairings = [];
   calls.games = [];
+  calls.bridges = [];
   calls.order = [];
   activationNow = { kind: 'offline-default', leaderGone: false };
   activationListener = null;
@@ -143,6 +151,46 @@ describe('goOnline (criterion 85)', () => {
     activationNow = { kind: 'offline-default', leaderGone: false };
     activationListener?.(activationNow);
     expect(seen).toEqual([online, null]);
+  });
+});
+
+describe('the notice of an incoming challenge (state 7.10)', () => {
+  it('starts one bridge with the games instance and the contacts of the store, after the session exists, and none without a games instance', async () => {
+    const a = await fresh();
+    a.setGameHost(null);
+    await a.goOnline();
+    expect(calls.bridges).toHaveLength(0);
+    activationListener?.({ kind: 'offline-default', leaderGone: false });
+    const b = await fresh();
+    b.setGameHost(host);
+    await b.goOnline();
+    await b.goOnline(); // a second click: the same session, no second bridge
+    expect(calls.bridges).toHaveLength(1);
+    expect(calls.bridges[0]!.games).toBe(calls.games[0]);
+    await expect(calls.bridges[0]!.contacts()).resolves.toEqual([{ id: 'g', name: 'Grandma' }]);
+  });
+  it('stops the bridge before the games shut down when the tab returns to offline-default', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(host);
+    await goOnline();
+    calls.order = [];
+    activationNow = { kind: 'offline-default', leaderGone: false };
+    activationListener?.(activationNow);
+    expect(calls.order).toEqual(['bridge.stop', 'pairing.close', 'games.shutdown']);
+  });
+  it('an activation that ended while the games instance was created starts no bridge', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    vi.doMock('./network-entry.ts', () => ({
+      createPairing: vi.fn(() => ({ start: vi.fn(async () => undefined), close: vi.fn() })),
+      createOnlineGames: vi.fn(async () => {
+        activationNow = { kind: 'offline-default', leaderGone: false };
+        return { shutdown: vi.fn() };
+      }),
+      startNoticeBridge: vi.fn(() => void calls.order.push('bridge.start')),
+    }));
+    setGameHost(host);
+    await goOnline();
+    expect(calls.order).not.toContain('bridge.start');
   });
 });
 

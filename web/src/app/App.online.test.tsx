@@ -11,11 +11,15 @@ import { App } from './App';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { humanVsEngine } from '../game/setup';
+import { setIncomingNotice } from '../online-shell/incoming-store';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
-const loaded = vi.hoisted(() => ({ routes: [] as string[] }));
+const loaded = vi.hoisted(() => ({ routes: [] as string[], hosts: [] as unknown[] }));
 vi.mock('../online/ui/local-entry', () => {
-  return { OnlineScreens: ({ route }: { route: string }) => (loaded.routes.push(route), <div data-testid="online-screens" data-route={route} /> ) };
+  return {
+    OnlineScreens: ({ route }: { route: string }) => (loaded.routes.push(route), <div data-testid="online-screens" data-route={route} />),
+    setGameHost: (h: unknown) => void loaded.hosts.push(h),
+  };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,6 +46,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   loaded.routes = [];
+  loaded.hosts = [];
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -63,6 +68,12 @@ describe('an offline build (__ML_SIGNAL__ is false; criterion 11, DOM part)', ()
     await open('#/about');
     await vi.waitFor(() => expect(q('.ml-page')).not.toBeNull());
     expect(q('a[href="#/privacy-notice"]')).toBeNull();
+  });
+  it('has no place for the notice of an incoming challenge: a notice that something sets is not drawn', async () => {
+    await open('#/play');
+    await act(async () => setIncomingNotice(<p data-testid="the-notice">A challenge</p>));
+    expect(q('[data-testid="the-notice"]')).toBeNull();
+    await act(async () => setIncomingNotice(null));
   });
   it('treats #/online as an unknown address: the play screen, and the local tier never loads', async () => {
     await open('#/online');
@@ -105,6 +116,26 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     await vi.waitFor(() => expect(q('[data-testid="online-screens"]')?.getAttribute('data-route')).toBe(route));
     expect(loaded.routes.length).toBeGreaterThan(0);
     expect(q('.ml-play')).toBeNull();
+  });
+  // slice 3: the online game needs the controller and the engine hooks of the app; the app lends them when the local tier has loaded (UI spec, "Loading the tiers", item 2)
+  it('lends its game host to the online code once the local tier has loaded: the controller of the page and the three hooks of the engine; the play screen alone lends nothing', async () => {
+    await open('#/play');
+    expect(loaded.hosts).toEqual([]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open('#/online');
+    await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
+    const h = loaded.hosts.at(-1) as { controller: { state: unknown }; ensureVariant: unknown; checkPosition: unknown; chooseMove: unknown };
+    expect(h.controller.state).toBeDefined();
+    expect([typeof h.ensureVariant, typeof h.checkPosition, typeof h.chooseMove]).toEqual(['function', 'function', 'function']);
+  });
+  it('shows the notice of an incoming challenge over the play screen, and takes it away again (state 7.10, criterion 30)', async () => {
+    await open('#/play');
+    await act(async () => setIncomingNotice(<p data-testid="the-notice">A challenge</p>));
+    expect(q('[data-testid="the-notice"]')).not.toBeNull();
+    expect(q('.ml-play')).not.toBeNull(); // the page behind it stays
+    await act(async () => setIncomingNotice(null));
+    expect(q('[data-testid="the-notice"]')).toBeNull();
   });
   it('the About page links to layer 3 (criterion 56); an offline build does not', async () => {
     await open('#/about');

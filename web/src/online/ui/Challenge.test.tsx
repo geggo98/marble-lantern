@@ -10,9 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text, tick } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
-import { makeMove } from '../../engines/engine';
-import { applyMove, initialOwners } from '../../game/board-state';
 import type { OnlineVariant } from '../game/types.ts';
+import { startMoves } from './testing/start-moves';
 import { cellPoint } from '../../ui/board-model';
 import { ChallengeDialog } from './ChallengeDialog';
 import type { ChallengeDialogProps } from './ChallengeDialog';
@@ -57,22 +56,7 @@ const props = (extra: Partial<ChallengeDialogProps> = {}): ChallengeDialogProps 
 const challenge = (extra: Partial<ChallengeDialogProps> = {}) => m.render(<ChallengeDialog {...props(extra)} />);
 const radios = (): HTMLInputElement[] => [...dialog().querySelectorAll<HTMLInputElement>('input[type="radio"]')];
 const labelOf = (el: HTMLElement): string => text(dialog().querySelector(`label[for="${el.id}"]`) ?? el.closest('label'));
-/**
- * The moves of a start position as input data: each ply moves the first piece of the seat on turn to the first empty cell. The preview only replays moves (it never judges them: the engine
- * does that before a challenge goes out), so the test needs moves that the replay accepts, not legal ones.
- */
-function moves(n: number, variant: OnlineVariant = V4): number[] {
-  const v = { jump: variant.jump, players: 2 as const, rows: variant.rows, camps: variant.camps };
-  const owner = initialOwners(v);
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const from = owner.findIndex((o) => o === i % 2);
-    const to = owner.findIndex((o) => o === -1);
-    out.push(makeMove(from, to));
-    applyMove(owner, out[i]!);
-  }
-  return out;
-}
+const moves = startMoves;
 const NINE = moves(9);
 
 describe('the challenge screen of a new game (states 7.1 to 7.4; criteria 27 and 28)', () => {

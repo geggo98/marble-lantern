@@ -1,0 +1,299 @@
+/**
+ * The container of the challenge screens (network tier): it reads the view of the online game and shows the screen that the state calls for, and every answer of the player starts here, in a click
+ * handler, with the call that the spec names.
+ *
+ * Origin: UI spec, flow 7 and "Results of `challenge()`"; the game spec, "API for P6" and rules 5, 6 and 9; ADR 0007, rows S7, S8 and S19: "When the player sends or accepts the challenge, the app
+ * stores the choice for this contact: hidden if the box is ticked, direct if not. A player who leaves the challenge screen without sending or accepting stores nothing."
+ * Rationale: one container owns the pending state, the questions and the dismissed cards, so that each screen stays a picture of its state. The incoming dialog stands only while the lobby shows;
+ * on every other screen the notice of the eager shell stands (state 7.10), so a challenge never covers a code comparison.
+ * Limits: the screens of a loaded game (`syncing` on) belong to slice 4. An entry of `incoming` that leaves without an answer of this player reads as "ran out"; the view does not say whether the
+ * window ended or the challenger withdrew.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { loadChoice } from '../../app/start-choice';
+import type { OnlineGames } from '../game/index.ts';
+import type { GameView, OnlineGamesView, OnlineVariant } from '../game/types.ts';
+import { ChallengeDialog } from './ChallengeDialog';
+import type { ChallengeChoice, ChallengeError } from './ChallengeDialog';
+import type { IpMode } from './challenge-parts';
+import { ChallengeWaiting, NotStartedCard, RelayBusyDialog, StartingSteps, SuspendedConfirm } from './GameStates';
+import type { NotStartedDetail } from './GameStates';
+import { IncomingChallengeDialog, RanOutDialog } from './IncomingChallenge';
+
+export interface HostContact {
+  id: string;
+  name: string;
+  ipChoice: 'direct' | 'hidden' | null;
+}
+export interface ChallengeHostProps {
+  games: OnlineGames;
+  store: { setContactSettings(id: string, patch: { ipChoice: 'direct' | 'hidden' }): Promise<void> };
+  contacts: readonly HostContact[];
+  globalHideIp: boolean;
+  /** The contact that the player tapped "Challenge" for, or `null`. */
+  challengeTo: string | null;
+  onChallengeClosed: () => void;
+  /** Asks the page to open the challenge dialog of a contact (the "Challenge" button of the dialog that says a challenge ran out). */
+  onChallengeFor: (contactId: string) => void;
+  /** The start position of a challenge of a continued game (slice 5): empty for a new game. */
+  start?: readonly number[];
+  /** The rules of a new game; default: the stored choice of the start dialog. */
+  initialVariant?: OnlineVariant;
+  strip: React.ReactNode;
+  /** The incoming dialog stands only while the lobby shows; elsewhere the notice of the shell stands. */
+  showIncoming: boolean;
+  onAnnounce: (sentence: string) => void;
+  onChangeIp: (contactId: string, mode: IpMode) => void;
+  clock?: () => number;
+  timeZone?: string;
+}
+
+type Pending = { kind: 'challenge'; contactId: string; choice: ChallengeChoice } | { kind: 'accept'; contactId: string; hide: boolean };
+
+function useGames(games: OnlineGames): OnlineGamesView {
+  const [view, setView] = useState(() => games.view());
+  useEffect(() => {
+    setView(games.view());
+    return games.subscribe(setView);
+  }, [games]);
+  return view;
+}
+
+const ipModeOf = (c: HostContact | undefined, global: boolean): IpMode => (global ? 'global' : c?.ipChoice === 'direct' ? 'direct' : c?.ipChoice === 'hidden' ? 'hidden' : 'first');
+const endOf = (g: Extract<GameView, { phase: 'over' }>): NotStartedDetail => (g.detail && ['declined', 'busy', 'unsupported', 'no-answer', 'cancelled', 'opponent-cancelled', 'start-failed', 'crossed'].includes(g.detail) ? (g.detail as NotStartedDetail) : 'cancelled');
+
+export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | null {
+  const { games, store } = props;
+  const view = useGames(games);
+  const name = (id: string): string => props.contacts.find((c) => c.id === id)?.name ?? '';
+  const live = useRef(true);
+  useEffect(() => () => void (live.current = false), []);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const [error, setError] = useState<ChallengeError | null>(null);
+  const [offlineFor, setOfflineFor] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Pending | null>(null);
+  const [ranOut, setRanOut] = useState<string | null>(null);
+  const [showing, setShowing] = useState<string | null>(null); // the incoming entry (game ID) that the dialog has shown
+  const answered = useRef(new Set<string>());
+  const initialVariant = props.initialVariant ?? (() => {
+    const c = loadChoice();
+    return { jump: c.jump, rows: c.rows, camps: c.camps } satisfies OnlineVariant;
+  })();
+
+  const g = view.game;
+  const incoming = view.incoming[0];
+  // the dialog of a challenge that is on its way closes when the game shows `challenging` (state 7.29: whichever comes first)
+  useEffect(() => {
+    if (props.challengeTo !== null && g?.phase === 'challenging') {
+      setSending(false);
+      sendingRef.current = false;
+      props.onChallengeClosed();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the phase changes
+  }, [g?.phase, props.challengeTo]);
+  useEffect(() => {
+    if (props.challengeTo === null) setError(null);
+  }, [props.challengeTo]);
+  // an incoming challenge that the dialog showed and that left without an answer of this player: it ran out (state 7.19)
+  useEffect(() => {
+    if (incoming && props.showIncoming) setShowing(incoming.gameId);
+    else if (!incoming && showing !== null) {
+      if (!answered.current.has(showing) && !(g && g.phase !== 'over')) setRanOut(showing);
+      setShowing(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a change of the entry
+  }, [incoming?.gameId, props.showIncoming]);
+  const ranOutContact = useRef<string>('');
+  if (incoming) ranOutContact.current = incoming.contactId;
+
+  const startContext = view.suspended;
+  const toStorageChoice = (mode: IpMode, hide: boolean): 'direct' | 'hidden' | null => (mode === 'first' ? (hide ? 'hidden' : 'direct') : null);
+
+  const doChallenge = async (contactId: string, choice: ChallengeChoice): Promise<void> => {
+    const mode = ipModeOf(props.contacts.find((c) => c.id === contactId), props.globalHideIp);
+    const ip = toStorageChoice(mode, choice.hide);
+    try {
+      if (ip) await store.setContactSettings(contactId, { ipChoice: ip }); // sending stores the choice (ADR 0007, row S7)
+    } catch {
+      // a refused write (consent gone): the challenge still goes out or fails on its own
+    }
+    const seats = choice.hostSeat === 0 ? ([{ kind: 'me' }, { kind: 'contact', contactId }] as const) : ([{ kind: 'contact', contactId }, { kind: 'me' }] as const);
+    let r: Awaited<ReturnType<OnlineGames['challenge']>>;
+    try {
+      r = await games.challenge({ variant: choice.variant, seats, start: props.start ?? [] });
+    } catch {
+      r = 'not-connected';
+    }
+    if (!live.current) return;
+    sendingRef.current = false;
+    setSending(false);
+    if (r === 'sent') props.onChallengeClosed();
+    else if (r === 'offline') {
+      props.onChallengeClosed();
+      setOfflineFor(contactId);
+    } else if (r !== 'not-contacts') setError(r);
+  };
+  const send = (contactId: string, choice: ChallengeChoice): void => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setError(null);
+    if (startContext.length > 0) {
+      sendingRef.current = false;
+      setSending(false);
+      setConfirm({ kind: 'challenge', contactId, choice });
+      return;
+    }
+    void doChallenge(contactId, choice);
+  };
+  const doAccept = async (contactId: string, hide: boolean): Promise<void> => {
+    const mode = ipModeOf(props.contacts.find((c) => c.id === contactId), props.globalHideIp);
+    const ip = toStorageChoice(mode, hide);
+    try {
+      if (ip) await store.setContactSettings(contactId, { ipChoice: ip }); // accepting stores the choice (ADR 0007, row S7)
+    } catch {
+      // as above
+    }
+    await games.answer(contactId, true);
+  };
+  const accept = (contactId: string, gameId: string, hide: boolean): void => {
+    answered.current.add(gameId);
+    if (startContext.length > 0) {
+      setConfirm({ kind: 'accept', contactId, hide });
+      return;
+    }
+    void doAccept(contactId, hide);
+  };
+  const confirmEnd = async (p: Pending): Promise<void> => {
+    setConfirm(null);
+    for (const s of startContext) {
+      try {
+        await games.leave(s.gameId); // a stopped game ends as `left` before a new one starts (game spec, rule 6)
+      } catch {
+        // a game that cannot leave is gone with its connection
+      }
+    }
+    if (p.kind === 'challenge') {
+      sendingRef.current = true;
+      setSending(true);
+      await doChallenge(p.contactId, p.choice);
+    } else await doAccept(p.contactId, p.hide);
+  };
+
+  // ---- which screen
+  if (confirm) {
+    const other = view.suspended[0] ? name(view.suspended[0].contactId) : '';
+    return <SuspendedConfirm suspendedName={other} targetName={name(confirm.contactId)} action={confirm.kind} onConfirm={() => void confirmEnd(confirm)} onCancel={() => setConfirm(null)} />;
+  }
+  if (g && g.phase === 'challenging') {
+    return (
+      <ChallengeWaiting
+        name={name(g.contactId)}
+        strip={props.strip}
+        kind={g.kind}
+        startPly={g.startPly}
+        variant={g.variant}
+        answerBy={g.answerBy}
+        {...(props.clock ? { clock: props.clock } : {})}
+        onWithdraw={() => games.cancelChallenge()}
+        onAnnounce={props.onAnnounce}
+      />
+    );
+  }
+  if (g && g.phase === 'starting') {
+    if (g.relayBusy) {
+      return (
+        <RelayBusyDialog
+          line={g.relayBusy}
+          name={name(g.contactId)}
+          restartAt={g.relayRestartAt}
+          {...(props.clock ? { clock: props.clock } : {})}
+          {...(props.timeZone ? { timeZone: props.timeZone } : {})}
+          onTryLater={() => games.relayChoice('try-later')}
+          onDirectOnce={() => games.relayChoice('direct-once')}
+        />
+      );
+    }
+    return <StartingSteps name={name(g.contactId)} strip={props.strip} session={g.session} onCancel={() => void games.leave()} />;
+  }
+  const overCard = g && g.phase === 'over' && g.reason === 'not-started' && g.gameId !== dismissed ? g : null;
+  if (overCard && !(overCard.detail === 'crossed' && incoming)) {
+    return (
+      <NotStartedCard
+        name={name(overCard.contactId)}
+        strip={props.strip}
+        kind={overCard.kind}
+        startPly={overCard.startPly}
+        variant={overCard.variant}
+        detail={endOf(overCard)}
+        onClose={() => setDismissed(overCard.gameId)}
+        onAnnounce={props.onAnnounce}
+      />
+    );
+  }
+  if (props.challengeTo !== null) {
+    const c = props.contacts.find((x) => x.id === props.challengeTo);
+    if (c) {
+      return (
+        <ChallengeDialog
+          name={c.name}
+          strip={props.strip}
+          start={props.start ?? []}
+          initialVariant={initialVariant}
+          ipMode={ipModeOf(c, props.globalHideIp)}
+          pending={sending}
+          error={error}
+          onSend={(choice) => send(c.id, choice)}
+          onCancel={props.onChallengeClosed}
+          onChangeIp={() => props.onChangeIp(c.id, ipModeOf(c, props.globalHideIp))}
+          onAnnounce={props.onAnnounce}
+        />
+      );
+    }
+  }
+  if (incoming && props.showIncoming) {
+    const c = props.contacts.find((x) => x.id === incoming.contactId);
+    return (
+      <IncomingChallengeDialog
+        key={incoming.gameId}
+        name={c?.name ?? ''}
+        strip={props.strip}
+        kind={incoming.kind}
+        start={incoming.start}
+        variant={incoming.variant}
+        seat={incoming.seat}
+        answerBy={incoming.answerBy}
+        {...(props.clock ? { clock: props.clock } : {})}
+        ipMode={ipModeOf(c, props.globalHideIp)}
+        crossed={overCard?.detail === 'crossed'}
+        onAccept={({ hide }) => accept(incoming.contactId, incoming.gameId, hide)}
+        onDecline={() => {
+          answered.current.add(incoming.gameId);
+          void games.answer(incoming.contactId, false);
+        }}
+        onChangeIp={() => props.onChangeIp(incoming.contactId, ipModeOf(c, props.globalHideIp))}
+        onAnnounce={props.onAnnounce}
+      />
+    );
+  }
+  if (ranOut !== null) {
+    const id = ranOutContact.current;
+    return (
+      <RanOutDialog
+        name={name(id)}
+        strip={props.strip}
+        onChallenge={() => {
+          setRanOut(null);
+          props.onChallengeFor(id);
+        }}
+        onClose={() => setRanOut(null)}
+      />
+    );
+  }
+  if (offlineFor !== null) {
+    return <NotStartedCard name={name(offlineFor)} strip={props.strip} kind="new" startPly={0} variant={initialVariant} detail="offline" onClose={() => setOfflineFor(null)} onAnnounce={props.onAnnounce} />;
+  }
+  return null;
+}

@@ -36,7 +36,9 @@ const net = vi.hoisted(() => ({
   released: 0,
   pairingRecord: null as unknown,
   pairing: {} as Record<'resetIdentity' | 'createInvite' | 'answerInvite' | 'enterCode' | 'cancel' | 'decideReplace', ReturnType<typeof vi.fn>>,
-  gameView: { game: null } as { game: null | { phase: string; contactId: string } },
+  gameView: { game: null } as { game: null | { phase: string; contactId: string } } & Record<string, unknown>,
+  gameListeners: new Set<(v: unknown) => void>(),
+  gamesApi: {} as Record<'challenge' | 'answer' | 'cancelChallenge' | 'relayChoice', ReturnType<typeof vi.fn>>,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
@@ -83,7 +85,11 @@ vi.mock('./network-entry.ts', async (orig) => ({
     decideReplace: net.pairing.decideReplace,
   })),
   createOnlineGames: vi.fn(async () => ({
-    shutdown: vi.fn(), view: () => net.gameView, subscribe: () => () => undefined, leave: vi.fn(async () => void net.order.push('leave')),
+    shutdown: vi.fn(),
+    view: () => ({ incoming: [], suspended: [], ...net.gameView }),
+    subscribe: (l: (v: unknown) => void) => (net.gameListeners.add(l), () => void net.gameListeners.delete(l)),
+    leave: vi.fn(async () => void net.order.push('leave')),
+    challenge: net.gamesApi.challenge, answer: net.gamesApi.answer, cancelChallenge: net.gamesApi.cancelChallenge, relayChoice: net.gamesApi.relayChoice,
   })),
 }));
 
@@ -136,6 +142,11 @@ beforeEach(async () => {
   resetInviteCapabilitiesForTests();
   Object.assign(net, { connection: { kind: 'online' }, presence: {}, contacts: [GRANDMA, OFFICE], games: [], skipped: 0, writes: [], order: [], views: [], watches: 0, released: 0, pairingRecord: null, gameView: { game: null } });
   net.listeners.clear();
+  net.gameListeners.clear();
+  net.gamesApi.challenge = vi.fn(async () => (net.order.push('challenge'), 'sent'));
+  net.gamesApi.answer = vi.fn(async () => void net.order.push('answer'));
+  net.gamesApi.cancelChallenge = vi.fn();
+  net.gamesApi.relayChoice = vi.fn();
   net.pairing.resetIdentity = vi.fn(async () => undefined);
   // the runner lists a pairing as soon as it returns its view (`adopt` emits before `createInvite` resolves)
   net.pairing.createInvite = vi.fn(async () => ((net.views = [pview({ phase: 'preparing' })]), net.views[0]));
@@ -540,5 +551,107 @@ describe('one announcer per page, and alerts only where the spec lists them (cri
     await click([...m.host.querySelectorAll<HTMLElement>('a.ml-ol-item__name')].find((a) => text(a) === 'Sister')!);
     expect(alerts().length).toBe(1);
     expect(statuses()).toBe(1);
+  });
+});
+
+// ---- slice 3: the challenge in the lobby (UI spec, flow 7; criteria 28 and 30; states 4.1, 7.1, 7.9, 7.10)
+const emitGames = (v: Record<string, unknown>): Promise<void> =>
+  act(async () => {
+    Object.assign(net.gameView, v);
+    for (const l of [...net.gameListeners]) l({ incoming: [], suspended: [], ...net.gameView }); // as the view of the real instance: every field is there
+  });
+const challengeButtons = (): HTMLElement[] => [...m.host.querySelectorAll<HTMLElement>('.ml-ol-item__acts button')];
+const incomingEntry = () => ({
+  contactId: 'a', gameId: 'in-1', variant: { jump: 'adjacent', rows: 4, camps: 'closed' }, players: 2, hostSeat: 0, seat: 1, third: { kind: 'none' }, blocked: null, kind: 'new', start: [], arrivedAt: Date.now(), answerBy: Date.now() + 120_000,
+});
+
+describe('challenging a contact from the lobby (state 4.1: "Challenge" only for a contact that is online; state 7.1)', () => {
+  it('a contact that is online has a button whose name carries the contact; one that is offline has none; a tab without the games of the app has none', async () => {
+    net.presence = { a: 'online', b: 'offline' };
+    setGameHost({} as never);
+    await lobby();
+    await until(() => challengeButtons().length > 0, 'the challenge button');
+    expect(challengeButtons().map((b) => [text(b), b.getAttribute('aria-label')])).toEqual([['Challenge', 'Challenge Grandma']]);
+    expect(challengeButtons()[0]!.closest('li')!.textContent).toContain('Grandma');
+  });
+  it('without a game host (a page that lent none) the lobby has no "Challenge"', async () => {
+    net.presence = { a: 'online' };
+    await lobby();
+    await until(() => text(m.host).includes('Grandma'), 'the contacts');
+    expect(challengeButtons()).toHaveLength(0);
+  });
+  it('a second tab that is online through another tab has none either (design rule 2)', async () => {
+    net.connection = { kind: 'follower' };
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    await lobby();
+    await until(() => text(m.host).includes('Online through another tab'), 'the follower strip');
+    expect(challengeButtons()).toHaveLength(0);
+  });
+  it('the button opens the challenge dialog; "Send challenge" stores the IP choice first and then calls challenge() with the seats and the stored rules (criterion 28)', async () => {
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    await lobby();
+    await until(() => challengeButtons().length === 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    expect(text(dialog()!)).toContain('Your IP address in games with Grandma');
+    await click(button('Send challenge', dialog()!));
+    await until(() => net.gamesApi.challenge.mock.calls.length === 1, 'the call');
+    expect(net.order.filter((o) => o === 'setContactSettings' || o === 'challenge')).toEqual(['setContactSettings', 'challenge']);
+    expect(net.writes.find((w) => w[0] === 'setContactSettings')).toEqual(['setContactSettings', 'a', { ipChoice: 'direct' }]);
+    const offer = net.gamesApi.challenge.mock.calls[0]![0] as { seats: unknown[]; start: unknown[]; variant: Record<string, unknown> };
+    expect(offer.seats).toEqual([{ kind: 'me' }, { kind: 'contact', contactId: 'a' }]);
+    expect(offer.start).toEqual([]);
+    expect(offer.variant).toMatchObject({ jump: 'adjacent', camps: 'closed' });
+    await until(() => dialog() === null, 'the dialog closes after "sent"');
+  });
+  it('"Change" in the line of a stored choice opens the page of the contact', async () => {
+    net.contacts = [{ ...GRANDMA, ipChoice: 'hidden' }, OFFICE];
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    await lobby();
+    await until(() => challengeButtons().length === 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    expect(text(dialog()!)).toContain('Hidden: through a Cloudflare server');
+    await click(button('Change', dialog()!));
+    await until(() => text(m.host.querySelector('h1')) === 'Grandma', 'the contact page');
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe('a challenge that arrives (states 7.9 and 7.10; criterion 30)', () => {
+  it('while the lobby shows, it stands as the dialog; "Accept" answers the contact; the dialog goes with the entry', async () => {
+    setGameHost({} as never);
+    await lobby();
+    await until(() => nameLink('Grandma') !== undefined, 'the lobby');
+    await emitGames({ incoming: [incomingEntry()] });
+    await until(() => dialog() !== null, 'the dialog');
+    expect(text(dialog()!)).toContain('Grandma challenges you to a new game. Grandma begins.');
+    await click(button('Accept', dialog()!));
+    await until(() => net.gamesApi.answer.mock.calls.length === 1, 'the answer');
+    expect(net.gamesApi.answer).toHaveBeenCalledWith('a', true);
+  });
+  it('while another page shows ("Online privacy") the dialog does not stand: the notice of the shell stands there', async () => {
+    setGameHost({} as never);
+    await m.render(<OnlineScreens route="privacy" />);
+    await until(() => button('Go online', m.host) !== null, 'the privacy page');
+    await click(button('Go online', m.host));
+    await until(() => text(m.host).includes('You are online'), 'online');
+    await emitGames({ incoming: [incomingEntry()] });
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(dialog()).toBeNull();
+  });
+  it('a request of the notice ("Show") takes a page that is not the lobby back to the lobby, where the dialog stands', async () => {
+    setGameHost({} as never);
+    await lobby();
+    await until(() => nameLink('Grandma') !== undefined, 'the lobby');
+    await click(nameLink('Grandma'));
+    await until(() => text(m.host.querySelector('h1')) === 'Grandma', 'the contact page');
+    await emitGames({ incoming: [incomingEntry()] });
+    expect(dialog()).toBeNull(); // the contact page is no lobby: no dialog over it
+    const { requestLobby } = await import('../../online-shell/incoming-store');
+    await act(async () => requestLobby());
+    await until(() => dialog() !== null, 'the dialog in the lobby');
+    expect(text(m.host.querySelector('h1'))).not.toBe('Grandma');
   });
 });

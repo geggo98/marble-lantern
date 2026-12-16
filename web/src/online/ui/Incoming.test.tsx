@@ -4,12 +4,11 @@
 // says "Accept", in German "Annehmen" (R2); the seconds count from the arrival (R3)); ADR 0007 W-CHALLENGE; the gallery (`incoming()`, `incoming_expired()`, `incoming_on_play()`) for the layout.
 // The seat that moves at a ply is the game spec's rule: seat 0 at an even ply. Expected texts are typed from those sources.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeMove } from '../../engines/engine';
-import { applyMove, initialOwners } from '../../game/board-state';
 import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text, tick } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import type { OnlineVariant } from '../game/types.ts';
+import { startMoves } from './testing/start-moves';
 import { IncomingChallengeDialog, IncomingChallengeNotice, RanOutDialog } from './IncomingChallenge';
 import type { IncomingChallengeNoticeProps } from './IncomingChallenge';
 
@@ -35,15 +34,7 @@ const dialog = (): HTMLElement => document.querySelector<HTMLElement>('[role="di
 const facts = (dl: Element | null): string => [...(dl?.querySelectorAll('div') ?? [])].map((d) => `${text(d.querySelector('dt'))} ${text(d.querySelector('dd'))}`).join(' | ');
 const title = (): string => text(document.getElementById(dialog().getAttribute('aria-labelledby')!));
 const button = (name: string | RegExp): HTMLButtonElement => byText(dialog(), 'button', name) as HTMLButtonElement;
-function moves(n: number, variant: OnlineVariant = V4): number[] {
-  const owner = initialOwners({ jump: variant.jump, players: 2, rows: variant.rows, camps: variant.camps });
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    out.push(makeMove(owner.findIndex((o) => o === i % 2), owner.findIndex((o) => o === -1)));
-    applyMove(owner, out[i]!);
-  }
-  return out;
-}
+const moves = startMoves;
 
 type DialogProps = React.ComponentProps<typeof IncomingChallengeDialog>;
 const incoming = (extra: Partial<DialogProps> = {}) =>

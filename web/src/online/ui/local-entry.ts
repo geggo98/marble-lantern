@@ -6,3 +6,6 @@ import { startChipBridge } from './chip-bridge';
 
 startChipBridge();
 export { OnlineScreens } from './OnlineScreens';
+// The app lends its game host (the controller and the engine hooks) to the network tier through here, once the local tier has loaded; see `load-network.ts`.
+export { setGameHost } from './load-network';
+export type { GameHost } from './load-network';

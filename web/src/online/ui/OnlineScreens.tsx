@@ -8,6 +8,8 @@
  * (the route `games` shows the lobby until slice 5).
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { onLobbyRequest, setLobbyShowing } from '../../online-shell/incoming-store';
+import { hrefOf } from '../../online-shell/routes';
 import type { OnlineRoute } from '../../online-shell/routes';
 import { activation, onActivation } from '../gate.ts';
 import { deleteAllOnlineData, optIn, optOut, probeConsent, readContacts, readSavedGames, StoreUnavailableError } from '../contacts/store.ts';
@@ -20,6 +22,7 @@ import type { ContactRecord } from '../contract.ts';
 import type { OnlineState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
 import { Announcer } from './Announcer';
+import { Ico } from './icons';
 import { recordConsent } from './consent-flow';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectionStrip } from './ConnectionStrip';
@@ -94,6 +97,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [contactsTick, setContactsTick] = useState(0);
   const [deleting, setDeleting] = useState<{ id: string; games: number; running: boolean } | null>(null);
   const [oldName, setOldName] = useState<string | null>(null);
+  /** The contact that the player tapped "Challenge" for (state 7.1); memory only, no address names it. */
+  const [challengeTo, setChallengeTo] = useState<string | null>(null);
   // The invite that the name step has asked the runner for and that has not come back yet: the runner resolves `createInvite` only after the first write of the offer, which can wait for the server.
   const creating = useRef<{ name: string; known: Set<string> } | null>(null);
   const [createPending, setCreatePending] = useState(false);
@@ -204,6 +209,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   // A page of the route replaces the screen of a contact or pairing; a tab that went offline loses the screens that need the runner.
   useEffect(() => setView(null), [route]);
   useEffect(() => setView((v) => (!sess && v && v.kind !== 'contact' ? null : v)), [sess]);
+  // "Show" of the notice of an incoming challenge: leave the contact page or the invite for the lobby, where the dialog stands (state 7.10)
+  useEffect(() => onLobbyRequest(() => setView(null)), []);
   // The new screen takes the focus on its heading (the control that opened the old one is gone).
   const viewKey = view === null ? '' : `${view.kind}:${'id' in view ? view.id : ''}`;
   const firstView = useRef(true);
@@ -409,13 +416,13 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     );
   };
   const standalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
-  const strip = (compact = false): React.JSX.Element => (
+  const strip = (compact = false, announceIt = true): React.JSX.Element => (
     <ConnectionStrip
       activation={act}
       connection={connection}
       lobbyOnly={lobbyOnly}
       compact={compact}
-      onAnnounce={setAnnounce}
+      {...(announceIt ? { onAnnounce: setAnnounce } : {})}
       onGoOnline={onGoOnline}
       onGoOffline={goOffline}
       onReconnect={() => sess?.online.retryNow()}
@@ -433,6 +440,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const flowStatus = status === 'current' || status === 'change';
 
   let page: React.JSX.Element;
+  let lobbyPage = false;
   if (status === null) {
     page = <main className="ml-ol-page" aria-busy="true" />;
   } else if (flowStatus && contactOf) {
@@ -560,13 +568,50 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         invite={sess ? { onInvite: () => setView({ kind: 'invite-name' }), onPaste: () => openSheet('paste') } : null}
         lobbyOnly={status === 'current' ? { checked: lobbyOnly, onChange: (v) => onSetting({ lobbyOnly: v }) } : null}
         {...(risk ? { sideTop: <IosHintLine /> } : {})}
+        challengeAction={
+          sess?.games
+            ? (id) => (
+                <button type="button" className="ml-btn ml-btn--primary" aria-label={t('online.challenge.title', { name: contacts?.find((c) => c.id === id)?.name ?? '' })} onClick={() => setChallengeTo(id)}>
+                  <Ico name="play" />
+                  <span>{t('online.lobby.challenge')}</span>
+                </button>
+              )
+            : null
+        }
       />
     );
+    lobbyPage = true;
   }
 
+  // The lobby tells the shell that it shows: the dialog of an incoming challenge stands here, the notice of the shell everywhere else (state 7.10)
+  const incomingHere = lobbyPage && sheet === null;
+  useEffect(() => {
+    setLobbyShowing(incomingHere);
+    return () => setLobbyShowing(false);
+  }, [incomingHere]);
+  const ipChoiceOf = (c: ContactRecord): 'direct' | 'hidden' | null => c.ipChoice;
   return (
     <SheetReturnFocus.Provider value={focusBack}>
       {page}
+      {sess?.games && (
+        <sess.screens.ChallengeHost
+          games={sess.games}
+          store={sess.store}
+          contacts={(contacts ?? []).map((c) => ({ id: c.id, name: c.name, ipChoice: ipChoiceOf(c) }))}
+          globalHideIp={meta?.settings?.hideIp ?? false}
+          challengeTo={challengeTo}
+          onChallengeClosed={() => setChallengeTo(null)}
+          onChallengeFor={setChallengeTo}
+          strip={strip(true, false)}
+          showIncoming={incomingHere}
+          onAnnounce={setAnnounce}
+          onChangeIp={(id, mode) => {
+            setChallengeTo(null);
+            if (mode === 'global') window.location.hash = hrefOf('privacy');
+            else setView({ kind: 'contact', id });
+          }}
+        />
+      )}
       <Announcer message={announce} />
       {sheet === 'ios' && <IosStorageWarning onContinue={() => openSheet('layer1')} onClose={() => openSheet(null)} />}
       {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => openSheet(null)} />}

@@ -29,6 +29,8 @@ let current: NetworkSession | null = null;
 /** The session being created for one `ready` instance: a second click while it loads gets the same one. */
 let creating: { online: OnlineCore; promise: Promise<NetworkSession | null> } | null = null;
 let host: GameHost | null = null;
+/** Stops the notice of an incoming challenge of this activation (state 7.10). */
+let stopNotice: (() => void) | null = null;
 let watching = false;
 const listeners = new Set<(s: NetworkSession | null) => void>();
 
@@ -52,6 +54,8 @@ function dispose(): void {
   const s = current;
   current = null;
   creating = null;
+  stopNotice?.();
+  stopNotice = null;
   if (s) {
     s.pairing.close();
     s.games?.shutdown();
@@ -81,6 +85,8 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
     return null;
   }
   const s: NetworkSession = { online, store, pairing, games, screens: net };
+  // while no lobby shows, a challenge that arrives is a notice over the page; the challenge itself is answered in the lobby (UI spec, state 7.10)
+  if (games) stopNotice = net.startNoticeBridge({ games, contacts: () => store.contacts() });
   current = s;
   notify();
   return s;

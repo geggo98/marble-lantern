@@ -30,10 +30,12 @@ import { Footer, Header } from '../ui/Chrome';
 import type { HeaderShell, Screen } from '../ui/Chrome';
 import { FooterPrivacyLink } from '../online-shell/FooterPrivacyLink';
 import { OnlineChip } from '../online-shell/OnlineChip';
+import { IncomingNoticeHost } from '../online-shell/IncomingNoticeHost';
 import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
 import { OnlineTab } from '../online-shell/OnlineTab';
 import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
 import { parseOnlineRoute } from '../online-shell/routes';
+import { gameHostOf } from './online-host';
 import type { OnlineRoute } from '../online-shell/routes';
 import { hrefForAbout } from '../ui/Chrome';
 import type { AboutRoute } from '../about/routes';
@@ -581,6 +583,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const showDialog = screen === 'play' && dialogModel !== null;
 
   const online = __ONLINE__;
+  // what the online game needs of the app: its controller and the hooks of its engine (lent to the online code when the player opens an online screen)
+  const gameHost = useMemo(() => gameHostOf(game, engine), [game, engine]);
   // The online mode's own parts of the page: only a build with a valid signal URL has them (the constant makes the rest dead code in every other build).
   const shell: HeaderShell | undefined = __ML_SIGNAL__
     ? { chip: <OnlineChip />, tab: <OnlineTab current={screen === 'online' && (onlineRoute === 'lobby' || onlineRoute === 'games')} /> }
@@ -590,7 +594,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       <div className="ml-app" data-screen={screen} {...(showDialog ? { inert: true } : {})}>
         <Sprite />
         <Header screen={screen} online={online} shell={shell} />
-        {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} />}
+        {__ML_SIGNAL__ && <IncomingNoticeHost />}
+        {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} gameHost={gameHost} />}
         {screen === 'play' && <PlayScreen model={model} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} {...(__ML_SIGNAL__ ? { privacyLink: <FooterPrivacyLink /> } : {})} />}

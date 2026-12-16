@@ -130,12 +130,12 @@ describe('the results of challenge() (UI spec, "Results of `challenge()` that th
     expect([...rows.keys()].sort()).toEqual(['challenge.pending', 'challenge.result.busy', 'challenge.result.hidden', 'challenge.result.not_connected', 'challenge.result.unsupported', 'three.not_contacts']);
   });
   it.each(['challenge.result.busy', 'challenge.result.unsupported', 'challenge.result.hidden', 'challenge.result.not_connected'])('%s is the text of the spec in both languages', (k) => {
-    const [e, g] = rows.get(k)!;
+    const [e, g] = rows.get(k)! as [string, string];
     expect(cat.en[`online.${k}`]).toBe(braces(e));
     expect(cat.de[`online.${k}`]).toBe(braces(g));
   });
   it('the pending line is the spec\'s, in the page and for the announcer', () => {
-    const [e, g] = rows.get('challenge.pending')!;
+    const [e, g] = rows.get("challenge.pending")! as [string, string];
     expect(cat.en['online.challenge.pending']).toBe(braces(e));
     expect(cat.de['online.challenge.pending']).toBe(braces(g));
     expect(cat.en['online.challenge.pending_announce']).toBe(braces(e));
@@ -145,6 +145,7 @@ describe('the results of challenge() (UI spec, "Results of `challenge()` that th
 
 describe('the texts that only the design gallery holds (web/design/online/_tools/gen/flows_b.py and core.py)', () => {
   const table: [string, string, string][] = [
+    ['online.lobby.challenge', 'Challenge', 'Herausfordern'],
     ['online.challenge.title', 'Challenge {name}', '{name} herausfordern'],
     ['online.challenge.kind_new', 'New game', 'Neues Spiel'],
     ['online.challenge.kind_continued', 'Continued game', 'Fortgesetztes Spiel'],

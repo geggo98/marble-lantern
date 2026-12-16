@@ -10,3 +10,6 @@ export type { OnlineGames, OnlineGamesDeps } from '../game/index.ts';
 // only through `session().screens`.
 export { PairingScreen } from './PairingScreen';
 export { PasteInvite } from './PasteInvite';
+// The screens of flow 7 (UI spec, "Loading the tiers", item 3): the challenge, the answer to it and the start of a game.
+export { ChallengeHost } from './ChallengeHost';
+export { startNoticeBridge } from './notice-bridge';

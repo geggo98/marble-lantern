@@ -212,6 +212,7 @@
   "online.join.used": "This invite was already used. Ask for a new invite.",
   "online.join.used_title": "Invite already used",
   "online.lobby.adding_heading": "Adding contacts",
+  "online.lobby.challenge": "Challenge",
   "online.lobby.compare_before": "Compare codes before {when}",
   "online.lobby.contacts_heading": "Contacts",
   "online.lobby.empty.heading": "No contacts yet",
