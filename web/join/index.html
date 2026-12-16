@@ -23,10 +23,13 @@
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
+    <!-- Safari only: keeps iOS from turning the six-digit codes of the comparison into phone links (ADR 0006, "Controls and markup") -->
+    <meta name="format-detection" content="telephone=no" />
     <title>Marble Lantern</title>
   </head>
   <body>
     <div id="join-root"></div>
     <script type="module" src="/src/join-main.ts"></script>
+    <script type="module" src="/src/join-ui.ts"></script>
   </body>
 </html>

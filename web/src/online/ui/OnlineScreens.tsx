@@ -20,6 +20,7 @@ import type { ContactRecord } from '../contract.ts';
 import type { OnlineState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
 import { Announcer } from './Announcer';
+import { recordConsent } from './consent-flow';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectionStrip } from './ConnectionStrip';
 import { ContactPage } from './ContactPage';
@@ -59,18 +60,6 @@ type FlowView =
   | { kind: 'join'; invite: ParsedInvite; name: string };
 const DAY_MS = 86_400_000;
 type Problem = null | 'delete-blocked' | 'too-new' | 'identity-damaged';
-
-/**
- * Stores the consent and goes on as soon as it is recorded: the request for persistent storage that `optIn()` makes afterwards can stay pending (Firefox asks the player), and the tap on
- * "Turn on online mode" must not wait for that answer (found by the browser test `criterion 4` in Firefox).
- */
-async function recordConsent(language: 'en' | 'de'): Promise<void> {
-  let recorded!: () => void;
-  const recordedSignal = new Promise<void>((resolve) => (recorded = resolve));
-  const done = optIn(language, undefined, { onRecorded: recorded });
-  void done.catch(() => undefined); // a failure after the record is of no interest; a failure before it comes out of the race
-  await Promise.race([recordedSignal, done]);
-}
 
 /** The <h1> of the page as a focus target that script can reach and Tab cannot (tabindex -1). */
 function stableHeading(): HTMLElement | null {
