@@ -7,11 +7,11 @@
  * returned `ready`, calls `reconnect()` and `resume()` only from a click handler and `shutdown()` before `leaveOnline()`.
  */
 import type { GameController } from '../../game/game';
-import { withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
-import { decodeMoves, encodeMoves, formatOnlineFragment } from '../../app/game-url';
+import { encodeMoves } from '../../app/game-url';
 import type { HelpLevel } from '../../game/hints-policy';
 import type { Clock } from '../contract.ts';
+import { gameAddress } from './address.ts';
 import { defaultIds } from './ids.ts';
 import type { Ids } from './ids.ts';
 import { Runner } from './runner.ts';
@@ -20,6 +20,7 @@ import type { OnlineGameRecord, OnlineGamesView, OnlineLike, OnlineVariant, Seat
 
 export type { OnlineGamesView, GameView, OnlineVariant, OnlineGameRecord, GameStorePort, OverReason, OverDetail, RelayLine, SeatView, SeatChoice, Seat, DesyncCause, StoredLevel } from './types.ts';
 export type { HelpLevel } from '../../game/hints-policy';
+export { gameAddress };
 
 export interface OnlineGames {
   view(): OnlineGamesView;
@@ -122,14 +123,6 @@ const realClock: Clock = {
 
 const browserEstimate = (): (() => Promise<{ usage?: number; quota?: number }>) | null =>
   typeof navigator !== 'undefined' && typeof navigator.storage?.estimate === 'function' ? () => navigator.storage.estimate() : null;
-
-/** The address of a saved game: `#g=v1.<moves>` with the variant fields, nothing else (spec, "Retention of saved games", "The link of a saved game"). */
-export function gameAddress(record: Pick<OnlineGameRecord, 'moves' | 'variant'> & { players?: 2 | 3 }): string {
-  const { jump, rows, camps } = record.variant;
-  const players = record.players ?? 2;
-  const limit = players === 3 ? (rows === 5 ? 375 : 300) : rows === 5 ? 250 : 200;
-  return formatOnlineFragment({ moves: decodeMoves(record.moves, limit), variant: withCamps(withRows({ jump, players }, rows), camps) });
-}
 
 /**
  * The sweep of the saved games by time, count and storage pressure, without an online instance. The app shell calls it once per page load
