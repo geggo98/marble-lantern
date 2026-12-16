@@ -117,6 +117,28 @@ describe('the dialog of a game link of two players has the step control and "Two
     expect(parseHash(nav.hash)).toMatchObject({ kind: 'game', link: { humanSide: 1 } }); // the person plays the side on move at ply 5, which is side 1
   });
 
+  it('state 11.3: continuing against the engine is an offline game with all analysis: the address carries `h` and `l`, the card "Explain this position" works, and nothing of the online play screen shows', async () => {
+    // Oracle: gallery state 11.3 and the game spec, "Hints and analysis" (column "In a finished game and in a continuation") and "Continuing a position": a continuation against the engine is an offline
+    // game; its address carries `h` and `l`; the card "Explain this position" works on it as on any game; the engine help is not limited, because the limit belongs to a live online game.
+    // Contribution: the branch of `startSetup` that a link's continuation takes (the engine seat), seen from the screen; the `h`/`l` part of the written address.
+    const { hash } = linkOf(6);
+    const nav = new FakeNavigation(hash);
+    await mount(nav);
+    await click(choice('step-back'));
+    await click(choice('link-side-to-move'));
+    await until(() => plies() === 5 && status() === 'Your move', 'position of ply 5 loaded');
+    const link = (parseHash(nav.hash) as unknown as { link: { humanSide?: number; level?: number } }).link;
+    expect(link.humanSide).toBe(1); // `h`: the person plays the side that was on move at ply 5
+    expect(link.level).toBeTypeOf('number'); // `l`: the strength of the engine
+    expect(nav.hash).toMatch(/&h=1/);
+    expect(nav.hash).toMatch(/&l=\d+/);
+    expect(q('[data-explain-card]')).not.toBeNull();
+    expect(q('[data-explain-card]')!.hasAttribute('data-disabled')).toBe(false); // "Explain this position" works on the continued game
+    expect(document.querySelectorAll('a[data-explain-link]')).toHaveLength(5);
+    expect(q('.ml-play--online')).toBeNull(); // no online play screen, no limit of the engine output
+    expect(q('.ml-ol-strip, .ml-ol-conn')).toBeNull();
+  });
+
   it('"Two players on this device" starts a game of two human seats from the chosen ply, with an address without `h` and `l`, and the engine does not move', async () => {
     const { moves, hash } = linkOf(6);
     const nav = new FakeNavigation(hash);

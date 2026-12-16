@@ -451,6 +451,27 @@ describe('inviting (states 5.1 to 5.5, 10.3, 10.4; criteria 19 and 82)', () => {
     await emit([pview({ phase: 'preparing', waitingForServer: true })]);
     expect(text(m.host)).toContain('The server is busy. The app keeps trying to create the invite.');
   });
+  it.each([
+    ['traffic', 'The server ended the connection because the app sent more data than a game needs.'],
+    ['idle', 'You were disconnected after 30 minutes without activity.'],
+  ] as const)('state 5.12: when the service ended the connection (%s) the invite screen shows the compact strip "Not connected" with its line and "Reconnect", and says that the invite still works', async (cause, line) => {
+    // Oracle: UI spec, row 5.12 ("InviteScreen with compact strip ended", `connection: { kind: ended, cause: traffic }`, keys `strip.ended.traffic.*`, `invite.still_works`), owner decision D11 ("Reconnect" in every
+    // state in which the tab is online but not connected) and ADR 0007 W-ENDED (the two lines). Contribution: the wiring of the connection state of the container into the compact strip of the invite screen.
+    await lobby(); // online first: the strip of the lobby is not what is under test
+    Object.assign(net.connection, { kind: 'ended', cause }); // the instance's state object changes in place; a screen that opens now reads it
+    await click(button('Invite a contact', m.host));
+    await until(() => text(m.host.querySelector('h1')) === 'Invite a contact', 'the name step');
+    await type(m.host.querySelector('input')!, 'Choir');
+    await click(button('Create invite', m.host));
+    await until(() => text(m.host.querySelector('h1')) === 'Invite for Choir', 'the invite screen');
+    await emit([pview({ phase: 'invite-open', link: 'https://game.example/join/#i=v1.x', qr: { version: 1, size: 21, modules: new Uint8Array(441) } })]);
+    const strip = m.host.querySelector('.ml-ol-conn--compact')!;
+    expect(strip).not.toBeNull();
+    expect(text(strip.querySelector('.ml-ol-conn__title'))).toBe('Not connected');
+    expect(text(strip.querySelector('.ml-ol-conn__detail'))).toBe(line);
+    expect([...strip.querySelectorAll('button')].map((b) => text(b))).toEqual(['Reconnect', 'Go offline']);
+    expect(text(m.host)).toContain('Choir can still open it.');
+  });
   it('"Cancel invite" cancels the pairing and returns to the lobby', async () => {
     await startInvite();
     await click(button('Cancel invite', m.host));
