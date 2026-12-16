@@ -12,11 +12,12 @@ import type { GameController } from '../game/game';
 import type { Variant } from '../game/variant';
 
 /**
- * Whether the app has a game screen for an online game (slice 4). While it has none, the app lends no host: a lent host lets "Accept" start a real game, and the runner then replaces the offline
- * game on the app's own controller (`newGame`, `loadGame`) with nothing on screen that shows or plays it. Slice 4 turns the flag on with the screen. Origin: review of UI slice 3, finding 1; UI spec,
- * "Build order" ("each entry point appears only with the slice that fills it").
+ * Whether the app lends its game host to the online code: it does, because the game screen of slice 4 exists (the slots of `PlayScreen`, `play-slots.ts`, and the bridge of the network tier). Slice 3 held it back
+ * (review of UI slice 3, finding 1): a lent host lets "Accept" start a real game, and the runner then replaces the offline game on the app's own controller (`newGame`, `loadGame`) with nothing on screen that shows or
+ * plays it. With the game screen the online game takes the board and the offline game's entries stay in the history for Back (game spec, "Interplay with the offline default", rules 2 and 4).
+ * Origin: UI spec, "Build order" ("each entry point appears only with the slice that fills it"), slice 4.
  */
-export const GAME_SCREEN_BUILT = false;
+export const GAME_SCREEN_BUILT = true;
 
 export interface OnlineGameHost {
   controller: GameController;

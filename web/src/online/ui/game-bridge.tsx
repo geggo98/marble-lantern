@@ -1,0 +1,336 @@
+/**
+ * The bridge between the online game and the play screen: it reads the view of the game and sets the slots of the play screen (`play-slots.ts`); every control in those slots calls the API that the spec names.
+ *
+ * Origin: UI spec docs/plans/2026-12-15-online-ui.spec.md, "Online parts inside eager components" (the slot table), flow 8 (states 8.1 to 8.25), "The sync indicator", "A rebuild that waits" and criteria 33 to 43, 61 to 63
+ * and 67; the game spec, "Interplay with the offline default and the app shell" (rule 1: the board's moves go to `playLocal`; the app asks before "New game") and "Hints and analysis" (`setHelpLevel`, `continueFromHere`);
+ * the help spec, "What each side shows" and "Rebuild connection".
+ * Rationale: the eager play screen must not know the online game, so the network tier fills its slots; one function builds all of them from one snapshot (the view, the connection, the names, the settings, the level that
+ * the play screen reported and the questions that stand), so the strip, the note, the status line and the announcer never disagree. The announcer gets one sentence per change of state, never a running number.
+ * Limits: a game of three people shows one strip line per link, but its seat names, badges and result words are slice 7. The relay notice (W-RELAY) stands for the whole first relayed game and is written as shown when
+ * that game ends (open question 9: the gallery's form, not the 5 seconds of ADR 0007). The slots stand only while a game owns the board: from `syncing` on.
+ */
+import type { GameController } from '../../game/game';
+import { engineOutputAllowed } from '../../game/hints-policy';
+import type { HelpLevel } from '../../game/hints-policy';
+import { i18n } from '../../i18n/i18n';
+import type { MessageKey } from '../../i18n/keys';
+import { playCommands, setPlaySlots } from '../../online-shell/play-slots';
+import type { PlaySlots } from '../../online-shell/play-slots';
+import type { OnlineCore } from '../gate.ts';
+import type { OnlineGames } from '../game/index.ts';
+import type { GameView } from '../game/types.ts';
+import type { OnlineSettings } from '../contract.ts';
+import { translateIn, translatePlural } from '../i18n/index';
+import type { OnlineKey, PluralBase } from '../i18n/index';
+import type { CopyOutcome } from '../contacts/share.ts';
+import { ContinueRow } from './ContinueRow';
+import { GameNote } from './GameNote';
+import { GameStrip } from './GameStrip';
+import { HelpBadge } from './HelpBadge';
+import { GuidesLine, HelpMark, ListNote, StripLine } from './HelpLines';
+import { OnlineActionBar } from './OnlineActionBar';
+import { OnlineResultCard } from './OnlineResultCard';
+import { RelayBusyDialog } from './GameStates';
+import { gameNoteOf } from './game-note-state';
+import { gameStripViewOf } from './game-strip-state';
+import { overWords } from './over-text';
+import type { BoardEnd, Translators } from './over-text';
+
+export interface GameBridgeDeps {
+  games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice'>;
+  online: Pick<OnlineCore, 'state' | 'subscribe' | 'retryNow'>;
+  store: {
+    contacts(): Promise<readonly { id: string; name: string; ipChoice: 'direct' | 'hidden' | null }[]>;
+    settings(): Promise<OnlineSettings>;
+    setRelayNoticeShown(): Promise<void>;
+    onChange(listener: (what: string) => void): () => void;
+  };
+  /** The app's controller: the outcome of a game that ended on the board, and whose turn it is. */
+  controller: Pick<GameController, 'state' | 'subscribe'>;
+  /** Goes to the online lobby; with `challenge` it asks that screen to open the challenge dialog of the contact. */
+  goLobby: (contactId: string, then?: 'challenge') => void;
+  openContactPage: (contactId: string) => void;
+  /** Opens the address in a new tab (a tab starts offline: owner decision D8). */
+  openNewTab: (href: string) => void;
+  /** The address of the page: the game's address, which the app keeps current. */
+  href: () => string;
+  copy: (url: string) => Promise<CopyOutcome>;
+  clock?: () => number;
+  timeZone?: string;
+}
+
+const RANK: Record<HelpLevel, number> = { none: 0, targets: 1, ai: 2 };
+type Ui = {
+  confirm: null | { kind: 'end' } | { kind: 'new'; proceed: () => void };
+  continueAsk: boolean;
+  copy: null | CopyOutcome;
+  /** The player pressed "Rebuild connection" and the view has not changed since. */
+  rebuilding: boolean;
+};
+const freshUi = (): Ui => ({ confirm: null, continueAsk: false, copy: null, rebuilding: false });
+
+/** The outcome of the controller as the result card words it. */
+function boardEndOf(outcome: unknown, localSeat: number): BoardEnd | null {
+  const o = outcome as { kind?: string; winner?: number } | null;
+  if (!o || !o.kind) return null;
+  if (o.kind === 'win') return { winner: o.winner === localSeat ? 'local' : 'contact' };
+  return { winner: null, why: o.kind === 'move-limit' ? 'limit' : 'no-moves' };
+}
+
+/** Starts the bridge; the returned function stops it and takes the slots back. */
+export function startGameBridge(deps: GameBridgeDeps): () => void {
+  let names = new Map<string, { name: string; hidden: boolean }>();
+  let settings: Pick<OnlineSettings, 'hideIp' | 'relayNoticeShown'> = { hideIp: false, relayNoticeShown: true };
+  /** The level that the play screen reported last, and the one whose raise the game has stored: engine output may show for the second only. */
+  let reported: HelpLevel = 'none';
+  let confirmed: HelpLevel = 'none';
+  let ui = freshUi();
+  let gameId: string | null = null;
+  let lastPath: 'direct' | 'relay' | 'ws' | null = null;
+  let phaseKey = '';
+  let stateKey = '';
+  let announcement: string | undefined;
+  let helpOf = new Map<number, HelpLevel | null>();
+  let relayPending: string | null = null;
+  let stopped = false;
+
+  const lang = (): 'en' | 'de' => i18n.current;
+  const t = (key: OnlineKey, values?: Record<string, string | number>): string => translateIn(lang(), key, values);
+  const tn = (base: PluralBase, n: number, values?: Record<string, string | number>): string => translatePlural(lang(), base, n, values);
+  const eager = (key: MessageKey, values?: Record<string, string | number>): string => i18n.t(key, values);
+  const translators: Translators = { t, tn: (base, n) => tn(base, n), eager };
+  const nameOf = (id: string): string => names.get(id)?.name ?? '';
+
+  async function loadNames(): Promise<void> {
+    const list = await deps.store.contacts().catch(() => []);
+    names = new Map(list.map((c) => [c.id, { name: c.name, hidden: c.ipChoice === 'hidden' }]));
+    refresh();
+  }
+  async function loadSettings(): Promise<void> {
+    const s = await deps.store.settings().catch(() => null);
+    if (s) settings = { hideIp: s.hideIp, relayNoticeShown: s.relayNoticeShown };
+    refresh();
+  }
+
+  const reportHelp = async (level: HelpLevel): Promise<void> => {
+    reported = level;
+    // a lowered level takes the engine output away at once; a raised one waits until the game has stored it (spec, "The level of a move")
+    if (RANK[level] <= RANK[confirmed]) {
+      confirmed = level;
+      refresh();
+    }
+    await deps.games.setHelpLevel(level);
+    if (reported === level) confirmed = level;
+    refresh();
+  };
+
+  function refresh(): void {
+    if (stopped) return;
+    const view = deps.games.view();
+    const g = view.game;
+    // the game owns the board only while the controller holds it: an offline game that the player starts takes the slots back (P5 spec, rule 4)
+    const holds = deps.controller.state.seats.includes('remote') && g !== null && (g.phase === 'syncing' || g.phase === 'playing' || g.phase === 'waiting-for-opponent' || (g.phase === 'over' && g.reason !== 'not-started'));
+    // W-RELAY: written as shown once the game that showed it has ended or gone
+    if (relayPending !== null && (!g || g.gameId !== relayPending || g.phase === 'over')) {
+      relayPending = null;
+      settings = { ...settings, relayNoticeShown: true };
+      void deps.store.setRelayNoticeShown().catch(() => undefined);
+    }
+    if (!holds || !g) {
+      gameId = null;
+      ui = freshUi();
+      stateKey = '';
+      helpOf = new Map();
+      lastPath = null;
+      setPlaySlots(null);
+      return;
+    }
+    if (g.gameId !== gameId) {
+      gameId = g.gameId;
+      ui = freshUi();
+      stateKey = '';
+      helpOf = new Map();
+      lastPath = null;
+    }
+    const connection = deps.online.state().connection;
+    if (g.phase === 'playing') lastPath = g.path;
+    const key = `${g.phase}|${g.phase === 'playing' ? `${g.path}|${g.interrupted}` : ''}|${g.phase === 'waiting-for-opponent' ? g.cause : ''}`;
+    if (key !== phaseKey) {
+      phaseKey = key;
+      ui = { ...ui, rebuilding: false };
+    }
+    const name = nameOf(g.contactId);
+    const contact = names.get(g.contactId);
+    const live = g.phase !== 'over';
+    const iAm = g.localSeat;
+    const hideIp = settings.hideIp || (contact?.hidden ?? false);
+    if (g.phase === 'playing' && (g.path === 'relay' || g.path === 'ws') && !settings.relayNoticeShown) relayPending = g.gameId;
+
+    const strip = gameStripViewOf(g, connection);
+    const note = gameNoteOf(g, { connection, hideIp, relayNoticeShown: settings.relayNoticeShown, lastPath, rebuilding: ui.rebuilding });
+
+    // ---- the announcer: one sentence per change of state, and one for a co-player's change of level
+    const sentenceOf = (): string => {
+      if (!live) {
+        const words = overWords(g, name, boardEndOf(deps.controller.state.outcome, iAm), translators);
+        if (words) return words.headline;
+        return g.reason === 'desync' ? t('online.game.over.desync', { name }) : g.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.ended_title');
+      }
+      const titles = (strip?.lines ?? []).map((l) => {
+        if (l.id === 'sync-paused') return t('online.game.strip.sync_paused.announce');
+        if (l.id === 'wait') return tn('online.game.strip.wait.title', Math.max(0, Math.ceil(((l.countdownTo ?? 0) - (deps.clock ?? Date.now)()) / 1000)));
+        return t(l.titleKey, { name: nameOf(l.contactId) });
+      });
+      const noteText = note ? note.parts.map((p) => t(p, { name: nameOf(note.contactId), time: '' })).join(' ') : '';
+      return [...titles, ...(noteText ? [noteText] : [])].join('. ');
+    };
+    const nextKey = live ? `${(strip?.lines ?? []).map((l) => `${l.contactId}:${l.id}`).join('+')}|${note?.parts.join(',') ?? ''}` : `over:${g.reason}`;
+    if (nextKey !== stateKey) {
+      stateKey = nextKey;
+      announcement = sentenceOf();
+    }
+    for (const s of g.seats) {
+      if (s.who !== 'contact') continue;
+      const before = helpOf.get(s.seat);
+      if (before !== undefined && before !== null && s.help !== null && s.help !== before) announcement = t(`online.help.announce.${s.help}` as const, { name: nameOf(s.contactId ?? g.contactId) });
+      helpOf.set(s.seat, s.help);
+    }
+
+    // ---- the controls
+    const leave = async (): Promise<void> => {
+      try {
+        await deps.games.leave();
+      } catch {
+        // a game that cannot leave is gone with its connection
+      }
+    };
+    const patch = (p: Partial<Ui>): void => {
+      ui = { ...ui, ...p };
+      refresh();
+    };
+    const onReconnect = (contactId: string): void => {
+      deps.games.reconnect(contactId); // the game asks the signal service to connect again itself when it has ended (owner decision D11)
+    };
+    const onRebuild = (contactId: string): void => {
+      patch({ rebuilding: true });
+      deps.games.rebuild(contactId);
+    };
+    const relayBusy = g.phase === 'waiting-for-opponent' ? g.relayBusy : null;
+    const canResign = g.phase === 'syncing' || g.phase === 'playing' || g.phase === 'waiting-for-opponent';
+    const turnLocal = deps.controller.state.sideToMove === iAm;
+
+    const slots: PlaySlots = {
+      game: { live },
+      announcement,
+      boardInert: g.phase !== 'playing' && g.phase !== 'waiting-for-opponent',
+      statusText: !live ? eager('status_over') : g.phase === 'syncing' ? t('online.game.syncing') : turnLocal ? undefined : t('online.game.status.waiting_for', { name }),
+      ...(strip ? { strip: <GameStrip view={strip} nameOf={nameOf} {...(deps.clock ? { clock: deps.clock } : {})} onReconnect={onReconnect} onRebuild={onRebuild} onContactPage={deps.openContactPage} /> } : {}),
+      ...(note ? { note: <GameNote note={note} nameOf={nameOf} {...(deps.clock ? { clock: deps.clock } : {})} {...(deps.timeZone ? { timeZone: deps.timeZone } : {})} /> } : {}),
+      seatBadge: (seat) => {
+        const s = g.seats[seat];
+        return s ? <HelpBadge seat={s} strengthName={s.strength === null ? '' : eager(`level_${s.strength + 1}` as MessageKey)} /> : null;
+      },
+      seatName: (seat) => {
+        const s = g.seats[seat];
+        return s?.who === 'local' ? t('online.game.seat.you') : s?.who === 'contact' ? nameOf(s.contactId ?? g.contactId) : null;
+      },
+      moveMark: (index) => (g.levels[index] === 2 ? <HelpMark /> : null),
+      ...(g.startPly > 0 || g.levels.includes(2) ? { moveListNote: <ListNote startPly={g.startPly} /> } : {}),
+      ...(live ? { guidesLine: <GuidesLine level={reported} />, engineOutput: { allowed: engineOutputAllowed(g, confirmed), line: <StripLine /> } } : {}),
+      actionBar: (
+        <>
+          <OnlineActionBar
+            name={name}
+            live={live}
+            canResign={canResign}
+            confirm={ui.confirm?.kind ?? null}
+            cancelsStart={false}
+            onResign={() => void deps.games.resign().catch(() => undefined)}
+            onEnd={() => patch({ confirm: { kind: 'end' } })}
+            onCancel={() => patch({ confirm: null })}
+            onConfirm={() => {
+              const c = ui.confirm;
+              patch({ confirm: null });
+              void leave().then(() => c?.kind === 'new' && c.proceed());
+            }}
+          />
+          {relayBusy && g.phase === 'waiting-for-opponent' && (
+            <RelayBusyDialog
+              line={relayBusy}
+              name={name}
+              restartAt={g.relayRestartAt}
+              {...(deps.clock ? { clock: deps.clock } : {})}
+              {...(deps.timeZone ? { timeZone: deps.timeZone } : {})}
+              onTryLater={() => deps.games.relayChoice('try-later')}
+              onDirectOnce={() => deps.games.relayChoice('direct-once')}
+            />
+          )}
+        </>
+      ),
+      ...(live
+        ? {
+            menuRows: (
+              <ContinueRow
+                name={name}
+                confirming={ui.continueAsk}
+                onAsk={() => patch({ continueAsk: true })}
+                onCancel={() => patch({ continueAsk: false })}
+                onConfirm={() => {
+                  patch({ continueAsk: false });
+                  void deps.games.continueFromHere().then(
+                    () => deps.openNewTab(deps.href()),
+                    () => undefined,
+                  );
+                }}
+              />
+            ),
+          }
+        : {
+            result: (
+              <OnlineResultCard
+                game={g as Extract<GameView, { phase: 'over' }>}
+                name={name}
+                board={boardEndOf(deps.controller.state.outcome, iAm)}
+                copy={ui.copy}
+                link={deps.href()}
+                onNewChallenge={() => deps.goLobby(g.contactId, 'challenge')}
+                onContinue={() => playCommands().continueHere?.()}
+                onBack={() => deps.goLobby(g.contactId)}
+                onCopy={() => {
+                  void deps.copy(deps.href()).then((r) => {
+                    announcement = r === 'copied' ? t('online.invite.copied') : r === 'failed' ? t('online.common.copy_failed') : t('online.invite.no_copy');
+                    patch({ copy: r });
+                  });
+                }}
+              />
+            ),
+          }),
+      playMove: (move) => deps.games.playLocal(move),
+      reportHelp,
+      newGame: (proceed) => {
+        if (live) patch({ confirm: { kind: 'new', proceed } });
+        else proceed();
+      },
+    };
+    setPlaySlots(slots);
+  }
+
+  const offs = [
+    deps.games.subscribe(() => refresh()),
+    deps.online.subscribe(() => refresh()),
+    deps.controller.subscribe(() => refresh()),
+    i18n.subscribe(() => refresh()),
+    deps.store.onChange((what) => {
+      if (what === 'contacts') void loadNames();
+      if (what === 'settings') void loadSettings();
+    }),
+  ];
+  void loadNames();
+  void loadSettings();
+  refresh();
+  return () => {
+    stopped = true;
+    for (const off of offs) off();
+    setPlaySlots(null);
+  };
+}

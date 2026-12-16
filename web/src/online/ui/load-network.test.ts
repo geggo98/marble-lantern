@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Activation, OpenOnlineResult } from '../gate.ts';
 
-const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], order: [] as string[] }));
+const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], gameBridges: [] as Record<string, unknown>[], order: [] as string[] }));
 let activationNow: Activation = { kind: 'offline-default', leaderGone: false };
 let activationListener: ((a: Activation) => void) | null = null;
 let openResult: Promise<OpenOnlineResult>;
@@ -38,6 +38,13 @@ const mockEntry = (): void => void vi.doMock('./network-entry.ts', () => {
       calls.games.push(g);
       return g;
     }),
+    // the bridge of the game screen (slice 4): the slots of the play screen follow the game while it is on the board
+    startGameBridge: vi.fn((d: Record<string, unknown>) => {
+      calls.gameBridges.push(d);
+      calls.order.push('gamebridge.start');
+      return () => void calls.order.push('gamebridge.stop');
+    }),
+    browserBridgeDeps: vi.fn(() => ({ goLobby: vi.fn(), openContactPage: vi.fn(), openNewTab: vi.fn(), href: () => 'https://game.example/', copy: vi.fn() })),
     // the bridge of the notice of an incoming challenge (state 7.10): started with the games, stopped with them
     startNoticeBridge: vi.fn((d: { games: unknown; contacts: () => Promise<unknown> }) => {
       calls.bridges.push(d);
@@ -63,6 +70,7 @@ beforeEach(() => {
   calls.pairings = [];
   calls.games = [];
   calls.bridges = [];
+  calls.gameBridges = [];
   calls.order = [];
   activationNow = { kind: 'offline-default', leaderGone: false };
   activationListener = null;
@@ -176,7 +184,7 @@ describe('the notice of an incoming challenge (state 7.10)', () => {
     calls.order = [];
     activationNow = { kind: 'offline-default', leaderGone: false };
     activationListener?.(activationNow);
-    expect(calls.order).toEqual(['bridge.stop', 'pairing.close', 'games.shutdown']);
+    expect(calls.order).toEqual(['gamebridge.stop', 'bridge.stop', 'pairing.close', 'games.shutdown']);
   });
   it('an activation that ended while the games instance was created starts no bridge', async () => {
     const { goOnline, setGameHost } = await fresh();
@@ -191,6 +199,41 @@ describe('the notice of an incoming challenge (state 7.10)', () => {
     setGameHost(host);
     await goOnline();
     expect(calls.order).not.toContain('bridge.start');
+  });
+});
+
+describe('the bridge of the game screen (UI slice 4; spec, "Online parts inside eager components")', () => {
+  // Oracle: the slot table: "Filled by (network tier)": the network tier fills the slots while an online game is loaded; the instance exists once per activation, with the games instance, and goes with it.
+  // Contribution: kills a build without the bridge, one that starts it without a games instance, one that passes the wrong controller, and one that leaves it running after "Go offline".
+  const hostWithController = { ...host, controller: { state: { seats: [] }, subscribe: () => () => undefined } as never };
+  it('starts one bridge with the games, the online instance, the store and the controller of the host, once per session', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(hostWithController);
+    await goOnline();
+    await goOnline();
+    expect(calls.gameBridges).toHaveLength(1);
+    const d = calls.gameBridges[0]!;
+    expect(d.games).toBe(calls.games[0]);
+    expect(d.online).toBe(online);
+    expect(d.store).toBe(store);
+    expect(d.controller).toBe(hostWithController.controller);
+    expect(typeof d.goLobby).toBe('function'); // the browser's way to the online screens comes with it
+  });
+  it('starts none without a games instance (no host lent)', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(null);
+    await goOnline();
+    expect(calls.gameBridges).toHaveLength(0);
+  });
+  it('stops with the games when the tab returns to offline-default, before the notice bridge', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    setGameHost(hostWithController);
+    await goOnline();
+    calls.order = [];
+    activationNow = { kind: 'offline-default', leaderGone: false };
+    activationListener?.(activationNow);
+    expect(calls.order.indexOf('gamebridge.stop')).toBe(0);
+    expect(calls.order.indexOf('gamebridge.stop')).toBeLessThan(calls.order.indexOf('games.shutdown'));
   });
 });
 

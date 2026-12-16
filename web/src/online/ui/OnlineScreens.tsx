@@ -8,6 +8,7 @@
  * (the route `games` shows the lobby until slice 5).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { onContactRequest, takeContactRequest } from '../../online-shell/contact-request';
 import { onLobbyRequest, setLobbyShowing } from '../../online-shell/incoming-store';
 import { hrefOf } from '../../online-shell/routes';
 import type { OnlineRoute } from '../../online-shell/routes';
@@ -52,7 +53,7 @@ import { WithdrawSheet } from './WithdrawSheet';
 import './online.css';
 
 type Meta = Awaited<ReturnType<typeof probeConsent>>;
-type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset' | 'paste' | 'delete-contact';
+type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset' | 'paste' | 'delete-contact' | 'go-offline';
 /** The screens of the contacts that replace the page of the route; which contact or pairing is open is memory only (no address names it). */
 type FlowView =
   | null
@@ -243,6 +244,19 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   useEffect(() => setView((v) => (!sess && v && v.kind !== 'contact' ? null : v)), [sess]);
   // "Show" of the notice of an incoming challenge: leave the contact page or the invite for the lobby, where the dialog stands (state 7.10)
   useEffect(() => onLobbyRequest(() => setView(null)), []);
+  // The game screen asks the online screens for a contact page ("Contact page" of state 8.17) or for the challenge of a contact ("New challenge" of the result card): the request waits in memory until a page of
+  // the online mode shows (no address names a contact: criterion 78).
+  useEffect(() => {
+    const take = (): void => {
+      const r = takeContactRequest();
+      if (!r) return;
+      if (r.then === 'page') setView({ kind: 'contact', id: r.contactId });
+      else openChallenge(r.contactId);
+    };
+    take();
+    return onContactRequest(take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one subscription for the life of the page
+  }, []);
   // The new screen takes the focus on its heading (the control that opened the old one is gone).
   const viewKey = view === null ? '' : `${view.kind}:${'id' in view ? view.id : ''}`;
   const firstView = useRef(true);
@@ -447,6 +461,13 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       },
     );
   };
+  // "Go offline" ends a game that is loaded and not over: the other side sees that the player left, so the app asks first (state 8.20; the game spec, "Interplay with the offline default", rule 1)
+  const loadedGame = session()?.games?.view().game ?? null;
+  const askGoOffline = (): void => {
+    const g = session()?.games?.view().game ?? null;
+    if (g && g.phase !== 'over') openSheet('go-offline');
+    else goOffline();
+  };
   const standalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
   const strip = (compact = false, announceIt = true): React.JSX.Element => (
     <ConnectionStrip
@@ -456,7 +477,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       compact={compact}
       {...(announceIt ? { onAnnounce: setAnnounce } : {})}
       onGoOnline={onGoOnline}
-      onGoOffline={goOffline}
+      onGoOffline={askGoOffline}
       onReconnect={() => sess?.online.retryNow()}
       onPlayHere={() => void sess?.online.takeOver()}
       onConnectThisTab={() => void sess?.online.takeOver()}
@@ -658,6 +679,26 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
             onKeep={() => void confirmDelete('keep')}
             onDeleteGames={() => void confirmDelete('delete')}
             onDelete={() => void confirmDelete('keep')}
+            onCancel={() => openSheet(null)}
+          />
+        )}
+        {sheet === 'go-offline' && loadedGame && (
+          <ConfirmDialog
+            title={t('online.game.confirm_end.title', { name: contacts?.find((c) => c.id === loadedGame.contactId)?.name ?? '' })}
+            text={t(loadedGame.phase === 'challenging' || loadedGame.phase === 'starting' ? 'online.game.confirm_cancel.text' : 'online.game.confirm_end.text', { name: contacts?.find((c) => c.id === loadedGame.contactId)?.name ?? '' })}
+            confirm={t('online.game.end')}
+            cancel={t('online.common.cancel')}
+            onConfirm={() => {
+              openSheet(null);
+              void (async () => {
+                try {
+                  await session()?.games?.leave(); // the other player sees that this one left
+                } catch {
+                  // a game that cannot leave is gone with its connection
+                }
+                goOffline();
+              })();
+            }}
             onCancel={() => openSheet(null)}
           />
         )}

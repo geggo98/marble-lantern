@@ -37,12 +37,16 @@ export interface PlaySlots {
   menuRows?: ReactNode;
   /** The status line: why the board waits, or whose move it is. Absent: the app's own text. */
   statusText?: string;
+  /** The board takes no move (state 8.13: the two apps check that both boards match; a finished game): it carries the inert class, and the status line says why. */
+  boardInert?: boolean;
   /** The board's moves go here, not to `controller.play`. */
   playMove?: (move: number) => Promise<void>;
   /** The play screen reports the help level its guide level shows; the promise resolves after a raise is stored. */
   reportHelp?: (level: HelpLevel) => Promise<void>;
   /** "New game" asks first while a game is live: the app's own action is `proceed`. */
   newGame?: (proceed: () => void) => void;
+  /** One sentence for the page's one polite region, once per change of state (a phase change, a co-player's help level, "Link copied"); the play screen says it when it changes. */
+  announcement?: string;
   /** An online game owns the board; `live` while it has not ended (the phases `starting` to `waiting-for-opponent`). */
   game?: { live: boolean };
 }
@@ -61,6 +65,9 @@ export function setPlaySlots(slots: PlaySlots | null): void {
   current = slots ?? NO_PLAY_SLOTS;
   for (const l of [...listeners]) l();
 }
+
+/** The record that is set now (tests read it; the screens use `usePlaySlots`). */
+export const currentPlaySlots = (): PlaySlots => current;
 
 /** The current record, for `App` (it passes it to `PlayScreen` as the prop `slots`). */
 export function usePlaySlots(): PlaySlots {

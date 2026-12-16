@@ -203,3 +203,34 @@ describe('the board\'s moves go to the slot, not to the controller', () => {
     expect(all('.ml-moves__move').length).toBe(before); // the slot did not play it on the controller
   });
 });
+
+describe('a board that takes no move (criterion 68)', () => {
+  it('carries the inert class while the slot says so, and takes the tap again when it does not', async () => {
+    await open();
+    expect(q('.ml-board__svg')!.classList.contains('is-inert')).toBe(false);
+    await set({ boardInert: true });
+    expect(q('.ml-board__svg')!.classList.contains('is-inert')).toBe(true);
+    await set({ boardInert: false });
+    expect(q('.ml-board__svg')!.classList.contains('is-inert')).toBe(false);
+  });
+});
+
+describe('the one polite region (criterion 67)', () => {
+  // other polite regions of the page (the shell's announcer, the update notice) are empty here: what is said stands in exactly one of them
+  const said = (): string[] => all('.ml-visually-hidden[role="status"]').map((e) => e.textContent ?? '').filter((x) => x !== '');
+  it('says the sentence of the slot when it changes, in one region only', async () => {
+    await open();
+    await set({ announcement: 'Grandma now plays with AI help.' });
+    expect(said()).toEqual(['Grandma now plays with AI help.']);
+    await set({ announcement: 'Sync' });
+    expect(said()).toEqual(['Sync']);
+  });
+  it('without a sentence it says the last move, as before', async () => {
+    await open();
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toMatch(/: \w+ to \w+/); // "announce_move": the engine made the first move
+    await set({ announcement: 'Sync' });
+    await set({});
+    expect(said()).toEqual(['Sync']); // a sentence that is gone does not wipe what was said: the region changes only for a new sentence or a new move
+  });
+});

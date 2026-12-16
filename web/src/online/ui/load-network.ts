@@ -33,6 +33,8 @@ let creating: { online: OnlineCore; promise: Promise<NetworkSession | null> } | 
 let host: GameHost | null = null;
 /** Stops the notice of an incoming challenge of this activation (state 7.10). */
 let stopNotice: (() => void) | null = null;
+/** Stops the bridge of the game screen of this activation: the slots of the play screen (UI slice 4). */
+let stopGameBridge: (() => void) | null = null;
 let watching = false;
 const listeners = new Set<(s: NetworkSession | null) => void>();
 
@@ -56,6 +58,8 @@ function dispose(): void {
   const s = current;
   current = null;
   creating = null;
+  stopGameBridge?.(); // the play screen gets its slots back before the game that fills them shuts down
+  stopGameBridge = null;
   stopNotice?.();
   stopNotice = null;
   clearDismissed();
@@ -90,6 +94,8 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
   const s: NetworkSession = { online, store, pairing, games, screens: net };
   // while no lobby shows, a challenge that arrives is a notice over the page; the challenge itself is answered in the lobby (UI spec, state 7.10)
   if (games) stopNotice = net.startNoticeBridge({ games, contacts: () => store.contacts(), onAnnounce: announceNotice });
+  // the game that takes the app's controller shows on the play screen: its strip, note, badges, marks, action bar and result stand in the slots of `PlayScreen` (UI spec, "Online parts inside eager components")
+  if (games && host) stopGameBridge = net.startGameBridge({ games, online, store, controller: host.controller, ...net.browserBridgeDeps() });
   current = s;
   notify();
   return s;

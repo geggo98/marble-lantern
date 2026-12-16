@@ -80,3 +80,36 @@ describe('the address of an online game', () => {
     expect(() => snapshotOf([], humanVsRemote(1, DEFAULT_VARIANT), 1, 3)).toThrow(RangeError);
   });
 });
+
+describe('an online game after an offline game (UI slice 4; web UI "Game URL": "An online game loads: pushState: one entry")', () => {
+  // Oracle: docs/web-ui.md, table of the history entries ("An online game loads: pushState"; "A move in an online game: replaceState") and the P5 spec, "Interplay with the offline default", rule 2
+  // ("the app shell adds one history entry with the address of the online game (pushState), and after each move it replaces that entry's address"). The offline game's entries stay: Back reaches them after the game.
+  // Contribution: kills the replace of the offline game's entry by the load of an online game, and a push per move of the online game.
+  const offline = { moves: [1, 2], humanSide: 1 as const, level: 2 };
+  const online = (moves: number[]) => ({ moves, seatless: 'online' as const });
+  it('the load of an online game pushes its entry after an offline game was written; each move of it replaces that entry', () => {
+    const nav = new FakeNavigation('');
+    const sync = new GameUrlSync(nav);
+    sync.observe(offline);
+    expect(sync.observe(online([]))).toBe('push'); // the load: the offline entry stays where it is
+    expect(sync.observe(online([5]))).toBe('replace');
+    expect(sync.observe(online([5, 6]))).toBe('replace');
+    expect(nav.pushes).toHaveLength(1);
+    expect(nav.hashes).toHaveLength(2); // the page's first entry (which the offline game never wrote: its first state replaced it) and the one entry of the online game
+  });
+  it('a second online game pushes again: the moves do not extend the first game\'s', () => {
+    const nav = new FakeNavigation('');
+    const sync = new GameUrlSync(nav);
+    sync.observe(online([]));
+    sync.observe(online([5, 6]));
+    expect(sync.observe(online([]))).toBe('push'); // a new game: fewer moves than the one that is written
+    expect(sync.observe(online([7]))).toBe('replace');
+  });
+  it('a continued online game, which loads with its start position, pushes too', () => {
+    const nav = new FakeNavigation('');
+    const sync = new GameUrlSync(nav);
+    sync.observe(offline);
+    expect(sync.observe(online([1, 2, 3]))).toBe('push');
+  });
+});
+

@@ -23,6 +23,7 @@ vi.mock('../gate.ts', () => ({
 vi.mock('./network-entry.ts', async (orig) => ({
   ...(await orig<typeof import('./network-entry.ts')>()),
   createPairing: vi.fn(() => ({ start: async () => undefined, close: vi.fn() })),
+  startGameBridge: vi.fn(() => () => undefined), // the game screen's bridge needs the app's controller; it has its own tests (game-bridge.test.tsx)
   createOnlineGames: vi.fn(async () => ({
     shutdown: vi.fn(),
     view: () => calls.view,

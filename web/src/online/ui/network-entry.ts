@@ -13,3 +13,6 @@ export { PasteInvite } from './PasteInvite';
 // The screens of flow 7 (UI spec, "Loading the tiers", item 3): the challenge, the answer to it and the start of a game.
 export { ChallengeHost } from './ChallengeHost';
 export { startNoticeBridge } from './notice-bridge';
+// The game screen (UI slice 4): the bridge that fills the slots of the play screen while an online game owns the board, and what it needs of the browser.
+export { startGameBridge } from './game-bridge';
+export { browserBridgeDeps } from './game-bridge-browser';

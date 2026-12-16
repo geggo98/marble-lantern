@@ -117,18 +117,23 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     expect(loaded.routes.length).toBeGreaterThan(0);
     expect(q('.ml-play')).toBeNull();
   });
-  // Review of slice 3 (the build-order rule: "each entry point appears only with the slice that fills it"): a lent host makes `Accept` start a real game, and the runner then replaces the offline game on the
-  // app's own controller while no game screen shows it. Until the game screen of slice 4 exists the app lends nothing, so that no entry point of the challenge appears (no "Challenge", no notice).
-  // Oracle: the review finding and the UI spec's sentence "a signal-URL build without the next slice shows nothing broken". Contribution: kills "the app lends its host on the online screens".
-  it('lends no game host to the online code until the game screen exists (slice 4): the controller of the page stays with the offline game', async () => {
-    await open('#/online');
-    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
-    await act(async () => new Promise((r) => setTimeout(r, 20)));
+  // Slice 3 held the host back (review finding 1) because "Accept" would have replaced the offline game while no screen showed the online game. Slice 4 has that screen (the slots of `PlayScreen`),
+  // so the app lends its host again. Oracle: UI spec, "Loading the tiers", item 2 ("the game screen of slice 3 or 4 lends the host"), "Build order" ("each entry point appears only with the slice that fills it").
+  // Contribution: kills a build that keeps `GAME_SCREEN_BUILT` off, and one that lends the host on the play screen alone (the games instance is created only after the local tier has the host).
+  it('lends its game host to the online code once the local tier has loaded: the controller of the page and the three hooks of the engine; the play screen alone lends nothing', async () => {
+    await open('#/play');
     expect(loaded.hosts).toEqual([]);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open('#/online');
+    await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
+    const h = loaded.hosts.at(-1) as { controller: { state: unknown }; ensureVariant: unknown; checkPosition: unknown; chooseMove: unknown };
+    expect(h.controller.state).toBeDefined();
+    expect([typeof h.ensureVariant, typeof h.checkPosition, typeof h.chooseMove]).toEqual(['function', 'function', 'function']);
   });
-  it('the flag of the game screen is off in slice 3, and the host that slice 4 will lend is built from the controller of the page and the three hooks of the engine', async () => {
+  it('the flag of the game screen is on in slice 4, and the host is built from the controller of the page and the three hooks of the engine', async () => {
     const { GAME_SCREEN_BUILT, gameHostOf } = await import('./online-host');
-    expect(GAME_SCREEN_BUILT).toBe(false);
+    expect(GAME_SCREEN_BUILT).toBe(true);
     const controller = { state: {} } as never;
     const h = gameHostOf(controller, { legalMoves: async () => [], outcome: async () => ({ kind: 'ongoing' }) });
     expect(h.controller).toBe(controller);

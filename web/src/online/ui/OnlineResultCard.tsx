@@ -11,10 +11,11 @@ import { useT } from '../../ui/texts';
 import { useOnlineT } from '../i18n/index';
 import type { GameView } from '../game/types.ts';
 import { helpSummary } from './help-summary';
+import { overWords } from './over-text';
+import type { BoardEnd } from './over-text';
 import { Ico, Piece } from './icons';
 
-/** How a game that ended on the board ended: who won, or why nobody did. */
-export type BoardEnd = { winner: 'local' | 'contact' } | { winner: null; why: 'limit' | 'no-moves' };
+export type { BoardEnd } from './over-text';
 
 export interface OnlineResultCardProps {
   game: Extract<GameView, { phase: 'over' }>;
@@ -35,39 +36,8 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   const { t, tn } = useOnlineT();
   const eager = useT().t;
   const { game, name } = props;
-  const plies = game.levels.length;
-  let headline: string;
-  let swatch: 'a' | 'b' | null = null;
-  let meta: string = t('online.game.over.meta_none');
-  switch (game.reason) {
-    case 'resigned':
-      headline = t('online.game.over.resigned', { name });
-      swatch = 'b';
-      meta = tn('online.game.over.meta_plies', plies);
-      break;
-    case 'opponent-resigned':
-      headline = t('online.game.over.opponent_resigned', { name });
-      swatch = 'a';
-      meta = tn('online.game.over.meta_plies', plies);
-      break;
-    case 'left':
-      headline = t('online.game.over.left');
-      break;
-    case 'opponent-left':
-      headline = t('online.game.over.opponent_left', { name });
-      break;
-    case 'board': {
-      const b = props.board;
-      meta = tn('online.game.over.meta_plies', plies);
-      if (b?.winner === 'local') (headline = eager('result_win_you')), (swatch = 'a');
-      else if (b?.winner === 'contact') (headline = eager('result_win_seat', { player: name })), (swatch = 'b');
-      else headline = eager(b?.winner === null && b.why === 'no-moves' ? 'result_nomoves' : 'result_limit');
-      break;
-    }
-    default:
-      headline = '';
-  }
-  const ended = game.reason === 'desync' || game.reason === 'local-error' || game.reason === 'not-started';
+  const words = overWords(game, name, props.board, { t, tn: (base, n) => tn(base, n), eager });
+  const ended = words === null;
   const youName = t('online.game.seat.you');
   const summary = helpSummary(game.levels, game.players).flatMap((s) => {
     const seat = game.seats[s.seat];
@@ -146,10 +116,10 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
     <section className="ml-card ml-result">
       <div className="ml-result__said">
         <h2 className="ml-result__headline">
-          {swatch && <Piece side={swatch} />}
-          <span>{headline}</span>
+          {words.swatch && <Piece side={words.swatch} />}
+          <span>{words.headline}</span>
         </h2>
-        <p className="ml-result__meta">{meta}</p>
+        <p className="ml-result__meta">{words.meta}</p>
       </div>
       {help}
       {notSaved}

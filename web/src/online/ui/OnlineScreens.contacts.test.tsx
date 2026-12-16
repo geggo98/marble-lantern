@@ -11,6 +11,7 @@ import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { setChipKind } from '../../online-shell/chip-state';
+import { requestContact, takeContactRequest } from '../../online-shell/contact-request';
 import { activation, leaveOnline } from '../gate.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
 import { optIn } from '../contacts/store.ts';
@@ -84,6 +85,8 @@ vi.mock('./network-entry.ts', async (orig) => ({
     cancel: net.pairing.cancel,
     decideReplace: net.pairing.decideReplace,
   })),
+  // the bridge of the game screen needs the controller of the app: these tests lend a bare host, and the bridge has its own tests (game-bridge.test.tsx)
+  startGameBridge: vi.fn(() => () => undefined),
   createOnlineGames: vi.fn(async () => ({
     shutdown: vi.fn(),
     view: () => ({ incoming: [], suspended: [], ...net.gameView }),
@@ -722,3 +725,58 @@ describe('the focus returns to the "Challenge" button that opened the dialog (cr
     expect(document.activeElement).not.toBe(paste);
   });
 });
+
+describe('what the game screen asks of the online screens (UI slice 4: state 8.17, the end actions of flow 8; "Go offline" in a game, state 8.20)', () => {
+  // Oracle: state 8.17 ("a link to the contact page"), the end actions of the gallery ("New challenge" opens the challenge to the same contact; the contact page is reached from the game), the game spec,
+  // "Interplay with the offline default", rule 1 and the draft rows "confirmation before Go offline ... while a game is loaded and not over". Contribution: kills a request that is ignored, one that is taken
+  // twice, and a "Go offline" that ends a live game without asking.
+  afterEach(() => void takeContactRequest());
+  it('a request for the page of a contact opens it, also when the lobby was not there when the request was made', async () => {
+    requestContact({ contactId: 'a', then: 'page' });
+    await m.render(<OnlineScreens route="lobby" />);
+    await until(() => text(m.host.querySelector('h1')) === 'Grandma', 'the contact page');
+    expect(takeContactRequest()).toBeNull(); // taken once
+  });
+  it('a request to challenge a contact again opens the challenge dialog of that contact', async () => {
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    requestContact({ contactId: 'a', then: 'challenge' });
+    await lobby();
+    await until(() => dialog() !== null, 'the challenge dialog');
+    expect(text(dialog()!.querySelector('h2'))).toBe('Challenge Grandma');
+  });
+  const live = (phase: string) => Object.assign(net.gameView, { game: { phase, contactId: 'a' } });
+  it('"Go offline" while a game is loaded and not over asks first: Cancel keeps the connection, the confirmation leaves the game and goes offline', async () => {
+    setGameHost({} as never);
+    live('playing');
+    await lobby();
+    await click(button('Go offline', m.host));
+    expect(text(dialog()!.querySelector('h2'))).toBe('End the game with Grandma?');
+    expect(text(dialog()!)).toContain('This ends your game with Grandma. Grandma sees that you left.');
+    expect(activation().kind).toBe('online');
+    await click(button('Cancel', dialog()!));
+    expect(dialog()).toBeNull();
+    expect(activation().kind).toBe('online');
+    await click(button('Go offline', m.host));
+    await click(button('End game', dialog()!));
+    await until(() => activation().kind === 'offline-default', 'offline');
+    expect(net.order).toContain('leave');
+  });
+  it('before the game has started the question says that it cancels the game', async () => {
+    setGameHost({} as never);
+    live('starting');
+    await lobby();
+    await click(button('Go offline', m.host));
+    const question = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!; // the steps of the start stand under it
+    expect(text(question)).toContain('This cancels your game with Grandma before it starts.');
+  });
+  it.each(['over', undefined] as const)('a game that has ended, or none, goes offline at once (%s)', async (phase) => {
+    setGameHost({} as never);
+    if (phase) live(phase);
+    await lobby();
+    await click(button('Go offline', m.host));
+    expect(dialog()).toBeNull();
+    await until(() => activation().kind === 'offline-default', 'offline');
+  });
+});
+

@@ -146,6 +146,8 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
   // an online game sits on the board: the person at the board is the human seat of the controller, not the side of the app's offline setup
   const humanSide: Side = state.seats.includes('remote') ? (state.seats.indexOf('human') as Side) : model.humanSide;
   const onlineGame = slots.game !== undefined;
+  // A board that holds an online game whose screen is gone (the tab went offline, the game is suspended) takes no move: only the online game plays on it (P5, rule 1).
+  const orphaned = state.seats.includes('remote') && !onlineGame;
   const engineAllowed = slots.engineOutput?.allowed ?? true;
   const s = useSyncExternalStore(session.subscribe, session.getState);
   const [sheetFocus, setSheetFocus] = useState<'engines' | 'model' | null>(null); // null: the sheet is closed
@@ -169,7 +171,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
   const skillable = variant.players === 2;
   // `legal` is empty for a moment after the engine's reply, before the engine has listed the moves; a tap in that moment would be lost, so the board
   // (aria-disabled, taps, the analysis of the strip) waits for the list.
-  const humanTurn = ready && !demo && !state.outcome && !state.thinking && state.legal.length > 0 && state.seats[state.sideToMove] === 'human';
+  const humanTurn = ready && !demo && !state.outcome && !state.thinking && state.legal.length > 0 && state.seats[state.sideToMove] === 'human' && !orphaned && slots.boardInert !== true;
   const [guideLevel, setGuideLevel] = useState(loadGuideLevel);
   // the marks of the evaluation (bands, piece badges, legend) are on at the levels "eval" and "net"; "targets" and "none" draw none.
   // The stored level counts here: a stored "net" without the net acts as "eval", which also has them on.
@@ -322,6 +324,16 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
 
   const moves = useMemo(() => describeHistory(state.history, initialOwners(variant)), [state.history, variant]);
   const last = moves[moves.length - 1] ?? null;
+  // The page's one polite region: the last move, or the sentence of an online game (a phase change, a co-player's help level); it changes only for a new move or a new sentence.
+  const moveSentence = last ? t('announce_move', { side: who(last.side), from: cellName(last.from), to: cellName(last.to) }) : '';
+  const [said, setSaid] = useState(moveSentence);
+  const announcement = slots.announcement;
+  useEffect(() => {
+    if (announcement) setSaid(announcement);
+  }, [announcement]);
+  useEffect(() => {
+    setSaid(moveSentence);
+  }, [moveSentence]);
 
   // status bar: whose turn, in the marble of that seat; an engine seat that is searching pulses
   let statusText = t('status_loading');
@@ -336,6 +348,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
     else if (state.thinking) statusText = t('engine_thinking');
     else statusText = !demo && state.seats[mover] === 'human' ? t('turn_you') : t('turn_engine');
   }
+  if (orphaned) statusText = t('status_over');
   if (slots.statusText !== undefined) statusText = slots.statusText;
   if (state.outcome?.kind === 'win') statusStyle = styleOf(state.outcome.winner);
   if (state.outcome?.kind === 'ranking') statusStyle = styleOf(state.outcome.ranking[0]);
@@ -624,7 +637,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
           </aside>
         )}
         <p className="ml-visually-hidden" role="status" aria-live="polite">
-          {last ? t('announce_move', { side: who(last.side), from: cellName(last.from), to: cellName(last.to) }) : ''}
+          {said}
         </p>
       </div>
       {wide ? (

@@ -24,6 +24,8 @@ export interface NavigationPort {
   readonly href: string;
   push(fragment: string): void;
   replace(fragment: string): void;
+  /** `history.go(delta)`: the app brings the browser back to the entry of a live online game (UI spec, criterion 42). */
+  go(delta: number): void;
   /** Fires when the user moves through the history or changes the fragment. Not for our own push and replace. */
   subscribe(listener: (event: NavEvent) => void): () => void;
 }
@@ -50,6 +52,9 @@ export function browserNavigation(): NavigationPort {
     },
     replace(fragment) {
       globalThis.history.replaceState(OWN, '', fragment);
+    },
+    go(delta) {
+      globalThis.history.go(delta);
     },
     subscribe(listener) {
       const onPop = (event: PopStateEvent): void => listener({ hash: location.hash, state: event.state });
@@ -117,7 +122,9 @@ export class GameUrlSync {
       before.moves.every((m, i) => m === snapshot.moves[i]);
     let how: 'push' | 'replace';
     const playedOn = rankingOf(snapshot.variant ?? DEFAULT_VARIANT) === 'full' && rankingOf(before?.variant ?? DEFAULT_VARIANT) !== 'full';
-    if (snapshot.seatless === 'online') how = before === null ? 'push' : 'replace'; // the load adds one entry, each move replaces it
+    // The load of an online game adds one entry (the offline game's entries stay for Back); each move of it replaces that entry. A game that does not extend the one that is written is a new game (a second
+    // challenge, a continued game, a resumed one): it adds its own entry.
+    if (snapshot.seatless === 'online') how = before?.seatless === 'online' && snapshot.moves.length >= before.moves.length && before.moves.every((m, i) => m === snapshot.moves[i]) ? 'replace' : 'push';
     else if (before === null) how = 'replace'; // first state
     else if (sameMoves(before.moves, snapshot.moves)) how = playedOn ? 'push' : 'replace'; // "Play on" is a step of its own; else side or strength only
     else if (extended) how = lastMoverIsHuman(snapshot) ? 'push' : 'replace'; // human move: new entry; engine answer: same entry

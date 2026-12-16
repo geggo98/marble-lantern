@@ -35,7 +35,7 @@ import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
 import { OnlineTab } from '../online-shell/OnlineTab';
 import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
 import { parseOnlineRoute } from '../online-shell/routes';
-import { usePlaySlots } from '../online-shell/play-slots';
+import { setPlayCommands, usePlaySlots } from '../online-shell/play-slots';
 import { GAME_SCREEN_BUILT, gameHostOf } from './online-host';
 import type { OnlineRoute } from '../online-shell/routes';
 import { hrefForAbout } from '../ui/Chrome';
@@ -220,7 +220,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       engine,
       game,
       humanSide: () => humanSideOf(setupRef.current),
-      isReady: () => session.getState().phase === 'ready',
+      // the skill tracker is paused while an online game is on the controller, until the player starts an offline game (P5 spec, "Interplay with the offline default", rule 3)
+      isReady: () => session.getState().phase === 'ready' && !game.state.seats.includes('remote'),
       store: ledgerStore ?? browserLedgerStore(),
     });
     return { engine, game, session, sync, tracker, netStore };
@@ -241,7 +242,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     if (settled) void pwa?.start();
   }, [settled, pwa]);
 
-  const snapshot = (): UrlSnapshot => snapshotOf(game.state.history, setupRef.current, lastHuman.current, levelRef.current);
+  // what the address shows for the game on the controller: an online game and a hot-seat game write no seats
+  const snapshot = (): UrlSnapshot => urlSnapshotOf(game.state, setupRef.current, lastHuman.current, levelRef.current);
 
   // A page opened with a game link: the URL shows that game already.
   const adoptedLink = useRef(false);
@@ -290,6 +292,11 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       return;
     }
     if (flowRef.current.kind === 'playing' && isOwnEntry(event.state)) {
+      if (onlineLiveRef.current) {
+        // A live online game never changes by Back or Forward: that would be a takeback that the co-players never agreed to. The browser goes back to the game's entry (UI spec, criterion 42).
+        if (event.hash !== formatGameFragment(snapshot())) nav.go(1);
+        return;
+      }
       travel(parsed.link); // Back or Forward through the entries of this page
       return;
     }
@@ -302,6 +309,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     setFlow({ kind: 'link', link: parsed.link });
   };
   const onNavRef = useRef(onNav);
+  const onlineLiveRef = useRef(false);
   onNavRef.current = onNav;
 
   useEffect(() => nav.subscribe((event) => onNavRef.current(event)), [nav]);
@@ -586,6 +594,30 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const online = __ONLINE__;
   // the slots of an online game (UI spec, "Online parts inside eager components"); the constant makes the call dead code in every build without a signal URL, so the hook order never changes
   const slots = __ML_SIGNAL__ ? usePlaySlots() : undefined;
+  onlineLiveRef.current = slots?.game?.live ?? false;
+  // An online game takes the app's controller (the runner calls `newGame` when the co-player's HELLO passes): the play screen shows it at once, the question "Do you want to begin?" never stands over it, and its
+  // address becomes an entry of the history after those of the offline game, which stay for Back (spec: the game spec, "Interplay with the offline default", rules 1 to 4).
+  const onlineOwns = slots?.game !== undefined;
+  const owned = useRef(false);
+  useEffect(() => {
+    if (onlineOwns && !owned.current) {
+      tracker.abort();
+      started.current = true;
+      setScreen('play');
+      setOnlineRoute(null);
+      setFlow({ kind: 'playing' });
+      sync.observe(snapshot());
+    }
+    owned.current = onlineOwns;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when an online game takes or leaves the board
+  }, [onlineOwns]);
+  // "Continue from here" of a finished online game: the app opens "Continue this game?" for the position on the board (the network tier calls it; UI spec, state 8.10)
+  useEffect(() => {
+    if (!__ML_SIGNAL__) return undefined;
+    setPlayCommands({ continueHere: () => setFlow({ kind: 'link', link: { moves: game.state.history, variant: game.state.variant } }) });
+    return () => setPlayCommands({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one registration for the life of the page
+  }, []);
   // what the online game needs of the app: its controller and the hooks of its engine (lent to the online code when the player opens an online screen), once the game screen exists (slice 4)
   const gameHost = useMemo(() => (GAME_SCREEN_BUILT ? gameHostOf(game, engine) : undefined), [game, engine]);
   // The online mode's own parts of the page: only a build with a valid signal URL has them (the constant makes the rest dead code in every other build).

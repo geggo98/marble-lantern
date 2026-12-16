@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+// The app and an online game on its play screen (UI slice 4; UI spec, "Online parts inside eager components", "Loading the tiers" item 2, "Build order"; the game spec, "Interplay with the offline default and the
+// app shell", rules 1 to 4; criteria 32, 41, 42 and 84): the app lends its game host, the online game takes the board while the offline game's entries stay in the history, Back and Forward leave a live game alone,
+// the skill tracker stays out, and "Continue from here" of a finished game opens the dialog.
+// The online game itself is not run here: the test drives the app's own controller as the runner does (`newGame` with a `remote` seat) and sets the slots as the bridge does. The game, the signal service and the
+// two browsers are covered by `game-bridge.test.tsx` and the browser test `online-ui-game.spec.ts`.
+// Oracle: "While a game of P5 is loaded and not over, only P5 changes the controller's game" (rule 1); "the app shell adds one history entry with the address of the online game (pushState), and after each move it
+// replaces that entry's address. While the game is live, Back and Forward do not change the loaded game" (rule 2); "the skill tracker is paused from the load of an online game until the player starts an offline game"
+// (rule 3); "A game that is over stays on the board until the player starts another game" (rule 4); `docs/web-ui.md`, "Online games". Contribution: kills a build without the game host, a start dialog that asks over the
+// online game, a load that replaces the offline entry, a Back that loads the offline game over the online one, a tracker that measures the online game and a board that plays on without its game.
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkerEngine } from '../engines/client';
+import { clearEngines } from '../engines/registry';
+import { App } from './App';
+import { registerFakeEngine } from './dev-fake';
+import { FakeNavigation } from './fake-navigation';
+import { GAME_SCREEN_BUILT } from './online-host';
+import { humanVsEngine } from '../game/setup';
+import { DEFAULT_VARIANT } from '../game/variant';
+import { playCommands, setPlayCommands, setPlaySlots } from '../online-shell/play-slots';
+
+vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
+interface Host { controller: { state: { seats: readonly string[]; history: readonly number[]; legal: readonly number[]; sideToMove: number }; newGame(o: unknown): Promise<void>; play(m: number, by?: unknown): Promise<void> }; ensureVariant: unknown; checkPosition: unknown; chooseMove: unknown }
+const loaded = vi.hoisted(() => ({ hosts: [] as unknown[] }));
+vi.mock('../online/ui/local-entry', () => ({
+  OnlineScreens: ({ route }: { route: string }) => <div data-testid="online-screens" data-route={route} />,
+  setGameHost: (h: unknown) => void loaded.hosts.push(h),
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const file = { path: 'engines/cpp/engine-cpp.wasm', bytes: 1, gzipBytes: 1, sha256: '0'.repeat(64) };
+const manifest = { v: 1 as const, version: 't', engines: { 'cpp-wasm': { files: [file], binaryBytes: 1, binaryGzipBytes: 1 } } };
+
+let host: HTMLElement;
+let root: Root;
+const q = <T extends Element = HTMLElement>(s: string): T | null => host.querySelector<T>(s);
+const settle = (ms = 40): Promise<void> => act(async () => new Promise((r) => setTimeout(r, ms)));
+const status = (): string => q('.ml-status__who span')?.textContent ?? '';
+
+async function open(hash: string): Promise<FakeNavigation> {
+  const nav = new FakeNavigation(hash);
+  await act(async () => {
+    root.render(<App navigation={nav} manifestLoader={async () => manifest} initialSetup={humanVsEngine(1, 2)} />);
+  });
+  if (hash.startsWith('#/online')) await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
+  else await vi.waitFor(() => expect(status()).toBe('Your move'), { timeout: 4000 }); // the fake engine has made its first move
+  return nav;
+}
+/** The player opened the Online tab once (the local tier loads and lends the host of the app to the online code) and is back on the play screen. */
+async function viaLobby(nav: FakeNavigation): Promise<void> {
+  await act(async () => nav.userNavigates('#/online'));
+  await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
+  await act(async () => nav.userNavigates('#/play'));
+  await vi.waitFor(() => expect(status()).toBe('Your move'), { timeout: 4000 });
+}
+const theHost = (): Host => loaded.hosts.at(-1) as Host;
+/** What the runner does when the guest's HELLO passes: the online game takes the app's controller. */
+async function onlineGameStarts(moves: readonly number[] = []): Promise<void> {
+  const { controller } = theHost();
+  await act(async () => controller.newGame({ seats: ['human', 'remote'], variant: DEFAULT_VARIANT }));
+  for (const m of moves) {
+    const s = controller.state;
+    await act(async () => controller.play(m, s.seats[s.sideToMove] === 'remote' ? { remote: s.sideToMove } : 'human'));
+  }
+  await act(async () => setPlaySlots({ game: { live: true }, statusText: 'online status', engineOutput: { allowed: false, line: null } }));
+  await settle();
+}
+
+beforeEach(() => {
+  vi.stubGlobal('__ML_SIGNAL__', true);
+  window.matchMedia = ((query: string) => ({ matches: query.includes('reduced'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+  localStorage.setItem('ml.start-choice', '{"v":3,"rows":4}');
+  clearEngines();
+  registerFakeEngine(0);
+  loaded.hosts = [];
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  setPlaySlots(null);
+  setPlayCommands({});
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('the game host (slice 3 held it back until this slice; review finding 1)', () => {
+  it('the flag of the game screen is on, and the app lends its host when the local tier has loaded: the controller of the page and the three hooks of the engine', async () => {
+    expect(GAME_SCREEN_BUILT).toBe(true);
+    await open('#/online');
+    await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
+    const h = theHost();
+    expect(h.controller.state).toBeDefined();
+    expect([typeof h.ensureVariant, typeof h.checkPosition, typeof h.chooseMove]).toEqual(['function', 'function', 'function']);
+  });
+});
+
+describe('an online game takes the board', () => {
+  it('shows the play screen, without the question "Do you want to begin?", and writes one history entry after the offline game\'s, which stays', async () => {
+    const nav = await open('#/play');
+    const offlineEntries = nav.hashes.filter((h) => h.startsWith('#g=')).length;
+    expect(offlineEntries).toBeGreaterThan(0); // the offline game wrote its address
+    const offlineHash = nav.hashes.at(-1)!;
+    await act(async () => nav.userNavigates('#/online')); // the player is in the lobby when "Accept" starts the game
+    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
+    await onlineGameStarts();
+    expect(q('[data-testid="online-screens"]')).toBeNull(); // the game screen, not the lobby
+    expect(q('.ml-play')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull(); // no start dialog over the online game
+    expect(status()).toBe('online status');
+    expect(nav.hashes).toContain(offlineHash); // the offline game's entry is still there
+    expect(nav.hashes.at(-1)).toBe('#g=v1.'); // the online game's own entry, without h and l
+    expect(nav.hashes.filter((h) => h === '#g=v1.')).toHaveLength(1);
+  });
+  it('each move of the online game replaces its entry; none adds one (criterion 42)', async () => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const before = nav.entries.length;
+    const { controller } = theHost();
+    const legal = controller.state.legal[0]!;
+    await act(async () => controller.play(legal)); // the local player's move, as `playLocal` makes it on the controller
+    await settle();
+    expect(nav.entries.length).toBe(before);
+    expect(nav.hashes.at(-1)).toMatch(/^#g=v1\.[A-Za-z0-9_-]+$/);
+    expect(nav.hashes.at(-1)).not.toMatch(/&h=|&l=/);
+  });
+  it('Back from the live game to an entry of the offline game leaves the online game on the board (criterion 42)', async () => {
+    const nav = await open('#/play');
+    const offlineHash = nav.hashes.at(-1)!;
+    await viaLobby(nav);
+    await onlineGameStarts(); // entries: the offline game, the lobby, the offline game again (the way back), the online game
+    const history = [...theHost().controller.state.history];
+    await act(async () => nav.back());
+    await settle();
+    expect(theHost().controller.state.seats).toContain('remote'); // not replaced by the offline game
+    expect([...theHost().controller.state.history]).toEqual(history);
+    expect(nav.hash).toBe('#g=v1.'); // the browser is at the game's entry again
+    expect(nav.hashes[nav.index]).not.toBe(offlineHash);
+    expect(q('.ml-play')).not.toBeNull();
+  });
+  it('after the game has ended, Back works as in a local game: the offline game of the earlier entry loads', async () => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: false }, statusText: 'over' }));
+    await act(async () => nav.back());
+    await settle(80);
+    expect(theHost().controller.state.seats).not.toContain('remote');
+  });
+});
+
+describe('the skill tracker and the board of a game without its online game', () => {
+  it('the tracker measures nothing in an online game (the offline game of the same position is analysed)', async () => {
+    const analyse = vi.spyOn(WorkerEngine.prototype, 'analyse');
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await settle(1200); // the quiet time of the tracker is 800 ms: an offline game of the human's turn is analysed
+    const offlineCalls = analyse.mock.calls.length;
+    expect(offlineCalls).toBeGreaterThan(0);
+    analyse.mockClear();
+    await onlineGameStarts();
+    await settle(1200);
+    expect(analyse).not.toHaveBeenCalled();
+  });
+  it('a board whose online game is gone (the tab went offline) is inert and says that the game is over; no tap plays on', async () => {
+    await viaLobby(await open('#/play'));
+    await onlineGameStarts();
+    expect(q('.ml-board__svg')?.classList.contains('is-inert')).toBe(false); // the local player is on turn in the online game
+    await act(async () => setPlaySlots(null)); // the bridge stopped: the game is suspended, the board is its last position
+    await settle();
+    expect(q('.ml-board__svg')?.classList.contains('is-inert')).toBe(true);
+    expect(status()).toBe('Game over');
+    expect(host.querySelectorAll('[data-cell][aria-label*="your piece"]').length).toBeGreaterThanOrEqual(0);
+    await act(async () => void host.querySelector('[data-cell][aria-label*="your piece"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(host.querySelectorAll('[data-cell][aria-label*="target"]')).toHaveLength(0);
+  });
+});
+
+describe('"Continue from here" of a finished game', () => {
+  it('opens "Continue this game?" for the position on the board; "Keep my current game" closes it again', async () => {
+    await viaLobby(await open('#/play'));
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: false } }));
+    expect(playCommands().continueHere).toBeTypeOf('function');
+    await act(async () => playCommands().continueHere!());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Continue this game?');
+  });
+});

@@ -66,6 +66,14 @@ export class FakeNavigation implements NavigationPort {
     this.fire();
   }
 
+  /** `history.go(delta)`: the user, or the app, moves through the entries. */
+  go(delta: number): void {
+    const next = this.index + delta;
+    if (next < 0 || next >= this.entries.length) return;
+    this.index = next;
+    this.fire();
+  }
+
   /** The user types or pastes an address with this fragment: a new entry that the app did not write. */
   userNavigates(fragment: string): void {
     this.entries.splice(this.index + 1);
