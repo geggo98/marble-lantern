@@ -14,6 +14,7 @@ import type { OnlineKey } from '../i18n/index';
 import { fillConstants } from './fill';
 import { Ico } from './icons';
 import { Layer2 } from './ConsentSheet';
+import { SwitchRow } from './SwitchRow';
 
 export interface PrivacyPageProps {
   /** `nothing`: no database; `off`: the mode is off and data are kept; `on`; `paused`: on, but the consent text changed (ADR 0007, row S4). */
@@ -33,28 +34,6 @@ export interface PrivacyPageProps {
   onReview: () => void;
   onDeleteAll: () => void;
   onReset: () => void;
-}
-
-function SwitchRow(props: { label: string; desc: string; checked: boolean; state: string; onChange: (on: boolean) => void; extra?: React.ReactNode; paused?: boolean }): React.JSX.Element {
-  const id = useId();
-  const descId = `${id}-d`;
-  return (
-    <div className="ml-ol-row" {...(props.paused ? { 'data-paused': '' } : {})}>
-      <label className="ml-ol-row__label" htmlFor={id}>
-        {props.label}
-      </label>
-      <span className="ml-ol-switchwrap">
-        <span className="ml-ol-switchwrap__state" aria-hidden="true">
-          {props.state}
-        </span>
-        <input id={id} type="checkbox" role="switch" className="ml-ol-switch" checked={props.checked} aria-describedby={descId} onChange={(e) => props.onChange(e.target.checked)} />
-      </span>
-      <p className="ml-ol-row__desc" id={descId}>
-        {props.desc}
-      </p>
-      {props.extra}
-    </div>
-  );
 }
 
 export function OnlinePrivacyPage(props: PrivacyPageProps): React.JSX.Element {
