@@ -9,6 +9,9 @@ if [[ ! -d node_modules/.bin ]]; then
   print -u2 "web:build: web/node_modules is missing; run 'devenv tasks run web:install' first"
   exit 1
 fi
+# Guards of ADR 0006, decision D12, before any work: a build with a signal URL (the online mode) is served from an origin root of its own and uses wss:. The default BASE_PATH
+# above is the Pages project path, so a signal-URL build that forgets BASE_PATH=/ stops here.
+node tooling/online-build-check.ts || exit 1
 npm run --silent typecheck
 $root/scripts/web/models.zsh
 rm -rf dist
