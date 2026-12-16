@@ -26,13 +26,29 @@ const net = vi.hoisted(() => ({
   answer: null as unknown as ReturnType<typeof vi.fn>,
   watches: 0,
   cancel: null as unknown as ReturnType<typeof vi.fn>,
+  connection: { kind: 'online' } as Record<string, unknown>,
+  retryNow: null as unknown as ReturnType<typeof vi.fn>,
+  stateListeners: new Set<(s: unknown) => void>(),
+  stateOf: null as unknown as () => unknown,
+  contacts: [] as { id: string; name: string; createdAt: number }[],
+  presence: {} as Record<string, string>,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
   createOnline: vi.fn(async () => {
     net.created++;
-    const state = { connection: { kind: 'online' }, contacts: {}, sessions: [] } as unknown as OnlineState;
-    return { mailbox: {}, state: () => state, subscribe: () => () => undefined, need: () => () => undefined, retryNow: vi.fn(), takeOver: vi.fn(), leaderGone: () => false, shutdown: vi.fn() };
+    // the state follows `net.connection`; `dropConnection` tells the subscribers, as the transport does
+    net.stateOf = () => ({ connection: net.connection, contacts: net.presence, sessions: [] }) as unknown as OnlineState;
+    return {
+      mailbox: {},
+      state: () => net.stateOf() as OnlineState,
+      subscribe: (l: (s: unknown) => void) => (net.stateListeners.add(l), () => void net.stateListeners.delete(l)),
+      need: () => () => undefined,
+      retryNow: net.retryNow,
+      takeOver: vi.fn(),
+      leaderGone: () => false,
+      shutdown: vi.fn(),
+    };
   }),
 }));
 vi.mock('../contacts/store.ts', async (orig) => {
@@ -42,7 +58,7 @@ vi.mock('../contacts/store.ts', async (orig) => {
     openStore: async (...a: Parameters<typeof real.openStore>) => {
       const store = await real.openStore(...a);
       store.health = async () => ({ state: 'ok' as const, skippedContacts: 0 });
-      store.contacts = async () => [] as never;
+      store.contacts = async () => net.contacts as never;
       return store;
     },
   };
@@ -102,6 +118,11 @@ beforeEach(() => {
   net.listeners.clear();
   net.answer = vi.fn(async () => ((net.views = [pview()]), net.views[0]));
   net.cancel = vi.fn(async () => undefined);
+  net.connection = { kind: 'online' };
+  net.retryNow = vi.fn();
+  net.stateListeners.clear();
+  net.contacts = [];
+  net.presence = {};
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
 });
 afterEach(async () => {
@@ -254,6 +275,46 @@ describe('what the runner reports', () => {
     expect(text(m.host)).toContain('This page must come from <app origin>.'); // invitee in a browser tab: C4
     await emit([pview({ phase: 'added', text: 'C10' })]);
     expect(text(m.host)).toContain('Contact added.');
+  });
+  // Review finding 2 (UI slice 2). Oracle: UI spec criterion 16 and owner decision D11 ("Reconnect" in every state in which the tab is online but not connected, also on the invitee's side), state 6.14
+  // (the compact strip "lost" while the code and the field stay) and state 5.12 (`disconnected`). Contribution: the join page follows the connection after the first render.
+  it('a connection that drops during the code comparison shows the strip "lost" with "Reconnect", and "Reconnect" retries at once (state 6.14, criterion 16)', async () => {
+    await answered();
+    await emit([pview({ phase: 'comparing', code: '706251', acceptsEntries: true, triesLeft: 3 })]);
+    expect(text(m.host)).not.toContain('Connection lost');
+    expect(button('Reconnect', m.host)).toBeNull();
+    await act(async () => {
+      net.connection = { kind: 'waiting', retryAt: Date.now() + 10_000 };
+      for (const l of [...net.stateListeners]) l(net.stateOf());
+    });
+    expect(text(m.host)).toContain('Connection lost');
+    expect(text(m.host)).toContain('Compare codes with Grandma.'); // the code and the field stay
+    await click(button('Reconnect', m.host));
+    expect(net.retryNow).toHaveBeenCalledTimes(1);
+  });
+  it('the presence word of the new contact (state 6.11) follows the transport after "Contact added."', async () => {
+    net.contacts = [{ id: 'g1', name: 'Grandma', createdAt: 1 }];
+    await answered();
+    await emit([pview({ phase: 'added', text: 'C10' })]);
+    await until(() => text(m.host).includes('Contact added.'), 'the done screen');
+    expect(text(m.host.querySelector('.ml-ol-presence'))).not.toBe('Online'); // nothing is known yet
+    await act(async () => {
+      net.presence = { g1: 'online' };
+      for (const l of [...net.stateListeners]) l(net.stateOf());
+    });
+    expect(text(m.host.querySelector('.ml-ol-presence'))).toBe('Online');
+  });
+  it('the strip follows the connection while the invite is opening: "Connecting" turns into "You are online" without any other change of the page', async () => {
+    net.connection = { kind: 'connecting' };
+    await answered();
+    await emit([pview({ phase: 'reading-offer' })]);
+    expect(text(m.host)).toContain('Connecting');
+    await act(async () => {
+      net.connection = { kind: 'online' };
+      for (const l of [...net.stateListeners]) l(net.stateOf());
+    });
+    expect(text(m.host)).toContain('You are online');
+    expect(text(m.host)).not.toContain('Connecting');
   });
   it('an invite that the server does not know shows state 5.10; an invite that was used shows state 5.11', async () => {
     await answered();

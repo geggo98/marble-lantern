@@ -13,6 +13,7 @@ import type { JoinState } from '../../join-main';
 import { activation, onActivation } from '../gate.ts';
 import { optOut, probeConsent } from '../contacts/store.ts';
 import type { PairingView } from '../contacts/pairing-runner.ts';
+import type { OnlineState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
 import { Announcer } from './Announcer';
 import { consentStatusOf } from './consent-status';
@@ -46,7 +47,8 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
   const [pairingId, setPairingId] = useState<string | null>(null);
   const [pairings, setPairings] = useState<PairingView[]>([]);
   const [limit, setLimit] = useState(false);
-  const [presence, setPresence] = useState<PresenceKind>('unknown');
+  const [online, setOnline] = useState<OnlineState | null>(null);
+  const [newContactId, setNewContactId] = useState<string | null>(null);
   const invite = state.kind === 'invite' ? state.invite : null;
   const answering = useRef(false);
 
@@ -67,6 +69,15 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
     if (!sess) return undefined;
     setPairings(sess.pairing.list());
     return sess.pairing.subscribe(setPairings);
+  }, [sess]);
+  // The connection and the presence follow the transport, as in the app: a drop during the comparison must show the strip "lost" with "Reconnect" (criterion 16, state 6.14).
+  useEffect(() => {
+    if (!sess) {
+      setOnline(null);
+      return undefined;
+    }
+    setOnline(sess.online.state());
+    return sess.online.subscribe(setOnline);
   }, [sess]);
   useEffect(() => {
     if (!sess || pairingId === null) return undefined;
@@ -120,21 +131,21 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
     await connect(name.trim());
   };
 
-  const connection = sess?.online.state().connection ?? null;
+  const connection = online?.connection ?? null;
   const shown = sess && pairingId !== null ? pairings.find((p) => p.id === pairingId) : undefined;
-  // the presence word of the new contact: the store knows the contact once the pairing is added
+  // the presence word of the new contact: the store knows the contact once the pairing is added; the word follows the transport
   useEffect(() => {
     if (!sess || shown?.phase !== 'added') return;
     let alive = true;
     void sess.store.contacts().then((cs) => {
       const c = cs.filter((k) => k.name === shown.name).sort((a, b) => b.createdAt - a.createdAt)[0];
-      const p = c ? sess.online.state().contacts[c.id] : undefined;
-      if (alive) setPresence(p ?? 'unknown');
+      if (alive) setNewContactId(c?.id ?? null);
     });
     return () => {
       alive = false;
     };
   }, [sess, shown?.phase, shown?.name]);
+  const presence: PresenceKind = (newContactId !== null ? online?.contacts[newContactId] : undefined) ?? 'unknown';
 
   const strip = (compact: boolean): React.JSX.Element => (
     <ConnectionStrip
