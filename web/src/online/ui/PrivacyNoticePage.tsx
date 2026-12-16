@@ -73,7 +73,7 @@ export function PrivacyNoticePage(): React.JSX.Element {
                       document.getElementById(`notice-${s.n}`)?.scrollIntoView?.({ block: 'start' });
                     }}
                   >
-                    {s.n}. {s.title}
+                    {`${s.n}. ${s.title}`}
                   </a>
                 </li>
               ))}
@@ -82,7 +82,7 @@ export function PrivacyNoticePage(): React.JSX.Element {
           {sections.map((s) => (
             <section key={s.n} aria-labelledby={`notice-${s.n}`}>
               <h2 className="ml-ol-section__title" id={`notice-${s.n}`}>
-                {s.n}. {s.title}
+                {`${s.n}. ${s.title}`}
               </h2>
               <Blocks blocks={s.blocks} fill={fill} />
             </section>

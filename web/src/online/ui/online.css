@@ -352,3 +352,28 @@
   .ml-ol-switch, .ml-ol-switch::before { transition: none; }
 }
 
+
+/* ===================================================================================== */
+/* Product additions (2026-12-16): the dialogs of the online screens use the app's overlay and sheet, as the start dialog does; the page of layer 3 and the menu row.       */
+/* ===================================================================================== */
+
+/* the sheet: the text scrolls, the sticky foot (the two answers of layer 1 and of W-CHANGE) stays at the bottom edge, side by side (ADR 0007, "Notes for phase P6") */
+.ml-ol-sheet { overflow-wrap: anywhere; }
+.ml-ol-sheet:focus { outline: none; } /* the sheet takes the focus only so that Enter answers nothing; the focus ring belongs to controls */
+.ml-ol-sheet__body { display: grid; gap: var(--ml-space-3); }
+.ml-ol-sheet--consent { padding-bottom: 0; }
+.ml-ol-sheet .ml-ol-sticky { margin-inline: calc(-1 * var(--ml-gutter)); }
+@media (min-width: 40rem) { .ml-ol-sheet .ml-ol-sticky { margin-inline: calc(-1 * var(--ml-space-5)); padding-inline: var(--ml-space-5); } }
+.ml-ol-sheet .ml-ol-pair { margin-top: var(--ml-space-2); }
+.ml-ol-sheet .ml-ol-more > :not(summary) .ml-ol-dialog__body { padding: 0; }
+
+/* layer 3: the table of contents, the tables of the page and the notice that stands above a page */
+.ml-ol-toc { display: grid; gap: 0; padding-inline-start: 0; counter-reset: none; }
+.ml-ol-toc a { display: inline-flex; align-items: center; min-height: var(--ml-size-control); font-size: var(--ml-text-sm); }
+.ml-ol-table { border-collapse: collapse; inline-size: 100%; font-size: var(--ml-text-sm); }
+.ml-ol-table th, .ml-ol-table td { text-align: start; vertical-align: top; padding: var(--ml-space-2) var(--ml-space-2); border-bottom: var(--ml-border) solid var(--ml-color-line); }
+.ml-ol-table tbody th { font-weight: var(--ml-weight-bold); white-space: nowrap; }
+@container ml-app (max-width: 34rem) { .ml-ol-table th, .ml-ol-table td { display: block; border-bottom: 0; padding-block: var(--ml-space-1); } .ml-ol-table tr { display: block; border-bottom: var(--ml-border) solid var(--ml-color-line); padding-block: var(--ml-space-1); } .ml-ol-table tbody th { white-space: normal; } }
+.ml-ol-msg--good { border-color: var(--ml-color-ok); background: var(--ml-color-ok-bg); }
+.ml-ol-menurow { display: grid; gap: var(--ml-space-2); }
+.ml-ol-menurow .ml-btn { justify-content: flex-start; }

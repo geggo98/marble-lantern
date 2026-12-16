@@ -590,7 +590,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       <div className="ml-app" data-screen={screen} {...(showDialog ? { inert: true } : {})}>
         <Sprite />
         <Header screen={screen} online={online} shell={shell} />
-        {screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} />}
+        {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} />}
         {screen === 'play' && <PlayScreen model={model} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} />}
