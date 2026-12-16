@@ -1,4 +1,5 @@
-// Browser tests of the screens of the online mode, slice 1 (UI spec docs/plans/2026-12-15-online-ui.spec.md: criteria 1, 2, 4, 7, 8, 9, 12 (the network tier loads only after a click), 14, 56 and 77).
+// Browser tests of the screens of the online mode, slice 1 (UI spec docs/plans/2026-12-15-online-ui.spec.md: criteria 1, 2, 4, 7, 8, 9, 12 (the network tier loads only after a click), 14, 56, 58, 60, 69 and 77, and state 1.6;
+// criterion 59, the automated accessibility scan, waits for the owner's answer to open question 8).
 // The page is the real app (`/`) under the policy of the online build, served by the dev server of e2e/harness/vite.config.ts against the real local signalling service. What reaches the
 // service is seen from outside (the browser context's request log and the `websocket` events), what the page constructs from inside (the init script `online-instrument.ts`).
 // Expected values: the criteria and ADR 0007 ("What the app never does", items 1 and 13; rows S1 to S5, S11, S13); nothing is computed from the code under test.
@@ -171,14 +172,14 @@ test('criterion 9: a second tab after "Go online" shows the follower line and no
 });
 
 test('criterion 7: turning the switch off closes the connection before W-OFF shows; closing W-OFF keeps the data', async ({ browser }) => {
-  const { ctx, net } = await newContext(browser);
+  const { ctx } = await newContext(browser);
   const p = await ctx.newPage();
   await consent(p);
   await expect(p.locator('.ml-ol-conn__title')).toHaveText('You are online', { timeout: 30_000 });
   await p.goto(`${APP}#/online/privacy`);
   await expect(p.getByRole('switch', { name: 'Online mode' })).toBeChecked();
   const open = await p.evaluate(() => (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((s) => s.readyState < 2).length);
-  expect(open + net.service.length).toBeGreaterThan(0);
+  expect(open).toBeGreaterThan(0); // a socket is open before the switch; "0 open afterwards" below then shows that the switch closed it (net.service always holds the service's address, so it proves nothing)
   await p.getByRole('switch', { name: 'Online mode' }).click();
   await expect(dialog(p)).toContainText('Online mode is off.');
   expect(await p.evaluate(() => (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((s) => s.readyState < 2).length)).toBe(0);
@@ -251,6 +252,243 @@ test('criterion 77: with the operator\'s details outside the repository no place
     expect(notice).not.toMatch(/<[a-z ]+>|\[(n|r|date|DPF date)\]/);
     await ctx.close();
   }
+});
+
+// ---- criteria 58, 60 and 69 and state 1.6: they hold "in every slice for the screens that slice adds" (UI spec, "Slices", below the table)
+
+type Theme = 'light' | 'dark';
+/** A context in a language and a theme (the app's own theme store, `ml.theme`), with the media features that the criteria name. */
+async function screenContext(browser: Browser, locale: string, theme: Theme, reducedMotion: 'reduce' | 'no-preference' = 'no-preference'): Promise<{ ctx: BrowserContext; p: Page }> {
+  const { ctx } = await newContext(browser, locale);
+  await ctx.addInitScript((t) => localStorage.setItem('ml.theme', t), theme);
+  const p = await ctx.newPage();
+  await p.emulateMedia({ colorScheme: theme, reducedMotion });
+  return { ctx, p };
+}
+const LANGUAGES = [
+  { locale: 'en-US', turnOn: 'Turn on online mode', moreDetails: /More details/, notNow: 'Not now' },
+  { locale: 'de-DE', turnOn: 'Online-Modus einschalten', moreDetails: /Mehr erfahren/, notNow: 'Jetzt nicht' },
+] as const;
+type Lang = (typeof LANGUAGES)[number];
+
+/**
+ * Walks every online screen of slice 1 with one visitor per screen: layer 1, layer 2, the off page, layer 3, the consent change (W-CHANGE), the lobby while connecting and online, "Online privacy"
+ * with the mode on, W-OFF, the delete-all dialog and "Online privacy" with nothing stored.
+ */
+async function walkScreens(p: Page, lang: Lang, visit: (screen: string) => Promise<void>): Promise<void> {
+  await p.goto(`${APP}#/online`);
+  await expect(dialog(p)).toBeVisible();
+  await visit('layer 1');
+  await dialog(p).getByText(lang.moreDetails).click();
+  // open the seven sections by script, not by click: at 320 px, 200 % text and German, the sticky foot of layer 1 covers the lower sections and a click cannot reach them (reported as a finding)
+  await dialog(p).locator('details details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)));
+  await expect(dialog(p).locator('details details[open]')).toHaveCount(7);
+  await visit('layer 2');
+  await dialog(p).getByRole('button', { name: lang.notNow }).click();
+  await expect(dialog(p)).toHaveCount(0);
+  await visit('off page');
+  await p.goto(`${APP}#/privacy-notice`);
+  await expect(p.getByRole('heading', { level: 2 })).toHaveCount(16);
+  await visit('layer 3');
+  await p.goto(`${APP}#/online`);
+  await expect(dialog(p)).toBeVisible();
+  await dialog(p).getByRole('button', { name: lang.turnOn, exact: true }).click();
+  await expect(p.locator('.ml-ol-conn__title')).toBeVisible();
+  await visit('lobby, connecting');
+  await expect(chip(p)).toHaveText(/Online|Connecting|Verbindet/, { timeout: 30_000 });
+  await expect(p.locator('.ml-ol-conn__act button').first()).toBeVisible();
+  await visit('lobby');
+  // W-CHANGE: the stored consent is older than the text of the app
+  await p.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('marble-lantern-online');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    await new Promise<void>((res, rej) => {
+      const tx = db.transaction('meta', 'readwrite');
+      const st = tx.objectStore('meta');
+      const g = st.get('consent');
+      g.onsuccess = () => st.put({ ...g.result, consentVersion: 0 }, 'consent');
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  });
+  await p.goto(`${APP}#/online`);
+  await p.reload();
+  await expect(dialog(p)).toBeVisible();
+  await visit('W-CHANGE');
+  await dialog(p).locator('.ml-ol-pair button').first().click(); // "Keep online mode on": the record is new, the tab stays offline
+  await expect(dialog(p)).toHaveCount(0);
+  await p.goto(`${APP}#/online/privacy`);
+  await expect(p.getByRole('switch').first()).toBeVisible();
+  await visit('online privacy');
+  await p.getByRole('switch').first().click();
+  await expect(dialog(p)).toBeVisible();
+  await visit('W-OFF');
+  await dialog(p).locator('.ml-ol-pair button').last().click(); // "Delete now"
+  await expect(dialog(p).locator('.ml-ol-pair button')).toHaveCount(2);
+  await visit('delete all');
+  await dialog(p).locator('.ml-ol-pair button').first().click(); // the confirm button
+  await expect(dialog(p)).toHaveCount(0);
+  await expect.poll(() => databases(p)).not.toContain(DB); // the data are gone
+  await visit('online privacy, nothing stored');
+}
+
+/** The part of the page that belongs to the online screens: its page, its dialogs and the chip. */
+const SCOPE = 'main.ml-ol-page, [role="dialog"], .ml-ol-chip';
+const TEXT_SPACING = 'html { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }';
+
+async function applyZoomAndSpacing(p: Page): Promise<void> {
+  await p.evaluate((css) => {
+    document.documentElement.style.setProperty('font-size', '200%', 'important'); // 200 % text (SC 1.4.4)
+    const sheet = new CSSStyleSheet(); // a constructed sheet: the page's policy for inline style elements does not apply to it
+    sheet.replaceSync(css); // SC 1.4.12 text spacing
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }, TEXT_SPACING);
+}
+
+const visibleControls = (p: Page): Promise<{ what: string; w: number; h: number }[]> =>
+  p.evaluate((scope) => {
+    const out: { what: string; w: number; h: number }[] = [];
+    for (const root of document.querySelectorAll(scope)) {
+      for (const el of root.querySelectorAll<HTMLElement>('button, a, summary, input')) {
+        if (el.closest('[inert]') || el.closest('details:not([open]) > :not(summary)')) continue;
+        if (el.tagName === 'A' && el.closest('p, li')) continue; // an inline link is exempt (SC 2.5.8)
+        const target = el instanceof HTMLInputElement && el.id ? (document.querySelector<HTMLElement>(`label[for="${el.id}"]`) ?? el) : el;
+        const r = (el instanceof HTMLInputElement ? el : target).getBoundingClientRect();
+        const rl = target.getBoundingClientRect();
+        if (r.width === 0 && rl.width === 0) continue; // not rendered
+        const w = Math.max(r.width, rl.width);
+        const h = Math.max(r.height, rl.height);
+        if (w < 43.5 || h < 43.5) out.push({ what: `${el.tagName.toLowerCase()} "${(el.textContent ?? el.getAttribute('aria-label') ?? '').trim().slice(0, 40)}"`, w: Math.round(w), h: Math.round(h) });
+      }
+    }
+    return out;
+  }, SCOPE);
+
+const overflowing = (p: Page): Promise<string[]> =>
+  p.evaluate((scope) => {
+    const out: string[] = [];
+    const de = document.documentElement;
+    if (de.scrollWidth > de.clientWidth) out.push(`the page scrolls sideways: ${de.scrollWidth} > ${de.clientWidth}`);
+    for (const el of document.querySelectorAll<HTMLElement>(scope)) if (el.scrollWidth > el.clientWidth + 1) out.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth}`);
+    return out;
+  }, SCOPE);
+
+for (const lang of LANGUAGES) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`criterion 58 (${lang.locale}, ${theme}): no overflow at 320 px, at 200 % text and with the text spacing of SC 1.4.12, on every online screen; every control is 44 by 44 px (inline links excepted)`, async ({ browser }) => {
+      const { ctx, p } = await screenContext(browser, lang.locale, theme);
+      await p.setViewportSize({ width: 320, height: 640 });
+      await p.goto(APP);
+      await applyZoomAndSpacing(p);
+      const bad: string[] = [];
+      const seen: string[] = [];
+      await walkScreens(p, lang, async (screen) => {
+        seen.push(screen);
+        await applyZoomAndSpacing(p); // a reload and a new document lose the settings
+        for (const o of await overflowing(p)) bad.push(`${screen}: ${o}`);
+        for (const c of await visibleControls(p)) bad.push(`${screen}: ${c.what} is ${c.w} by ${c.h} px`);
+      });
+      expect(seen).toHaveLength(11); // the walk reached every screen
+      expect(bad, bad.join('\n')).toEqual([]);
+      await ctx.close();
+    });
+    test(`criterion 69 (${lang.locale}, ${theme}): under prefers-reduced-motion: reduce no animation runs on an online screen, and each state still shows its text`, async ({ browser }) => {
+      const { ctx, p } = await screenContext(browser, lang.locale, theme, 'reduce');
+      const bad: string[] = [];
+      const seen: string[] = [];
+      await walkScreens(p, lang, async (screen) => {
+        seen.push(screen);
+        const running = await p.evaluate(() => document.getAnimations().map((a) => `${a.constructor.name} ${(a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty ?? ''}`));
+        if (running.length > 0) bad.push(`${screen}: ${running.join(', ')}`);
+        const words = await p.locator(`${SCOPE}`).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.trim()).join(' ').length);
+        if (words < 20) bad.push(`${screen}: shows no text`);
+      });
+      expect(seen).toHaveLength(11);
+      expect(bad, bad.join('\n')).toEqual([]);
+      await ctx.close();
+    });
+  }
+}
+
+test('criterion 60: with the keyboard alone a player gives the consent; every dialog returns the focus to its opener, or to the heading of the page when the opener is gone', async ({ browser }) => {
+  const { ctx } = await newContext(browser);
+  const p = await ctx.newPage();
+  const focused = (): Promise<string> => p.evaluate(() => `${document.activeElement?.tagName.toLowerCase()}:${(document.activeElement as HTMLElement | null)?.innerText?.trim().split('\n')[0] ?? ''}`);
+  const tabTo = async (matches: (f: string) => boolean): Promise<void> => {
+    for (let i = 0; i < 40; i++) {
+      await p.keyboard.press('Tab');
+      if (matches(await focused())) return;
+    }
+    throw new Error(`the keyboard never reached the control; the focus is on ${await focused()}`);
+  };
+  // consent: layer 1 opens by itself, "Not now" by Escape; the off page offers the way back, reached with Tab and answered with Enter
+  await p.goto(`${APP}#/online`);
+  await expect(dialog(p)).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(dialog(p)).toHaveCount(0);
+  await expect(p.getByRole('heading', { level: 1 })).toBeFocused(); // no opener: the heading
+  await tabTo((f) => f.startsWith('button:Turn on online mode'));
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(p.getByRole('button', { name: /Turn on online mode/ })).toBeFocused(); // the opener
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toBeVisible();
+  await tabTo((f) => f === 'button:Turn on online mode');
+  await p.keyboard.press('Enter');
+  await expect(chip(p)).toHaveText(/Online|Connecting/, { timeout: 30_000 });
+  await expect(dialog(p)).toHaveCount(0);
+  await expect(p.getByRole('heading', { level: 1 })).toBeFocused(); // the off page and its button are gone
+  // "Online privacy": W-OFF and the delete-all dialog, by keyboard
+  await p.goto(`${APP}#/online/privacy`);
+  const sw = p.getByRole('switch', { name: 'Online mode' });
+  await expect(sw).toBeChecked();
+  await sw.focus();
+  await p.keyboard.press('Space');
+  await expect(dialog(p)).toContainText('Online mode is off.');
+  await tabTo((f) => f === 'button:Delete now');
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toContainText('Delete all online data?');
+  await expect(dialog(p).getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await p.keyboard.press('Enter'); // Cancel closes the whole chain
+  await expect(dialog(p)).toHaveCount(0);
+  await expect(sw).toBeFocused(); // the switch that opened W-OFF, not the vanished "Delete now"
+  const del = p.getByRole('button', { name: 'Delete all online data' });
+  await del.focus();
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(del).toBeFocused();
+  await p.keyboard.press('Enter');
+  await dialog(p).getByRole('button', { name: 'Delete', exact: true }).focus();
+  await p.keyboard.press('Enter');
+  await expect(p.getByText('All online data on this device are deleted.')).toBeVisible();
+  await expect(p.getByRole('heading', { level: 1 })).toBeFocused(); // the section with the opener is gone
+  await ctx.close();
+});
+
+test('state 1.6: when the other tab that kept the app online is closed, this tab says it is offline now and offers "Go online"', async ({ browser }) => {
+  const { ctx } = await newContext(browser);
+  const first = await ctx.newPage();
+  await consent(first);
+  await expect(first.locator('.ml-ol-conn__title')).toHaveText('You are online', { timeout: 30_000 });
+  const second = await ctx.newPage();
+  await second.goto(APP);
+  await startGame(second);
+  await second.getByRole('link', { name: 'Online', exact: true }).click();
+  await second.getByRole('button', { name: 'Go online' }).click();
+  await expect(second.locator('.ml-ol-conn__title')).toHaveText('Online through another tab', { timeout: 30_000 });
+  await first.close();
+  await expect(second.locator('.ml-ol-conn__title')).toHaveText('This tab is offline now', { timeout: 30_000 });
+  await expect(second.locator('.ml-ol-conn__detail')).toHaveText('The other tab that kept this app online is closed or offline.');
+  await expect(chip(second)).toHaveText('Offline');
+  await expect(second.getByRole('button', { name: 'Go online' })).toBeVisible();
+  expect(await counts(second)).toEqual({ ws: 0, pc: 0 }); // the follower never opened a socket, and it opens none by itself now
+  await ctx.close();
 });
 
 test('negative control (CSP): the guard of this suite fires on a violation of the app page', async ({ browser }) => {
