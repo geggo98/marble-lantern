@@ -14,6 +14,7 @@ import type { Harness } from './harness/online.ts';
 import { PROXY_URL, SIGNAL_URL } from './online-ports.ts';
 import { expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
+import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 
 const HARNESS = '/e2e/harness/online.html';
 
@@ -56,6 +57,7 @@ test.describe('online transport, direct path, two contexts', () => {
   });
 
   test('pairing through the mailbox: A invites, B joins, both type the other\'s code, both show the contact', async () => {
+    await mailboxWindow(pa); // the budget of the service is shared with every test before this one, in any file
     const [fpA, fpB] = await Promise.all([a.boot(SIGNAL_URL), b.boot(PROXY_URL)]);
     expect(fpA.fp).not.toBe(fpB.fp);
     const { id, link } = await a.createInvite('Bea');
@@ -93,6 +95,7 @@ test.describe('online transport, direct path, two contexts', () => {
     contactOfB = ca[0]!.id;
     contactOfA = cb[0]!.id;
     await Promise.all([a.stopPairing(), b.stopPairing()]);
+    usedMailbox();
   });
 
   test('both show each other online (encrypted ping and pong over the service)', async () => {

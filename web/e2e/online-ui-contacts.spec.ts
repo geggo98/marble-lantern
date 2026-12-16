@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { line, scan } from './a11y-scan.ts';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
+import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 
 const APP = '/app/';
@@ -69,6 +70,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   const a = await newContext(browser);
   const b = await newContext(browser);
   const c = await newContext(browser);
+  await mailboxWindow(a.p); // the budget of the service is shared with every test before this one, in any file
   // ---- A: online, invites "Anna"
   await consentAndGoOnline(a.p);
   await expect(a.p.getByText('No contacts yet')).toBeVisible();
@@ -156,6 +158,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
 test('criterion 22: with consent the join page is offline until "Go online"; nothing connects before that click', async ({ browser }) => {
   const a = await newContext(browser);
   const b = await newContext(browser);
+  await mailboxWindow(a.p);
   await consentAndGoOnline(a.p);
   await a.p.getByRole('button', { name: 'Invite a contact' }).click();
   await a.p.getByRole('textbox', { name: 'Name for this contact' }).fill('Anna');
@@ -243,6 +246,7 @@ const LANGS = [
 
 /** The screens of slice 2 that one visitor reaches alone: the lobby without contacts, the name step, the open invite, the lobby with the open invite, the paste field, the join page (first visit and invalid). */
 async function walk(p: Page, l: (typeof LANGS)[number], visit: (screen: string) => Promise<void>): Promise<void> {
+  await mailboxWindow(p);
   await consentAndGoOnline(p, l.turnOn, l.online);
   await visit('lobby, no contacts');
   await p.getByRole('button', { name: l.invite, exact: true }).click();
@@ -251,6 +255,7 @@ async function walk(p: Page, l: (typeof LANGS)[number], visit: (screen: string) 
   await p.getByRole('textbox', { name: l.nameLabel }).fill('Anna');
   await p.getByRole('button', { name: l.create }).click();
   await expect(p.locator('.ml-ol-qr svg[role="img"]')).toBeVisible({ timeout: 90_000 });
+  usedMailbox();
   await visit('invite, open');
   await p.locator('.ml-ol-back').click(); // the invite stays open and is listed under "Adding contacts"
   await expect(p.locator('.ml-ol-item__name', { hasText: 'Anna' })).toBeVisible();
@@ -334,14 +339,8 @@ const PAIR = {
   'en-US': { goOnline: 'Go online', copy: 'Copy link', back: 'Back to the lobby', rename: 'Rename contact', renameLabel: 'Name', save: 'Save', del: 'Delete this contact', delConfirm: 'Delete', cancel: 'Cancel', keepOld: 'Keep old contact', failed: 'Pairing failed.' },
   'de-DE': { goOnline: 'Online gehen', copy: 'Link kopieren', back: 'Zurück zur Lobby', rename: 'Kontakt umbenennen', renameLabel: 'Name', save: 'Speichern', del: 'Diesen Kontakt löschen', delConfirm: 'Löschen', cancel: 'Abbrechen', keepOld: 'Alten Kontakt behalten', failed: 'Hinzufügen fehlgeschlagen.' },
 } as const;
-// The service lets one IP pseudonym write to mailboxes 10 times in 60 s (`RL_MAILBOX`), and both browsers of a test share the pseudonym of 127.0.0.1: a pairing needs about as many writes as that, so the next
-// pairing, of this test or of the next, starts when 62 s have passed since the last one ended (otherwise its answers come late and the screens wait).
-let lastMailboxUse = 0;
-const usedMailbox = (): void => void (lastMailboxUse = Date.now());
-const mailboxWindow = async (p: Page): Promise<void> => {
-  const wait = lastMailboxUse + 62_000 - Date.now();
-  if (wait > 0) await p.waitForTimeout(wait);
-};
+// The service lets one IP pseudonym use the mailbox 10 times in 60 s and both browsers of a test share the pseudonym of 127.0.0.1: a test that pairs waits for the budget before its first write
+// (`mailboxWindow`) and marks its use (`usedMailbox`); the helper is shared by every spec file, see online-mailbox-window.ts.
 const checkEntry = (p: Page) => p.locator('.ml-ol-inline').getByRole('button');
 const enterCode = async (p: Page, code: string): Promise<void> => {
   await p.locator('input.ml-ol-entry').fill(code);

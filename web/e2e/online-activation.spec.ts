@@ -11,6 +11,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { ActivationHarness } from './harness/app.ts';
 import { CspGuard, expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
+import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 
 const APP = '/e2e/harness/app.html';
@@ -272,10 +273,12 @@ test.describe('activation of the online mode, one browser context', () => {
   async function pageWithTwoOpenInvites(browser: import('@playwright/test').Browser, lobbyOnly: boolean): Promise<{ ctx: BrowserContext; net: NetLog; p: Page }> {
     const { ctx, net } = await newContext(browser);
     const p = await consentThenFreshLoad(ctx, '?pairing=1');
+    await mailboxWindow(p); // the budget of the service is shared with every test before this one, in any file
     await p.click('#go-online');
     await expect.poll(() => remote(p).connection(), { timeout: 30_000 }).toBe('online');
     await remote(p).createInvite('Bea');
     await remote(p).createInvite('Cy');
+    usedMailbox();
     expect(await remote(p).pendingPairings()).toBe(2);
     await p.click('#go-offline');
     await expect.poll(() => openSockets(p), { timeout: 5_000 }).toBe(0);
@@ -299,6 +302,7 @@ test.describe('activation of the online mode, one browser context', () => {
     await p.waitForTimeout(6_000);
     expect((await frames(p)).filter((x) => x === 'mailbox.get').length).toBe(once);
     expect((await counts(p)).ws).toBe(1);
+    usedMailbox();
     await ctx.close();
   });
 
@@ -312,6 +316,7 @@ test.describe('activation of the online mode, one browser context', () => {
     await expect.poll(() => sentFrames(p, 'mailbox.get'), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     await p.waitForTimeout(8_000);
     expect(await sentFrames(p, 'mailbox.get')).toBe(2);
+    usedMailbox();
     await ctx.close();
   });
 
@@ -327,6 +332,7 @@ test.describe('activation of the online mode, one browser context', () => {
     await expect.poll(() => sentFrames(p, 'mailbox.get'), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     expect((await counts(p)).ws).toBe(1);
     expect(net.total).toBeGreaterThan(mark);
+    usedMailbox();
     await ctx.close();
   });
 });

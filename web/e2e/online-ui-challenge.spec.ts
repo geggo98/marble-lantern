@@ -13,6 +13,7 @@ import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
+import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 import { GAME_SCREEN_BUILT } from '../src/app/online-host.ts';
 
@@ -220,12 +221,7 @@ const DE: Words = {
   presence: null,
 };
 
-// The service lets one IP pseudonym write to mailboxes 10 times in 60 s, and both browsers of a test share the pseudonym of 127.0.0.1: a pairing starts when 62 s have passed since the last one ended.
-let lastMailboxUse = 0;
-const mailboxWindow = async (p: Page): Promise<void> => {
-  const wait = lastMailboxUse + 62_000 - Date.now();
-  if (wait > 0) await p.waitForTimeout(wait);
-};
+// The service lets one IP pseudonym use the mailbox 10 times in 60 s, and both browsers of a test share the pseudonym of 127.0.0.1: a pairing starts when the budget is full again (online-mailbox-window.ts).
 
 /** Presses Tab until `target` has the focus; the test fails if the keyboard never reaches it. */
 async function tabTo(p: Page, target: Locator, max = 80): Promise<void> {
@@ -266,7 +262,7 @@ async function pairAndGoOnline(a: { p: Page }, b: { p: Page }, w: Words): Promis
   await typeIn(a.p, codeB);
   await expect(a.p.getByText(w.added)).toBeVisible({ timeout: 60_000 });
   await expect(b.p.getByText(w.added)).toBeVisible({ timeout: 60_000 });
-  lastMailboxUse = Date.now();
+  usedMailbox();
   await a.p.getByRole('button', { name: w.back }).click();
   await b.p.getByRole('button', { name: w.back }).click(); // the join page is its own page: the app starts offline (D8), so B goes online with a click
   await b.p.getByRole('button', { name: w.goOnline }).click();
