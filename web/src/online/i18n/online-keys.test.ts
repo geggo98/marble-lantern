@@ -64,7 +64,13 @@ describe('plural forms (criterion 74, rule 5)', () => {
 
 // The keys whose text a writer has still to fill (`[[TEXT NEEDED: ...]]` in both languages). This list is the hand-over: a key that is filled leaves the list, a key that waits stays on it,
 // and a placeholder that is not on it fails the test, so no marker slips into a release unseen.
-const WAITING_FOR_A_WRITER: string[] = [];
+const WAITING_FOR_A_WRITER: string[] = [
+  // result lines of the rows of the finished games that the gallery does not draw (UI slice 5); the four that it draws, "{name} resigned", "You won", "You left" and "{name} won", stand in the catalogs
+  'online.saved.row.desync',
+  'online.saved.row.local_error',
+  'online.saved.row.opponent_left',
+  'online.saved.row.you_resigned',
+];
 describe('the texts that wait for a writer', () => {
   it('a placeholder text is the same marker in both languages, and only the keys on the hand-over list carry one', () => {
     const open = keys.filter((k) => (en as Record<string, string>)[k]!.includes('[[TEXT NEEDED'));

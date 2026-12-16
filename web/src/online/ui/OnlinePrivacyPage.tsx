@@ -29,6 +29,8 @@ export interface PrivacyPageProps {
   /** "Reset online identity" needs an activated tab (gap G10). */
   canReset: boolean;
   notice?: React.ReactNode;
+  /** The finished games that the device keeps: while the mode is off, the row "Finished games" leads to the list (UI spec, "Saved games without the online mode", rule 3). */
+  finished?: number;
   /** The contacts, linked while the mode is on (ADR 0007, "Controls": the links to the contact pages appear only then). */
   contacts?: { id: string; name: string }[];
   onOpenContact?: (id: string) => void;
@@ -40,7 +42,7 @@ export interface PrivacyPageProps {
 }
 
 export function OnlinePrivacyPage(props: PrivacyPageProps): React.JSX.Element {
-  const { t, language } = useOnlineT();
+  const { t, tn, language } = useOnlineT();
   const resetHint = useId();
   const on = props.mode === 'on' || props.mode === 'paused';
   const stateWord = props.mode === 'paused' ? t('online.privacy.state_paused') : on ? t('online.privacy.state_on') : t('online.privacy.state_off');
@@ -158,6 +160,14 @@ export function OnlinePrivacyPage(props: PrivacyPageProps): React.JSX.Element {
             <section className="ml-ol-section">
               <h2 className="ml-ol-section__title">{t('online.privacy.data_heading')}</h2>
               {props.mode === 'off' && <p className="ml-ol-muted">{t('online.privacy.kept_note')}</p>}
+              {props.mode === 'off' && (props.finished ?? 0) > 0 && (
+                <div className="ml-ol-rows">
+                  <a className="ml-ol-row ml-ol-row--link" href={hrefOf('games')}>
+                    <span className="ml-ol-row__label">{tn('online.saved.privacy_row', props.finished ?? 0)}</span>
+                    <Ico name="chevron" />
+                  </a>
+                </div>
+              )}
               <div className="ml-ol-stack">
                 {props.mode === 'on' && (
                   <button type="button" className="ml-btn" aria-disabled={props.canReset ? undefined : 'true'} aria-describedby={props.canReset ? undefined : resetHint} onClick={() => props.canReset && props.onReset()}>

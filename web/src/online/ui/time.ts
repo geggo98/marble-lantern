@@ -20,7 +20,7 @@ export function formatLocalTime(ms: number, language: 'en' | 'de', timeZone?: st
 const DAY_NAMES_AWAY = 6; // characterised, not derived: up to six days away the weekday is unique; further away the date stands
 
 /** The calendar day of an instant in a time zone, as a day number (days since 1970-01-01 of that zone's calendar). */
-function dayNumber(ms: number, timeZone: string | undefined): number {
+export function dayNumber(ms: number, timeZone: string | undefined): number {
   const parts = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', ...(timeZone ? { timeZone } : {}) }).formatToParts(new Date(ms));
   const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
   return Math.floor(Date.UTC(get('year'), get('month') - 1, get('day')) / DAY_MS);

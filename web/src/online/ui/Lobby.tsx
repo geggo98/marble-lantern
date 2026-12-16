@@ -44,6 +44,8 @@ export interface LobbyProps {
   lobbyOnly?: { checked: boolean; onChange: (on: boolean) => void } | null;
   /** The button "Challenge" of a contact (slice 3): drawn only next to a contact that is online, while this tab is connected and is no follower. */
   challengeAction?: ((contactId: string) => React.ReactNode) | null;
+  /** The row "Finished games" with the count of the games that the device holds (UI spec, "Saved games without the online mode", rule 3): shown in every state of the lobby, as long as there is one. */
+  finished?: { count: number } | null;
   /** Above the side column: the iPhone hint of state 4.9. */
   sideTop?: React.ReactNode;
   /** The clock and the time zone of the "until" times (default: now, the device's zone). */
@@ -59,7 +61,7 @@ export interface AddingRow {
 }
 
 export function Lobby(props: LobbyProps): React.JSX.Element {
-  const { t, language } = useOnlineT();
+  const { t, tn, language } = useOnlineT();
   const now = props.now ?? Date.now();
   const contacts = props.contacts ?? [];
   return (
@@ -149,6 +151,13 @@ export function Lobby(props: LobbyProps): React.JSX.Element {
             </div>
           )}
           <div className="ml-ol-rows">
+            {props.finished && props.finished.count > 0 && (
+              <a className="ml-ol-row ml-ol-row--link" href={hrefOf('games')}>
+                <span className="ml-ol-row__label">{t('online.saved.lobby_row.title')}</span>
+                <Ico name="chevron" />
+                <span className="ml-ol-row__desc">{tn('online.saved.lobby_row.count', props.finished.count)}</span>
+              </a>
+            )}
             {props.lobbyOnly && (
               <SwitchRow
                 label={t('online.consent.details.choices.lobby_only')}

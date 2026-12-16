@@ -48,6 +48,8 @@ import type { AddingRow } from './Lobby';
 import { OnlineOffPage } from './OnlineOffPage';
 import { OnlinePrivacyPage } from './OnlinePrivacyPage';
 import { PrivacyNoticePage } from './PrivacyNoticePage';
+import { SavedGamesScreen } from './SavedGamesScreen';
+import { startSweep, sweepNoticeOnce } from './saved-sweep';
 import { withStore, writeSettings } from './settings-write';
 import { WithdrawSheet } from './WithdrawSheet';
 import './online.css';
@@ -92,6 +94,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [state, setState] = useState<OnlineState | null>(null);
   const [contacts, setContacts] = useState<ContactRecord[] | null>(null);
   const [risk, setRisk] = useState(false);
+  /** How many finished games the device holds (the row "Finished games"); read from the device, with or without consent and an activation. */
+  const [finished, setFinished] = useState(0);
+  const [swept, setSwept] = useState(0);
   const [view, setView] = useState<FlowView>(null);
   const [skipped, setSkipped] = useState(0);
   const [pairings, setPairings] = useState<PairingView[]>([]);
@@ -210,6 +215,19 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       off?.();
     };
   }, [sess, status, contactsTick]);
+  const countFinished = useCallback(async (): Promise<void> => {
+    const list = await readSavedGames().catch(() => null);
+    if (live.current) setFinished((list ?? []).filter((g) => g.status === 'over').length);
+  }, []);
+  useEffect(() => {
+    void countFinished();
+    void startSweep().then(() => countFinished()); // the sweep of this page load may have deleted games
+  }, [countFinished, route, meta]);
+  // the notice of state 12.5 shows once per page load, the first time the list opens
+  useEffect(() => {
+    if (route !== 'games') return;
+    void sweepNoticeOnce().then((n) => live.current && n > 0 && setSwept(n));
+  }, [route]);
   useEffect(() => {
     void storageRisk().then((r) => live.current && setRisk(r === 'ios-safari-tab'));
   }, []);
@@ -582,6 +600,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         iosRisk={risk}
         relayMode={RELAY_MODE}
         deleted={deleted && mode === 'nothing'}
+        finished={finished}
         canReset={sess !== null}
         notice={notice}
         onSwitch={onSwitch}
@@ -593,6 +612,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         onOpenContact={(id) => setView({ kind: 'contact', id })}
       />
     );
+  } else if (route === 'games') {
+    page = <SavedGamesScreen strip={strip(true)} notice={notice} swept={swept} onAnnounce={setAnnounce} onWritten={() => void countFinished()} />;
   } else if (status === 'none' || status === 'off') {
     page = <OnlineOffPage onTurnOn={() => openConsent(status)} notice={notice} />;
   } else {
@@ -603,6 +624,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         presenceMode={presenceMode}
         presence={state?.contacts ?? {}}
         follower={connection?.kind === 'follower'}
+        finished={{ count: finished }}
         notice={
           <>
             {notice}
