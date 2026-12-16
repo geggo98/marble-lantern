@@ -63,7 +63,7 @@ const overflowing = (p: Page): Promise<string[]> =>
     for (const el of document.querySelectorAll<HTMLElement>(scope)) {
       if (el.scrollWidth <= el.clientWidth + 1) continue;
       // name the widest children, so that the failure points at the element that overflows
-      const wide = [...el.querySelectorAll<HTMLElement>('*')].filter((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 4).map((c) => `${c.tagName.toLowerCase()}.${c.className instanceof SVGAnimatedString ? '' : c.className}`);
+      const wide = [...el.querySelectorAll<HTMLElement>('*')].filter((c) => c.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 4).map((c) => `${c.tagName.toLowerCase()}.${c.getAttribute('class') ?? ''}`);
       out.push(`${el.tagName.toLowerCase()}.${el.className}: ${el.scrollWidth} > ${el.clientWidth} (${wide.join(' ; ')})`);
     }
     return out;
