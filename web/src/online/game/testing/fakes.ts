@@ -139,7 +139,7 @@ export interface Link {
   responder: FakeSession;
   /** Both ends drop with `lost`, as when a transport closes without a close record. */
   drop(): void;
-  fail(cause: Extract<SessionState, { kind: 'failed' }>['cause'], relayLine?: 'A' | 'B' | 'C' | 'D' | 'E'): void;
+  fail(cause: Extract<SessionState, { kind: 'failed' }>['cause'], relayLine?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F', restartAt?: number): void;
   open(path?: 'direct' | 'relay' | 'ws'): void;
 }
 
@@ -242,8 +242,8 @@ export class FakeOnline {
         initiator.isLive && initiator.set({ kind: 'closed', reason: 'lost' });
         responder.isLive && responder.set({ kind: 'closed', reason: 'lost' });
       },
-      fail: (cause, relayLine) => {
-        const s: SessionState = relayLine ? { kind: 'failed', cause, relayLine } : { kind: 'failed', cause };
+      fail: (cause, relayLine, restartAt) => {
+        const s: SessionState = relayLine ? { kind: 'failed', cause, relayLine, ...(restartAt === undefined ? {} : { restartAt }) } : { kind: 'failed', cause };
         initiator.isLive && initiator.set(s);
         responder.isLive && responder.set(s);
       },

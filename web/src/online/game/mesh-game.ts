@@ -1730,12 +1730,12 @@ export class MeshGame {
         return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: this.#saved, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
       default: {
         const phase = meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
-        if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#busyLink()?.relayBusy ?? null };
+        if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#busyLink()?.relayBusy ?? null, relayRestartAt: null }; // the restart time of line F in a game of three is slice 7's (UI spec, G4)
         if (phase === 'syncing') return { ...base, phase: 'syncing' };
         if (phase === 'waiting') {
           const waiting = this.#links.filter((l) => this.#linkStatus(l) === 'down');
           const down = this.#oldestDown();
-          return { ...base, phase: 'waiting-for-opponent', cause: down.cause, since: down.since ?? this.#env.clock.now(), auto: waiting.some((l) => l.auto), relayBusy: down.relayBusy };
+          return { ...base, phase: 'waiting-for-opponent', cause: down.cause, since: down.since ?? this.#env.clock.now(), auto: waiting.some((l) => l.auto), relayBusy: down.relayBusy, relayRestartAt: null };
         }
         const c = this.#env.controller;
         const path = this.#links[0]!.path;

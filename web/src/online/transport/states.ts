@@ -18,7 +18,7 @@ export type ConnectionState =
   | { kind: 'unreachable' } // 10 attempts without hello
   | { kind: 'ended'; cause: 'delay' | 'traffic' | 'idle' | 'relay-limit' }; // close 4002, 4003, 4004, 4005 (D11)
 export type PresenceState = 'offline' | 'probing' | 'online' | 'unavailable' | 'hidden';
-export type RelayLine = 'A' | 'B' | 'C' | 'D' | 'E';
+export type RelayLine = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 export type SessionState =
   | { kind: 'signalling' } // 0x01 or 0x02 sent, no DataChannel yet
   | { kind: 'connecting'; path: 'direct' | 'relay' | 'ws' }
@@ -26,7 +26,7 @@ export type SessionState =
   | { kind: 'open'; path: 'direct' | 'relay' | 'ws' }
   | { kind: 'interrupted' }
   | { kind: 'closed'; reason: 'normal' | 'player-left' | 'record-limit' | 'lifetime' | 'lost' | 'glare' }
-  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit'; relayLine?: RelayLine };
+  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit'; relayLine?: RelayLine; /** Line F only: when the relay limits restart (ADR 0007, W-RELAY-BUSY), in epoch milliseconds. */ restartAt?: number };
 export interface OnlineState {
   connection: ConnectionState;
   contacts: Record<string, PresenceState>; // by contact id

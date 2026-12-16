@@ -17,7 +17,7 @@ export type Bytes = Uint8Array;
 // Written from the P4 spec, "Public API" and "States and causes for P6". P5 does not import them from `transport/` (module layout, rule K1):
 // the instance comes in as a parameter, and TypeScript checks the shapes where P6 passes it.
 
-export type RelayLine = 'A' | 'B' | 'C' | 'D' | 'E';
+export type RelayLine = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 export type ConnectionState =
   | { kind: 'not-configured' }
   | { kind: 'off' }
@@ -37,7 +37,7 @@ export type SessionState =
   | { kind: 'open'; path: 'direct' | 'relay' | 'ws' }
   | { kind: 'interrupted' }
   | { kind: 'closed'; reason: 'normal' | 'player-left' | 'record-limit' | 'lifetime' | 'lost' | 'glare' }
-  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit'; relayLine?: RelayLine };
+  | { kind: 'failed'; cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit'; relayLine?: RelayLine; /** Line F only: when the relay limits restart (ADR 0007, W-RELAY-BUSY), in epoch milliseconds. */ restartAt?: number };
 export type SendOutcome = 'sent' | 'offline' | 'hidden' | 'not-connected';
 
 /** The message channel of one session (P4 spec, "Public API", `PeerSession`). */
@@ -200,11 +200,11 @@ interface GameBase {
 export type GameView = GameBase &
   (
     | { phase: 'challenging'; answerBy: number }
-    | { phase: 'starting'; session: SessionState | null; relayBusy: RelayLine | null }
+    | { phase: 'starting'; session: SessionState | null; relayBusy: RelayLine | null; /** Line F only: when the relay limits restart (epoch ms), or `null`. */ relayRestartAt: number | null }
     | { phase: 'syncing' }
     /** `turn`: `'local'` while this side's seat is on turn, else the seat on turn (a person's or the AI's). */
     | { phase: 'playing'; turn: 'local' | Seat; path: 'direct' | 'relay' | 'ws'; interrupted: boolean; unconfirmed: boolean }
-    | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null }
+    | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null; /** Line F only: when the relay limits restart (epoch ms), or `null`. */ relayRestartAt: number | null }
     | {
         phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean;
         /** The seat that resigned, left or reported the desync; for a received END its byte `by`; `null` for a board end and a game that did not start. */

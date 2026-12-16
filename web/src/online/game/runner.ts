@@ -97,6 +97,8 @@ interface Loaded {
   cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden';
   auto: boolean;
   relayBusy: RelayLine | null;
+  /** Line F only: when the relay limits restart (epoch ms), from the failed session. */
+  relayRestartAt: number | null;
   // the store
   stored: boolean;
   helloPassed: boolean;
@@ -305,13 +307,13 @@ export class Runner {
       case 'challenging':
         return { ...base, phase: 'challenging', answerBy: g.sentAt + ANSWER_WINDOW_MS };
       case 'starting':
-        return { ...base, phase: 'starting', session: g.sessionState, relayBusy: g.relayBusy };
+        return { ...base, phase: 'starting', session: g.sessionState, relayBusy: g.relayBusy, relayRestartAt: g.relayRestartAt };
       case 'syncing':
         return { ...base, phase: 'syncing' };
       case 'playing':
         return { ...base, phase: 'playing', turn: this.#d.controller.isHumanTurn() ? 'local' : (this.#d.controller.state.sideToMove as Seat), path: g.path, interrupted: g.interrupted, unconfirmed: g.unconfirmed };
       case 'waiting':
-        return { ...base, phase: 'waiting-for-opponent', cause: g.cause, since: g.since, auto: g.auto, relayBusy: g.relayBusy };
+        return { ...base, phase: 'waiting-for-opponent', cause: g.cause, since: g.since, auto: g.auto, relayBusy: g.relayBusy, relayRestartAt: g.relayRestartAt };
       case 'over':
         return { ...base, phase: 'over', reason: g.over!.reason, detail: g.over!.detail, saved: g.saved, by: g.over!.by, commonPly: this.#commonPlyOf(g), cause: g.over!.cause };
     }
@@ -880,6 +882,7 @@ export class Runner {
     const g = this.#game;
     if (!this.#active || !g || (g.phase !== 'starting' && g.phase !== 'waiting')) return;
     g.relayBusy = null;
+    g.relayRestartAt = null;
     if (choice === 'try-later') {
       if (g.phase === 'starting') void this.#endGame(g, { reason: 'not-started', detail: 'cancelled', cancel: 'start-failed', controller: null });
       else g.auto = false;
@@ -955,7 +958,7 @@ export class Runner {
       players: seating.players, hostSeat: seating.hostSeat, guestSeat: seating.guestSeat, aiSeat: seating.aiSeat, aiStrength: seating.aiStrength,
       localSeat: role === 'host' ? seating.hostSeat : seating.guestSeat, peerSeat: role === 'host' ? seating.guestSeat : seating.hostSeat,
       owner: Array.from({ length: seating.players }, (_, i): 0 | 1 => (i === seating.hostSeat || i === seating.aiSeat ? 0 : 1)),
-      me: role === 'host' ? 0 : 1, peer: role === 'host' ? 1 : 0, phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null,
+      me: role === 'host' ? 0 : 1, peer: role === 'host' ? 1 : 0, phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null, relayRestartAt: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
       interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false, aiBusy: false,
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, forcedAi: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
@@ -1609,6 +1612,7 @@ export class Runner {
   #beginSync(g: Loaded, s: PeerSessionLike): void {
     if (g.phase === 'starting' || g.phase === 'waiting') g.phase = 'syncing';
     g.relayBusy = null;
+    g.relayRestartAt = null;
     g.syncSent = false;
     this.#timer(g, 'sync', SYNC_WINDOW_MS, () => {
       if (g.session !== s || g.phase !== 'syncing') return;
@@ -1646,6 +1650,7 @@ export class Runner {
     let cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden' = 'lost';
     let auto = true;
     let relayBusy: RelayLine | null = null;
+    let restartAt: number | null = null;
     if (st.kind === 'closed') {
       cause = 'lost';
     } else if (st.cause === 'relay-limit' || st.cause === 'traffic') {
@@ -1653,11 +1658,13 @@ export class Runner {
       auto = false;
     } else if (st.cause === 'relay-unavailable') {
       relayBusy = st.relayLine ?? 'D';
+      restartAt = st.restartAt ?? null;
       auto = false;
     } else if (st.cause === 'hidden') {
       cause = 'hidden';
       auto = false;
     }
+    g.relayRestartAt = restartAt;
     this.#sessionLost(g, cause, auto, relayBusy);
   }
 

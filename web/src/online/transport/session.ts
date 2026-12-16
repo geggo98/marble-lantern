@@ -81,6 +81,8 @@ export const CLOSE_GRACE_MS = 1_000;
  * connection (close 4005; review finding of 2026-12-10).
  */
 export const ROOM_SAFETY_MS = 10_000;
+/** The next 00:00 UTC after `t`: when the daily relay budgets restart (ADR 0007, W-RELAY-BUSY). */
+const nextUtcMidnight = (t: number): number => (Math.floor(t / 86_400_000) + 1) * 86_400_000;
 export const BUFFER_HIGH = 1_048_576;
 export const BUFFER_LOW = 262_144;
 export const MAX_BODY = 16_365;
@@ -351,8 +353,8 @@ export class PeerSessionImpl implements PeerSession {
     try { if (this.#dc) { this.#dc.onclose = null; this.#dc.onmessage = null; this.#dc.close(); } } catch { /* closed */ }
     try { if (this.#pc) { this.#pc.onicecandidate = null; this.#pc.oniceconnectionstatechange = null; this.#pc.close(); } } catch { /* closed */ }
   }
-  #fail(cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit', relayLine?: RelayLine): void {
-    this.#end(relayLine ? { kind: 'failed', cause, relayLine } : { kind: 'failed', cause }, true);
+  #fail(cause: 'no-path' | 'relay-unavailable' | 'failed' | 'timeout' | 'peer-offline' | 'hidden' | 'traffic' | 'relay-limit', relayLine?: RelayLine, restartAt?: number): void {
+    this.#end(relayLine ? { kind: 'failed', cause, relayLine, ...(restartAt === undefined ? {} : { restartAt }) } : { kind: 'failed', cause }, true);
   }
 
   #send(type: number, payload: string): Promise<SendOutcome> {
@@ -988,6 +990,11 @@ export class PeerSessionImpl implements PeerSession {
       return 'failed';
     }
     if (this.#ended) return 'failed';
+    if (r.kind === 'ok' && r.bytes === 0) {
+      // the room's bytes are spent: the next room opens at this room's end (ADR 0007, W-RELAY-BUSY, line F)
+      this.#fail(this.#relayFailCause(), 'F', this.#h.clock.now() + r.ms);
+      return 'failed';
+    }
     if (r.kind === 'ok') return { ms: r.ms, bytes: r.bytes };
     if (r.unavailable && this.#mode === 'both' && !this.#noTurn) return 'turn';
     this.#fail(this.#relayFailCause(), r.line);
@@ -1142,7 +1149,9 @@ export class PeerSessionImpl implements PeerSession {
     const r = this.#room;
     if (!r) return true;
     if (this.#h.clock.now() - r.readyAt >= r.ms - ROOM_SAFETY_MS || r.used + n > r.bytes) {
-      this.#fail('relay-limit');
+      // before the session is open the player has no game yet: line F of W-RELAY-BUSY, with the time at which the limits restart (UI spec, gaps G3 and G4); later it is the plain end "relay limit"
+      if (this.#phase === 'open') this.#fail('relay-limit');
+      else this.#fail(this.#relayFailCause(), 'F', Math.max(r.readyAt + r.ms, nextUtcMidnight(this.#h.clock.now())));
       return false;
     }
     r.used += n;
