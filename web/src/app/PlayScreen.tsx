@@ -375,6 +375,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
     return { state: 'done', text: t(e.kind === 'solo' ? 'result_distance_solo' : 'result_distance_second', { count }) };
   };
   let notice: React.JSX.Element | null = null;
+  let onlineResult = false;
   if (error) {
     const d = describeError(error, model, t);
     notice = <AlertCard title={d.title} body={d.body} code={error.code} actions={d.actions} />;
@@ -382,7 +383,8 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
     const label = s.current ? t(s.current.info.labelKey as TextKey) : t('status_loading');
     notice = <LoadingCard engineLabel={label} progress={s.progress} />;
   } else if (slots.result) {
-    notice = <>{slots.result}</>; // the card of an online game (every end of it, also those that leave no outcome on the controller); it lies over the board on a phone, as the result card does
+    onlineResult = true;
+    notice = <>{slots.result}</>; // the card of an online game (every end of it, also those that leave no outcome on the controller); on a phone it has a row of its own (its four buttons must stay reachable, which a card over the small board would not)
   } else if (state.outcome && closedResult !== resultKey) {
     const o = state.outcome;
     const onClose = !wide ? () => setClosedResult(resultKey) : undefined;
@@ -550,7 +552,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
   );
 
   return (
-    <main ref={mainRef} tabIndex={-1} className={`ml-play${noticeKind ? ' ml-play--net' : ''}${onlineGame ? ' ml-play--online' : ''}`}>
+    <main ref={mainRef} tabIndex={-1} className={`ml-play${noticeKind ? ' ml-play--net' : ''}${onlineGame ? ' ml-play--online' : ''}${!wide && onlineResult ? ' ml-play--result' : ''}`}>
       <div className="ml-play__stage">
         <StatusBar
           state={state.thinking ? 'thinking' : 'ready'}
@@ -598,7 +600,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
               void (slots.playMove ? slots.playMove(move) : game.play(move)).catch(() => undefined);
             }}
           />
-          {!wide && notice && <div className="ml-play__notice">{notice}</div>}
+          {!wide && notice && !onlineResult && <div className="ml-play__notice">{notice}</div>}
         </div>
         {/* the slot is always there and keeps its height in every state: nothing on the screen moves when the value arrives */}
         <div className="ml-play__adv" data-adv-state={engineAllowed ? (advState === 'value' && three && !advantage3.shares ? 'pending' : advState) : 'line'}>
@@ -615,6 +617,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
             />
           )}
         </div>
+        {!wide && onlineResult && <div className="ml-play__result">{notice}</div>}
         {!wide && slots.note}
         {panelShown && (
           <aside

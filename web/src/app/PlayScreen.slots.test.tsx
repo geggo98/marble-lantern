@@ -82,6 +82,23 @@ describe('the class of an online game (the phone grid gives the strip and the no
   });
 });
 
+describe('the result card of an online game on a phone (criterion 43: the end actions stay reachable)', () => {
+  it('stands in a row of its own and not over the board; the main gets ml-play--result', async () => {
+    await open(false);
+    await set({ game: { live: false }, result: <div data-slot="result">card</div> });
+    const card = q('[data-slot="result"]')!;
+    expect(card.closest('.ml-play__result')).not.toBeNull();
+    expect(card.closest('.ml-play__notice')).toBeNull(); // not the overlay of the board
+    expect(q('main.ml-play')!.classList.contains('ml-play--result')).toBe(true);
+  });
+  it('on a wide screen it stands in the side column and the class is absent', async () => {
+    await open(true);
+    await set({ game: { live: false }, result: <div data-slot="result">card</div> });
+    expect(q('.ml-play__side')!.contains(q('[data-slot="result"]'))).toBe(true);
+    expect(q('main.ml-play')!.classList.contains('ml-play--result')).toBe(false);
+  });
+});
+
 describe('the strip, the note, the action bar and the menu rows', () => {
   const nodes: PlaySlots = {
     strip: <div data-slot="strip">strip</div>,

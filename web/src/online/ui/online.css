@@ -495,3 +495,20 @@ button.ml-ol-back { background: none; border: 0; padding: 0; font: inherit; font
     grid-template-areas: "board status" "board strip" "board ." "board adv" "board note" "board bar";
   }
 }
+
+/* a finished online game on a phone: the card with its four buttons gets a row of its own and scrolls inside it; the strip, the note and the advantage line step aside (a card over the small board left two lines of it) */
+@media (max-width: 59.99rem) {
+  .ml-play--online.ml-play--result {
+    grid-template-rows: auto minmax(4rem, 1fr) auto auto;
+    grid-template-areas: "status" "board" "result" "bar";
+  }
+  .ml-play--result .ml-ol-conn--game, .ml-play--result .ml-ol-gamenote, .ml-play--result .ml-play__adv { display: none; }
+  .ml-play__result { grid-area: result; max-height: 50dvh; overflow-y: auto; min-height: 0; min-width: 0; }
+}
+@media (max-width: 59.99rem) and (orientation: landscape) and (max-height: 32rem) {
+  .ml-play--online.ml-play--result {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "board status" "board result" "board bar";
+  }
+  .ml-play__result { max-height: none; }
+}
