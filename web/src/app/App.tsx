@@ -35,6 +35,7 @@ import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
 import { OnlineTab } from '../online-shell/OnlineTab';
 import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
 import { parseOnlineRoute } from '../online-shell/routes';
+import { usePlaySlots } from '../online-shell/play-slots';
 import { GAME_SCREEN_BUILT, gameHostOf } from './online-host';
 import type { OnlineRoute } from '../online-shell/routes';
 import { hrefForAbout } from '../ui/Chrome';
@@ -583,6 +584,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const showDialog = screen === 'play' && dialogModel !== null;
 
   const online = __ONLINE__;
+  // the slots of an online game (UI spec, "Online parts inside eager components"); the constant makes the call dead code in every build without a signal URL, so the hook order never changes
+  const slots = __ML_SIGNAL__ ? usePlaySlots() : undefined;
   // what the online game needs of the app: its controller and the hooks of its engine (lent to the online code when the player opens an online screen), once the game screen exists (slice 4)
   const gameHost = useMemo(() => (GAME_SCREEN_BUILT ? gameHostOf(game, engine) : undefined), [game, engine]);
   // The online mode's own parts of the page: only a build with a valid signal URL has them (the constant makes the rest dead code in every other build).
@@ -596,7 +599,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         <Header screen={screen} online={online} shell={shell} />
         {__ML_SIGNAL__ && <IncomingNoticeHost />}
         {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} gameHost={gameHost} />}
-        {screen === 'play' && <PlayScreen model={model} />}
+        {screen === 'play' && <PlayScreen model={model} {...(slots ? { slots } : {})} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} {...(__ML_SIGNAL__ ? { privacyLink: <FooterPrivacyLink /> } : {})} />}
         <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : undefined} />

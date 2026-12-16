@@ -40,9 +40,11 @@ export interface GuideSettingsProps {
   analysisLabelKey?: string;
   /** The net hints. Absent: the level "net" is shown as unavailable, without a reason. */
   net?: GuideSettingsNet;
+  /** An online game: the line under the level choice that says what the other players see (UI spec, slot `guidesLine`). Absent offline. */
+  line?: React.ReactNode;
 }
 
-export function GuideSettings({ level: stored, onChange, status, three = false, analysisLabelKey, net }: GuideSettingsProps): React.JSX.Element {
+export function GuideSettings({ level: stored, onChange, status, three = false, analysisLabelKey, net, line }: GuideSettingsProps): React.JSX.Element {
   const { t } = useT();
   const hintId = useId();
   const reasonId = useId();
@@ -93,6 +95,7 @@ export function GuideSettings({ level: stored, onChange, status, three = false, 
       <p className="ml-guides-card__hint" id={hintId}>
         {t(`guides_hint_${level}` as TextKey)}
       </p>
+      {line}
       {evaluating && three && <p className="ml-guides-card__note" data-guides-note-three="">{t('guides_note_three')}</p>}
       {evaluating && analysisLabelKey && (
         <p className="ml-guides-card__note" data-guides-note-net="">

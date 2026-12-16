@@ -195,6 +195,10 @@ export function MoveList(props: {
   perRow?: number;
   /** Full ranking: the rank text of the seat that finished with move number `index` (0-based), e.g. the text of 1st place. */
   ranks?: ReadonlyMap<number, string>;
+  /** An online game: after the move with that index, its mark (UI spec, slot `moveMark`). Absent offline. */
+  mark?: ((index: number) => React.ReactNode) | undefined;
+  /** An online game: a line below the list (UI spec, slot `moveListNote`). Absent offline. */
+  note?: React.ReactNode;
 }): React.JSX.Element {
   const per = props.perRow ?? 2;
   const { t } = useT();
@@ -225,12 +229,14 @@ export function MoveList(props: {
                   ),
                 )}
                 {props.ranks?.has(r * per + c) && <Tag solid>{props.ranks.get(r * per + c)}</Tag>}
+                {props.mark?.(r * per + c)}
               </span>
             ))}
             {row.length === 1 && per === 2 && <span />}
           </li>
         ))}
       </ol>
+      {props.note}
     </details>
   );
 }
@@ -387,18 +393,21 @@ export function AlertCard(props: { title: string; body: string; code: string; ac
 
 /** The seats of a three-player game: marble, name and whose turn it is. */
 export function SeatsCard(props: {
-  seats: readonly { style: SideStyle; name: string; onMove: boolean; rank?: string }[];
+  seats: readonly { style: SideStyle; name: string; onMove: boolean; rank?: string; seat?: number }[];
   hotSeat: boolean;
+  /** An online game: next to each name, the help badge of that seat (UI spec, slot `seatBadge`). Absent offline. */
+  badge?: ((seat: number) => React.ReactNode) | undefined;
 }): React.JSX.Element {
   const { t } = useT();
   return (
     <section className="ml-card ml-seats" aria-label={t('seats_heading')}>
       <p className="ml-kicker">{t('seats_heading')}</p>
       <ul className="ml-seats__list">
-        {props.seats.map((seat) => (
-          <li key={seat.name} className="ml-seats__row" {...(seat.rank !== undefined ? { 'data-rank-text': seat.rank } : {})} {...(seat.onMove ? { 'aria-current': 'true' as const, 'data-on-move': '' } : {})}>
+        {props.seats.map((seat, index) => (
+          <li key={`${index}:${seat.name}`} className="ml-seats__row" {...(seat.rank !== undefined ? { 'data-rank-text': seat.rank } : {})} {...(seat.onMove ? { 'aria-current': 'true' as const, 'data-on-move': '' } : {})}>
             <Swatch style={seat.style} />
             <span>{seat.name}</span>
+            {props.badge?.(seat.seat ?? index)}
             {seat.rank !== undefined && <Tag solid>{seat.rank}</Tag>}
             {seat.onMove && <Tag solid>{t('seat_on_move')}</Tag>}
           </li>

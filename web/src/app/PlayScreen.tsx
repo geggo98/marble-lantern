@@ -4,6 +4,8 @@ import type { GameController } from '../game/game';
 import { goalCells, initialOwners, playState } from '../game/board-state';
 import type { Side } from '../game/board-state';
 import { isDefault, moveLimit, variantKey } from '../game/variant';
+import { helpLevelOf } from '../game/hints-policy';
+import type { PlaySlots } from '../online-shell/play-slots';
 import type { Player } from '../game/variant';
 import { isNetEngine, moveFrom } from '../engines/engine';
 import type { EngineId } from '../engines/engine';
@@ -134,10 +136,17 @@ function describeError(
   }
 }
 
-export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
+/** No slot: the screen as it was before P6 (UI spec, criterion 84). Local on purpose: a value import of `play-slots.ts` would put it into an offline build. */
+const NO_SLOTS: PlaySlots = {};
+
+export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slots?: PlaySlots }): React.JSX.Element {
   const { t, n } = useT();
-  const { game, session, humanSide, demo } = model;
+  const { game, session, demo } = model;
   const state = useSyncExternalStore(game.subscribe.bind(game), () => game.state);
+  // an online game sits on the board: the person at the board is the human seat of the controller, not the side of the app's offline setup
+  const humanSide: Side = state.seats.includes('remote') ? (state.seats.indexOf('human') as Side) : model.humanSide;
+  const onlineGame = slots.game !== undefined;
+  const engineAllowed = slots.engineOutput?.allowed ?? true;
   const s = useSyncExternalStore(session.subscribe, session.getState);
   const [sheetFocus, setSheetFocus] = useState<'engines' | 'model' | null>(null); // null: the sheet is closed
   const sheet = sheetFocus !== null;
@@ -164,7 +173,9 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
   const [guideLevel, setGuideLevel] = useState(loadGuideLevel);
   // the marks of the evaluation (bands, piece badges, legend) are on at the levels "eval" and "net"; "targets" and "none" draw none.
   // The stored level counts here: a stored "net" without the net acts as "eval", which also has them on.
-  const guidesOn = guideLevel === 'eval' || guideLevel === 'net';
+  // In a live online game engine output shows only after the raise of the help level is stored (UI spec, slot `engineOutput`, criterion 35): until then the level that works is "targets".
+  const shownLevel = engineAllowed || guideLevel === 'none' || guideLevel === 'targets' ? guideLevel : 'targets';
+  const guidesOn = shownLevel === 'eval' || shownLevel === 'net';
   // the cache scope names the engine that computes the scores, which for a net engine is its classical analysis engine
   const guideScope = s.current ? (model.analysisId ?? s.current.info.id) + (isDefault(variant) ? '' : `@${variantKey(variant)}`) : null;
   // a net engine plays and a classical engine analyses: the guide card names it
@@ -178,7 +189,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
   const guides = useGuides({
     analyse: model.analyse,
     scope: guideScope,
-    enabled: !demo && (!three || guidesOn),
+    enabled: !demo && engineAllowed && (!three || guidesOn),
     humanTurn,
     history: state.history,
   });
@@ -186,7 +197,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
   const advantage3 = useAdvantage3({
     evaluate3: evaluate3 ?? (() => Promise.reject(new Error('no static evaluation'))),
     scope: guideScope,
-    enabled: !demo && three && evaluate3 !== undefined,
+    enabled: !demo && engineAllowed && three && evaluate3 !== undefined,
     history: state.history,
   });
   // net hints (docs/web-ui.md, "Net hints"): the net searches the human's position and the hook says where it disagrees with the classical scores
@@ -203,7 +214,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
     [advisorSource?.manifest, advisorSource?.baseUrl, vKey],
   );
   const netHints = useNetHints({
-    level: guideLevel,
+    level: shownLevel,
     variant,
     humanTurn,
     // a demo and a finished game get no hints, and no "hints appear on your turn" either
@@ -218,8 +229,14 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
   // The level that works now: a stored "net" without the net acts as "eval" (the stored value stays). The hook gets the stored level and
   // gates on its own availability, so there is no loop; `guidesOn` above reads the stored level, which gives the same answer for the
   // bands (eval and net both have them) and is available before the analysis runs.
-  const effectiveLevel = effectiveGuideLevel(guideLevel, netHints.availability.available);
+  const effectiveLevel = effectiveGuideLevel(shownLevel, netHints.availability.available);
   const netLevel = effectiveLevel === 'net';
+  // an online game learns the help level of the guide level: at mount and at every change (spec "Hints and analysis"; `setHelpLevel`)
+  const helpLevel = helpLevelOf(guideLevel, netHints.availability.available);
+  const reportHelp = slots.reportHelp;
+  useEffect(() => {
+    void reportHelp?.(helpLevel).catch(() => undefined);
+  }, [helpLevel, reportHelp]);
   const boardNetHints = useMemo(
     () => (netLevel && netHints.state === 'marks' ? { ...(netHints.trap ? { trap: netHints.trap.move } : {}), ...(netHints.special ? { special: netHints.special.move } : {}) } : null),
     [netLevel, netHints.state, netHints.trap, netHints.special],
@@ -319,6 +336,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
     else if (state.thinking) statusText = t('engine_thinking');
     else statusText = !demo && state.seats[mover] === 'human' ? t('turn_you') : t('turn_engine');
   }
+  if (slots.statusText !== undefined) statusText = slots.statusText;
   if (state.outcome?.kind === 'win') statusStyle = styleOf(state.outcome.winner);
   if (state.outcome?.kind === 'ranking') statusStyle = styleOf(state.outcome.ranking[0]);
 
@@ -342,12 +360,16 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
     return { state: 'done', text: t(e.kind === 'solo' ? 'result_distance_solo' : 'result_distance_second', { count }) };
   };
   let notice: React.JSX.Element | null = null;
+  let onlineResult = false;
   if (error) {
     const d = describeError(error, model, t);
     notice = <AlertCard title={d.title} body={d.body} code={error.code} actions={d.actions} />;
   } else if (s.phase === 'loading' || s.phase === 'discovering') {
     const label = s.current ? t(s.current.info.labelKey as TextKey) : t('status_loading');
     notice = <LoadingCard engineLabel={label} progress={s.progress} />;
+  } else if (slots.result) {
+    notice = <>{slots.result}</>; // the card of an online game (every end of it, also those that leave no outcome on the controller)
+    onlineResult = true;
   } else if (state.outcome && closedResult !== resultKey) {
     const o = state.outcome;
     const onClose = !wide ? () => setClosedResult(resultKey) : undefined;
@@ -446,6 +468,8 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
 
   const explainBlock: ExplainBlock | null = !model.explain.playing ? 'nogame' : state.outcome ? 'over' : !isClassicAnySize(variant) ? 'variant' : null;
 
+  // an online game asks first (the slot calls `proceed` when the player confirms); offline it is the app's own action
+  const newGame = (): void => (slots.newGame ? slots.newGame(model.onNewGame) : model.onNewGame());
   const controls = (part: 'all' | 'secondary'): React.JSX.Element => (
     <Controls
       part={part}
@@ -453,7 +477,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
       disabled={!ready}
       canUndo={state.history.length > 0}
       demoRunning={model.demo && (state.thinking || (!state.outcome && ready && game.isEngineTurn()))}
-      onNewGame={model.onNewGame}
+      onNewGame={newGame}
       onUndo={model.onUndo}
       onSwap={model.onSwap}
       onDemo={model.onDemo}
@@ -462,9 +486,16 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
   // One source of content, two presentations: the side column of a wide screen and the menu of a small one.
   const cards = (
     <>
-      {three && <SeatsCard seats={views.map((v) => ({ style: v.style, name: seatName(v.seat), onMove: !state.outcome && state.sideToMove === v.seat, ...(rankOfSeat.has(v.seat) ? { rank: rankOfSeat.get(v.seat)! } : {}) }))} hotSeat={state.seats.filter((k) => k === 'human').length === 2} />}
+      {(three || slots.seatBadge) && (
+        <SeatsCard
+          seats={views.map((v) => ({ seat: v.seat, style: v.style, name: slots.seatName?.(v.seat) ?? seatName(v.seat), onMove: !state.outcome && state.sideToMove === v.seat, ...(rankOfSeat.has(v.seat) ? { rank: rankOfSeat.get(v.seat)! } : {}) }))}
+          hotSeat={state.seats.filter((k) => k === 'human').length === 2}
+          badge={slots.seatBadge}
+        />
+      )}
       <GuideSettings
         three={three}
+        {...(slots.guidesLine ? { line: slots.guidesLine } : {})}
         level={guideLevel}
         {...(analysisLabelKey ? { analysisLabelKey } : {})}
         status={guidesOn ? guides.status : 'off'}
@@ -482,7 +513,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
         }}
       />
       <CopyLink getUrl={model.getUrl} disabled={!model.canShare} />
-      <ExplainCard blocked={explainBlock} onExplain={model.explain.onExplain} />
+      {engineAllowed && <ExplainCard blocked={explainBlock} onExplain={model.explain.onExplain} />}
       <InstallEntry {...(model.pwa ? { pwa: model.pwa } : {})} />
       <EngineCard
         info={s.current?.info ?? null}
@@ -492,7 +523,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
         {...(netBackend ? { net: { sims: model.netSelection?.selection.sims ?? DEFAULT_SIMS, backend: netBackend } } : {})}
         onWarningAction={{ 'choose-model': () => setSheetFocus('model'), 'choose-other': () => setSheetFocus('model'), ...(model.onRetryNet ? { retry: model.onRetryNet } : {}) }}
       />
-      {!demo && skillable && s.current && (
+      {!demo && !onlineGame && skillable && s.current && (
         <SkillCard
           tracker={model.tracker}
           level={model.level}
@@ -501,7 +532,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
         />
       )}
       <Telemetry result={state.lastEngine} stale={state.thinking} />
-      <MoveList moves={moves} styleOf={styleOf} defaultOpen={wide} perRow={variant.players} ranks={rankAfterMove} />
+      <MoveList moves={moves} styleOf={styleOf} defaultOpen={wide} perRow={variant.players} ranks={rankAfterMove} mark={slots.moveMark} note={slots.moveListNote} />
     </>
   );
 
@@ -516,6 +547,7 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
           limit={moveLimit(variant)}
         />
         <NetNotice netEngine={netEngine} warnings={s.warnings} onOpen={() => setSheet(true)} />
+        {slots.strip}
         <div className="ml-play__boardwrap">
           <Board
             owner={state.owner}
@@ -549,14 +581,17 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
             goals={goalCells(variant).map((cells, seat) => ({ cells, style: styleOf(seat) }))}
             onMove={(move) => {
               guides.noteMove(move);
-              void game.play(move).catch(() => undefined);
+              // the move of an online game goes to the online game, which plays it on the controller after the co-player's app has it (P5 rule 1)
+              void (slots.playMove ? slots.playMove(move) : game.play(move)).catch(() => undefined);
             }}
           />
-          {!wide && notice && <div className="ml-play__notice">{notice}</div>}
+          {!wide && notice && !onlineResult && <div className="ml-play__notice">{notice}</div>}
         </div>
         {/* the slot is always there and keeps its height in every state: nothing on the screen moves when the value arrives */}
-        <div className="ml-play__adv" data-adv-state={advState === 'value' && three && !advantage3.shares ? 'pending' : advState}>
-          {three && advState === 'value' ? (
+        <div className="ml-play__adv" data-adv-state={engineAllowed ? (advState === 'value' && three && !advantage3.shares ? 'pending' : advState) : 'line'}>
+          {!engineAllowed ? (
+            slots.engineOutput?.line
+          ) : three && advState === 'value' ? (
             <AdvantageBar3 shares={advantage3.shares} names={views.map((v) => seatName(v.seat))} styles={views.map((v) => v.style)} stale={advantage3.stale} />
           ) : (
             <AdvantageBar
@@ -567,6 +602,8 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
             />
           )}
         </div>
+        {!wide && onlineResult && <div className="ml-play__online-result">{notice}</div>}
+        {!wide && slots.note}
         {panelShown && (
           <aside
             id={NET_PANEL_ID}
@@ -593,9 +630,11 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
       {wide ? (
         <div className="ml-play__side">
           {notice}
-          {controls('all')}
+          {slots.actionBar ?? controls('all')}
+          {slots.note}
           {cards}
           {model.privacyRow}
+          {slots.menuRows}
         </div>
       ) : (
         <ActionBar
@@ -606,15 +645,17 @@ export function PlayScreen({ model }: { model: PlayModel }): React.JSX.Element {
           menuId="ml-menu"
           menuRef={menuButton}
           onUndo={model.onUndo}
-          onNewGame={model.onNewGame}
+          onNewGame={newGame}
           onMenu={() => setMenu(true)}
+          {...(slots.actionBar ? { lead: slots.actionBar } : {})}
         />
       )}
       {!wide && menu && (
         <Menu id="ml-menu" onClose={() => setMenu(false)} inert={sheet} returnFocusTo={menuButton}>
-          {controls('secondary')}
+          {!onlineGame && controls('secondary')}
           {cards}
           {model.privacyRow}
+          {slots.menuRows}
           <div className="ml-menu__foot">
             <ThemeSwitch />
             <LanguageToggle inDialog />
