@@ -323,7 +323,7 @@ for (const run of RUNS) {
     await move(b.p);
     await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(2);
     // the address holds the moves and the variant and no seat: one history entry for the game
-    expect(a.p.url()).toMatch(/#g=v1\.[A-Za-z0-9_-]+$/);
+    expect(a.p.url()).toMatch(/#g=v1\.[A-Za-z0-9_-]+(&[jct]=[a-z0-9]+)*$/); // moves, then the variant fields (here t=5)
     expect(a.p.url()).not.toMatch(/[&?]h=|&l=/);
     expect(await a.p.evaluate(() => location.hash)).toBe(await b.p.evaluate(() => location.hash));
 
