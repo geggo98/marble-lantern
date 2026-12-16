@@ -190,3 +190,25 @@ describe('an unexpected failure before the instance exists (activation never han
     expect(activation()).toEqual({ kind: 'online' });
   });
 });
+
+// Contribution: kills the mutant "the outer catch of start() sets the tab offline whatever its state": a failure of openStore() already set it offline in `back()`, so the listeners must see one transition.
+describe('a failed click announces the return to offline once', () => {
+  it('openStore() that fails unexpectedly: activating, then offline-default, nothing more', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', 'wss://signal.example.test/v2/ws');
+    openError = new Error('database broke');
+    const { openOnline, onActivation } = await gate();
+    const seen: string[] = [];
+    onActivation((a) => seen.push(a.kind));
+    await expect(openOnline()).rejects.toThrow('database broke');
+    expect(seen).toEqual(['activating', 'offline-default']);
+  });
+  it('probeConsent() that rejects: activating, then offline-default, nothing more', async () => {
+    vi.stubEnv('VITE_ML_SIGNAL_URL', 'wss://signal.example.test/v2/ws');
+    probeError = new Error('Connection to Indexed Database server lost');
+    const { openOnline, onActivation } = await gate();
+    const seen: string[] = [];
+    onActivation((a) => seen.push(a.kind));
+    await expect(openOnline()).rejects.toThrow('Connection to Indexed');
+    expect(seen).toEqual(['activating', 'offline-default']);
+  });
+});
