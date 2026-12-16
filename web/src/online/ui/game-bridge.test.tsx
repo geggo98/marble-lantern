@@ -63,6 +63,7 @@ async function start(initial: GameView | null, o: { relayNoticeShown?: boolean; 
     href: () => 'https://game.example/#g=v1.',
     copy: vi.fn(async () => 'copied' as const),
     timeZone: 'UTC',
+    storedHelpLevel: () => 'targets',
   };
   const stop = startGameBridge(deps);
   await flush();
@@ -246,6 +247,30 @@ describe('the help disclosure (criteria 33 to 36)', () => {
     await flush();
     await draw(slotsOf(rig).guidesLine);
     expect(text(m.host)).toBe('The other players see which help you use: Targets. Moves you make with AI help are marked.');
+  });
+});
+
+describe('the help level before the first HELLO (UI slice 4, found by the browser test: the co-player read "No help" and then "Targets")', () => {
+  // Oracle: help spec, "Disclosure": the level goes to the co-player "with each session's HELLO"; P5 `setHelpLevel`: "Without a loaded game it only remembers the level". So the app reports the stored level of
+  // the guide card when a game shows up, before the first HELLO leaves, and not only when the play screen mounts its slots. Contribution: kills a HELLO that carries a level that the player never had.
+  it('reports the stored level once for each game that shows up, in whatever phase it is first seen', async () => {
+    rig = await start(null);
+    expect(rig.games.setHelpLevel).not.toHaveBeenCalled();
+    await rig.set(gameView('challenging'));
+    expect(rig.games.setHelpLevel.mock.calls).toEqual([['targets']]);
+    await rig.set(gameView('starting'));
+    expect(rig.games.setHelpLevel).toHaveBeenCalledTimes(1);
+    await rig.set(gameView('syncing'));
+    expect(rig.games.setHelpLevel).toHaveBeenCalledTimes(1);
+    await rig.set(gameView('over', { reason: 'left', gameId: 'game-2' }));
+    expect(rig.games.setHelpLevel).toHaveBeenCalledTimes(2);
+  });
+  it('a failing report does not stop the bridge', async () => {
+    rig = await start(null);
+    rig.games.setHelpLevel.mockRejectedValueOnce(new Error('refused'));
+    await rig.set(gameView('challenging'));
+    await rig.set(gameView('syncing'));
+    expect(slotsOf(rig).game).toEqual({ live: true });
   });
 });
 

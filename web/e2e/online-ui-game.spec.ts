@@ -81,6 +81,15 @@ const animations = (p: Page): Promise<string[]> => p.evaluate(() => document.get
 const shot = async (p: Page, name: string, fullPage = false): Promise<void> => {
   if (process.env.E2E_SHOTS) await p.screenshot({ path: join(process.env.E2E_SHOTS, `${name}.png`), fullPage });
 };
+/** Where the board, the status line and the action bar stand (criterion 40: no state of the strip moves them). */
+const layout = (p: Page): Promise<Record<string, { x: number; y: number; width: number; height: number } | null>> =>
+  p.evaluate(() => {
+    const box = (sel: string) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect();
+      return r ? { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) } : null;
+    };
+    return { board: box('.ml-play__boardwrap'), status: box('.ml-status'), bar: box('.ml-actionbar') ?? box('.ml-play__side > button') };
+  });
 const plies = async (p: Page): Promise<number> => Number(/(\d+)\//.exec((await p.locator('.ml-status__ply').textContent()) ?? '')?.[1] ?? -1);
 
 test.afterEach(() => expectNoRegisteredViolations());
@@ -316,6 +325,8 @@ for (const run of RUNS) {
     // criterion 67 and 69: one polite region says things, nothing runs under reduced motion
     expect(await animations(a.p)).toEqual([]);
     await check(a.p, 'game screen, A');
+    const steady = await layout(a.p); // criterion 40: the same boxes through every state below
+    expect(steady.board).not.toBeNull();
     await shot(a.p, `8.1-${w.locale}-${theme}${run.phone ? '-phone' : ''}`); // for the comparison with the gallery (state 8.1)
 
     // ---- criterion 32: one move each. A (the host) moves first
@@ -332,6 +343,8 @@ for (const run of RUNS) {
     expect(a.p.url()).not.toMatch(/[&?]h=|&l=/);
     expect(await a.p.evaluate(() => location.hash)).toBe(await b.p.evaluate(() => location.hash));
 
+    expect(await layout(a.p)).toEqual(steady); // criterion 40: a move and the note that comes and goes move nothing
+
     // ---- criterion 42: Back does not change a live game
     await a.p.goBack();
     await a.p.getByRole('link', { name: /^(Play|Spielen)$/ }).first().click();
@@ -343,6 +356,7 @@ for (const run of RUNS) {
     await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 120_000 });
     await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(2);
     await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(2);
+    expect(await layout(a.p)).toEqual(steady); // criterion 40: the rebuild changes the strip and the note, not the place of the board
     await move(a.p); // and it plays on after the rebuild
     await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(3);
 

@@ -55,6 +55,8 @@ export interface GameBridgeDeps {
   /** The address of the page: the game's address, which the app keeps current. */
   href: () => string;
   copy: (url: string) => Promise<CopyOutcome>;
+  /** The help level of the guide level that is stored (the play screen reads the same): reported when a game shows up, so that the first HELLO carries it. */
+  storedHelpLevel?: () => HelpLevel;
   clock?: () => number;
   timeZone?: string;
 }
@@ -92,6 +94,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
   let announcement: string | undefined;
   let helpOf = new Map<number, HelpLevel | null>();
   let relayPending: string | null = null;
+  let sighted: string | null = null;
   let stopped = false;
 
   const lang = (): 'en' | 'de' => i18n.current;
@@ -128,6 +131,11 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     if (stopped) return;
     const view = deps.games.view();
     const g = view.game;
+    // the game shows up (challenging, starting or later): the level that the player has stored goes to the game before the first HELLO leaves, so that the co-player never reads a level that was not the player's
+    if (g && g.gameId !== sighted) {
+      sighted = g.gameId;
+      if (deps.storedHelpLevel) void reportHelp(deps.storedHelpLevel()).catch(() => undefined);
+    }
     // the game owns the board only while the controller holds it: an offline game that the player starts takes the slots back (P5 spec, rule 4)
     const holds = deps.controller.state.seats.includes('remote') && g !== null && (g.phase === 'syncing' || g.phase === 'playing' || g.phase === 'waiting-for-opponent' || (g.phase === 'over' && g.reason !== 'not-started'));
     // W-RELAY: written as shown once the game that showed it has ended or gone

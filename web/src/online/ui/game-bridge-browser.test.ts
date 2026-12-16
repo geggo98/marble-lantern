@@ -4,6 +4,7 @@
 // ("From a live game the continuation opens in a new browser tab, with the address of the live game"). Contribution: kills a lobby link that carries a contact in the address, a request that is lost or
 // made for "Back to the lobby", and a new tab that opens without `noopener`.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GUIDES_KEY } from '../../guides/preference';
 import { takeContactRequest } from '../../online-shell/contact-request';
 import { browserBridgeDeps } from './game-bridge-browser';
 
@@ -14,6 +15,15 @@ afterEach(() => {
 });
 
 describe('browserBridgeDeps', () => {
+  it('the stored help level is the one of the guide card: "Targets" is the stored default, "With evaluation" is ai', () => {
+    localStorage.removeItem(GUIDES_KEY);
+    expect(browserBridgeDeps().storedHelpLevel!()).toBe('targets');
+    localStorage.setItem(GUIDES_KEY, 'eval');
+    expect(browserBridgeDeps().storedHelpLevel!()).toBe('ai');
+    localStorage.setItem(GUIDES_KEY, 'none');
+    expect(browserBridgeDeps().storedHelpLevel!()).toBe('none');
+    localStorage.removeItem(GUIDES_KEY);
+  });
   it('"Back to the lobby" goes to #/online and asks for nothing; the address names no contact', () => {
     const d = browserBridgeDeps();
     d.goLobby('contact-1');

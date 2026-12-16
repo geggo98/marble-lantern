@@ -478,3 +478,20 @@ button.ml-ol-back { background: none; border: 0; padding: 0; font: inherit; font
 @keyframes ml-ol-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: no-preference) { .ml-ol-spin { animation: ml-ol-turn 2.4s linear infinite; } }
 @media (prefers-reduced-motion: reduce) { .ml-ol-spin { animation: none; } }
+
+/* the play screen of a phone holds a fixed grid (mobile.css): an online game gives the strip and the note rows of their own with a fixed height, so that a change of state moves neither the board nor the action bar
+   (design rule 4; criterion 40). The note scrolls inside its row when a German sentence is longer than the row. */
+@media (max-width: 59.99rem) {
+  .ml-play--online {
+    grid-template-rows: auto auto minmax(0, 1fr) auto 4.75rem auto;
+    grid-template-areas: "status" "strip" "board" "adv" "note" "bar";
+  }
+  .ml-play--online .ml-ol-conn--game { grid-area: strip; }
+  .ml-play--online .ml-ol-gamenote { grid-area: note; overflow-y: auto; min-height: 0; align-self: stretch; }
+}
+@media (max-width: 59.99rem) and (orientation: landscape) and (max-height: 32rem) {
+  .ml-play--online {
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "board status" "board strip" "board ." "board adv" "board note" "board bar";
+  }
+}

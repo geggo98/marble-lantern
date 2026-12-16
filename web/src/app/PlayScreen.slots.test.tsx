@@ -71,6 +71,17 @@ describe('with no slot set (criterion 84)', () => {
   });
 });
 
+describe('the class of an online game (the phone grid gives the strip and the note rows of their own)', () => {
+  it('main carries ml-play--online while an online game owns the board, and not otherwise', async () => {
+    await open();
+    expect(q('main.ml-play')!.classList.contains('ml-play--online')).toBe(false);
+    await set({ game: { live: true } });
+    expect(q('main.ml-play')!.classList.contains('ml-play--online')).toBe(true);
+    await set({});
+    expect(q('main.ml-play')!.classList.contains('ml-play--online')).toBe(false);
+  });
+});
+
 describe('the strip, the note, the action bar and the menu rows', () => {
   const nodes: PlaySlots = {
     strip: <div data-slot="strip">strip</div>,
