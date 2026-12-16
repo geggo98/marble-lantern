@@ -36,16 +36,16 @@
 
 ## Status
 
-Status on 2026-12-15, on the branch of the online mode.
+Status on 2026-12-15, on the branch of the online mode, with the rows P3 and P6 updated on 2026-12-17.
 
 | Part | Phase | State |
 |---|---|---|
 | Cryptography: identity, pairing with SAS, presence tokens, session handshake, record channel | P1 | built and tested, `web/src/online/crypto/` |
 | Contacts, invites, QR code, join page, the online database `marble-lantern-online` | P2 | built and tested, `web/src/online/contacts/` |
-| Signalling service | P3 | built and tested in local workerd (the Workers runtime): 817 of 817 tests in 43 files on 2026-12-16; never deployed |
+| Signalling service | P3 | built and tested in local workerd (the Workers runtime): 848 tests in 45 files passed on 2026-12-17 (`npx vitest run` in `signal/`), after the limits of 2026-12-16 (at most 20 live invites per address, and a close after more than 10 refused messages within 10 seconds); never deployed |
 | Transport: one WebSocket per installation, one WebRTC connection per pair, the relay | P4 | built and tested, `web/src/online/transport/`; the relay on real phones is not tested |
 | The online game: games of two, help disclosure, the AI seat, games of three people, retries and restart | P5 and the [help spec](plans/2026-12-14-online-help-and-three-players.spec.md), steps 1 to 3 | built and tested, `web/src/online/game/`; a machine-checked model in [`docs/verification/online-mesh/`](verification/online-mesh/README.md); the [fault-injection suite](#the-fault-injection-suite) passed every scenario on 2026-12-15 |
-| Screens: consent, lobby, contacts, challenge, play screen, settings, saved games | P6 | designed (148 states in [`web/design/online/`](../web/design/online/README.md), signed off by the owner on 2026-12-15) and specified in seven slices ([P6 spec](plans/2026-12-15-online-ui.spec.md)), not built. The app has no online screen, so no person can play an online game yet |
+| Screens: consent, lobby, contacts, challenge, play screen, settings, saved games | P6 | designed (148 states in [`web/design/online/`](../web/design/online/README.md), signed off by the owner on 2026-12-15) and specified in seven slices ([P6 spec](plans/2026-12-15-online-ui.spec.md)). Slices 1 to 6 were built by 2026-12-16 and run in a signal-URL build against a local service; slice 7, the screens of a game of three people, is not built. The service is not deployed (P7), so nobody can play online outside a local setup |
 | Deployment of the service and of a build with the online mode, the checks on the edge | P7 | not done; the GitHub Pages build contains no online code |
 | This document, the [privacy notice page text](online-privacy-page.md) | P8 | first versions |
 
@@ -53,14 +53,14 @@ Sections below describe the design of all phases. Where a feature exists only as
 
 ## The offline default and the extra click
 
-The app starts offline at every page load, in every new tab and after a reload, also for a player who has consented. It sends nothing to the signalling service, to STUN or to TURN until the player acts.
+The app starts offline at every page load, in every new tab, after a reload and after a restore from the browser's back/forward cache, also for a player who has consented. It sends nothing to the signalling service, to STUN or to TURN until the player acts.
 
 1. **Consent, once.** The first time a player opens an online feature (the lobby, "Invite a contact" or an invite link), the app shows one consent screen with two buttons of equal weight: "Turn on online mode" and "Not now". The screen says where the data go and that the other players can see the IP address. Its texts are W-CONSENT and W-DETAILS of [ADR 0007](adr/0007-online-consent-and-privacy-notice.md#draft-ui-texts). The tap on "Turn on online mode" records the consent on the device and takes this tab online.
 2. **"Go online", at every page load.** Afterwards the app asks no more questions, but it still starts offline. In the lobby or on the "Online privacy" page the player taps "Go online", and only this tab connects, until the next page load or "Go offline". Nothing remembers the tap. This is the extra click.
 3. **The connect delay.** Each connection waits 3 to 60 seconds before its first message, longer when many players connect at once. The app shows the remaining time.
 4. **Turning it off.** One tap on the switch on the "Online privacy" page closes every connection at once. The player then chooses "Keep for later" or "Delete now".
 
-Origin: the owner's decision of 2026-12-06 that the online mode is opt-in and off by default, and owner decision D8 of 2026-12-08: offline at every page load, online only on a tap ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#design-rules), design rule 2). The code holds the gate: the online modules load only through a dynamic `import()` after the tap ([transport spec](plans/2026-12-08-online-transport.spec.md), "Consent gate"). The screens are planned (P6).
+Origin: the owner's decision of 2026-12-06 that the online mode is opt-in and off by default, and owner decision D8 of 2026-12-08: offline at every page load, online only on a tap ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#design-rules), design rule 2). The code holds the gate: the online modules load only through a dynamic `import()` after the tap ([transport spec](plans/2026-12-08-online-transport.spec.md), "Consent gate"). The back/forward cache counts as a page load since commit `ab07e45` of 2026-12-16: a page that goes into the cache or comes back from it goes offline as on "Go offline". If "Go online" fails, for example because a part of the app cannot load, the tab returns to offline; the app does not yet say why ([P6 spec](plans/2026-12-15-online-ui.spec.md), open question 22). The screens are built in slices 1 to 6 of P6.
 
 ## Contacts and invites
 
@@ -68,7 +68,7 @@ A player can play only with contacts. Pairing makes a contact, and it needs both
 
 1. Player A taps "Invite a contact". The app shows a QR code and a link of the form `<app URL>join/#i=v1.<payload>`. The invite can be used for 24 hours.
 2. Player B scans the code or opens the link. The join page removes the invite from the address before any other script runs.
-3. The two devices exchange encrypted pairing data through a mailbox on the signalling service. The mailbox has five write-once slots and lives at most 48 hours from its first write; the service deletes it within 1 more hour.
+3. The two devices exchange encrypted pairing data through a mailbox on the signalling service. The mailbox has five write-once slots and lives at most 48 hours from its first write; the service deletes it within 1 more hour. One internet address holds at most 20 live mailboxes at a time, so all players behind one shared address, such as a mobile network's or a campus's, share 20 open invites (a proposal of 2026-12-16 that the owner has not confirmed).
 4. Each device shows a 6-digit code. Each player types the code of the other player's device. A contact exists only after both devices have checked the code. There is no way to skip this step and no "verified" badge.
 5. Each player gives the contact a name. The name stays on the device; the service never learns it.
 
@@ -87,7 +87,7 @@ A game of two players, step by step:
 5. **Interruptions.** If the connection drops, the game waits (`waiting-for-opponent`). The host tries a new session at most every 15 seconds for 10 minutes; "Reconnect" tries at once. The new session exchanges the histories (SYNC) and merges them, and the game goes on. A game never ends because a connection dropped.
 6. **End.** A win on the board, a resignation, a leave or a conflict between the histories ends the game. Each end has a reason, which both sides show.
 
-During a live game the app offers no undo, no swap and no engine level, and "New game" first asks the player. The address of the page holds the moves and the variant, without any name or key, so a reload keeps the board ([web UI, addresses without seats](web-ui.md#addresses-without-seats)). After a reload the game needs "Go online" and "Resume". A second tab can take over the connection; the game in the first tab then stops without ending and can be resumed.
+During a live game the app offers no undo, no swap and no engine level, and "New game" first asks the player. A game link that arrives during a live game, pasted or from "Open" in the finished games, changes nothing: the page shows the live game again. The app writes the game's address only while the play screen shows. Both rules date from 2026-12-16; the owner has not confirmed the first ([P6 spec](plans/2026-12-15-online-ui.spec.md), open question 19). The address of the page holds the moves and the variant, without any name or key, so a reload keeps the board ([web UI, addresses without seats](web-ui.md#addresses-without-seats)). After a reload the game needs "Go online" and "Resume". A second tab can take over the connection; the game in the first tab then stops without ending and can be resumed.
 
 Origin: [P5 spec](plans/2026-12-10-online-game.spec.md), sections "Invitation over app signals", "Session protocol", "Sessions and reconnect" and "Bounds and timeouts", with owner decisions R2 to R7 of 2026-12-10. The numbers 120 s, 10 s and 15 s are proposals of that spec.
 
@@ -122,7 +122,7 @@ Origin: [help spec](plans/2026-12-14-online-help-and-three-players.spec.md), Par
 - **The AI.** The host chooses its strength in the challenge, and it stays for the game. While the host is away, the AI cannot move.
 - **A player drops.** The game pauses: the others play on until the dropped player's seat is on turn, then they wait. No AI takes over, and any player can end the game with "End game".
 - **The end.** A resignation or a leave ends a game of three for all three, without a winner. The first seat that fills its goal wins; there is no "Play on for 2nd place" online.
-- **The IP address.** In a game of three people a guest's address reaches the host and the co-guest, whom the host chose. The challenge names the co-guest, and the guest can hide the address from each of the two before accepting.
+- **The IP address.** In a game of three people a guest's address reaches the host and the co-guest, whom the host chose. The challenge names the co-guest, and the guest can hide the address from each of the two before accepting. Until the screens of a game of three people exist (P6 slice 7), the app declines every challenge with a third person by itself, without asking the player, so that nobody accepts a game whose co-guest the screen cannot name. A challenge with the AI seat is not declined.
 
 Origin: owner decision R11 of 2026-12-14 (one seat may be an AI); the mesh, the pause and the end for all are proposals of the [help spec](plans/2026-12-14-online-help-and-three-players.spec.md), Parts B and C, and its open questions 1, 6, 7 and 9.
 
@@ -165,7 +165,7 @@ The full texts are W-CONSENT, W-DETAILS and the [privacy notice page](online-pri
 | each client's IP address, at Cloudflare's edge; the Worker reads it only to compute a 16-byte keyed hash (the IP pseudonym) for rate limits and stores the IP address nowhere | names of players or contacts |
 | presence tokens: 16-byte values that only two contacts can compute, for one day. Two connections on one token show that two installations are a contact pair and online at the same time ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md#non-goals), "Non-goals") | the other side of a token while only one side is online |
 | one connection ID per installation and day | moves, help levels, the challenge and its answer: all of these are encrypted |
-| encrypted setup messages and pairing data; the mailbox of a pairing for at most 49 hours | the keys or the 6-digit codes |
+| encrypted setup messages and pairing data; the mailbox of a pairing for at most 49 hours, together with a tag derived from the IP pseudonym of the address that created it (since 2026-12-16, so that one address holds at most 20 mailboxes) | the keys or the 6-digit codes |
 | in relay mode `ws`, the encrypted game records it passes on, their size and timing, and the bytes per pair per room and per day | the content of a relayed game |
 
 How long the service keeps what it sees, read in the code of commit `30d60ba` (2026-12-15), which added a retention alarm to the Durable Object:
@@ -185,6 +185,7 @@ The Worker writes no log of its own (`observability.enabled = false`, no `consol
 
 - **No chat, no clock.** There is no chat, no emote, no draw offer, no takeback and no rematch message; a rematch is a new challenge. There is no game clock and no time limit per move.
 - **One loaded game** per tab, and one incoming challenge per contact.
+- **Twenty open invites per address.** All players behind one internet address share at most 20 live invite mailboxes of 48 hours.
 - **Only online contacts.** A challenge reaches only a contact whose app is online. Push notifications are studied in [ADR 0009](adr/0009-push-notifications-for-challenges.md), which is proposed, not decided.
 - **Contacts only.** Every co-player must be a contact; in a game of three people all three must be contacts of each other. No spectators, no ratings, no history shared between devices.
 - **Fair play.** The app cannot detect a player who uses an engine elsewhere, and the help level is self-reported.
@@ -203,7 +204,7 @@ cd signal && devenv shell -- npm ci --ignore-scripts && devenv shell -- npm test
 cd web && devenv shell -- npx vitest run src/online src/game src/app
 ```
 
-The first line tests the signalling service in local workerd; on 2026-12-16 it passed 817 of 817 tests. The second runs the online modules, the game logic and the app shell in `web/`.
+The first line tests the signalling service in local workerd; on 2026-12-16 it passed 817 of 817 tests, and after the limits added later that day, `npx vitest run` passed 848 tests in 45 files on 2026-12-17. The second runs the online modules, the game logic and the app shell in `web/`.
 
 ### Integration tests against the local service
 
