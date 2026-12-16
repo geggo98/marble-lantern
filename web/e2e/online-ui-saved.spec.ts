@@ -447,8 +447,20 @@ async function move(p: Page): Promise<void> {
   await expect.poll(() => plies(p), { timeout: 30_000 }).toBe(before + 1);
 }
 
-test('criterion 52 (en-US): a game that stopped at a reload shows in the lobby after "Go online"; "Resume" connects it again; "End game" asks first and the game is a finished one then', async ({ browser }) => {
+// This test runs in a browser of its own, closed at its end. Without that, the next test of this file (the keyboard test) failed in about two of four runs on its first `page.goto`: the document request left the
+// browser only after 20 to 45 s (net log: no request for 22 s after the two contexts of this test had closed; a probe of the server answered in under 0.1 s meanwhile), and the test sat just under its 45 s limit.
+// The cause inside the browser is not found. The test leaves behind two closed contexts with WebRTC connections and the engine's WebAssembly, and `browser.close` takes about 12 s after it.
+// Playwright cannot give one test its own worker from inside a `describe` (`test.use({ launchOptions })` is refused there), so the test launches and closes the browser itself.
+test('criterion 52 (en-US): a game that stopped at a reload shows in the lobby after "Go online"; "Resume" connects it again; "End game" asks first and the game is a finished one then', async ({ playwright, browserName }) => {
   test.setTimeout(540_000);
+  const browser = await playwright[browserName].launch();
+  try {
+    await pairingTest(browser);
+  } finally {
+    await browser.close();
+  }
+});
+async function pairingTest(browser: Browser): Promise<void> {
   const a = await newContext(browser, 'no-preference', 'en-US', 'light');
   const b = await newContext(browser, 'no-preference', 'en-US', 'light');
   await pairAndGoOnline(a.p, b.p);
@@ -509,7 +521,7 @@ test('criterion 52 (en-US): a game that stopped at a reload shows in the lobby a
   await expect(a.p.locator('ul.ml-ol-games .ml-ol-game__res')).toHaveText('You left');
   await a.ctx.close();
   await b.ctx.close();
-});
+}
 
 // ---- criteria 60 and 65 for slice 5: the keyboard alone through the list, Delete with Undo, "Delete all" and the dialog with its step control; each dialog moves the focus in, keeps Tab inside, closes on Escape and returns the focus
 const focusOn = (p: Page): Promise<string> => p.evaluate(() => `${document.activeElement?.tagName.toLowerCase()} ${(document.activeElement as HTMLElement | null)?.innerText?.trim().slice(0, 40) ?? ''}`.trim());
