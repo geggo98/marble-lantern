@@ -148,7 +148,7 @@ const EN: Words = {
   cont2: 'Continue from here',
   copyLink: 'Copy link',
   continueTitle: 'Continue this game?',
-  summary: /^(You|Anna): AI help in \d+ of \d+ moves?$/,
+  summary: /^(You|Anna): AI help in \d+ of \d+ (move|moves)$/,
 };
 const DE: Words = {
   locale: 'de-DE',
@@ -183,7 +183,7 @@ const DE: Words = {
   cont2: 'Ab hier weiterspielen',
   copyLink: 'Link kopieren',
   continueTitle: 'Dieses Spiel fortsetzen?',
-  summary: /^(Du|Anna): KI-Hilfe bei \d+ von \d+ Zügen?$/,
+  summary: /^(Du|Anna): KI-Hilfe bei \d+ von \d+ (Zug|Zügen)$/,
 };
 
 /** Two people pair through the screens and both are online (as in online-ui-challenge.spec.ts). */
