@@ -98,6 +98,17 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await b.p.getByRole('button', { name: 'Continue' }).click(); // "Continue" opens layer 1
   await expect(dialog(b.p)).toBeVisible();
   expect(b.net.service).toEqual([]);
+  // layer 3 from layer 1 keeps the invite (review finding, ui and shell security; ADR 0007 row R2: layer 3 is reachable from layer 1 before consent): the link opens the notice of the app in a new tab,
+  // asks nothing of the service (D8), and this page, with its invite in memory, stays as it is. The tap on "Turn on online mode" below answers that same invite, so the pairing proves that it was not lost.
+  const opened = b.ctx.waitForEvent('page', { timeout: 15_000 });
+  await dialog(b.p).getByRole('link', { name: 'Privacy notice', exact: true }).first().click();
+  const notice = await opened;
+  await expect(notice.getByRole('heading', { level: 1 })).toHaveText('Privacy notice');
+  expect(notice.url()).toMatch(/\/app\/#\/privacy-notice$/);
+  expect(b.net.service, 'the notice is read without the online mode: nothing reaches the service').toEqual([]);
+  await notice.close();
+  await expect(dialog(b.p)).toBeVisible();
+  expect(b.p.url()).toMatch(/\/join\/$/); // the address of this page did not change
   await dialog(b.p).getByRole('button', { name: 'Turn on online mode', exact: true }).click(); // its tap is the activation click and answers the invite
   // ---- both screens reach the comparison; each shows its own code and asks for the other's
   await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Add Anna', { timeout: 60_000 });
@@ -499,6 +510,13 @@ for (const [l, theme] of [[LANGS[0], 'light'], [LANGS[1], 'dark']] as const) {
 
 // ---- criterion 60 for the screens of slice 2 (review finding 4): the keyboard alone (Tab, Enter, Escape, and typing into a field) goes through consent, invite, join, the code comparison, the paste
 // dialog and the delete question; each dialog returns the focus to the control that opened it. The address of the invite link is the one thing that is not typed: the page opens it, as a browser does.
+/**
+ * Puts the keyboard at the top of the page, so that the next Tab walks the page from its start. The list pages have no focusable `main` (`p.locator('main').focus()` does nothing there), so the first
+ * control of the header is the start. Why not rely on the wrap-around: Playwright's Firefox has no browser toolbar, and its Tab does not wrap at the end of the page (measured on 2026-12-16 on a page of the Online
+ * tab: after the last control, "Dark" of the theme switch, 16 more Tabs stayed on it, while Chromium went round through the document and reached the header again). A target that lies before
+ * the focus therefore needs this start; the order of the controls is the same in both browsers (compared control by control up to the last one).
+ */
+const fromTop = (p: Page): Promise<void> => p.locator('a.ml-brand').focus();
 /** Presses Tab until `target` has the focus; the test fails if the keyboard never reaches it, so a control that Tab skips is found. */
 async function tabTo(p: Page, target: Locator, max = 60): Promise<void> {
   for (let i = 0; i < max; i++) {
@@ -564,6 +582,7 @@ test('criterion 60: the keyboard alone goes through consent, invite, join and th
   await expect(dialog(a.p)).toHaveCount(0);
   await expect(paste).toBeFocused();
   // ---- the contact page and the delete question: Escape returns the focus to the opener; the question starts on "Cancel"; "Delete" answers it
+  await fromTop(a.p); // the focus stands on "Paste an invite link", which lies after the contact in the page
   await keyboardClick(a.p, a.p.locator('a.ml-ol-item__name', { hasText: 'Anna' }));
   await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Anna');
   const del = a.p.getByRole('button', { name: 'Delete this contact' });
