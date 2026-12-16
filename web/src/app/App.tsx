@@ -15,7 +15,7 @@ import type { GameLink } from './game-url';
 import { GameController } from '../game/game';
 import { sideToMove } from '../game/board-state';
 import type { Side } from '../game/board-state';
-import { controllerSeats, humanSeatOf, humanSideOf, humanVsEngine, isDemo, levelOf, variantOf, withAllEngines, withBoardRows, withForeignCamps, withHumanSeat, withLevel } from '../game/setup';
+import { controllerSeats, hotSeat, humanSeatOf, humanSideOf, humanVsEngine, isDemo, isHotSeat, levelOf, variantOf, withAllEngines, withBoardRows, withForeignCamps, withHumanSeat, withLevel } from '../game/setup';
 import { DEFAULT_VARIANT, campsOf, rankingOf, rowsOf, variantKey, withRanking, withRows } from '../game/variant';
 import type { Player } from '../game/variant';
 import { loadChoice, saveChoice, setupOfChoice } from './start-choice';
@@ -415,7 +415,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     setFlow({ kind: 'playing' });
     if (moves) {
       // The entry that holds the link becomes an entry of this game, so that Back can return to it without a dialog.
-      const landing = snapshotOf(moves, next, lastHuman.current, level);
+      // two players on this device: the address says no seats (owner decision R4); every other game writes its side and strength
+      const landing = isHotSeat(next) ? urlSnapshotOf({ history: moves, seats: controllerSeats(next), variant: variantOf(next) }, next, lastHuman.current, level) : snapshotOf(moves, next, lastHuman.current, level);
       sync.adopt(landing);
       nav.replace(formatGameFragment(landing));
     }
@@ -577,8 +578,13 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       net: netStore,
       sideToMove: sideToMove(link.moves.length),
       preferred: link.humanSide,
-      // the two buttons against the engine are for two players; a link of three players has none until P6 builds its dialog
-      ...(variantOfLink(link).players === 2 ? { onContinueAs: (side: Side) => startGame(side, link.moves, link.level, variantOfLink(link)) } : {}),
+      // the two buttons against the engine are for two players; a link of three players has none until slice 7 builds its dialog
+      ...(variantOfLink(link).players === 2 ? { onContinueAs: (side: Side, ply: number) => startGame(side, link.moves.slice(0, ply), link.level, variantOfLink(link)) } : {}),
+      // the step control and "Two players on this device" serve every two-player link without `h` (the address of an online game, of a saved game, of a position of the dialog); a link with `h` keeps its dialog
+      // (UI spec, "StartDialog in the eager shell", item 1; the game spec, "The address of an online game")
+      ...(variantOfLink(link).players === 2 && link.humanSide === undefined
+        ? { steps: { moves: link.moves }, onTwoPlayers: (ply: number) => startSetup(hotSeat(variantOfLink(link)), link.moves.slice(0, ply)) }
+        : {}),
       onNew: () => {
         // the linked game stays reachable with Back: its entry becomes an entry of this page
         const landing = snapshotOfLink(link, { humanSide: lastHuman.current, level: levelRef.current });

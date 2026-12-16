@@ -6,16 +6,19 @@ import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Side } from '../game/board-state';
 import { DEFAULT_VARIANT, campsOf, moveLimit, rowsOf } from '../game/variant';
+import { defaultStartPly } from '../game/continuation';
 import type { BoardRows, JumpRule, Player, Variant } from '../game/variant';
 import type { GameMode, StartChoice } from '../app/start-choice';
 import { RULES, changedRules, choiceMoveLimit, resetRules, ruleApplies, summaryItems, variantOfChoice, variantWithRule } from '../app/start-rules';
 import type { RuleDef } from '../app/start-rules';
+import { sideToMove } from '../game/board-state';
 import { useNetSelection } from '../app/net-selection';
 import type { NetSelectionStore } from '../app/net-selection';
 import { evaluateSelection } from '../engines/net/selection';
 import type { SelectionEvaluation } from '../engines/net/selection';
 import { listDefinitions } from '../engines/registry';
 import { NetWarnings } from './net-warnings';
+import { StepControl } from './StepControl';
 import { Icon } from './primitives';
 import { DialogLanguageRow } from './LanguageToggle';
 import { useT } from './texts';
@@ -41,8 +44,20 @@ export type StartDialogModel =
       sideToMove: Side;
       /** The side that the link names as the human's, if it does; this one gets the first focus. */
       preferred?: Side | undefined;
-      /** The two-player buttons "Continue as the side on move" and "... the other side"; absent for a link of three players, which has no such seating. */
-      onContinueAs?: ((humanSide: Side) => void) | undefined;
+      /** The two-player buttons "Continue as the side on move" and "... the other side"; absent for a link of three players, which has no such seating. With `steps` the second argument is the chosen ply. */
+      onContinueAs?: ((humanSide: Side, ply: number) => void) | undefined;
+      /**
+       * The step control: the history of the link, so that the player chooses the ply to continue from (UI spec, "StartDialog in the eager shell"). Absent for a link of three players and where no step control is wanted:
+       * the dialog is then as before.
+       */
+      steps?: { moves: readonly number[] } | undefined;
+      /** "Two players on this device"; with `steps` the argument is the chosen ply. */
+      onTwoPlayers?: ((ply: number) => void) | undefined;
+      /**
+       * The online part: a render prop that gets the chosen ply and returns the parts that the dialog places (UI spec, "StartDialog in the eager shell", item 2). It imports nothing of the online mode; an offline
+       * build and a tier that has not loaded pass none. `source` stands above the position, `notice` between the position and the choices, `challenge` after "Two players on this device".
+       */
+      online?: ((ply: number) => OnlineParts) | undefined;
       onNew: () => void;
       /** The variant of the linked game and the selection of the net engines: the dialog warns when the selected net or model cannot play it. */
       variant?: Variant | undefined;
@@ -50,10 +65,22 @@ export type StartDialogModel =
     }
   | { kind: 'broken'; reason: 'moves' | 'link'; onNew: () => void };
 
+export interface OnlineParts {
+  source?: React.ReactNode;
+  notice?: React.ReactNode;
+  challenge?: React.ReactNode;
+}
+
 export interface StartDialogProps {
   model: StartDialogModel;
   /** Present when a game is running: Escape, a click on the backdrop and the "keep" button close the dialog and leave that game alone. */
   onCancel?: (() => void) | undefined;
+}
+
+/** The ply that the step control starts at: the length of the history, one less when that position has an outcome (the game spec, "Continuing a position"); the length of the link without the control. */
+function defaultPly(model: StartDialogModel): number {
+  if (model.kind !== 'link') return 0;
+  return model.steps ? defaultStartPly({ moves: model.steps.moves, variant: model.variant ?? DEFAULT_VARIANT }) : model.ply;
 }
 
 /**
@@ -70,6 +97,15 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
   const { ref, onKeyDown } = useDialog<HTMLElement>({ onEscape: onCancel, focusKey: model.kind });
 
   const pressedInPanel = useRef(false);
+  // the ply that the step control shows: the default of the history, and again the default when another link takes the dialog (the moves are another array)
+  const stepMoves = model.kind === 'link' ? model.steps?.moves ?? null : null;
+  const [pick, setPick] = useState<{ moves: readonly number[] | null; ply: number }>(() => ({ moves: stepMoves, ply: defaultPly(model) }));
+  let ply = pick.ply;
+  if (pick.moves !== stepMoves) {
+    ply = defaultPly(model);
+    setPick({ moves: stepMoves, ply });
+  }
+  const setPick2 = (next: number): void => setPick({ moves: stepMoves, ply: next });
   const [choice, setChoice] = useState<StartChoice>(() => (model.kind === 'begin' ? model.initial : DEFAULT_CHOICE_FALLBACK));
   const titleId = 'ml-start-title';
   const bodyId = 'ml-start-body';
@@ -95,19 +131,26 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
     );
   } else if (model.kind === 'link') {
     title = t('link_title');
+    const parts = model.online?.(ply);
+    const steps = model.steps !== undefined;
     body = (
       <>
+        {parts?.source}
         <p id={bodyId}>{t('link_info', { ply: model.ply, limit: moveLimit(model.variant ?? DEFAULT_VARIANT) })}</p>
         {model.jump === 'long' && <p data-testid="link-variant">{t('link_variant', { jump: t('start_jump_long') })}</p>}
         {model.variant && campsOf(model.variant) !== 'closed' && (
           <p data-testid="link-camps">{t('link_camps', { rule: t(CAMPS_LABEL[campsOf(model.variant)]) })}</p>
         )}
         {model.variant && <p data-testid="link-rows">{t('link_rows', { rows: rowsOf(model.variant) })}</p>}
-        {model.onContinueAs && <p className="ml-hint">{t('link_as_hint')}</p>}
+        {model.steps && <StepControl moves={model.steps.moves} variant={model.variant ?? DEFAULT_VARIANT} ply={ply} onPly={setPick2} />}
+        {parts?.notice}
+        {model.onContinueAs && !steps && <p className="ml-hint">{t('link_as_hint')}</p>}
       </>
     );
-    const other: Side = model.sideToMove === 0 ? 1 : 0;
-    const focusSide: Side = model.preferred ?? model.sideToMove;
+    // with the step control the side on move is the one of the chosen ply; without it, the one of the link
+    const toMove: Side = steps ? sideToMove(ply) : model.sideToMove;
+    const other: Side = toMove === 0 ? 1 : 0;
+    const focusSide: Side = model.preferred ?? toMove;
     const onContinueAs = model.onContinueAs;
     const asButton = (side: Side, choice: string): React.JSX.Element => (
       <button
@@ -115,15 +158,19 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
         className={side === focusSide ? 'ml-btn ml-btn--primary' : 'ml-btn'}
         data-choice={choice}
         {...(side === focusSide ? { 'data-autofocus': true } : {})}
-        onClick={() => onContinueAs?.(side)}
+        onClick={() => onContinueAs?.(side, ply)}
       >
         {t(choice === 'link-side-to-move' ? 'link_as_mover' : 'link_as_other')}
       </button>
     );
-    actions = (
+    const engineButtons = (
       <>
-        {onContinueAs && asButton(model.sideToMove, 'link-side-to-move')}
+        {onContinueAs && asButton(toMove, 'link-side-to-move')}
         {onContinueAs && asButton(other, 'link-other-side')}
+      </>
+    );
+    const newAndKeep = (
+      <>
         <button type="button" className="ml-btn" data-choice="link-new" onClick={model.onNew}>
           {t('link_new')}
         </button>
@@ -132,6 +179,30 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
             {t('link_keep')}
           </button>
         )}
+      </>
+    );
+    actions = steps ? (
+      <>
+        <div className="ml-start__group-choices">
+          {engineButtons}
+          {onContinueAs && <p className="ml-hint">{t('link_as_hint')}</p>}
+        </div>
+        {(model.onTwoPlayers || parts?.challenge) && (
+          <div className="ml-start__group-choices">
+            {model.onTwoPlayers && (
+              <button type="button" className="ml-btn" data-choice="link-two" onClick={() => model.onTwoPlayers?.(ply)}>
+                {t('link_two_players')}
+              </button>
+            )}
+            {parts?.challenge}
+          </div>
+        )}
+        {newAndKeep}
+      </>
+    ) : (
+      <>
+        {engineButtons}
+        {newAndKeep}
       </>
     );
   } else {

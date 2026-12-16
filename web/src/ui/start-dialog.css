@@ -119,3 +119,22 @@
   .ml-sheet.ml-start[data-dialog="begin"] .ml-start__actions { margin-inline: calc(-1 * var(--ml-space-5)); padding-inline: var(--ml-space-5); }
   .ml-start__tail { padding-block-end: var(--ml-space-5); }
 }
+
+/* "Continue this game?": the position, its step control and the ways on (UI spec, flow 11; gallery `.ml-ol-pick`, `.ml-ol-stepper`, `.ml-ol-choices`). */
+.ml-start__pick { display: grid; gap: var(--ml-space-2); }
+.ml-start__preview { position: relative; justify-self: center; inline-size: min(100%, 15rem); margin: 0; padding: var(--ml-space-2); border-radius: var(--ml-radius-lg); background: var(--ml-color-surface-sunken); }
+.ml-start__preview .ml-board__svg { max-block-size: 13rem; }
+.ml-start__preview .ml-board__svg.is-inert { opacity: 1; } /* a preview takes no move, but it is not a disabled board */
+.ml-start__preview-ply {
+  position: absolute; inset-block-start: var(--ml-space-2); inset-inline-start: var(--ml-space-2);
+  padding: 0.15rem 0.45rem; border-radius: var(--ml-radius-sm); background: var(--ml-color-surface); border: var(--ml-border) solid var(--ml-color-line-strong);
+  font: var(--ml-weight-medium) var(--ml-text-xs)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums;
+}
+.ml-start__stepper { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "value value" "back fwd"; gap: var(--ml-space-2); align-items: center; }
+.ml-start__stepper-back { grid-area: back; }
+.ml-start__stepper-fwd { grid-area: fwd; }
+.ml-start__stepper .ml-btn { inline-size: 100%; justify-content: center; }
+.ml-start__stepper .ml-btn .ml-icon { inline-size: 1rem; block-size: 1rem; }
+.ml-start__stepper-value { grid-area: value; text-align: center; font: var(--ml-weight-medium) var(--ml-text-md)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums; }
+.ml-start__group-choices { display: grid; gap: var(--ml-space-2); }
+.ml-start__group-choices + .ml-start__group-choices { padding-block-start: var(--ml-space-3); border-block-start: var(--ml-border) solid var(--ml-color-line); }
