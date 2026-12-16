@@ -192,14 +192,14 @@ interface Words {
 }
 const EN: Words = {
   locale: 'en-US', turnOn: 'Turn on online mode', finished: 'Finished games', count3: '3 games on this device', won: 'You won',
-  open: (g) => new RegExp(`^Open the game with ${g}`), copy: (g) => new RegExp(`^Copy link the game with ${g}`), del: (g) => new RegExp(`^Delete the game with ${g}`),
+  open: (g) => new RegExp(`^Open \\(game with ${g}`), copy: (g) => new RegExp(`^Copy link \\(game with ${g}`), del: (g) => new RegExp(`^Delete \\(game with ${g}`),
   undo: 'Undo', deleted: (n) => `Game with ${n} deleted.`, deleteAll: 'Delete all finished games', deleteAllTitle: 'Delete all finished games?', cancel: 'Cancel',
   title: 'Continue this game?', ply: (k, n) => `Ply ${k} of ${n}`, source: 'From your game with Grandma', back: 'Back', two: 'Two players on this device', challenge: 'Challenge a contact', mark: 'AI',
   reload: 'Was this an online game? Go online to resume it.', goOnline: 'Go online', chip: /^(Online|Connecting)/,
 };
 const DE: Words = {
   locale: 'de-DE', turnOn: 'Online-Modus einschalten', finished: 'Beendete Spiele', count3: '3 Spiele auf diesem Gerät', won: 'Du hast gewonnen',
-  open: (g) => new RegExp(`^Öffnen das Spiel mit ${g}`), copy: (g) => new RegExp(`^Link kopieren das Spiel mit ${g}`), del: (g) => new RegExp(`^Löschen das Spiel mit ${g}`),
+  open: (g) => new RegExp(`^Öffnen \\(Spiel mit ${g}`), copy: (g) => new RegExp(`^Link kopieren \\(Spiel mit ${g}`), del: (g) => new RegExp(`^Löschen \\(Spiel mit ${g}`),
   undo: 'Rückgängig', deleted: (n) => `Spiel mit ${n} gelöscht.`, deleteAll: 'Alle beendeten Spiele löschen', deleteAllTitle: 'Alle beendeten Spiele löschen?', cancel: 'Abbrechen',
   title: 'Dieses Spiel fortsetzen?', ply: (k, n) => `Halbzug ${k} von ${n}`, source: 'Aus deinem Spiel mit Grandma', back: 'Zurück', two: 'Zu zweit an diesem Gerät', challenge: 'Einen Kontakt herausfordern', mark: 'KI',
   reload: 'War das ein Online-Spiel? Geh online, um es fortzusetzen.', goOnline: 'Online gehen', chip: /^(Online|Verbinde)/,
@@ -538,14 +538,14 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
   await expect(rows(p)).toHaveCount(3);
 
   // ---- Delete with Enter: the focus stands on "Undo"; Enter on it restores the row and the focus returns to its "Delete"
-  const del = rows(p).nth(1).getByRole('button', { name: /^Delete the game with Climbing club/ });
+  const del = rows(p).nth(1).getByRole('button', { name: /^Delete \(game with Climbing club/ });
   await p.locator('main').focus();
   await tabTo(p, del);
   await p.keyboard.press('Enter');
   await expect(p.getByRole('button', { name: 'Undo' })).toBeFocused();
   await p.keyboard.press('Enter');
   await expect(rows(p)).toHaveCount(3);
-  await expect(rows(p).nth(1).getByRole('button', { name: /^Delete the game with Climbing club/ })).toBeFocused();
+  await expect(rows(p).nth(1).getByRole('button', { name: /^Delete \(game with Climbing club/ })).toBeFocused();
 
   // ---- "Delete all finished games": the question starts on "Cancel", Tab stays inside, Escape cancels and the focus returns to the opener
   const all = p.getByRole('button', { name: 'Delete all finished games' });
@@ -560,7 +560,7 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
   expect(await stored(p)).toEqual(['Climbing club', 'Grandma', 'Office']);
 
   // ---- "Open" with the keyboard: the dialog takes the focus, the step control works with Enter, Tab stays inside
-  const open = rows(p).nth(0).getByRole('button', { name: /^Open the game with Grandma/ });
+  const open = rows(p).nth(0).getByRole('button', { name: /^Open \(game with Grandma/ });
   await p.locator('main').focus();
   await tabTo(p, open);
   await p.keyboard.press('Enter');

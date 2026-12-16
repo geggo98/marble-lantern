@@ -104,12 +104,30 @@ describe('the list (states 12.1 and 12.6; criteria 44 and 45)', () => {
     await seed([A, B, C]);
     await show();
     expect([...rowOf('Grandma').querySelectorAll('.ml-ol-game__acts button')].map((b) => text(b))).toEqual([
-      'Open the game with Grandma, today, 14:05',
-      'Copy link the game with Grandma, today, 14:05',
-      'Delete the game with Grandma, today, 14:05',
+      'Open (game with Grandma, today, 14:05)',
+      'Copy link (game with Grandma, today, 14:05)',
+      'Delete (game with Grandma, today, 14:05)',
     ]);
-    expect(text(rowOf('Climbing club').querySelector('button'))).toBe('Open the game with Climbing club, yesterday, 20:41');
-    expect(text(rowOf('Office').querySelector('button'))).toBe('Open the game with Office, Dec 2, 2026');
+    expect(text(rowOf('Climbing club').querySelector('button'))).toBe('Open (game with Climbing club, yesterday, 20:41)');
+    expect(text(rowOf('Office').querySelector('button'))).toBe('Open (game with Office, Dec 2, 2026)');
+  });
+  // Oracle: the final texts of the four result lines that the gallery does not draw (UI spec, "Final texts of slice 5"), one per stored reason of the game spec, "Ending a game".
+  it('says how each of the four other endings went, in both languages', async () => {
+    const ends = [
+      savedRecord(11, at(16, 10, 0), { end: { reason: 'resigned', at: at(16, 10, 0) } }, 'Ann', 11),
+      savedRecord(12, at(16, 10, 1), { end: { reason: 'opponent-left', at: at(16, 10, 1) } }, 'Ben', 12),
+      savedRecord(13, at(16, 10, 2), { end: { reason: 'desync', at: at(16, 10, 2) } }, 'Cleo', 13),
+      savedRecord(14, at(16, 10, 3), { end: { reason: 'local-error', at: at(16, 10, 3) } }, 'Dan', 14),
+    ];
+    await seed(ends);
+    await show();
+    const res = (): string[] => ['Ann', 'Ben', 'Cleo', 'Dan'].map((n) => text(rowOf(n).querySelector('.ml-ol-game__res')));
+    expect(res()).toEqual(['You resigned', 'Ben left', 'The apps no longer agreed on the moves', 'An error in this app ended the game']);
+    await m.unmount();
+    m = mount();
+    i18n.setLanguage('de');
+    await show();
+    expect(res()).toEqual(['Du hast aufgegeben', 'Ben hat das Spiel verlassen', 'Die Apps waren sich über die Züge nicht mehr einig', 'Ein Fehler in dieser App hat das Spiel beendet']);
   });
   it('reads German, with the date of the language ("Bleibt bis 16.03.2027")', async () => {
     i18n.setLanguage('de');
@@ -117,7 +135,7 @@ describe('the list (states 12.1 and 12.6; criteria 44 and 45)', () => {
     await show();
     expect(text(rowOf('Grandma').querySelector('.ml-ol-game__res'))).toBe('Grandma hat aufgegeben');
     expect([...rowOf('Grandma').querySelectorAll('p.ml-ol-muted')].map((p) => text(p))).toEqual(['Beendet heute um 14:05 nach 3 Halbzügen', 'Bleibt bis 16.03.2027']);
-    expect(text(btn(rowOf('Grandma'), /^Öffnen/))).toBe('Öffnen das Spiel mit Grandma, heute, 14:05');
+    expect(text(btn(rowOf('Grandma'), /^Öffnen/))).toBe('Öffnen (Spiel mit Grandma, heute, 14:05)');
   });
   it('says what will appear when there is no finished game (12.6), and offers no "Delete all"', async () => {
     await seed([RUNNING]);

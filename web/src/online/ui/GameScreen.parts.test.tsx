@@ -361,9 +361,9 @@ describe('ContinueRow ("Continue from here" in a live game, 11.4)', () => {
 
 // ---- slice 5: the desync card with the cause and the two restart buttons (state 8.12; criterion 50)
 // Oracle: the help spec, "Restarting a desynced game" and "Retries and restart": the over screen shows the cause when known (`mismatch` names different game settings; `illegal-move` and `rules` different rules and an update;
-// `conflict` the common ply c; `wrong-ply`, `not-your-turn` and `protocol` a message that does not fit; an END `desync` carries no code, so no cause), the line "The common position is the last one that all apps confirmed ...",
+// `conflict` the common ply c; `wrong-ply`, `not-your-turn` and `protocol` a message that does not fit; an END `desync` carries no code, so no cause), the line "The common position is the last one that both apps confirmed ...",
 // and two buttons: "Continue from the common position (ply [k])", the default with the focus, and "Continue from my position (ply [m])"; when c equals this side's history length, only the first one shows. The texts are
-// those of the help spec's table; the heading and the first sentence are the game spec's.
+// those of the help spec's table, except "both apps" for "all apps" in a game of two (UI spec, "Final texts of slice 5"); the heading and the first sentence are the game spec's.
 describe('OnlineResultCard after a desync (state 8.12; criterion 50)', () => {
   const baseProps = () => ({ name: 'Grandma', onNewChallenge: vi.fn(), onContinue: vi.fn(), onCopy: vi.fn(), onBack: vi.fn(), copy: null as null | 'copied' | 'unsupported' | 'failed', link: 'https://game.example/#g=v1.', board: null });
   const desync = (extra: object = {}) => gameView('over', { reason: 'desync', levels: [0, 0, 0, 0, 0] as never, commonPly: 3, cause: null, ...extra } as never);
@@ -392,7 +392,7 @@ describe('OnlineResultCard after a desync (state 8.12; criterion 50)', () => {
   });
   it('says what the common position is and that this game stays saved', async () => {
     await draw(desync(), restart());
-    expect(text(m.host.querySelector('[data-restart]'))).toContain('The common position is the last one that all apps confirmed. You can continue from there in a new game; this game stays saved as it ended.');
+    expect(text(m.host.querySelector('[data-restart]'))).toContain('The common position is the last one that both apps confirmed. You can continue from there in a new game; this game stays saved as it ended.');
   });
   it('offers "Continue from the common position (ply 3)" with the focus and "Continue from my position (ply 5)", and each calls its handler', async () => {
     const r = restart();
