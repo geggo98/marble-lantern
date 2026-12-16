@@ -51,18 +51,22 @@ describe('"Challenge a contact" (11.5, 11.6, 11.9; criterion 51)', () => {
     expect(byText(m.host, 'button', 'Challenge a contact')).not.toBeNull();
   });
   it('shows nothing where no database exists, while the mode is off, and while it is paused after a material change (11.6)', async () => {
-    await m.render(<ContinueChallenge moves={MOVES} variant={VARIANT} ply={4} />);
+    // each state mounts a fresh component: the consent is probed when it mounts
+    await m.render(<ContinueChallenge key="none" moves={MOVES} variant={VARIANT} ply={4} />);
     await settle();
     expect(m.host.textContent).toBe(''); // no database
     await optIn('en');
     await optOut();
-    await m.render(<ContinueChallenge moves={MOVES} variant={VARIANT} ply={4} />);
+    await m.render(<ContinueChallenge key="off" moves={MOVES} variant={VARIANT} ply={4} />);
     await settle();
     expect(m.host.textContent).toBe(''); // off, data kept
     await optIn('en');
+    await m.render(<ContinueChallenge key="on" moves={MOVES} variant={VARIANT} ply={4} />);
+    await settle();
+    expect(m.host.textContent).not.toBe(''); // the control: with the consent current the same component does show (the test sees a change)
     const record = (await rawGet<{ consentVersion: number }>('meta', 'consent'))!;
     await rawPut('meta', { ...record, consentVersion: CONSENT_VERSION - 1 }, 'consent');
-    await m.render(<ContinueChallenge moves={MOVES} variant={VARIANT} ply={4} />);
+    await m.render(<ContinueChallenge key="paused" moves={MOVES} variant={VARIANT} ply={4} />);
     await settle();
     expect(m.host.textContent).toBe(''); // paused
   });
@@ -177,12 +181,21 @@ describe('the line after a reload (11.10)', () => {
     expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
   });
   it('does not show while the mode is off, paused or without a database (11.6)', async () => {
-    await m.render(<ContinueNotice reloaded />);
+    await m.render(<ContinueNotice key="none" reloaded />);
     await settle();
     expect(m.host.textContent).toBe('');
     await optIn('en');
     await optOut();
-    await m.render(<ContinueNotice reloaded />);
+    await m.render(<ContinueNotice key="off" reloaded />);
+    await settle();
+    expect(m.host.textContent).toBe('');
+    await optIn('en');
+    await m.render(<ContinueNotice key="on" reloaded />);
+    await settle();
+    expect(m.host.textContent).not.toBe(''); // the control: with the consent current the line shows
+    const record = (await rawGet<{ consentVersion: number }>('meta', 'consent'))!;
+    await rawPut('meta', { ...record, consentVersion: CONSENT_VERSION - 1 }, 'consent');
+    await m.render(<ContinueNotice key="paused" reloaded />);
     await settle();
     expect(m.host.textContent).toBe('');
   });
@@ -190,16 +203,16 @@ describe('the line after a reload (11.10)', () => {
     await optIn('en');
     const nav = vi.spyOn(performance, 'getEntriesByType');
     nav.mockReturnValue([{ type: 'reload' } as PerformanceNavigationTiming]);
-    await m.render(<ContinueNotice />);
+    await m.render(<ContinueNotice key="reload" />);
     await settle();
     expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
     nav.mockReturnValue([{ type: 'navigate' } as PerformanceNavigationTiming]);
-    await m.render(<ContinueNotice />);
+    await m.render(<ContinueNotice key="navigate" />);
     await settle();
     expect(byText(m.host, 'button', 'Go online')).toBeNull();
     // a tab that the browser restored (a phone that discarded it) is a reload too: the address brings the game back and the connection is gone
     nav.mockReturnValue([{ type: 'back_forward' } as PerformanceNavigationTiming]);
-    await m.render(<ContinueNotice />);
+    await m.render(<ContinueNotice key="back" />);
     await settle();
     expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
     nav.mockRestore();
