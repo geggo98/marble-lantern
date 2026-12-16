@@ -57,14 +57,39 @@ describe('without `steps` the dialog is the dialog of before (an offline build o
 });
 
 describe('the step control (gallery 11.1 and 11.2)', () => {
+  // Oracle: WCAG 2.2 SC 2.4.3 Focus Order, and UI spec criteria 60 and 65 (focus stays inside the modal dialog); a button that is `disabled` while it holds the focus drops the focus to <body>
+  // (measured in Chromium 156 by the reviewer), so the ends of the history use `aria-disabled` as the reset button of the rules panel does.
+  // Contribution: the `disabled` attribute of Back and Forward at both ends (the branches `at <= 0` and `at >= plies.length - 1`).
+  it('never sets the `disabled` attribute on Back or Forward, so the focus stays on the button that reaches an end of the history', async () => {
+    await open(modelOf(SHORT));
+    const noAttr = (): void => {
+      expect(button('Forward')?.hasAttribute('disabled')).toBe(false);
+      expect(button('Back')?.hasAttribute('disabled')).toBe(false);
+    };
+    noAttr(); // default ply 2: Forward is at its end
+    button('Back')!.focus();
+    await click(button('Back')); // ply 1
+    button('Forward')!.focus();
+    await click(button('Forward')); // ply 2: the focused Forward reaches the end
+    noAttr();
+    expect(document.activeElement).toBe(button('Forward'));
+    await click(button('Forward')); // a click at the end changes nothing
+    expect(q('output')?.textContent).toBe('Ply 2 of 2');
+    button('Back')!.focus();
+    await click(button('Back'));
+    await click(button('Back')); // ply 0: the focused Back reaches the other end
+    expect(q('output')?.textContent).toBe('Ply 0 of 2');
+    noAttr();
+    expect(document.activeElement).toBe(button('Back'));
+  });
   it('stands at the length of the history, says "Ply 2 of 2", and Forward cannot go further (both sides of the upper end)', async () => {
     await open(modelOf(SHORT));
     expect(q('output')?.textContent).toBe('Ply 2 of 2');
-    expect(button('Forward')?.disabled).toBe(true);
-    expect(button('Back')?.disabled).toBe(false);
+    expect(button('Forward')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Back')?.getAttribute('aria-disabled')).toBe('false');
     await click(button('Back'));
     expect(q('output')?.textContent).toBe('Ply 1 of 2');
-    expect(button('Forward')?.disabled).toBe(false);
+    expect(button('Forward')?.getAttribute('aria-disabled')).toBe('false');
     await click(button('Forward'));
     expect(q('output')?.textContent).toBe('Ply 2 of 2');
   });
@@ -73,7 +98,7 @@ describe('the step control (gallery 11.1 and 11.2)', () => {
     await click(button('Back'));
     await click(button('Back'));
     expect(q('output')?.textContent).toBe('Ply 0 of 2');
-    expect(button('Back')?.disabled).toBe(true);
+    expect(button('Back')?.getAttribute('aria-disabled')).toBe('true');
     await click(button('Back')); // a click on a disabled button changes nothing
     expect(q('output')?.textContent).toBe('Ply 0 of 2');
   });
@@ -81,7 +106,7 @@ describe('the step control (gallery 11.1 and 11.2)', () => {
     expect(won).toHaveLength(119);
     await open(modelOf(won));
     expect(q('output')?.textContent).toBe('Ply 118 of 119');
-    expect(button('Forward')?.disabled).toBe(true);
+    expect(button('Forward')?.getAttribute('aria-disabled')).toBe('true');
     await click(button('Back'));
     expect(q('output')?.textContent).toBe('Ply 117 of 119');
     await click(button('Forward'));

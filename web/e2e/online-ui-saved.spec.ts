@@ -570,6 +570,12 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
   await tabTo(p, dialog(p).getByRole('button', { name: 'Back', exact: true }));
   await p.keyboard.press('Enter');
   await expect(dialog(p).locator('output.ml-start__stepper-value')).toHaveText('Ply 117 of 119');
+  // Forward back to the default ply reaches the end of the history with the focus on Forward: the button must not drop the focus to <body> (SC 2.4.3; review of slice 5)
+  await tabTo(p, dialog(p).getByRole('button', { name: 'Forward', exact: true }));
+  await p.keyboard.press('Enter');
+  await expect(dialog(p).locator('output.ml-start__stepper-value')).toHaveText('Ply 118 of 119');
+  expect(await p.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null), `the focus is inside the dialog after Forward reached the end; it is on ${await focusOn(p)}`).toBe(true);
+  await expect(dialog(p).getByRole('button', { name: 'Forward', exact: true })).toBeFocused();
   await tabStaysInside(p, 6);
   await ctx.close();
 });

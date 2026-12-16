@@ -3,6 +3,8 @@
 // outcome cannot be chosen).
 // Rationale: the value is an `<output>`, so that a screen reader hears it after each step; the board is a picture with a text alternative and takes no move. Back and Forward are real buttons that are `disabled` at the ends
 // (the gallery draws Forward disabled).
+// Amended after the review of slice 5: they are `aria-disabled`, not `disabled`. A button that is `disabled` while it holds the focus drops the focus to <body> (SC 2.4.3; measured in Chromium 156), and the dialog's Tab handler
+// no longer sees the keys. The click is ignored at the end, as in the rules panel's reset button.
 // Limits: eager shell file (the dialog serves every two-player link, also in an offline build). It holds no online text. The board has no orientation of a player: side 0 stands at the bottom.
 import { useId, useMemo } from 'react';
 import { replay } from '../game/board-state';
@@ -43,6 +45,8 @@ export function StepControl({ moves, variant, ply, onPly }: StepControlProps): R
   const labelId = useId();
   const plies = useMemo(() => choosablePlies({ moves, variant }), [moves, variant]);
   const at = plies.indexOf(ply);
+  const atStart = at <= 0;
+  const atEnd = at < 0 || at >= plies.length - 1;
   const owner = useMemo(() => ownersAt(moves, ply, variant), [moves, ply, variant]);
   return (
     <div className="ml-start__pick">
@@ -72,11 +76,15 @@ export function StepControl({ moves, variant, ply, onPly }: StepControlProps): R
       </span>
       <div className="ml-start__stepper" role="group" aria-labelledby={labelId}>
         <output className="ml-start__stepper-value">{t('link_ply_of', { k: ply, n: moves.length })}</output>
-        <button type="button" className="ml-btn ml-start__stepper-back" data-choice="step-back" disabled={at <= 0} onClick={() => onPly(plies[at - 1]!)}>
+        <button type="button" className="ml-btn ml-start__stepper-back" data-choice="step-back" aria-disabled={atStart} onClick={() => {
+          if (!atStart) onPly(plies[at - 1]!);
+        }}>
           <Chevron dir="back" />
           <span>{t('link_step_back')}</span>
         </button>
-        <button type="button" className="ml-btn ml-start__stepper-fwd" data-choice="step-forward" disabled={at < 0 || at >= plies.length - 1} onClick={() => onPly(plies[at + 1]!)}>
+        <button type="button" className="ml-btn ml-start__stepper-fwd" data-choice="step-forward" aria-disabled={atEnd} onClick={() => {
+          if (!atEnd) onPly(plies[at + 1]!);
+        }}>
           <span>{t('link_step_forward')}</span>
           <Chevron dir="forward" />
         </button>
