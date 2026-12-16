@@ -281,8 +281,8 @@ async function walkScreens(p: Page, lang: Lang, visit: (screen: string) => Promi
   await expect(dialog(p)).toBeVisible();
   await visit('layer 1');
   await dialog(p).getByText(lang.moreDetails).click();
-  // open the seven sections by script, not by click: at 320 px, 200 % text and German, the sticky foot of layer 1 covers the lower sections and a click cannot reach them (reported as a finding)
-  await dialog(p).locator('details details').evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)));
+  // open the seven sections by a tap each: at 320 px, 200 % text and German the sticky foot of layer 1 used to cover the lower ones (SC 2.4.11, fixed in `OnlineDialog`; the test of that finding is above)
+  for (const summary of await dialog(p).locator('details details > summary').all()) await summary.click();
   await expect(dialog(p).locator('details details[open]')).toHaveCount(7);
   await visit('layer 2');
   await dialog(p).getByRole('button', { name: lang.notNow }).click();
@@ -414,6 +414,40 @@ for (const lang of LANGUAGES) {
     });
   }
 }
+
+// ---- SC 2.4.11 Focus Not Obscured (WCAG 2.2, level AA), a finding of criterion 58: at 320 px, 200 % text and in German the sticky foot of layer 1 (`.ml-ol-sticky`) must not hide a layer-2 summary that a player
+// reaches. The first version of the walk of criterion 58 opened the seven sections by script because a click was intercepted by the foot (see the comment in `walkScreens`).
+test('SC 2.4.11 (finding of criterion 58): at 320 px, 200 % text and in German the sticky foot of layer 1 covers no layer-2 summary: every summary can be tapped and, with the keyboard focus on it, lies in view above the foot', async ({ browser }) => {
+  const { ctx, p } = await screenContext(browser, 'de-DE', 'light');
+  await p.setViewportSize({ width: 320, height: 640 });
+  await p.goto(`${APP}#/online`);
+  await expect(dialog(p)).toBeVisible();
+  await applyZoomAndSpacing(p);
+  await dialog(p).getByText(/Mehr erfahren/).click({ timeout: 10_000 });
+  const summaries = dialog(p).locator('details details > summary');
+  await expect(summaries).toHaveCount(7);
+  /** The element that a pointer at the centre of the summary would hit, named by its relation to the summary: 'summary' when it is the summary or inside it, else the first class of what covers it. */
+  const hitAtCentre = (i: number): Promise<string> =>
+    summaries.nth(i).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit !== null && el.contains(hit) ? 'summary' : `covered by ${hit?.tagName.toLowerCase()}.${hit?.className}`;
+    });
+  const bad: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const name = ((await summaries.nth(i).innerText()) || `summary ${i}`).slice(0, 40);
+    await summaries.nth(i).focus(); // the keyboard: the browser scrolls the focused control into view, as it does for Tab
+    const byKeyboard = await hitAtCentre(i);
+    if (byKeyboard !== 'summary') bad.push(`${name}: after focus, ${byKeyboard}`);
+    try {
+      await summaries.nth(i).click({ timeout: 5_000 }); // a tap: Playwright fails when another element receives the pointer events
+    } catch (e) {
+      bad.push(`${name}: the tap fails: ${String(e).split('\n').find((l) => l.includes('intercepts pointer events')) ?? String(e).split('\n')[0]}`);
+    }
+  }
+  expect(bad, bad.join('\n')).toEqual([]);
+  await ctx.close();
+});
 
 // ---- criterion 59: the automated accessibility scan of every screen of slice 1 in both themes and both languages (decided by delegation on 2026-12-16, UI spec, open question 8)
 

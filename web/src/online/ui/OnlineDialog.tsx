@@ -4,7 +4,7 @@
  * Origin: UI spec, "Accessibility", rule 1 (every dialog uses `useDialog` or a native dialog; destructive confirmations start on "Cancel"; layer 1 and W-CHANGE start on no answer button).
  * Limits: `focus="none"` puts the focus on the sheet itself, so that Enter answers nothing until the player has moved to a button.
  */
-import { createContext, useContext, useEffect, useId } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialog } from '../../ui/useDialog';
 
@@ -31,6 +31,21 @@ export function OnlineDialog(props: {
   useEffect(() => {
     if (props.focus === 'none') ref.current?.focus({ preventScroll: true }); // runs after the effect of useDialog, which focused the first control
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the dialog opens
+  }, []);
+  // A sticky foot (`.ml-ol-sticky`: the two answers of layer 1 and of W-CHANGE) lies over the end of the scrolling sheet. The sheet keeps free as much room as the foot takes at the bottom edge, so that what the
+  // focus or a tap scrolls into view stands above the foot (WCAG 2.2 SC 2.4.11 Focus Not Obscured). The foot is as high as its wrapped text needs (about 330 px at 320 px, 200 % text and in German), so no
+  // fixed value fits. The property is set through the CSSOM, which the page's policy allows (it forbids only the parsing of a `style` attribute); the first measurement comes before the first paint.
+  useLayoutEffect(() => {
+    const sheet = ref.current;
+    const foot = props.foot === undefined ? null : sheet?.querySelector<HTMLElement>(':scope > .ml-ol-sticky');
+    if (!sheet || !foot) return undefined;
+    const reserve = (): void => sheet.style.setProperty('scroll-padding-block-end', `${foot.offsetHeight}px`);
+    reserve();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(reserve);
+    watch.observe(foot);
+    return () => watch.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the foot exists from the first render to the last; its size is watched, not its identity
   }, []);
   return createPortal(
     <div className="ml-overlay ml-ol-overlay">
