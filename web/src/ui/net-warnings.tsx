@@ -6,6 +6,7 @@ import type { EngineWarning, ReasonCode } from '../engines/warnings';
 import { campsOf, rankingOf, rowsOf } from '../game/variant';
 import type { Variant } from '../game/variant';
 import { Icon } from './primitives';
+import { useLive } from './live-regions';
 import { useT } from './texts';
 import type { TextKey, Translate } from './texts';
 
@@ -144,10 +145,11 @@ export function netNoticeKind(netEngine: boolean, warnings: readonly EngineWarni
  */
 export function NetNotice(props: { netEngine: boolean; warnings: readonly EngineWarning[]; onOpen: () => void }): React.JSX.Element | null {
   const { t } = useT();
+  const live = useLive(true);
   const kind = netNoticeKind(props.netEngine, props.warnings);
   if (!kind) return null;
   return (
-    <div className="ml-play__netnote" role="status" aria-live="polite" aria-label={t('net.notice.label')} data-net-notice={kind}>
+    <div className="ml-play__netnote" {...live} aria-label={t('net.notice.label')} data-net-notice={kind}>
       <div className="ml-netnote" data-tone={kind === 'random' ? 'alert' : 'info'}>
         <Icon name={kind === 'random' ? 'alert' : 'info'} />
         <span className="ml-netnote__text">{t(kind === 'random' ? 'net.notice.random' : 'net.notice.cpu')}</span>

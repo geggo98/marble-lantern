@@ -20,6 +20,7 @@ import { FakeNavigation } from './fake-navigation';
 import { GAME_SCREEN_BUILT } from './online-host';
 import { humanVsEngine } from '../game/setup';
 import { DEFAULT_VARIANT } from '../game/variant';
+import { announceNotice, setIncomingNotice } from '../online-shell/incoming-store';
 import { playCommands, setPlayCommands, setPlaySlots } from '../online-shell/play-slots';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
@@ -54,6 +55,10 @@ async function viaLobby(nav: FakeNavigation): Promise<void> {
   await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
   await act(async () => nav.userNavigates('#/play'));
   await vi.waitFor(() => expect(status()).toBe('Your move'), { timeout: 4000 });
+}
+async function viaLobbyKeep(nav: FakeNavigation): Promise<FakeNavigation> {
+  await viaLobby(nav);
+  return nav;
 }
 const theHost = (): Host => loaded.hosts.at(-1) as Host;
 /** What the runner does when the guest's HELLO passes: the online game takes the app's controller. */
@@ -190,7 +195,7 @@ describe('the skill tracker and the board of a game without its online game', ()
     await onlineGameStarts();
     expect(nav.hashes.at(-1)).toBe('#g=v1.'); // the address follows the game although no offline game was ever written
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await act(async () => setPlaySlots({ game: { live: false } })); // the game is over
+    await act(async () => setPlaySlots({ game: { live: false }, actionBar: <button type="button">End game</button> })); // the game is over (the bridge always sets the action bar)
     await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === 'New game')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     expect(document.querySelector('[data-choice="begin-keep"]')).not.toBeNull(); // a game is on the board that can be kept: the dialog offers it
   });
@@ -231,5 +236,53 @@ describe('"Continue from here" of a finished game', () => {
     await act(async () => playCommands().continueHere!());
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain('Continue this game?');
+  });
+});
+
+describe('the one announcer of the online game page (criterion 67)', () => {
+  // Oracle: UI spec, "Accessibility", rule 3 ("Each page has one polite live region (role="status")") and criterion 67 ("Each page has exactly one element with role="status""); the page is the play screen with an online game on the board.
+  // Contribution: kills a status line, a guide status, a shell notice region or a second announcer that stays live beside the one of the play screen (a phase change was then said twice).
+  const statusRegions = (): string[] => [...document.querySelectorAll('[role="status"]')].map((e) => `${e.className || e.tagName}: ${e.textContent}`);
+  it('a live online game: exactly one element with role="status"', async () => {
+    await viaLobby(await open('#/play'));
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: true }, statusText: 'Checking that both boards match', announcement: 'Sync. Checking that both boards match', actionBar: <button type="button">End game</button> }));
+    expect(statusRegions(), statusRegions().join(" | ")).toHaveLength(1);
+    expect(q('.ml-visually-hidden[role="status"]')?.textContent).toBe('Sync. Checking that both boards match'); // the one region is the announcer of the play screen
+    expect(q('.ml-status')?.textContent).toContain('Checking that both boards match'); // the status line still shows the text
+  });
+  it('a finished online game: exactly one element with role="status"', async () => {
+    await viaLobby(await open('#/play'));
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: false }, statusText: 'Game over', actionBar: <button type="button">End game</button>, result: <div>card</div> }));
+    expect(statusRegions()).toHaveLength(1);
+  });
+  it('the sentence of a notice that arrives during the game (an incoming challenge) is said by that one region, and the notice stays in the page', async () => {
+    await viaLobby(await open('#/play'));
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: true }, announcement: 'Sync', actionBar: <button type="button">End game</button> }));
+    await act(async () => {
+      setIncomingNotice(<div data-testid="notice">Anna challenges you</div>);
+      announceNotice('Anna challenges you.');
+    });
+    expect(q('[data-testid="notice"]')).not.toBeNull();
+    expect(statusRegions(), statusRegions().join(' | ')).toHaveLength(1);
+    expect(q('.ml-visually-hidden[role="status"]')?.textContent).toBe('Anna challenges you.');
+    await act(async () => setIncomingNotice(null));
+  });
+  it('on another screen with the game still loaded, the shell region says the sentence of the notice (the play screen is not there)', async () => {
+    const nav = await viaLobbyKeep(await open('#/play'));
+    await onlineGameStarts();
+    await act(async () => nav.userNavigates('#/about'));
+    await act(async () => {
+      setIncomingNotice(<div data-testid="notice">Anna challenges you</div>);
+      announceNotice('Anna challenges you.');
+    });
+    expect(statusRegions().filter((r) => r.includes('Anna challenges you.'))).toHaveLength(1);
+    await act(async () => setIncomingNotice(null));
+  });
+  it('offline the screen is as it was: the status line is a live region', async () => {
+    await open('#/play');
+    expect(q('.ml-status')?.getAttribute('role')).toBe('status');
   });
 });

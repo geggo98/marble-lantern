@@ -35,6 +35,7 @@ import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
 import { OnlineTab } from '../online-shell/OnlineTab';
 import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
 import { parseOnlineRoute } from '../online-shell/routes';
+import { useNoticeAnnouncement } from '../online-shell/incoming-store';
 import { setPlayCommands, usePlaySlots } from '../online-shell/play-slots';
 import { GAME_SCREEN_BUILT, gameHostOf } from './online-host';
 import type { OnlineRoute } from '../online-shell/routes';
@@ -598,6 +599,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   // An online game takes the app's controller (the runner calls `newGame` when the co-player's HELLO passes): the play screen shows it at once, the question "Do you want to begin?" never stands over it, and its
   // address becomes an entry of the history after those of the offline game, which stay for Back (spec: the game spec, "Interplay with the offline default", rules 1 to 4).
   const onlineOwns = slots?.game !== undefined;
+  const noticeSentence = __ML_SIGNAL__ ? useNoticeAnnouncement() : '';
   const owned = useRef(false);
   useEffect(() => {
     if (onlineOwns && !owned.current) {
@@ -629,9 +631,9 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       <div className="ml-app" data-screen={screen} {...(showDialog ? { inert: true } : {})}>
         <Sprite />
         <Header screen={screen} online={online} shell={shell} />
-        {__ML_SIGNAL__ && <IncomingNoticeHost />}
+        {__ML_SIGNAL__ && <IncomingNoticeHost announcer={!(screen === 'play' && onlineOwns)} />}
         {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} gameHost={gameHost} />}
-        {screen === 'play' && <PlayScreen model={model} {...(slots ? { slots } : {})} />}
+        {screen === 'play' && <PlayScreen model={model} {...(slots ? { slots, noticeSentence } : {})} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} {...(__ML_SIGNAL__ ? { privacyLink: <FooterPrivacyLink /> } : {})} />}
         <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : undefined} />

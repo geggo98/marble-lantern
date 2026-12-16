@@ -5,14 +5,17 @@
 // Limits: it holds no text and no code of the online mode, so an offline build drops it with the rest of the shell; the sentence comes from the network tier.
 import { useIncomingNotice, useNoticeAnnouncement } from './incoming-store';
 
-export function IncomingNoticeHost(): React.JSX.Element {
+/** `announcer` false: the play screen of an online game is the page's one polite region and says the sentence itself (criterion 67); the notice still stands here. */
+export function IncomingNoticeHost({ announcer = true }: { announcer?: boolean }): React.JSX.Element {
   const node = useIncomingNotice();
   const sentence = useNoticeAnnouncement();
   return (
     <>
-      <p className="ml-visually-hidden" role="status">
-        {sentence}
-      </p>
+      {announcer && (
+        <p className="ml-visually-hidden" role="status">
+          {sentence}
+        </p>
+      )}
       {node === null ? null : <>{node}</>}
     </>
   );

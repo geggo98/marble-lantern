@@ -39,13 +39,14 @@ import { CopyLink, REPO_URL, ThemeSwitch } from '../ui/Chrome';
 import { LanguageToggle } from '../ui/LanguageToggle';
 import { ActionBar } from '../ui/ActionBar';
 import { Menu } from '../ui/Menu';
+import { QuietLive } from '../ui/live-regions';
 import { useWide } from '../ui/useMedia';
 import { approximateDistance, cellName, describeHistory } from '../ui/board-model';
 import { EngineSheet } from '../ui/EngineSheet';
 import { NetNotice, netNoticeKind } from '../ui/net-warnings';
 import { DEFAULT_SIMS } from '../engines/warnings';
 import {
-  AlertCard, Controls, EngineCard, LoadingCard, MoveList, ResultCard, SeatsCard, StatusBar, Telemetry,
+  AlertCard, Controls, EngineCard, LoadingCard, MoveList, NewGameButton, ResultCard, SeatsCard, StatusBar, Telemetry,
 } from '../ui/Panels';
 import type { AlertAction } from '../ui/Panels';
 import type { SideStyle } from '../ui/primitives';
@@ -139,7 +140,7 @@ function describeError(
 /** No slot: the screen as it was before P6 (UI spec, criterion 84). Local on purpose: a value import of `play-slots.ts` would put it into an offline build. */
 const NO_SLOTS: PlaySlots = {};
 
-export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slots?: PlaySlots }): React.JSX.Element {
+export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { model: PlayModel; slots?: PlaySlots; noticeSentence?: string }): React.JSX.Element {
   const { t, n } = useT();
   const { game, session, demo } = model;
   const state = useSyncExternalStore(game.subscribe.bind(game), () => game.state);
@@ -333,6 +334,10 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
   useEffect(() => {
     if (announcement) setSaid(announcement);
   }, [announcement]);
+  // An online game makes this region the page's one announcer (criterion 67): the sentence of the notice of an incoming challenge, which the shell's own region would say, comes here (`App` keeps that one quiet).
+  useEffect(() => {
+    if (onlineGame && noticeSentence) setSaid(noticeSentence);
+  }, [onlineGame, noticeSentence]);
   useEffect(() => {
     setSaid(moveSentence);
   }, [moveSentence]);
@@ -552,6 +557,7 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
   );
 
   return (
+    <QuietLive.Provider value={onlineGame}>
     <main ref={mainRef} tabIndex={-1} className={`ml-play${noticeKind ? ' ml-play--net' : ''}${onlineGame ? ' ml-play--online' : ''}${!wide && onlineResult ? ' ml-play--result' : ''}`}>
       <div className="ml-play__stage">
         <StatusBar
@@ -645,7 +651,14 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
       {wide ? (
         <div className="ml-play__side">
           {notice}
-          {slots.actionBar ?? controls('all')}
+          {slots.actionBar ? (
+            <>
+              {slots.actionBar}
+              <NewGameButton disabled={!ready} onClick={newGame} />
+            </>
+          ) : (
+            controls('all')
+          )}
           {slots.note}
           {cards}
           {model.privacyRow}
@@ -696,5 +709,6 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
         />
       )}
     </main>
+    </QuietLive.Provider>
   );
 }

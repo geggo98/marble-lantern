@@ -99,10 +99,10 @@ describe('ActionBar', () => {
     expect([...m.host.querySelectorAll('button')].map((b) => text(b))).toEqual(['Undo', 'New game', 'Menu']);
     await m.unmount();
   });
-  it('puts the lead in place of Undo and New game and keeps the menu button', async () => {
+  it('puts the lead in place of Undo, and keeps New game (it asks first in a live game, criterion 41) and the menu button', async () => {
     const m = mount();
     await m.render(<ActionBar {...base} lead={<button type="button">End game</button>} />);
-    expect([...m.host.querySelectorAll('button')].map((b) => text(b))).toEqual(['End game', 'Menu']);
+    expect([...m.host.querySelectorAll('button')].map((b) => text(b))).toEqual(['End game', 'New game', 'Menu']);
     await m.unmount();
   });
 });

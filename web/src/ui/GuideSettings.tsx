@@ -10,6 +10,7 @@ import { GUIDE_LEVELS, effectiveGuideLevel } from '../guides/preference';
 import type { GuideLevel } from '../guides/preference';
 import { GuideGlyph, NetGlyph, bandTextKey, netNameKey, pieceTextKey } from './GuideGlyph';
 import { NetHintBlock, useNetReasonText } from './NetHintBlock';
+import { useLive } from './live-regions';
 import { useT } from './texts';
 import type { TextKey } from './texts';
 
@@ -46,6 +47,7 @@ export interface GuideSettingsProps {
 
 export function GuideSettings({ level: stored, onChange, status, three = false, analysisLabelKey, net, line }: GuideSettingsProps): React.JSX.Element {
   const { t } = useT();
+  const live = useLive(true);
   const hintId = useId();
   const reasonId = useId();
   const name = useId();
@@ -102,7 +104,7 @@ export function GuideSettings({ level: stored, onChange, status, three = false, 
           {t('guides_note_net', { engine: t(analysisLabelKey as TextKey) })}
         </p>
       )}
-      <p className="ml-guides-card__status" role="status" aria-live="polite" aria-busy={status === 'analysing'}>
+      <p className="ml-guides-card__status" {...live} aria-busy={status === 'analysing'}>
         {evaluating ? message : ''}
       </p>
       {level === 'net' && net?.block && <NetHintBlock state={net.state} trap={net.trap ?? null} special={net.special ?? null} unavailableReason={reasonText || t('net.reason.webgpu-lost')} {...(net.blockId ? { id: net.blockId } : {})} />}

@@ -9,6 +9,7 @@ import type { WarningAction } from './net-warnings';
 import type { SideStyle } from './primitives';
 import { notation } from './board-model';
 import type { MoveDescription } from './board-model';
+import { useLive } from './live-regions';
 import { useT } from './texts';
 import type { TextKey } from './texts';
 
@@ -28,8 +29,9 @@ export function StatusBar(props: {
   limit: number;
 }): React.JSX.Element {
   const { t } = useT();
+  const live = useLive();
   return (
-    <div className="ml-status" data-state={props.state} role="status">
+    <div className="ml-status" data-state={props.state} {...live}>
       <span className="ml-status__who">
         <Swatch style={props.style} />
         <span>{props.text}</span>
@@ -56,16 +58,24 @@ export interface ControlsProps {
   part?: 'all' | 'secondary';
 }
 
+/** The app's "New game": in an online game it stands next to the game's own buttons and asks first (UI spec, criterion 41). */
+export function NewGameButton(props: { disabled: boolean; onClick: () => void }): React.JSX.Element {
+  const { t } = useT();
+  return (
+    <button type="button" className="ml-btn ml-btn--primary" disabled={props.disabled} onClick={props.onClick}>
+      <Icon name="plus" />
+      <span>{t('new_game')}</span>
+    </button>
+  );
+}
+
 export function Controls(props: ControlsProps): React.JSX.Element {
   const { t } = useT();
   return (
     <div className="ml-controls">
       {props.part !== 'secondary' && (
         <>
-          <button type="button" className="ml-btn ml-btn--primary" disabled={props.disabled} onClick={props.onNewGame}>
-            <Icon name="plus" />
-            <span>{t('new_game')}</span>
-          </button>
+          <NewGameButton disabled={props.disabled} onClick={props.onNewGame} />
           <button type="button" className="ml-btn" disabled={props.disabled || !props.canUndo} onClick={props.onUndo}>
             <Icon name="undo" />
             <span>{t('undo')}</span>

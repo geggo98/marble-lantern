@@ -9,6 +9,7 @@ import {
   cellName, cellPoint, cycle, movableCells, navigate, reading, resolveTap, targetsOf, VIEW_BOX,
 } from './board-model';
 import type { ArrowKey, MoveDescription, Point, TapAction } from './board-model';
+import { useLive } from './live-regions';
 import { GuideGlyphPath, GuideRing, NetBadge, bandTextKey, pieceTextKey } from './GuideGlyph';
 import type { Band } from '../guides/bands';
 import type { BoardNetHints } from '../guides/net-hints-types';
@@ -102,6 +103,7 @@ export function Board(props: BoardProps): React.JSX.Element {
   const trailPhase = useTrailPhase(plies, props.trailSeconds ?? 0);
   const styleOf = (seat: number): SideStyle => props.seatStyle?.(seat) ?? (seat === aSide ? 'a' : 'b');
   const { t } = useT();
+  const live = useLive();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [focusCell, setFocusCell] = useState<number | null>(null);
@@ -620,7 +622,7 @@ export function Board(props: BoardProps): React.JSX.Element {
       </svg>
       {props.corner}
       {illegal && (
-        <p className="ml-hint" role="status">
+        <p className="ml-hint" {...live}>
           <svg className="ml-icon" viewBox="0 0 24 24" aria-hidden="true">
             <use href="#i-alert" />
           </svg>

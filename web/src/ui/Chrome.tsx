@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'rea
 import { LanguageToggle } from './LanguageToggle';
 import { Icon } from './primitives';
 import type { IconName } from './primitives';
+import { useLive } from './live-regions';
 import { useT } from './texts';
 import type { UiKey } from './texts';
 import type { AboutTopic } from '../about/routes';
@@ -164,6 +165,7 @@ export const REPO_URL = 'https://github.com/geggo98/marble-lantern';
  */
 export function CopyLink({ getUrl, disabled = false }: { getUrl: () => string; disabled?: boolean }): React.JSX.Element {
   const { t } = useT();
+  const live = useLive(true);
   const [state, setState] = useState<'idle' | 'copied' | 'manual'>('idle');
   const field = useRef<HTMLInputElement | null>(null);
   const [url, setUrl] = useState('');
@@ -192,7 +194,7 @@ export function CopyLink({ getUrl, disabled = false }: { getUrl: () => string; d
         <Icon name="copy" />
         <span>{t('copy_link')}</span>
       </button>
-      <p className="ml-visually-hidden" role="status" aria-live="polite">{state === 'copied' ? t('copy_link_done') : ''}</p>
+      <p className="ml-visually-hidden" {...live}>{state === 'copied' ? t('copy_link_done') : ''}</p>
       {state === 'copied' && <p className="ml-hint" aria-hidden="true">{t('copy_link_done')}</p>}
       {state === 'manual' && (
         <label className="ml-copylink__field">

@@ -114,22 +114,24 @@ describe('the strip, the note, the action bar and the menu rows', () => {
     expect(order(q('.ml-status')!, strip)).toBe(true);
     expect(order(strip, q('.ml-play__boardwrap')!)).toBe(true);
   });
-  it('puts the note below the action bar, the action bar in place of New game and Undo, and the menu rows after the privacy row (wide)', async () => {
+  it('puts the note below the action bar, the action bar in place of Undo (New game stays after it), and the menu rows after the privacy row (wide)', async () => {
     await open();
     await set(nodes);
     const side = q('.ml-play__side')!;
     expect(side.contains(q('[data-slot="actionbar"]'))).toBe(true);
     expect(order(q('[data-slot="actionbar"]')!, q('[data-slot="note"]')!)).toBe(true);
     expect([...side.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Undo'); // an online game has no Undo
+    const newGame = [...side.querySelectorAll('button')].find((b) => b.textContent === 'New game')!; // criterion 41: it asks first, so it stays
+    expect(order(q('[data-slot="actionbar"]')!, newGame)).toBe(true);
     expect([...side.querySelectorAll('button')].map((b) => b.textContent)).not.toContain('Swap sides');
     expect(order(q('a[href="#/online/privacy"]')!, q('[data-slot="menurows"]')!)).toBe(true);
   });
-  it('on a small screen: the action bar holds the slot in place of Undo and New game, and the menu holds the rows', async () => {
+  it('on a small screen: the action bar holds the slot in place of Undo and keeps New game, and the menu holds the rows', async () => {
     await open(false);
     await set(nodes);
     const bar = q('.ml-actionbar')!;
     expect(bar.querySelector('[data-slot="actionbar"]')).not.toBeNull();
-    expect([...bar.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Menu']);
+    expect([...bar.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New game', 'Menu']);
     await click(bar.querySelector('button[aria-haspopup="dialog"]')!);
     const menu = document.querySelector('#ml-menu')!;
     expect(menu.querySelector('[data-slot="menurows"]')).not.toBeNull();
@@ -190,19 +192,23 @@ describe('engine output (criterion 35)', () => {
 });
 
 describe('the new game button and the help level', () => {
-  it('"New game" calls the slot first, and the dialog opens only when the slot lets it proceed', async () => {
-    await open();
-    let proceed: (() => void) | null = null;
-    await set({ newGame: (p) => void (proceed = p), game: { live: true } });
-    const button = all('button').find((b) => b.textContent === 'New game');
-    // the action bar slot is absent here, so the app's own control stands
-    expect(button, all('button').map((b) => b.textContent).join('|')).toBeDefined();
-    await click(button!);
-    expect(proceed).not.toBeNull();
-    expect(document.querySelector('[role="dialog"]')).toBeNull(); // not yet
-    await act(async () => proceed!());
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-  });
+  // the slots of these tests are the ones the bridge produces: `actionBar` is always set while an online game owns the board (the review of slice 4 found tests without it, a configuration that never occurs)
+  const bar = <button type="button" data-slot="action-bar">End game</button>;
+  for (const wide of [true, false]) {
+    it(`${wide ? 'wide' : 'phone'}: with the action bar of the game set, "New game" stays, calls the slot first, and the dialog opens only when the slot lets it proceed`, async () => {
+      await open(wide);
+      let proceed: (() => void) | null = null;
+      await set({ newGame: (p) => void (proceed = p), game: { live: true }, actionBar: bar });
+      expect(q('[data-slot="action-bar"]')).not.toBeNull(); // the bar of the game stands
+      const buttons = all('button').filter((b) => b.textContent === 'New game');
+      expect(buttons, all('button').map((b) => b.textContent).join('|')).toHaveLength(1);
+      await click(buttons[0]!);
+      expect(proceed).not.toBeNull();
+      expect(document.querySelector('[role="dialog"]')).toBeNull(); // not yet
+      await act(async () => proceed!());
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+  }
   it('reports the help level of the guide level at mount and at every change: targets, then ai', async () => {
     await open();
     const reported: string[] = [];

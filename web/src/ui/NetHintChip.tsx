@@ -4,6 +4,7 @@ import type { NetHintState } from '../guides/net-hints-types';
 import type { NetMarkKind } from '../guides/marks';
 import { NetGlyph } from './GuideGlyph';
 import { useNetStateText } from './NetHintBlock';
+import { useLive } from './live-regions';
 import { useT } from './texts';
 
 export interface NetHintChipProps {
@@ -25,6 +26,7 @@ export interface NetHintChipProps {
 
 export function NetHintChip({ state, marks, expanded, controls, interactive = true, onToggle, live = '', unavailableReason }: NetHintChipProps): React.JSX.Element | null {
   const { t } = useT();
+  const region = useLive(true);
   const stateText = useNetStateText(state, unavailableReason);
   if (state === 'off') return null;
   const busy = state === 'loading' || state === 'thinking';
@@ -58,7 +60,7 @@ export function NetHintChip({ state, marks, expanded, controls, interactive = tr
           <span className="ml-nethint-chip__dash" aria-hidden="true" />
         )}
       </button>
-      <p className="ml-visually-hidden" role="status" aria-live="polite" data-nethint-live="">
+      <p className="ml-visually-hidden" {...region} data-nethint-live="">
         {state === 'marks' ? live : ''}
       </p>
     </>
