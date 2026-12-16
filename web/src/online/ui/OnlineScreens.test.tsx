@@ -544,6 +544,111 @@ describe('turning the mode off (criterion 7) and deleting (criterion 8)', () => 
   });
 });
 
+describe('where the focus goes when a dialog closes (UI spec, "Accessibility", rule 1; WCAG 2.4.3; criteria 60 and 65: every dialog returns the focus to its opener)', () => {
+  // Oracle: UI spec, "Accessibility", rule 1 and criterion 60: "every dialog returns the focus to its opener"; when the opener is gone the focus goes to a stable target, the <h1> of the page.
+  // Review finding: a chain of sheets took the previous sheet's button as its opener, and a flow that replaces the page removed the opener; the focus then fell to <body>.
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const heading = (): Element | null => m.host.querySelector('h1');
+  const mainSwitch = (): HTMLInputElement => m.host.querySelector<HTMLInputElement>('input[role="switch"]')!;
+  it('delete-all: "Cancel" returns the focus to "Delete all online data"', async () => {
+    await optIn('en');
+    await open('privacy');
+    await until(() => button('Delete all online data', m.host) !== null, 'the button');
+    const opener = button('Delete all online data', m.host)!;
+    opener.focus();
+    await click(opener);
+    await click(button('Cancel'));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+  it('delete-all: "Delete" removes the opener with the data section, and the focus goes to the <h1> of the page', async () => {
+    await optIn('en');
+    await open('privacy');
+    await until(() => button('Delete all online data', m.host) !== null, 'the button');
+    const opener = button('Delete all online data', m.host)!;
+    opener.focus();
+    await click(opener);
+    await click(button('Delete'));
+    await until(() => text(m.host).includes('All online data on this device are deleted.'), 'state 2.11');
+    expect(opener.isConnected).toBe(false);
+    expect(document.activeElement).toBe(heading());
+    expect(heading()!.getAttribute('tabindex')).toBe('-1');
+  });
+  it('W-OFF "Delete now", then "Cancel": the focus goes back to the switch that opened W-OFF, not to the vanished "Delete now"', async () => {
+    await optIn('en');
+    await open('privacy');
+    await until(() => mainSwitch() !== null, 'the page');
+    mainSwitch().focus();
+    await click(mainSwitch());
+    await until(() => dialogTitle() === 'Online mode is off.', 'W-OFF');
+    await click(button('Delete now'));
+    expect(dialogTitle()).toBe('Delete all online data?');
+    await click(button('Cancel'));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(mainSwitch());
+  });
+  it('W-OFF "Keep for later": the focus goes back to the switch', async () => {
+    await optIn('en');
+    await open('privacy');
+    await until(() => mainSwitch() !== null, 'the page');
+    mainSwitch().focus();
+    await click(mainSwitch());
+    await until(() => dialogTitle() === 'Online mode is off.', 'W-OFF');
+    await click(button('Keep for later'));
+    expect(document.activeElement).toBe(mainSwitch());
+  });
+  it('W-IOS "Continue in Safari" opens layer 1; "Not now" there returns the focus to the button that started the chain', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE);
+    await open('lobby');
+    await until(() => dialog() !== null, 'W-IOS');
+    await act(async () => void dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); // "Not now" on W-IOS; the page 1.3 stays
+    expect(dialog()).toBeNull();
+    resetIosWarningForTests();
+    const opener = button('Turn on online mode …', m.host)!;
+    opener.focus();
+    await click(opener);
+    expect(dialogTitle()).toBe('Add the app to your Home Screen first');
+    await click(button('Continue in Safari'));
+    expect(dialogTitle()).toBe('Play online with your contacts');
+    await click(button('Not now'));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+  it('"Online privacy", switch turned on again: layer 1 and "Turn on online mode" keep the focus on the switch, which is still there (the page does not move it to the <h1>)', async () => {
+    await optOut();
+    await open('privacy');
+    await until(() => mainSwitch() !== null && !mainSwitch().checked, 'the page, mode off');
+    const sw = mainSwitch();
+    sw.focus();
+    await click(sw);
+    await until(() => dialogTitle() === 'Play online with your contacts', 'layer 1');
+    await click(button('Turn on online mode'));
+    await until(() => activation().kind === 'online', 'online');
+    await until(() => mainSwitch().checked, 'the switch');
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(sw);
+  });
+  it('a sheet that opens by itself (the Online tab asks at once) has no opener: "Not now" puts the focus on the <h1>', async () => {
+    await open('lobby');
+    await until(() => dialog() !== null, 'layer 1');
+    await click(button('Not now'));
+    expect(document.activeElement).toBe(heading());
+  });
+  it('off page: "Turn on online mode …", then "Turn on online mode" replaces the page with the lobby; the focus goes to the <h1> of the lobby', async () => {
+    await open('lobby');
+    await until(() => dialog() !== null, 'layer 1');
+    await click(button('Not now'));
+    const opener = button('Turn on online mode …', m.host)!;
+    opener.focus();
+    await click(opener);
+    await click(button('Turn on online mode'));
+    await until(() => opener.isConnected === false && button('Go offline', m.host) !== null, 'the lobby');
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(heading());
+    expect(text(heading())).toBe('Online');
+  });
+});
+
 describe('the settings of "Online privacy" are written only by a click (UI spec, "Code splitting", rule 6)', () => {
   beforeEach(async () => {
     await optIn('en');

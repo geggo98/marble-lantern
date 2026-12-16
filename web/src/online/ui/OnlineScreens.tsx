@@ -23,6 +23,7 @@ import { ConsentSheet } from './ConsentSheet';
 import { consentStatusOf } from './consent-status';
 import type { ConsentStatus } from './consent-status';
 import { ErrorNotice } from './ErrorNotice';
+import { SheetReturnFocus } from './OnlineDialog';
 import { IosStorageWarning } from './IosStorageWarning';
 import { iosWarningDue, markIosWarningShown } from './ios';
 import { goOffline, goOnline, onSession, session } from './load-network';
@@ -50,6 +51,13 @@ async function recordConsent(language: 'en' | 'de'): Promise<void> {
   await Promise.race([recordedSignal, done]);
 }
 
+/** The <h1> of the page as a focus target that script can reach and Tab cannot (tabindex -1). */
+function stableHeading(): HTMLElement | null {
+  const h = document.querySelector<HTMLElement>('main.ml-ol-page h1');
+  h?.setAttribute('tabindex', '-1');
+  return h;
+}
+
 /** The relay mode of the service is not exposed to the screens yet (gap G7): the committed default, `ws` (ADR 0008). */
 const RELAY_MODE = 'ws' as const;
 
@@ -72,6 +80,28 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [risk, setRisk] = useState(false);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
+
+  // Focus after a sheet: the control that opened the first sheet of a chain is kept for every sheet that follows (a sheet that replaces another one would otherwise take the vanished button of the
+  // first as its opener); without such a control, or when it is gone, the focus goes to the <h1> of the page (UI spec, "Accessibility", rule 1; WCAG 2.4.3).
+  const focusBack = useRef<HTMLElement | null>(null);
+  const sheetOpen = useRef(false);
+  const [focusTick, setFocusTick] = useState(0);
+  const openSheet = useCallback((next: Sheet): void => {
+    if (next !== null && !sheetOpen.current) {
+      const a = document.activeElement;
+      focusBack.current = a instanceof HTMLElement && a !== document.body && a.isConnected ? a : stableHeading();
+    }
+    sheetOpen.current = next !== null;
+    setSheet(next);
+  }, []);
+  // A flow that replaces the page (turn on, delete all) may remove the control that has the focus: then the focus goes to the <h1>; a control that is still there keeps it.
+  const settleFocus = (): void => setFocusTick((n) => n + 1);
+  useEffect(() => {
+    if (focusTick === 0) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    stableHeading()?.focus();
+  }, [focusTick]);
 
   const status: ConsentStatus | null = meta === undefined ? null : consentStatusOf(meta);
 
@@ -134,13 +164,13 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
 
   /** S1: the player opens an online feature or turns the switch on: the iOS warning first (once), then layer 1, or W-CHANGE after a material change. */
   const openConsent = useCallback((s: ConsentStatus | null) => {
-    if (s === 'change') return setSheet('change');
+    if (s === 'change') return openSheet('change');
     if (iosWarningDue()) {
       markIosWarningShown();
-      return setSheet('ios');
+      return openSheet('ios');
     }
-    setSheet('layer1');
-  }, []);
+    openSheet('layer1');
+  }, [openSheet]);
   // The Online tab asks at once, without consent (criterion 2). "Online privacy" never asks by itself.
   const asked = useRef(false);
   useEffect(() => {
@@ -173,7 +203,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     });
   };
   const onTurnOn = async (): Promise<void> => {
-    setSheet(null);
+    openSheet(null);
     try {
       await recordConsent(language);
     } catch (e) {
@@ -182,14 +212,16 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     }
     await goOnline(); // the tap on "Turn on online mode" is the activation click of this page load (ADR 0007, row S1)
     await load();
+    settleFocus();
   };
   const onKeep = async (): Promise<void> => {
-    setSheet(null);
+    openSheet(null);
     await recordConsent(language); // W-CHANGE: the new record replaces the old one; the tap is no activation click
     await load();
+    settleFocus();
   };
   const switchOff = async (): Promise<void> => {
-    setSheet(null);
+    openSheet(null);
     const s = session();
     try {
       await s?.games?.leave();
@@ -199,10 +231,10 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     goOffline(); // every connection of this tab closes before W-OFF shows
     await optOut();
     await load();
-    setSheet('withdraw');
+    openSheet('withdraw');
   };
   const deleteAll = async (): Promise<void> => {
-    setSheet(null);
+    openSheet(null);
     goOffline();
     if ((await deleteAllOnlineData()) === 'blocked') {
       setProblem('delete-blocked');
@@ -211,9 +243,10 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     setProblem((p) => (p === 'delete-blocked' ? null : p));
     setDeleted(true);
     await load();
+    settleFocus();
   };
   const reset = async (): Promise<void> => {
-    setSheet(null);
+    openSheet(null);
     await session()?.pairing.resetIdentity();
     setProblem((p) => (p === 'identity-damaged' ? null : p));
     await load();
@@ -240,7 +273,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     />
   );
 
-  const notice = problem ? <ErrorNotice kind={problem} {...(problem === 'identity-damaged' ? { onReset: () => setSheet('reset') } : {})} {...(problem === 'too-new' ? { onReload: () => window.location.reload() } : {})} /> : undefined;
+  const notice = problem ? <ErrorNotice kind={problem} {...(problem === 'identity-damaged' ? { onReset: () => openSheet('reset') } : {})} {...(problem === 'too-new' ? { onReload: () => window.location.reload() } : {})} /> : undefined;
   const presenceMode = act.kind !== 'online' ? (act.kind === 'activating' ? 'not-connected' : 'offline') : connection?.kind === 'online' || connection?.kind === 'follower' ? 'live' : 'not-connected';
 
   let page: React.JSX.Element;
@@ -260,9 +293,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         notice={notice}
         onSwitch={onSwitch}
         onSetting={onSetting}
-        onReview={() => setSheet('change')}
-        onDeleteAll={() => setSheet('delete')}
-        onReset={() => setSheet('reset')}
+        onReview={() => openSheet('change')}
+        onDeleteAll={() => openSheet('delete')}
+        onReset={() => openSheet('reset')}
       />
     );
   } else if (status === 'none' || status === 'off') {
@@ -281,13 +314,13 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   }
 
   return (
-    <>
+    <SheetReturnFocus.Provider value={focusBack}>
       {page}
       <Announcer message={announce} />
-      {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} />}
-      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} />}
+      {sheet === 'ios' && <IosStorageWarning onContinue={() => openSheet('layer1')} onClose={() => openSheet(null)} />}
+      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => openSheet(null)} />}
       {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void switchOff()} />}
-      {sheet === 'withdraw' && <WithdrawSheet onKeep={() => setSheet(null)} onDelete={() => setSheet('delete')} />}
+      {sheet === 'withdraw' && <WithdrawSheet onKeep={() => openSheet(null)} onDelete={() => openSheet('delete')} />}
       {sheet === 'delete' && (
         <ConfirmDialog
           title={t('online.privacy.delete_all.title')}
@@ -295,7 +328,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           confirm={t('online.privacy.delete_all.confirm')}
           cancel={t('online.common.cancel')}
           onConfirm={() => void deleteAll()}
-          onCancel={() => setSheet(null)}
+          onCancel={() => openSheet(null)}
         />
       )}
       {sheet === 'reset' && (
@@ -305,9 +338,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           confirm={t('online.privacy.reset.confirm')}
           cancel={t('online.common.cancel')}
           onConfirm={() => void reset()}
-          onCancel={() => setSheet(null)}
+          onCancel={() => openSheet(null)}
         />
       )}
-    </>
+    </SheetReturnFocus.Provider>
   );
 }

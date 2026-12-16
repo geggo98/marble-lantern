@@ -4,9 +4,16 @@
  * Origin: UI spec, "Accessibility", rule 1 (every dialog uses `useDialog` or a native dialog; destructive confirmations start on "Cancel"; layer 1 and W-CHANGE start on no answer button).
  * Limits: `focus="none"` puts the focus on the sheet itself, so that Enter answers nothing until the player has moved to a button.
  */
-import { useEffect, useId } from 'react';
+import { createContext, useContext, useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialog } from '../../ui/useDialog';
+
+/**
+ * Where the focus goes when a dialog of this tree closes: the control that opened the first sheet of a chain (iOS warning, layer 1; W-OFF, delete-all), kept by the container, so that a sheet that
+ * replaces another one does not take the vanished button of the first as its opener (UI spec, "Accessibility", rule 1; criteria 60 and 65). Without a provider each dialog returns to the element
+ * that was focused when it opened.
+ */
+export const SheetReturnFocus = createContext<React.RefObject<HTMLElement | null> | undefined>(undefined);
 
 export function OnlineDialog(props: {
   title: React.ReactNode;
@@ -19,7 +26,8 @@ export function OnlineDialog(props: {
   className?: string;
 }): React.JSX.Element {
   const titleId = useId();
-  const { ref, onKeyDown } = useDialog<HTMLElement>({ onEscape: props.onEscape, isolate: true });
+  const returnFocusTo = useContext(SheetReturnFocus);
+  const { ref, onKeyDown } = useDialog<HTMLElement>({ onEscape: props.onEscape, isolate: true, returnFocusTo });
   useEffect(() => {
     if (props.focus === 'none') ref.current?.focus({ preventScroll: true }); // runs after the effect of useDialog, which focused the first control
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the dialog opens
