@@ -7,7 +7,7 @@
 // the other page, never computed here. The page counts what it sends through `WebSocket.prototype.send` (init script); the test reads that count.
 // The local service sends an empty STUN list, so no test contacts a server outside the machine.
 // B's page reaches the service through the forwarder of online-ip-proxy.ts (another IP pseudonym, as in production), because a `turn` request needs a peer of another pseudonym;
-// without it criterion 41 would see `no_peer` (relay line C) instead of `turn_unavailable` (line A).
+// in relay mode `turn` a hiding side would otherwise see `no_peer` (relay line C) instead of `turn_unavailable` (line A). The committed mode is `ws` (ADR 0008), under which criterion 41 expects the path `ws`.
 import { randomBytes } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Harness } from './harness/online.ts';
@@ -208,20 +208,34 @@ test.describe('online transport, direct path, two contexts', () => {
     }
   });
 
-  test('criterion 41: relay only on A\'s side and no TURN secrets in the local service: the session fails with relay-unavailable (line A), every connection of A is relay only, B received no candidate of A', async () => {
+  test('criterion 41 (relay mode ws, the committed default, ADR 0008): "Hide my IP address" on A\'s side: no peer connection on either side, no candidate reaches B, the session opens on the path ws and carries messages', async () => {
+    // Expected values: P4 spec, "Path: direct first, relay fallback, relay only" (in mode ws a hiding side creates no peer connection, and a peer that
+    // does not hide follows it into the room), criteria 65 and 66; ADR 0008, rule 2 (no TURN key in mode ws, so the line A of mode turn cannot occur).
     await pa.waitForTimeout(2100); // the spacing rule of two offers
     await a.setHideIp(true);
     await pa.waitForTimeout(500); // the instance reads the changed setting
     const pcsA = await pa.evaluate(() => (window as unknown as { __pcCount: number }).__pcCount);
+    const pcsB = await pb.evaluate(() => (window as unknown as { __pcCount: number }).__pcCount);
     const candidatesB = await pb.evaluate(() => (window as unknown as { __candidates: string[] }).__candidates.length);
+    const incomingB = (await b.incoming()).length;
     const sid = hex16();
     await b.expectOffer(contactOfA, sid);
     const ia = await a.connect(contactOfB, sid);
-    await expect.poll(async () => (await a.sessions())[ia]!.state, { timeout: 60_000 }).toEqual({ kind: 'failed', cause: 'relay-unavailable', relayLine: 'A' });
-    const configs = await pa.evaluate((from) => (window as unknown as { __pcConfigs: string[] }).__pcConfigs.slice(from), pcsA);
-    test.info().annotations.push({ type: 'peer connections that A constructed for the relay-only session', description: String(configs.length) });
-    for (const c of configs) expect((JSON.parse(c) as { iceTransportPolicy?: string }).iceTransportPolicy).toBe('relay');
-    expect(await pb.evaluate(() => (window as unknown as { __candidates: string[] }).__candidates.length)).toBe(candidatesB);
+    await expect.poll(async () => (await a.sessions())[ia]!.state, { timeout: 60_000, message: 'A, which hides its IP address, opens its session on the WebSocket relay' }).toEqual({ kind: 'open', path: 'ws' });
+    await expect.poll(async () => (await b.incoming()).length, { timeout: 30_000 }).toBe(incomingB + 1);
+    const ib = (await b.incoming())[incomingB]!;
+    await expect.poll(async () => (await b.sessions())[ib]!.state, { timeout: 30_000, message: 'B, which does not hide, follows A into the room' }).toEqual({ kind: 'open', path: 'ws' });
+    const ping = 'A to B over the relay';
+    const pong = 'B to A over the relay';
+    await a.send(ia, ping);
+    await b.send(ib, pong);
+    await expect.poll(async () => (await b.sessions())[ib]!.received, { timeout: 30_000 }).toEqual([ping]);
+    await expect.poll(async () => (await a.sessions())[ia]!.received, { timeout: 30_000 }).toEqual([pong]);
+    expect(await pa.evaluate(() => (window as unknown as { __pcCount: number }).__pcCount), 'A constructed a peer connection although it hides its IP address').toBe(pcsA);
+    expect(await pb.evaluate(() => (window as unknown as { __pcCount: number }).__pcCount), 'B constructed a peer connection for a session whose peer hides its IP address').toBe(pcsB);
+    expect(await pb.evaluate(() => (window as unknown as { __candidates: string[] }).__candidates.length), 'B received a candidate of A').toBe(candidatesB);
+    await a.close(ia, 'normal');
+    await expect.poll(async () => (await b.sessions())[ib]!.state, { timeout: 30_000 }).toEqual({ kind: 'closed', reason: 'normal' });
     await a.setHideIp(false);
     await pa.waitForTimeout(500);
   });

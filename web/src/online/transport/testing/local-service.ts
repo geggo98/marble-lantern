@@ -62,7 +62,7 @@ export interface StartOptions {
   origin?: string;
   /** Milliseconds to wait for the service; the spec says 60 s. */
   timeoutMs?: number;
-  /** The relay mode of the service (`--var RELAY_MODE:<mode>`, spec "Integration suite", step 2); default: the committed `turn`. */
+  /** The relay mode of the service (`--var RELAY_MODE:<mode>`, spec "Integration suite", step 2); default: the committed `ws` (ADR 0008). */
   relayMode?: 'turn' | 'ws' | 'both';
 }
 
