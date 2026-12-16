@@ -94,6 +94,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [contactsTick, setContactsTick] = useState(0);
   const [deleting, setDeleting] = useState<{ id: string; games: number; running: boolean } | null>(null);
   const [oldName, setOldName] = useState<string | null>(null);
+  // The invite that the name step has asked the runner for and that has not come back yet: the runner resolves `createInvite` only after the first write of the offer, which can wait for the server.
+  const creating = useRef<{ name: string; known: Set<string> } | null>(null);
+  const [createPending, setCreatePending] = useState(false);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
 
@@ -211,6 +214,22 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     }
     stableHeading()?.focus();
   }, [viewKey]);
+  // The runner lists the new entry before it writes the offer: that is the screen "Preparing", and the late result of `createInvite` is then ignored.
+  useEffect(() => {
+    const c = creating.current;
+    if (!c || view?.kind !== 'invite-name') return;
+    const adopted = pairings.find((p) => p.side === 'inviter' && p.name === c.name && !c.known.has(p.id));
+    if (!adopted) return;
+    creating.current = null;
+    setCreatePending(false);
+    setView({ kind: 'pairing', id: adopted.id });
+  }, [pairings, view]);
+  // Whoever leaves the name step (Back, another page, a tab that went offline) abandons the wait: a result that comes later must not pull the player into a screen.
+  useEffect(() => {
+    if (view?.kind === 'invite-name') return;
+    creating.current = null;
+    setCreatePending(false);
+  }, [view]);
   const shown = view?.kind === 'pairing' ? pairings.find((p) => p.id === view.id) : undefined;
   // The contact that a pairing would replace: the stored comparison names the fingerprint of the other device.
   useEffect(() => {
@@ -368,6 +387,27 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     if (sess) setPairings(sess.pairing.list());
     setView({ kind: 'pairing', id: r.id });
   };
+  const createInvite = (s: NonNullable<typeof sess>, name: string): void => {
+    if (creating.current) return; // a second tap or Enter while the first invite is on its way
+    const attempt = { name, known: new Set(s.pairing.list().map((p) => p.id)) };
+    creating.current = attempt;
+    setCreatePending(true);
+    s.pairing.createInvite(name).then(
+      (r) => {
+        if (creating.current !== attempt || !live.current) return;
+        creating.current = null;
+        setCreatePending(false);
+        toPairing(r);
+      },
+      () => {
+        // the consent is gone (or the runner refused): the name step is free again, and the page reads the consent from the device
+        if (creating.current !== attempt || !live.current) return;
+        creating.current = null;
+        setCreatePending(false);
+        void load();
+      },
+    );
+  };
   const standalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
   const strip = (compact = false): React.JSX.Element => (
     <ConnectionStrip
@@ -415,8 +455,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       <InviteName
         strip={strip(true)}
         notice={notice}
+        pending={createPending}
         onBack={() => setView(null)}
-        onCreate={(name) => void sess.pairing.createInvite(name).then(toPairing)}
+        onCreate={(name) => createInvite(sess, name)}
       />
     );
   } else if (flowStatus && view?.kind === 'limit') {

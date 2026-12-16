@@ -341,6 +341,70 @@ describe('inviting (states 5.1 to 5.5, 10.3, 10.4; criteria 19 and 82)', () => {
     await until(() => text(m.host.querySelector('h1')) === 'Online', 'the lobby');
     expect(net.released).toBe(1);
   });
+  // Review finding 1 (UI slice 2): the real runner resolves `createInvite` only after the first write of the offer to the signal service (`await drive(e, false)`, up to 20 s or 30 s), and it
+  // emits the new entry (`adopt`) before that write. Oracle: contacts spec, "Pairing API for P6" (`createInvite`, `list`, `subscribe`); UI spec state 5.2 ("Preparing") and the limit of
+  // MAX_ACTIVE_PAIRINGS_AND_CONTACTS slots (one invite is one mailbox and one slot). Contribution: the name step during the wait, no invite twice, no jump after "Back", a rejection.
+  describe('while the runner is still writing the offer (review finding 1)', () => {
+    type Deferred = { promise: Promise<unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void };
+    const deferred = (): Deferred => {
+      let resolve!: (v: unknown) => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)));
+      return { promise, resolve, reject };
+    };
+    const nameStep = async (): Promise<void> => {
+      await lobby();
+      await click(button('Invite a contact', m.host));
+      await until(() => text(m.host.querySelector('h1')) === 'Invite a contact', 'the name step');
+      await type(m.host.querySelector('input')!, 'Choir');
+    };
+    it('a second tap and Enter create no second invite, and "Create invite" says it is busy', async () => {
+      const d = deferred();
+      net.pairing.createInvite = vi.fn(() => d.promise);
+      await nameStep();
+      await click(button('Create invite', m.host));
+      await click(button('Create invite', m.host));
+      await act(async () => void m.host.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+      expect(net.pairing.createInvite).toHaveBeenCalledExactlyOnceWith('Choir');
+      expect(button('Create invite', m.host)?.getAttribute('aria-disabled'), 'a pending "Create invite" is aria-disabled').toBe('true');
+      await act(async () => d.resolve(((net.views = [pview({ phase: 'preparing' })]), net.views[0])));
+      await until(() => text(m.host.querySelector('h1')) === 'Invite for Choir', 'the invite screen');
+      expect(net.pairing.createInvite).toHaveBeenCalledTimes(1);
+    });
+    it('the entry that the runner adopts shows the "Preparing" screen at once, before `createInvite` resolves, and the late result changes nothing', async () => {
+      const d = deferred();
+      net.pairing.createInvite = vi.fn(() => d.promise);
+      await nameStep();
+      await click(button('Create invite', m.host));
+      await emit([pview({ id: 'n1', phase: 'preparing' })]);
+      await until(() => text(m.host.querySelector('h1')) === 'Invite for Choir', 'the invite screen while the write is pending');
+      expect(text(m.host)).toContain('Preparing the invite …');
+      expect(net.watches).toBe(1);
+      await act(async () => d.resolve(net.views[0]));
+      expect(text(m.host.querySelector('h1'))).toBe('Invite for Choir');
+      expect(net.watches).toBe(1);
+      expect(net.released).toBe(0);
+    });
+    it('"Back" during the wait is not undone when the result arrives later', async () => {
+      const d = deferred();
+      net.pairing.createInvite = vi.fn(() => d.promise);
+      await nameStep();
+      await click(button('Create invite', m.host));
+      await click(m.host.querySelector('.ml-ol-back'));
+      await until(() => text(m.host.querySelector('h1')) === 'Online', 'the lobby');
+      await act(async () => d.resolve(((net.views = [pview({ phase: 'preparing' })]), net.views[0])));
+      expect(text(m.host.querySelector('h1'))).toBe('Online');
+    });
+    it('a rejected `createInvite` (consent gone) is handled: no unhandled rejection, the name step can try again', async () => {
+      const d = deferred();
+      net.pairing.createInvite = vi.fn(() => d.promise);
+      await nameStep();
+      await click(button('Create invite', m.host));
+      await act(async () => d.reject(new Error('consent required')));
+      await until(() => button('Create invite', m.host)?.getAttribute('aria-disabled') !== 'true', 'the button free again');
+      expect(text(m.host.querySelector('h1'))).toBe('Invite a contact');
+    });
+  });
   it('the view of the runner decides: the QR code and the link appear when it says the invite is open (criterion 19)', async () => {
     await startInvite();
     await until(() => text(m.host).includes('Preparing'), 'preparing');
