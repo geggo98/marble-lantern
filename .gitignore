@@ -60,6 +60,8 @@ __pycache__/
 # Web UI (generated output)
 /web/node_modules/
 /web/dist/
+/web/dist-e2e/
+/web/dist-measure/
 /web/public/engines/
 /web/public/tables/
 /web/public/models/
