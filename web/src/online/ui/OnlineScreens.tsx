@@ -99,14 +99,36 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [oldName, setOldName] = useState<string | null>(null);
   /** The contact that the player tapped "Challenge" for (state 7.1); memory only, no address names it. */
   const [challengeTo, setChallengeTo] = useState<string | null>(null);
-  // Where the focus returns when a screen of the player's own challenge closes (7.1, the wait, the ends): the button "Challenge [name]" that the player tapped, kept here because Safari does not focus a
-  // tapped button; not the return target of the sheet chain, which an earlier sheet of this page life leaves behind (UI spec, "Accessibility", rule 1; criteria 60 and 65).
-  const challengeBack = useRef<HTMLElement | null>(null);
+  // Where the focus returns when a screen of the player's own challenge closes (7.1, the wait, the ends): the button "Challenge [name]" of the contact, found when the screen closes (the button leaves the lobby
+  // while the contact is in a game and comes back as a new element); not the return target of the sheet chain, which an earlier sheet of this page life leaves behind (UI spec, "Accessibility", rule 1;
+  // criteria 60 and 65).
+  const challengeFor = useRef<string | null>(null);
+  const challengeBack = useMemo<React.RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        const id = challengeFor.current;
+        return (id !== null ? [...document.querySelectorAll<HTMLElement>('button[data-challenge-for]')].find((b) => b.dataset.challengeFor === id) : undefined) ?? stableHeading();
+      },
+      set current(_v) {
+        // read only
+      },
+    }),
+    [],
+  );
   // A dialog that nobody asked for (7.19) has no opener of its own: it returns to the heading of the page.
-  const headingBack = useMemo<React.RefObject<HTMLElement | null>>(() => ({ get current() { return stableHeading(); }, set current(_v) { /* read only */ } }), []);
-  const openChallenge = (id: string, from: HTMLElement | null): void => {
-    const own = from ?? [...document.querySelectorAll<HTMLElement>('button[data-challenge-for]')].find((b) => b.dataset.challengeFor === id) ?? null;
-    challengeBack.current = own?.isConnected ? own : stableHeading();
+  const headingBack = useMemo<React.RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        return stableHeading();
+      },
+      set current(_v) {
+        // read only
+      },
+    }),
+    [],
+  );
+  const openChallenge = (id: string): void => {
+    challengeFor.current = id;
     setChallengeTo(id);
   };
   // The invite that the name step has asked the runner for and that has not come back yet: the runner resolves `createInvite` only after the first write of the offer, which can wait for the server.
@@ -581,7 +603,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         challengeAction={
           sess?.games
             ? (id) => (
-                <button type="button" className="ml-btn ml-btn--primary" data-challenge-for={id} aria-label={t('online.challenge.title', { name: contacts?.find((c) => c.id === id)?.name ?? '' })} onClick={(e) => openChallenge(id, e.currentTarget)}>
+                <button type="button" className="ml-btn ml-btn--primary" data-challenge-for={id} aria-label={t('online.challenge.title', { name: contacts?.find((c) => c.id === id)?.name ?? '' })} onClick={() => openChallenge(id)}>
                   <Ico name="play" />
                   <span>{t('online.lobby.challenge')}</span>
                 </button>
@@ -658,7 +680,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           globalHideIp={meta?.settings?.hideIp ?? false}
           challengeTo={challengeTo}
           onChallengeClosed={() => setChallengeTo(null)}
-          onChallengeFor={(id) => openChallenge(id, null)}
+          onChallengeFor={openChallenge}
           returnFocus={challengeBack}
           returnFocusUnasked={headingBack}
           strip={strip(true, false)}

@@ -60,8 +60,9 @@ export function useDialog<T extends HTMLElement>({ onEscape, focusKey, isolate =
   }, [isolate]);
 
   useEffect(() => {
-    const back = returnFocusTo?.current ?? opener.current;
     return () => {
+      // read when the dialog closes: the control that opened it can be replaced while the dialog stands (a button that leaves a list and comes back)
+      const back = returnFocusTo?.current ?? opener.current;
       if (back instanceof HTMLElement && back.isConnected) back.focus();
     };
   }, []);
