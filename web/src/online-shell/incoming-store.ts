@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react';
 
 let notice: React.ReactNode | null = null;
+let announcement = '';
 let lobby = false;
 const listeners = new Set<() => void>();
 const lobbyRequests = new Set<() => void>();
@@ -21,7 +22,18 @@ const emit = (): void => {
 export function setIncomingNotice(node: React.ReactNode | null): void {
   if (notice === node) return;
   notice = node;
+  if (node === null) announcement = ''; // the sentence goes with its notice, so that the next challenge with the same words is a change for the screen reader
   emit();
+}
+/** The sentence of the notice for the polite region of the shell (`IncomingNoticeHost`): the notice itself holds no live region (design rule 3; UI spec, state 7.10). */
+export function announceNotice(sentence: string): void {
+  if (announcement === sentence) return;
+  announcement = sentence;
+  emit();
+}
+/** The sentence that the polite region of the shell holds now (empty: nothing to announce). */
+export function useNoticeAnnouncement(): string {
+  return useSyncExternalStore(subscribe, () => announcement);
 }
 /** The lobby page says whether it shows (then it shows the dialog and the notice stays hidden). */
 export function setLobbyShowing(showing: boolean): void {

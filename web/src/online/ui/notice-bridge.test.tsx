@@ -95,3 +95,33 @@ describe('the notice of an incoming challenge outside the lobby (criterion 30)',
     expect(m.host.querySelector('.ml-ol-toast')).toBeNull();
   });
 });
+
+// Review of slice 3: the page's announcer gets the sentence of a notice once, also when the notice goes while the lobby shows and comes back (it mounts again then).
+// Oracle: UI spec, state 7.10 ("the page's one announcer gets its sentence once"). Contribution: kills "each mount of the notice announces again".
+describe('the announcement of the notice', () => {
+  const heard: string[] = [];
+  let stopAnnouncing: () => void;
+  beforeEach(() => {
+    heard.length = 0;
+    stop();
+    stopAnnouncing = startNoticeBridge({ games, contacts: async () => [{ id: 'g', name: 'Grandma' }], onAnnounce: (s) => heard.push(s) });
+  });
+  afterEach(() => stopAnnouncing());
+  it('says the sentence of the notice once, with the starting seconds', async () => {
+    await set({ incoming: [entry()] });
+    await flush();
+    expect(heard).toEqual(['Grandma challenges you to a new game. Your game against the engine stays as it is. The challenge ends in 120 seconds.']);
+  });
+  it('says it once although the notice mounts again after the lobby showed in between; a next challenge is announced', async () => {
+    await set({ incoming: [entry()] });
+    await flush();
+    await act(async () => setLobbyShowing(true));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    await act(async () => setLobbyShowing(false));
+    expect(heard).toHaveLength(1);
+    await set({ incoming: [] });
+    await set({ incoming: [entry({ gameId: 'in-2' })] });
+    await flush();
+    expect(heard).toHaveLength(2);
+  });
+});

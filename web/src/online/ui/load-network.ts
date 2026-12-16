@@ -8,6 +8,7 @@
  */
 import { activation, leaveOnline, onActivation, openOnline } from '../gate.ts';
 import type { OpenOnlineResult } from '../gate.ts';
+import { announceNotice } from '../../online-shell/incoming-store';
 import { clearDismissed } from './dismissed-cards.ts';
 import type { OnlineGames, OnlineGamesDeps, Pairing } from './network-entry.ts';
 import type { ContactsStore } from '../contacts/store.ts';
@@ -88,7 +89,7 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
   }
   const s: NetworkSession = { online, store, pairing, games, screens: net };
   // while no lobby shows, a challenge that arrives is a notice over the page; the challenge itself is answered in the lobby (UI spec, state 7.10)
-  if (games) stopNotice = net.startNoticeBridge({ games, contacts: () => store.contacts() });
+  if (games) stopNotice = net.startNoticeBridge({ games, contacts: () => store.contacts(), onAnnounce: announceNotice });
   current = s;
   notify();
   return s;

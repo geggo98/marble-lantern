@@ -3,6 +3,7 @@
  *
  * Origin: UI spec, flow 7 (7.10) and "Components that show states of both tiers"; ADR 0007, row S19; the game spec: `incoming` holds at most one entry per contact.
  * Rationale: the challenge itself is answered in the lobby, where the dialog stands; the notice only says that one arrived and leads there ("Show") or declines it. The announcer gets the notice once.
+ * The announcer: `onAnnounce` is the shell's `announceNotice` (`incoming-store.ts`); the notice holds no live region itself.
  * Limits: it follows the first entry of `incoming`; a second contact's challenge shows after the first has left. Network tier: it holds `games`.
  */
 import { hrefOf } from '../../online-shell/routes';
@@ -20,6 +21,7 @@ export function startNoticeBridge(deps: NoticeBridgeDeps): () => void {
   let live = true;
   let shown: string | null = null;
   let names: readonly { id: string; name: string }[] = [];
+  const announced = new Set<string>(); // the notice mounts again when the lobby has shown in between: its sentence goes to the announcer once per challenge
   const sync = (): void => {
     if (!live) return;
     const e = deps.games.view().incoming[0];
@@ -43,7 +45,15 @@ export function startNoticeBridge(deps: NoticeBridgeDeps): () => void {
           requestLobby();
         }}
         onDecline={() => void deps.games.answer(e.contactId, false)}
-        {...(deps.onAnnounce ? { onAnnounce: deps.onAnnounce } : {})}
+        {...(deps.onAnnounce
+          ? {
+              onAnnounce: (sentence: string) => {
+                if (announced.has(e.gameId)) return;
+                announced.add(e.gameId);
+                deps.onAnnounce?.(sentence);
+              },
+            }
+          : {})}
       />,
     );
   };
