@@ -163,6 +163,7 @@ describe('the route "Finished games" works on the device alone (criterion 44)', 
     try {
       await seed(Array.from({ length: 30 }, (_, i) => savedRecord(i + 1, Date.now() - (i + 1) * 1000)));
       resetSweepForTests(); // the sweep of this page load starts now, on the games that the test planted
+      await open('lobby'); // another page of the online screens opens first: it does not use up the notice
       await open('games');
       for (let i = 0; i < 100 && !m.host.querySelector('.ml-ol-msg'); i++) await act(async () => new Promise((r) => setTimeout(r, 10))); // the sweep reads and deletes through the fake database
       expect(estimate).toHaveBeenCalled();

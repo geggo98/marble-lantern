@@ -22,6 +22,9 @@ import { forgetOpenedGame, rememberOpenedGame } from './opened-game';
 
 const goOnline = vi.hoisted(() => vi.fn(async () => ({ kind: 'ready' })));
 vi.mock('./load-network', () => ({ goOnline }));
+// the activation state of the tab: the real gate stays offline here; one test puts it online
+const gate = vi.hoisted(() => ({ kind: 'offline-default' as 'offline-default' | 'online' }));
+vi.mock('../gate.ts', async (orig) => ({ ...(await orig<typeof import('../gate.ts')>()), activation: () => ({ kind: gate.kind }) as never }));
 
 let m: Mounted;
 beforeEach(() => {
@@ -31,6 +34,7 @@ beforeEach(() => {
   forgetOpenedGame();
   clearContinue();
   goOnline.mockClear();
+  gate.kind = 'offline-default';
   window.location.hash = '#g=v1.AgvAAA';
 });
 afterEach(async () => {
@@ -179,6 +183,17 @@ describe('the line after a reload (11.10)', () => {
     await m.render(<ContinueNotice reloaded fromPageLoad />);
     await settle();
     expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
+  });
+  it('does not show in a tab that is online already: there is nothing to go online for', async () => {
+    await optIn('en');
+    gate.kind = 'online';
+    await m.render(<ContinueNotice key="online" reloaded />);
+    await settle();
+    expect(m.host.textContent).toBe('');
+    gate.kind = 'offline-default';
+    await m.render(<ContinueNotice key="offline" reloaded />);
+    await settle();
+    expect(byText(m.host, 'button', 'Go online')).not.toBeNull(); // the control: the same tab, offline, shows the line
   });
   it('does not show while the mode is off, paused or without a database (11.6)', async () => {
     await m.render(<ContinueNotice key="none" reloaded />);
