@@ -88,6 +88,44 @@ async function newContext(browser: Browser, reducedMotion: 'reduce' | 'no-prefer
   await p.emulateMedia({ colorScheme: theme, reducedMotion });
   return { ctx, p, net };
 }
+/**
+ * Waits until Playwright has reported everything that the page made so far, so that a test may clear its log of requests and sockets and read afterwards only what the next page makes.
+ * Why: Playwright delivers the events of a page some milliseconds after the page made the request or the socket, and in Firefox after later calls of the test returned (measured on 2026-12-16: `plant()` returned
+ * with the page's own count of sockets at 1 and the 'websocket' event arrived 2 ms later; in other runs the late event was the request of `network-entry-*.js`). A test that cleared its log in that gap and then
+ * reloaded found the old page's socket or chunk in the log of the new page and reported a request that the new page never made (its own counters were 0).
+ * The page may be "Connecting" (the chip says so) before it has made its socket, so the count of what it made is taken only after it has made one (measured under load on 2026-12-16: the count was 0, the
+ * test cleared the log, and the socket and its event followed within 2 ms). The caller must have taken the page online or connecting, or this waits for a socket that never comes.
+ * Limits: it counts the sockets to the service and the chunks of the network tier that this document made, by the page's own counters (`online-instrument.ts`) and its resource timing.
+ */
+async function reported(p: Page, net: { service: string[]; chunks: string[] }): Promise<void> {
+  const sockets = (): Promise<number> => p.evaluate((port) => (window as unknown as { __sockets: { url: string }[] }).__sockets.filter((s) => new URL(s.url).port === port).length, String(SIGNAL_PORT));
+  await expect.poll(sockets, { message: 'the page has made its socket to the service' }).toBeGreaterThan(0);
+  const made = await p.evaluate(
+    ({ re, port }) => {
+      const w = window as unknown as { __sockets: { url: string }[] };
+      return {
+        sockets: w.__sockets.filter((s) => new URL(s.url).port === port).length,
+        chunks: performance.getEntriesByType('resource').filter((e) => new RegExp(re).test(new URL(e.name).pathname)).length,
+      };
+    },
+    { re: NETWORK_TIER.source, port: String(SIGNAL_PORT) },
+  );
+  await expect
+    .poll(() => net.service.filter((u) => u.startsWith('ws')).length >= made.sockets && net.chunks.length >= made.chunks, { message: `Playwright reported ${net.service.length} requests and ${net.chunks.length} chunks; the page made ${made.sockets} sockets and ${made.chunks} chunks` })
+    .toBe(true);
+}
+/** What the document that is open now made: its sockets to the service and its chunks of the network tier. Unlike the log, it cannot hold an event of the page before a reload. */
+const madeByThisDocument = (p: Page): Promise<{ sockets: number; chunks: string[] }> =>
+  p.evaluate(
+    ({ re, port }) => {
+      const w = window as unknown as { __sockets: { url: string }[] };
+      return {
+        sockets: w.__sockets.filter((s) => new URL(s.url).port === port).length,
+        chunks: performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname).filter((n) => new RegExp(re).test(n)),
+      };
+    },
+    { re: NETWORK_TIER.source, port: String(SIGNAL_PORT) },
+  );
 const dialog = (p: Page) => p.getByRole('dialog');
 const plant = (p: Page, records: Record<string, unknown>[]): Promise<void> =>
   p.evaluate(
@@ -232,6 +270,7 @@ for (const run of RUNS) {
     await dialog(p).getByRole('button', { name: w.turnOn, exact: true }).click();
     await expect(p.locator('.ml-ol-chip')).toHaveText(w.chip, { timeout: 60_000 });
     await plant(p, GAMES);
+    await reported(p, net); // the page before the reload has made a socket and loaded the network tier; the log must hold them before it is cleared
     net.service.length = 0;
     net.chunks.length = 0;
     await p.reload();
@@ -250,6 +289,7 @@ for (const run of RUNS) {
     expect(await p.evaluate(() => [...document.querySelectorAll('[role="status"]')].map((e) => e.outerHTML.slice(0, 160))), 'the list page has exactly one element with role="status"').toHaveLength(1);
     expect(net.service, 'no request to the signal service').toEqual([]);
     expect(net.chunks, 'no chunk of the network tier').toEqual([]);
+    expect(await madeByThisDocument(p), 'the page itself made no socket and loaded no chunk of the network tier since the reload').toEqual({ sockets: 0, chunks: [] });
     expect(await animations(p)).toEqual([]);
     // criterion 45: who, how it ended, new or continued, when, until when; every button names its game
     const first = rows(p).nth(0);
@@ -342,6 +382,8 @@ test('criterion 44: with the online mode off and the data kept, and with the mod
   await p.goto(`${APP}#/online`);
   await dialog(p).getByRole('button', { name: 'Turn on online mode', exact: true }).click();
   await expect(p.locator('.ml-ol-chip')).toHaveText(/^(Online|Connecting)/, { timeout: 60_000 });
+  // connected, not only connecting: the consent below is lowered at once, and a page that has not yet created its transport then finds the stale consent and makes no socket at all (`reported` below waits for one)
+  await expect(p.locator('.ml-ol-chip')).toHaveText(/^Online/, { timeout: 60_000 });
   await plant(p, GAMES);
   // paused: the stored consent text is older than the current one
   await p.evaluate(
@@ -359,6 +401,7 @@ test('criterion 44: with the online mode off and the data kept, and with the mod
         };
       }),
   );
+  await reported(p, net);
   net.service.length = 0;
   net.chunks.length = 0; // the activation click of the consent loaded the network tier; the page loads that follow are what is under test
   await p.reload();
@@ -479,6 +522,7 @@ async function pairingTest(browser: Browser, theme: Theme): Promise<void> {
   await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(1);
 
   // ---- A reloads in the live game: the page starts offline, the address brings the position back, and the dialog says that the game can be resumed after "Go online"
+  await reported(a.p, a.net);
   a.net.service.length = 0;
   await a.p.reload();
   await expect(dialog(a.p)).toContainText('Continue this game?');
@@ -563,6 +607,7 @@ for (const run of CHALLENGE_RUNS) {
       // the language and the width of the run: the app reads its language from the device, and the page starts offline after the reload (D8)
       await a.p.evaluate((lang) => localStorage.setItem('ml.language', lang), run.lang);
       if (run.phone) await a.p.setViewportSize({ width: 320, height: 640 });
+      await reported(a.p, a.net);
       a.net.service.length = 0;
       await a.p.goto(`${APP}#/online/games`);
       await a.p.reload();
@@ -605,6 +650,13 @@ for (const run of CHALLENGE_RUNS) {
 
 // ---- criteria 60 and 65 for slice 5: the keyboard alone through the list, Delete with Undo, "Delete all" and the dialog with its step control; each dialog moves the focus in, keeps Tab inside, closes on Escape and returns the focus
 const focusOn = (p: Page): Promise<string> => p.evaluate(() => `${document.activeElement?.tagName.toLowerCase()} ${(document.activeElement as HTMLElement | null)?.innerText?.trim().slice(0, 40) ?? ''}`.trim());
+/**
+ * Puts the keyboard at the top of the page, so that the next Tab walks the page from its start. The list pages have no focusable `main` (`p.locator('main').focus()` does nothing there), so the first
+ * control of the header is the start. Why not rely on the wrap-around: Playwright's Firefox has no browser toolbar, and its Tab does not wrap at the end of the page (measured on 2026-12-16 on a page of the Online
+ * tab: after the last control, "Dark" of the theme switch, 16 more Tabs stayed on it, while Chromium went round through the document and reached the header again). A target that lies before
+ * the focus therefore needs this start; the order of the controls is the same in both browsers (compared control by control up to the last one).
+ */
+const fromTop = (p: Page): Promise<void> => p.locator('a.ml-brand').focus();
 async function tabTo(p: Page, target: import('@playwright/test').Locator, max = 80): Promise<void> {
   for (let i = 0; i < max; i++) {
     if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
@@ -633,7 +685,7 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
 
   // ---- Delete with Enter: the focus stands on "Undo"; Enter on it restores the row and the focus returns to its "Delete"
   const del = rows(p).nth(1).getByRole('button', { name: /^Delete \(game with Climbing club/ });
-  await p.locator('main').focus();
+  await fromTop(p);
   await tabTo(p, del);
   await p.keyboard.press('Enter');
   await expect(p.getByRole('button', { name: 'Undo' })).toBeFocused();
@@ -655,7 +707,7 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
 
   // ---- "Open" with the keyboard: the dialog takes the focus, the step control works with Enter, Tab stays inside
   const open = rows(p).nth(0).getByRole('button', { name: /^Open \(game with Grandma/ });
-  await p.locator('main').focus();
+  await fromTop(p);
   await tabTo(p, open);
   await p.keyboard.press('Enter');
   await expect(dialog(p)).toContainText('Continue this game?');
@@ -676,7 +728,7 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
   await p.goto(`${APP}#/online/games`);
   await p.reload();
   await expect(rows(p)).toHaveCount(3);
-  await p.locator('main').focus();
+  await fromTop(p);
   await tabTo(p, p.getByRole('button', { name: 'Delete all finished games' }));
   await p.keyboard.press('Enter');
   await expect(dialog(p)).toBeVisible();
