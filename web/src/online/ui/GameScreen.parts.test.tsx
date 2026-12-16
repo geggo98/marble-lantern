@@ -263,7 +263,7 @@ describe('OnlineResultCard (states 8.10 to 8.12, 8.21 to 8.23, 12.7; criterion 4
   });
   it('a game that ended without a winner on the board says why: the move limit or no legal move', async () => {
     await render(over('board'), { board: { winner: null, why: 'limit' } as never });
-    expect(headline()).toBe('Move limit reached, no winner');
+    expect(headline()).toBe('No winner at the move limit'); // the app's own text of the move limit (ui/texts.ts), as the offline result card shows it
     await render(over('board'), { board: { winner: null, why: 'no-moves' } as never });
     expect(headline()).toBe('No legal move');
   });
