@@ -39,10 +39,10 @@ const q = <T extends Element = HTMLElement>(s: string): T | null => host.querySe
 const settle = (ms = 40): Promise<void> => act(async () => new Promise((r) => setTimeout(r, ms)));
 const status = (): string => q('.ml-status__who span')?.textContent ?? '';
 
-async function open(hash: string): Promise<FakeNavigation> {
+async function open(hash: string, offlineGame = true): Promise<FakeNavigation> {
   const nav = new FakeNavigation(hash);
   await act(async () => {
-    root.render(<App navigation={nav} manifestLoader={async () => manifest} initialSetup={humanVsEngine(1, 2)} />);
+    root.render(<App navigation={nav} manifestLoader={async () => manifest} {...(offlineGame ? { initialSetup: humanVsEngine(1, 2) } : {})} />);
   });
   if (hash.startsWith('#/online')) await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
   else await vi.waitFor(() => expect(status()).toBe('Your move'), { timeout: 4000 }); // the fake engine has made its first move
@@ -179,13 +179,13 @@ describe('the skill tracker and the board of a game without its online game', ()
     await vi.waitFor(() => expect(saved.length).toBeGreaterThan(0), { timeout: 6000 }); // measured
     saved.length = 0;
     await onlineGameStarts();
-    await act(async () => controller.play(controller.state.legal[0]!)); // the person's move in the online game (seat 0)
-    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => controller.play(controller.state.legal[7]!)); // the person's move in the online game (seat 0); other moves than the offline game's, whose losses the ledger holds already
+    await act(async () => controller.play(controller.state.legal[9]!, { remote: 1 }));
     await settle(1500);
     expect(saved).toHaveLength(0);
   });
   it('an online game that takes a page with no game started yet (the player only accepted a challenge) writes its address, opens no dialog, and "New game" afterwards offers "Keep my current game"', async () => {
-    const nav = await open('#/online');
+    const nav = await open('#/online', false); // no game was ever started on this page: the start dialog is what would stand over the board
     await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
     await onlineGameStarts();
     expect(nav.hashes.at(-1)).toBe('#g=v1.'); // the address follows the game although no offline game was ever written
@@ -205,6 +205,20 @@ describe('the skill tracker and the board of a game without its online game', ()
     expect(host.querySelectorAll('[data-cell][aria-label*="your piece"]').length).toBeGreaterThanOrEqual(0);
     await act(async () => void host.querySelector('[data-cell][aria-label*="your piece"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     expect(host.querySelectorAll('[data-cell][aria-label*="target"]')).toHaveLength(0);
+  });
+});
+
+describe('engine output that is not allowed (criterion 35)', () => {
+  it('no analysis of the position runs for the strip while the slot does not allow engine output, and it runs when the slot allows it', async () => {
+    const analyse = vi.spyOn(WorkerEngine.prototype, 'analyse');
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts(); // the slots of this helper do not allow engine output
+    analyse.mockClear();
+    await settle(1200);
+    expect(analyse).not.toHaveBeenCalled();
+    await act(async () => setPlaySlots({ game: { live: true }, statusText: 'online status', engineOutput: { allowed: true, line: null } }));
+    await vi.waitFor(() => expect(analyse).toHaveBeenCalled(), { timeout: 4000 });
   });
 });
 
