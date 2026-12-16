@@ -230,9 +230,9 @@ async function move(p: Page): Promise<void> {
   const n = await pieces.count();
   let tapped = false;
   for (let i = n - 1; i >= 0 && !tapped; i--) {
-    await pieces.nth(i).click(); // the pieces at the back have no move: the board then shows no target
+    await pieces.nth(i).click({ force: true }); // the cells of the board overlap; the pieces at the back have no move: the board then shows no target
     if (await targets.first().waitFor({ state: 'visible', timeout: 400 }).then(() => true, () => false)) {
-      await targets.first().click();
+      await targets.first().click({ force: true });
       tapped = true;
     }
   }
