@@ -808,6 +808,13 @@ describe('"Challenge a contact" from the dialog "Continue this game?": the lobby
     await until(() => nameLink('Grandma') !== undefined, 'the contacts');
     expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
   });
+  it('the banner stands in the lobby only: on "Online privacy" the position waits and no banner shows', async () => {
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    await m.render(<OnlineScreens route="privacy" />);
+    await until(() => text(m.host.querySelector('h1')) === 'Online privacy', 'the page');
+    expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
+    expect(peekContinue()).not.toBeNull();
+  });
   it('"Cancel" drops the request and goes back to the address that the dialog stood on', async () => {
     requestContinue({ moves: startMoves(2), variant: V4 });
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);

@@ -91,6 +91,18 @@ describe('"Challenge a contact" (11.5, 11.6, 11.9; criterion 51)', () => {
   });
 });
 
+describe('the request for a continued challenge (continue-request.ts)', () => {
+  it('keeps its own copy of the moves, and clears on request', async () => {
+    const moves = [1, 2];
+    const { requestContinue } = await import('./continue-request');
+    requestContinue({ moves, variant: VARIANT });
+    moves.push(3);
+    expect(peekContinue()?.moves).toEqual([1, 2]);
+    clearContinue();
+    expect(peekContinue()).toBeNull();
+  });
+});
+
 describe('the source line and the AI mark (12.8, 11.1; criterion 49)', () => {
   const ADDRESS = '#g=v1.AgvAAA';
   it('names the game that was opened, and shows the mark of the shown ply when its move was made with AI help', async () => {
@@ -185,6 +197,11 @@ describe('the line after a reload (11.10)', () => {
     await m.render(<ContinueNotice />);
     await settle();
     expect(byText(m.host, 'button', 'Go online')).toBeNull();
+    // a tab that the browser restored (a phone that discarded it) is a reload too: the address brings the game back and the connection is gone
+    nav.mockReturnValue([{ type: 'back_forward' } as PerformanceNavigationTiming]);
+    await m.render(<ContinueNotice />);
+    await settle();
+    expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
     nav.mockRestore();
   });
   void act;

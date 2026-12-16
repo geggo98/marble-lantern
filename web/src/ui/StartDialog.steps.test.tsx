@@ -105,6 +105,19 @@ describe('the step control (gallery 11.1 and 11.2)', () => {
   });
 });
 
+describe('another link takes the dialog (a pasted link while the dialog stands)', () => {
+  it('starts again at the default of the new history, not at the ply that the player stepped to in the old one', async () => {
+    await open(modelOf(SHORT));
+    await click(button('Back'));
+    expect(q('output')?.textContent).toBe('Ply 1 of 2');
+    await open(modelOf(won.slice(0, 4)));
+    expect(q('output')?.textContent).toBe('Ply 4 of 4');
+    await click(button('Back'));
+    await open(modelOf(won.slice(0, 4))); // the same array content in a new array is another link: it starts again
+    expect(q('output')?.textContent).toBe('Ply 4 of 4');
+  });
+});
+
 describe('the buttons work on the chosen ply (criterion 50: each opens the dialog at its ply and continues from it)', () => {
   it('"Continue as the side on move" and "as the other side" pass the chosen ply, and the side on move is the one of that ply', async () => {
     const onContinueAs = vi.fn();
