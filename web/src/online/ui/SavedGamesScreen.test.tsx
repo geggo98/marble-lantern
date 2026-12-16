@@ -17,7 +17,7 @@ import { freshIndexedDb } from '../contacts/testing.ts';
 import { encodeLevels } from '../game/levels.ts';
 import { forgetOpenedGame, openedGame } from './opened-game';
 import { SavedGamesScreen, resetSavedCopyForTests } from './SavedGamesScreen';
-import { gameId, savedRecord, seed } from './testing/saved-games';
+import { savedRecord, seed } from './testing/saved-games';
 import { encodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
 
@@ -303,5 +303,4 @@ describe('the keys of the page exist in both languages (criterion 57)', () => {
     await show({ swept: 3 });
     expect(text(m.host)).not.toContain('TEXT NEEDED');
   });
-  void gameId;
 });

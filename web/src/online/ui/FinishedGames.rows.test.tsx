@@ -10,7 +10,7 @@ import 'fake-indexeddb/auto';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
-import { byText, flush, mount, text } from '../../online-shell/testing/dom';
+import { flush, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { CONSENT_VERSION } from '../consent.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
@@ -180,5 +180,4 @@ describe('the route "Finished games" works on the device alone (criterion 44)', 
       delete (navigator as unknown as { storage?: unknown }).storage;
     }
   });
-  void byText;
 });

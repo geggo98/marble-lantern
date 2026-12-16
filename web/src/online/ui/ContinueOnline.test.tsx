@@ -8,7 +8,6 @@
  * Contribution: `ContinueSource`, `ContinueNotice`, `ContinueChallenge` and `continue-request.ts`.
  */
 import 'fake-indexeddb/auto';
-import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
 import { byText, click, flush, mount, text } from '../../online-shell/testing/dom';
@@ -232,5 +231,4 @@ describe('the line after a reload (11.10)', () => {
     expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
     nav.mockRestore();
   });
-  void act;
 });
