@@ -5,7 +5,7 @@
 // that the engine of the app accepts the address that "Open" goes to.
 // Expected values: the criteria, the gallery states 11.1, 11.2, 11.10, 12.1 to 12.4, 12.8 and the spec's rules of "Saved games without the online mode"; nothing is computed from the code under test.
 import { expect, test } from '@playwright/test';
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import type { Browser, BrowserContext, Page, PlaywrightWorkerArgs, PlaywrightWorkerOptions } from '@playwright/test';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { line, scan } from './a11y-scan.ts';
 import { TWO_PLAYER_WIN } from './fixtures.ts';
@@ -137,7 +137,8 @@ const smallControls = (p: Page): Promise<string[]> =>
     for (const root of document.querySelectorAll(scope)) {
       for (const el of root.querySelectorAll<HTMLElement>('button, a')) {
         if (el.closest('[inert]') || el.closest('.ml-ol-toc')) continue;
-        const r = el.getBoundingClientRect();
+        // the name of a contact in the lobby is a stretched link: its `::after` covers the whole row (`.ml-ol-item__name::after { inset: 0 }`), so the row is the target that a finger meets
+        const r = (el.classList.contains('ml-ol-item__name') ? el.closest<HTMLElement>('.ml-ol-item') : null)?.getBoundingClientRect() ?? el.getBoundingClientRect();
         if (r.width === 0) continue;
         if (r.width < 43.5 || r.height < 43.5) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" is ${Math.round(r.width)} by ${Math.round(r.height)} px`);
       }
@@ -447,22 +448,27 @@ async function move(p: Page): Promise<void> {
   await expect.poll(() => plies(p), { timeout: 30_000 }).toBe(before + 1);
 }
 
-// This test runs in a browser of its own, closed at its end. Without that, the next test of this file (the keyboard test) failed in about two of four runs on its first `page.goto`: the document request left the
-// browser only after 20 to 45 s (net log: no request for 22 s after the two contexts of this test had closed; a probe of the server answered in under 0.1 s meanwhile), and the test sat just under its 45 s limit.
-// The cause inside the browser is not found. The test leaves behind two closed contexts with WebRTC connections and the engine's WebAssembly, and `browser.close` takes about 12 s after it.
-// Playwright cannot give one test its own worker from inside a `describe` (`test.use({ launchOptions })` is refused there), so the test launches and closes the browser itself.
-test('criterion 52 (en-US): a game that stopped at a reload shows in the lobby after "Go online"; "Resume" connects it again; "End game" asks first and the game is a finished one then', async ({ playwright, browserName }) => {
-  test.setTimeout(540_000);
+// The tests that pair two browsers run in a browser of their own, closed at their end. Without that, the next test of this file (the keyboard test) failed in about two of four runs on its first `page.goto`: the
+// document request left the browser only after 20 to 45 s (net log: no request for 22 s after the two contexts of the pairing test had closed; a probe of the server answered in under 0.1 s meanwhile), and the
+// test sat just under its 45 s limit. The cause inside the browser is not found. Such a test leaves behind closed contexts with WebRTC connections and the engine's WebAssembly, and `browser.close` takes about 12 s
+// after it. Playwright cannot give one test its own worker from inside a `describe` (`test.use({ launchOptions })` is refused there), so the test launches and closes the browser itself.
+async function inOwnBrowser(playwright: PlaywrightWorkerArgs['playwright'], browserName: NonNullable<PlaywrightWorkerOptions['browserName']>, run: (browser: Browser) => Promise<void>): Promise<void> {
   const browser = await playwright[browserName].launch();
   try {
-    await pairingTest(browser);
+    await run(browser);
   } finally {
     await browser.close();
   }
-});
-async function pairingTest(browser: Browser): Promise<void> {
-  const a = await newContext(browser, 'no-preference', 'en-US', 'light');
-  const b = await newContext(browser, 'no-preference', 'en-US', 'light');
+}
+for (const theme of ['light', 'dark'] as const) {
+  test(`criterion 52 (en-US, ${theme}): a game that stopped at a reload shows in the lobby after "Go online"; "Resume" connects it again; "End game" asks first and the game is a finished one then`, async ({ playwright, browserName }) => {
+    test.setTimeout(540_000);
+    await inOwnBrowser(playwright, browserName, (browser) => pairingTest(browser, theme));
+  });
+}
+async function pairingTest(browser: Browser, theme: Theme): Promise<void> {
+  const a = await newContext(browser, 'no-preference', 'en-US', theme);
+  const b = await newContext(browser, 'no-preference', 'en-US', theme);
   await pairAndGoOnline(a.p, b.p);
   await a.p.getByRole('button', { name: 'Challenge Anna' }).click({ timeout: 90_000 });
   await dialog(a.p).getByRole('button', { name: 'Send challenge' }).click();
@@ -486,8 +492,14 @@ async function pairingTest(browser: Browser): Promise<void> {
   await expect(card).toBeVisible({ timeout: 30_000 });
   await expect(card.locator('h2')).toHaveText('Game with Anna');
   await expect(card).toContainText('Your game with Anna stopped when this page closed or reloaded.');
-  const r = await scan(a.p, 'lobby with a stopped game');
+  const r = await scan(a.p, `lobby with a stopped game (${theme})`);
   expect(r.failing.map(line), r.failing.map(line).join('\n')).toEqual([]);
+  // criterion 58 on the card (state 8.19): 320 px wide, 200 % text, the text spacing, 44 px targets
+  await a.p.setViewportSize({ width: 320, height: 640 });
+  const bad: string[] = [];
+  await reflow(a.p, `lobby with a stopped game (${theme}, 320 px)`, bad);
+  expect(bad, bad.join('\n')).toEqual([]);
+  await a.p.setViewportSize({ width: 1280, height: 720 });
 
   // ---- "End game" asks first, starting on "Cancel"; "Cancel" leaves the game as it is
   await card.getByRole('button', { name: 'End game' }).click();
@@ -521,6 +533,74 @@ async function pairingTest(browser: Browser): Promise<void> {
   await expect(a.p.locator('ul.ml-ol-games .ml-ol-game__res')).toHaveText('You left');
   await a.ctx.close();
   await b.ctx.close();
+}
+
+// ---- states 11.7, 11.9 and 12.2 to 11.9 on the way (rows 11.7 and 11.9 of the UI spec; criteria 58 and 59): from a finished game, "Open", "Challenge a contact", the lobby with the banner while the tab is offline, "Go online",
+// "Challenge" on a contact, and the dialog of the challenge with the chosen ply. The pairing runs in English (the pairing screens are not under test here); the language of the run is set after it. The device is
+// planted with the finished games of the other tests; the contact is a real one. Nothing is sent: the test ends on "Cancel" of the challenge dialog.
+// Expected values: the gallery states 11.7 and 11.9 and the catalogs' texts "Continue from ply {k} with a contact", "Challenge {name}", "Continued game", "from ply {k}", typed here, not read from the code.
+const CHALLENGE_RUNS = [
+  { name: 'en-US, light, desktop', lang: 'en', theme: 'light' as const, phone: false, banner: 'Continue from ply 118 with a contact', challenge: 'Challenge a contact', goOnline: 'Go online', to: 'Challenge Anna', title: 'Challenge Anna', kind: 'Continued game', ply: 'from ply 118', cancel: 'Cancel', open: /^Open \(game with Grandma/, finished: /^Finished games/ },
+  { name: 'de-DE, dark, 320 px', lang: 'de', theme: 'dark' as const, phone: true, banner: 'Ab Halbzug 118 mit einem Kontakt weiterspielen', challenge: 'Einen Kontakt herausfordern', goOnline: 'Online gehen', to: 'Anna herausfordern', title: 'Anna herausfordern', kind: 'Fortgesetztes Spiel', ply: 'ab Halbzug 118', cancel: 'Abbrechen', open: /^Öffnen \(Spiel mit Grandma/, finished: /^Beendete Spiele/ },
+];
+for (const run of CHALLENGE_RUNS) {
+  test(`criteria 58 and 59, rows 11.7 and 11.9 (${run.name}): a finished game, "Challenge a contact", the lobby with the banner offline and online, "Challenge" on a contact, the dialog with the chosen ply`, async ({ playwright, browserName }) => {
+    test.setTimeout(540_000);
+    await inOwnBrowser(playwright, browserName, async (browser) => {
+      const a = await newContext(browser, 'reduce', 'en-US', run.theme);
+      const b = await newContext(browser, 'reduce', 'en-US', run.theme);
+      const bad: string[] = [];
+      const axe: string[] = [];
+      const lower: string[] = [];
+      const check = async (screen: string): Promise<void> => {
+        const r = await scan(a.p, `${screen} (${run.name})`);
+        axe.push(...r.failing.map(line));
+        lower.push(...r.others.map(line));
+        await reflow(a.p, `${screen} (${run.name})`, bad);
+      };
+      await pairAndGoOnline(a.p, b.p);
+      await plant(a.p, GAMES);
+      // the language and the width of the run: the app reads its language from the device, and the page starts offline after the reload (D8)
+      await a.p.evaluate((lang) => localStorage.setItem('ml.language', lang), run.lang);
+      if (run.phone) await a.p.setViewportSize({ width: 320, height: 640 });
+      a.net.service.length = 0;
+      await a.p.goto(`${APP}#/online/games`);
+      await a.p.reload();
+      await expect(rows(a.p)).toHaveCount(3);
+
+      // ---- "Open" the finished game, then "Challenge a contact"
+      await rows(a.p).nth(0).getByRole('button', { name: run.open }).click();
+      await expect(dialog(a.p).getByRole('button', { name: run.challenge })).toBeVisible({ timeout: 30_000 });
+      await dialog(a.p).getByRole('button', { name: run.challenge }).click();
+
+      // ---- state 11.7: the lobby with the banner, the tab still offline: the strip offers "Go online", and nothing has gone to the service
+      await expect(a.p.locator('.ml-ol-banner')).toContainText(run.banner, { timeout: 30_000 });
+      await expect(a.p.getByRole('button', { name: run.goOnline, exact: true })).toBeVisible();
+      expect(a.net.service, 'the challenge button of the dialog sends nothing to the service').toEqual([]);
+      await check('lobby with the banner, offline (11.7)');
+
+      // ---- state 11.9: "Go online" connects; the contact offers "Challenge" and the banner stays
+      await a.p.getByRole('button', { name: run.goOnline, exact: true }).click();
+      await expect(a.p.getByRole('button', { name: run.to })).toBeVisible({ timeout: 90_000 });
+      await expect(a.p.locator('.ml-ol-banner')).toContainText(run.banner);
+      await check('lobby with the banner, online (11.9)');
+
+      // ---- "Challenge" opens the dialog with the start ply of the position
+      await a.p.getByRole('button', { name: run.to }).click();
+      await expect(dialog(a.p).locator('h2').first()).toHaveText(run.title);
+      await expect(dialog(a.p).locator('.ml-ol-kind')).toContainText(run.kind);
+      await expect(dialog(a.p).locator('.ml-ol-kind')).toContainText(run.ply);
+      await check('challenge dialog with the start ply');
+      await dialog(a.p).getByRole('button', { name: run.cancel }).click();
+      await expect(dialog(a.p)).toBeHidden();
+
+      expect(bad, bad.join('\n')).toEqual([]);
+      test.info().annotations.push({ type: 'moderate and minor findings of the scan (not failed)', description: lower.join('\n') || 'none' });
+      expect(axe, axe.join('\n')).toEqual([]);
+      await a.ctx.close();
+      await b.ctx.close();
+    });
+  });
 }
 
 // ---- criteria 60 and 65 for slice 5: the keyboard alone through the list, Delete with Undo, "Delete all" and the dialog with its step control; each dialog moves the focus in, keeps Tab inside, closes on Escape and returns the focus
