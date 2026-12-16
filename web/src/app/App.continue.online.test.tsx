@@ -19,7 +19,14 @@ import { wonGame2 } from '../engines/testing/won-game';
 import { playCommands } from '../online-shell/play-slots';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
-const entry = vi.hoisted(() => ({ loads: 0, seen: [] as { part: string; ply?: number; address?: string; moves?: number; players?: number; fromPageLoad?: boolean }[] }));
+const entry = vi.hoisted(() => ({ loads: 0, calls: 0, seen: [] as { part: string; ply?: number; address?: string; moves?: number; players?: number; fromPageLoad?: boolean }[] }));
+// the loader of the shell is the only way into the local tier: it counts its calls, so that a test sees whether the dialog asked for the tier (a module that is loaded once stays loaded)
+vi.mock('../online-shell/load-local', () => ({
+  loadLocal: async () => {
+    entry.calls++;
+    return import('../online/ui/local-entry');
+  },
+}));
 vi.mock('../online/ui/local-entry', () => {
   entry.loads++;
   return {
@@ -103,18 +110,28 @@ describe('a signal-URL build', () => {
     expect(follows('[data-testid="part-source"]', 'output.ml-start__stepper-value')).toBe(true);
     expect(follows('[data-choice="link-two"]', '[data-testid="part-challenge"]')).toBe(true);
   });
-  it('does not load the local tier for a link with `h` (its dialog has no online part) and not for a page without a link', async () => {
-    const before = entry.loads;
+  it('does not ask for the local tier for a link with `h` (its dialog has no online part) and not for a page without a link', async () => {
+    entry.calls = 0;
     await open(formatGameFragment({ moves: MOVES, humanSide: 1, level: 2 }));
     expect(q('[role="dialog"]')?.textContent).toContain('Continue this game?');
     expect(q('[data-testid="part-challenge"]')).toBeNull();
-    expect(entry.loads).toBe(before);
+    expect(entry.calls).toBe(0);
+    await act(async () => root.unmount());
+    host.remove();
+    await open('#/play'); // no link: the dialog "Do you want to begin?"
+    expect(entry.calls).toBe(0);
   });
-  it('does not load it for a link of three players either', async () => {
-    const before = entry.loads;
+  it('asks for it once for a link without `h`, when the dialog opens', async () => {
+    entry.calls = 0;
+    await open(hash);
+    await vi.waitFor(() => expect(q('[data-testid="part-challenge"]')).not.toBeNull());
+    expect(entry.calls).toBe(1);
+  });
+  it('does not ask for it for a link of three players either', async () => {
+    entry.calls = 0;
     await open('#g=v1.&p=3');
     expect(q('[data-testid="part-challenge"]')).toBeNull();
-    expect(entry.loads).toBe(before);
+    expect(entry.calls).toBe(0);
   });
 });
 
@@ -152,11 +169,11 @@ describe('the command "continue at an address" of the desync card (a signal-URL 
 
 describe('an offline build', () => {
   it('shows the step control and "Two players on this device" and nothing of the online mode; the local tier never loads', async () => {
-    const before = entry.loads;
+    entry.calls = 0;
     await open(hash);
     expect(q('output.ml-start__stepper-value')?.textContent).toBe('Ply 4 of 4');
     expect(q('[data-choice="link-two"]')).not.toBeNull();
     expect(q('[data-testid="part-challenge"]')).toBeNull();
-    expect(entry.loads).toBe(before);
+    expect(entry.calls).toBe(0);
   });
 });
