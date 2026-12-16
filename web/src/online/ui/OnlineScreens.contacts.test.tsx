@@ -655,3 +655,70 @@ describe('a challenge that arrives (states 7.9 and 7.10; criterion 30)', () => {
     expect(text(m.host.querySelector('h1'))).not.toBe('Grandma');
   });
 });
+
+// ---- review of slice 3: where the focus returns when a challenge screen closes (UI spec, "Accessibility", rule 1; criteria 60 and 65)
+// Oracle: rule 1: "focus returns to the control that opened the dialog"; the control that opened 7.1 is the button "Challenge [name]" that the player tapped, also when an earlier sheet of the same page life
+// (here "Paste an invite link") has left its own return target behind. A dialog that nobody asked for (7.19) returns to the heading of the page: its opener is gone.
+// Contribution: kills "the challenge screens inherit the return target of the sheet chain" and "the tapped button is not remembered when the browser does not focus it" (Safari).
+describe('the focus returns to the "Challenge" button that opened the dialog (criteria 60 and 65)', () => {
+  /** An earlier sheet of this page life: "Paste an invite link" and its "Cancel", which leaves the paste button as the return target of the sheet chain. */
+  async function useASheetFirst(): Promise<HTMLElement> {
+    const paste = button('Paste an invite link', m.host)!;
+    paste.focus(); // a keyboard or a mouse in Chrome focuses the control; the sheet then returns here
+    await click(paste);
+    await until(() => dialog() !== null, 'the paste sheet');
+    await click(button('Cancel', dialog()!));
+    await until(() => dialog() === null, 'the sheet closes');
+    return paste;
+  }
+  async function toTheLobby(): Promise<void> {
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    await lobby();
+    await until(() => challengeButtons().length === 1, 'the challenge button');
+  }
+  it('Cancel of 7.1 returns to the tapped button after an earlier sheet', async () => {
+    await toTheLobby();
+    const paste = await useASheetFirst();
+    const challenge = challengeButtons()[0]!;
+    await click(challenge); // the click handler does not focus the button (Safari does not either)
+    await click(button('Cancel', dialog()!));
+    await until(() => dialog() === null, 'the dialog closes');
+    expect(document.activeElement).toBe(challenge);
+    expect(document.activeElement).not.toBe(paste);
+  });
+  it('Escape of 7.1 returns to the tapped button after an earlier sheet', async () => {
+    await toTheLobby();
+    await useASheetFirst();
+    const challenge = challengeButtons()[0]!;
+    await click(challenge);
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await until(() => dialog() === null, 'the dialog closes');
+    expect(document.activeElement).toBe(challenge);
+  });
+  it('7.6: "Back to the lobby" of the card of an ended challenge returns to the tapped button after an earlier sheet', async () => {
+    await toTheLobby();
+    await useASheetFirst();
+    const challenge = challengeButtons()[0]!;
+    await click(challenge);
+    await click(button('Send challenge', dialog()!));
+    await until(() => dialog() === null, 'the dialog closes after "sent"');
+    await emitGames({ game: { phase: 'over', reason: 'not-started', detail: 'declined', contactId: 'a', gameId: 'g1', kind: 'new', startPly: 0, variant: { jump: 'adjacent', rows: 4, camps: 'closed' } } });
+    await until(() => dialog() !== null, 'the card');
+    await click(button('Back to the lobby', dialog()!));
+    await until(() => dialog() === null, 'the card closes');
+    expect(document.activeElement).toBe(challenge);
+  });
+  it('7.19: "Close" of the dialog that says a challenge ran out returns to the heading of the page, not to the control of an earlier sheet', async () => {
+    await toTheLobby();
+    const paste = await useASheetFirst();
+    await emitGames({ incoming: [incomingEntry()] });
+    await until(() => dialog() !== null, 'the incoming dialog');
+    await emitGames({ incoming: [] });
+    await until(() => text(dialog()).includes('has ended'), 'the dialog that says it ran out');
+    await click(button('Close', dialog()!));
+    await until(() => dialog() === null, 'the dialog closes');
+    expect(document.activeElement).toBe(m.host.querySelector('main.ml-ol-page h1'));
+    expect(document.activeElement).not.toBe(paste);
+  });
+});

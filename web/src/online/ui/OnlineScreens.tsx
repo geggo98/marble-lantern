@@ -7,7 +7,7 @@
  * Limits: it reads the device (`probeConsent`, `readContacts`) before the first click and opens no connection by itself; finished games, contact pages and invites belong to later slices
  * (the route `games` shows the lobby until slice 5).
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onLobbyRequest, setLobbyShowing } from '../../online-shell/incoming-store';
 import { hrefOf } from '../../online-shell/routes';
 import type { OnlineRoute } from '../../online-shell/routes';
@@ -99,6 +99,16 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [oldName, setOldName] = useState<string | null>(null);
   /** The contact that the player tapped "Challenge" for (state 7.1); memory only, no address names it. */
   const [challengeTo, setChallengeTo] = useState<string | null>(null);
+  // Where the focus returns when a screen of the player's own challenge closes (7.1, the wait, the ends): the button "Challenge [name]" that the player tapped, kept here because Safari does not focus a
+  // tapped button; not the return target of the sheet chain, which an earlier sheet of this page life leaves behind (UI spec, "Accessibility", rule 1; criteria 60 and 65).
+  const challengeBack = useRef<HTMLElement | null>(null);
+  // A dialog that nobody asked for (7.19) has no opener of its own: it returns to the heading of the page.
+  const headingBack = useMemo<React.RefObject<HTMLElement | null>>(() => ({ get current() { return stableHeading(); }, set current(_v) { /* read only */ } }), []);
+  const openChallenge = (id: string, from: HTMLElement | null): void => {
+    const own = from ?? [...document.querySelectorAll<HTMLElement>('button[data-challenge-for]')].find((b) => b.dataset.challengeFor === id) ?? null;
+    challengeBack.current = own?.isConnected ? own : stableHeading();
+    setChallengeTo(id);
+  };
   // The invite that the name step has asked the runner for and that has not come back yet: the runner resolves `createInvite` only after the first write of the offer, which can wait for the server.
   const creating = useRef<{ name: string; known: Set<string> } | null>(null);
   const [createPending, setCreatePending] = useState(false);
@@ -571,7 +581,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         challengeAction={
           sess?.games
             ? (id) => (
-                <button type="button" className="ml-btn ml-btn--primary" aria-label={t('online.challenge.title', { name: contacts?.find((c) => c.id === id)?.name ?? '' })} onClick={() => setChallengeTo(id)}>
+                <button type="button" className="ml-btn ml-btn--primary" data-challenge-for={id} aria-label={t('online.challenge.title', { name: contacts?.find((c) => c.id === id)?.name ?? '' })} onClick={(e) => openChallenge(id, e.currentTarget)}>
                   <Ico name="play" />
                   <span>{t('online.lobby.challenge')}</span>
                 </button>
@@ -591,8 +601,55 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   }, [incomingHere]);
   const ipChoiceOf = (c: ContactRecord): 'direct' | 'hidden' | null => c.ipChoice;
   return (
-    <SheetReturnFocus.Provider value={focusBack}>
-      {page}
+    <>
+      <SheetReturnFocus.Provider value={focusBack}>
+        {page}
+        <Announcer message={announce} />
+        {sheet === 'ios' && <IosStorageWarning onContinue={() => openSheet('layer1')} onClose={() => openSheet(null)} />}
+        {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => openSheet(null)} />}
+        {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void switchOff()} />}
+        {sheet === 'withdraw' && <WithdrawSheet onKeep={() => openSheet(null)} onDelete={() => openSheet('delete')} />}
+        {sheet === 'delete' && (
+          <ConfirmDialog
+            title={t('online.privacy.delete_all.title')}
+            text={t('online.privacy.delete_all.text')}
+            confirm={t('online.privacy.delete_all.confirm')}
+            cancel={t('online.common.cancel')}
+            onConfirm={() => void deleteAll()}
+            onCancel={() => openSheet(null)}
+          />
+        )}
+        {sheet === 'paste' && sess && (
+          <sess.screens.PasteInvite
+            onOpen={(invite) => {
+              openSheet(null);
+              setView({ kind: 'join', invite, name: '' });
+            }}
+            onCancel={() => openSheet(null)}
+          />
+        )}
+        {sheet === 'delete-contact' && deleting && (
+          <DeleteContactDialog
+            name={contacts?.find((c) => c.id === deleting.id)?.name ?? ''}
+            games={deleting.games}
+            runningGame={deleting.running}
+            onKeep={() => void confirmDelete('keep')}
+            onDeleteGames={() => void confirmDelete('delete')}
+            onDelete={() => void confirmDelete('keep')}
+            onCancel={() => openSheet(null)}
+          />
+        )}
+        {sheet === 'reset' && (
+          <ConfirmDialog
+            title={t('online.privacy.reset.title')}
+            text={t('online.privacy.reset.text')}
+            confirm={t('online.privacy.reset.confirm')}
+            cancel={t('online.common.cancel')}
+            onConfirm={() => void reset()}
+            onCancel={() => openSheet(null)}
+          />
+        )}
+      </SheetReturnFocus.Provider>
       {sess?.games && (
         <sess.screens.ChallengeHost
           games={sess.games}
@@ -601,7 +658,9 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           globalHideIp={meta?.settings?.hideIp ?? false}
           challengeTo={challengeTo}
           onChallengeClosed={() => setChallengeTo(null)}
-          onChallengeFor={setChallengeTo}
+          onChallengeFor={(id) => openChallenge(id, null)}
+          returnFocus={challengeBack}
+          returnFocusUnasked={headingBack}
           strip={strip(true, false)}
           showIncoming={incomingHere}
           onAnnounce={setAnnounce}
@@ -612,51 +671,6 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           }}
         />
       )}
-      <Announcer message={announce} />
-      {sheet === 'ios' && <IosStorageWarning onContinue={() => openSheet('layer1')} onClose={() => openSheet(null)} />}
-      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => openSheet(null)} />}
-      {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void switchOff()} />}
-      {sheet === 'withdraw' && <WithdrawSheet onKeep={() => openSheet(null)} onDelete={() => openSheet('delete')} />}
-      {sheet === 'delete' && (
-        <ConfirmDialog
-          title={t('online.privacy.delete_all.title')}
-          text={t('online.privacy.delete_all.text')}
-          confirm={t('online.privacy.delete_all.confirm')}
-          cancel={t('online.common.cancel')}
-          onConfirm={() => void deleteAll()}
-          onCancel={() => openSheet(null)}
-        />
-      )}
-      {sheet === 'paste' && sess && (
-        <sess.screens.PasteInvite
-          onOpen={(invite) => {
-            openSheet(null);
-            setView({ kind: 'join', invite, name: '' });
-          }}
-          onCancel={() => openSheet(null)}
-        />
-      )}
-      {sheet === 'delete-contact' && deleting && (
-        <DeleteContactDialog
-          name={contacts?.find((c) => c.id === deleting.id)?.name ?? ''}
-          games={deleting.games}
-          runningGame={deleting.running}
-          onKeep={() => void confirmDelete('keep')}
-          onDeleteGames={() => void confirmDelete('delete')}
-          onDelete={() => void confirmDelete('keep')}
-          onCancel={() => openSheet(null)}
-        />
-      )}
-      {sheet === 'reset' && (
-        <ConfirmDialog
-          title={t('online.privacy.reset.title')}
-          text={t('online.privacy.reset.text')}
-          confirm={t('online.privacy.reset.confirm')}
-          cancel={t('online.common.cancel')}
-          onConfirm={() => void reset()}
-          onCancel={() => openSheet(null)}
-        />
-      )}
-    </SheetReturnFocus.Provider>
+    </>
   );
 }

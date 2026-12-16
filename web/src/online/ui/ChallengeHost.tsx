@@ -20,6 +20,7 @@ import { ChallengeWaiting, NotStartedCard, RelayBusyDialog, StartingSteps, Suspe
 import type { NotStartedDetail } from './GameStates';
 import { dismissCard, isDismissed } from './dismissed-cards';
 import { IncomingChallengeDialog, RanOutDialog } from './IncomingChallenge';
+import { SheetReturnFocus } from './OnlineDialog';
 
 export interface HostContact {
   id: string;
@@ -41,6 +42,10 @@ export interface ChallengeHostProps {
   /** The rules of a new game; default: the stored choice of the start dialog. */
   initialVariant?: OnlineVariant;
   strip: React.ReactNode;
+  /** Where the focus returns when a screen of the player's own challenge closes: the tapped "Challenge" button. Without it a dialog returns to the control that had the focus when it opened. */
+  returnFocus?: React.RefObject<HTMLElement | null>;
+  /** The same for the dialog of a challenge that ran out, which nobody opened: the heading of the page. */
+  returnFocusUnasked?: React.RefObject<HTMLElement | null>;
   /** The incoming dialog stands only while the lobby shows; elsewhere the notice of the shell stands. */
   showIncoming: boolean;
   onAnnounce: (sentence: string) => void;
@@ -190,12 +195,15 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   };
 
   // ---- which screen
+  // The screens of the player's own challenge return the focus to the tapped button; the dialog of an incoming challenge to the control that had the focus (it came unasked); the one that says a challenge ran out
+  // to the heading. None of them inherits the return target of a sheet of the page (criteria 60 and 65).
+  const own = (node: React.JSX.Element): React.JSX.Element => <SheetReturnFocus.Provider value={props.returnFocus}>{node}</SheetReturnFocus.Provider>;
   if (confirm) {
     const other = view.suspended[0] ? name(view.suspended[0].contactId) : '';
-    return <SuspendedConfirm suspendedName={other} targetName={name(confirm.contactId)} action={confirm.kind} onConfirm={() => void confirmEnd(confirm)} onCancel={() => setConfirm(null)} />;
+    return own(<SuspendedConfirm suspendedName={other} targetName={name(confirm.contactId)} action={confirm.kind} onConfirm={() => void confirmEnd(confirm)} onCancel={() => setConfirm(null)} />);
   }
   if (g && g.phase === 'challenging') {
-    return (
+    return own(
       <ChallengeWaiting
         name={name(g.contactId)}
         strip={props.strip}
@@ -211,7 +219,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   }
   if (g && g.phase === 'starting') {
     if (g.relayBusy) {
-      return (
+      return own(
         <RelayBusyDialog
           line={g.relayBusy}
           name={name(g.contactId)}
@@ -223,12 +231,12 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
         />
       );
     }
-    return <StartingSteps name={name(g.contactId)} strip={props.strip} session={g.session} onCancel={() => void games.leave()} />;
+    return own(<StartingSteps name={name(g.contactId)} strip={props.strip} session={g.session} onCancel={() => void games.leave()} />);
   }
   const overCard = g && g.phase === 'over' && g.reason === 'not-started' && !isDismissed(g.gameId) ? g : null;
   // a challenge that arrives while a card stands is shown first: the card waits (7.28 is the case in which the card is the crossed challenge itself)
   if (overCard && !(incoming && (props.showIncoming || overCard.detail === 'crossed'))) {
-    return (
+    return own(
       <NotStartedCard
         name={name(overCard.contactId)}
         strip={props.strip}
@@ -247,7 +255,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   if (props.challengeTo !== null) {
     const c = props.contacts.find((x) => x.id === props.challengeTo);
     if (c) {
-      return (
+      return own(
         <ChallengeDialog
           name={c.name}
           strip={props.strip}
@@ -292,19 +300,21 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   if (ranOut !== null) {
     const id = ranOutContact.current;
     return (
-      <RanOutDialog
-        name={name(id)}
-        strip={props.strip}
-        onChallenge={() => {
-          setRanOut(null);
-          props.onChallengeFor(id);
-        }}
-        onClose={() => setRanOut(null)}
-      />
+      <SheetReturnFocus.Provider value={props.returnFocusUnasked}>
+        <RanOutDialog
+          name={name(id)}
+          strip={props.strip}
+          onChallenge={() => {
+            setRanOut(null);
+            props.onChallengeFor(id);
+          }}
+          onClose={() => setRanOut(null)}
+        />
+      </SheetReturnFocus.Provider>
     );
   }
   if (offlineFor !== null) {
-    return <NotStartedCard name={name(offlineFor)} strip={props.strip} kind="new" startPly={0} variant={initialVariant} detail="offline" onClose={() => setOfflineFor(null)} onAnnounce={props.onAnnounce} />;
+    return own(<NotStartedCard name={name(offlineFor)} strip={props.strip} kind="new" startPly={0} variant={initialVariant} detail="offline" onClose={() => setOfflineFor(null)} onAnnounce={props.onAnnounce} />);
   }
   return null;
 }
