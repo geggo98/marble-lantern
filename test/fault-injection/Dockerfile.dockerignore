@@ -2,6 +2,7 @@
 *
 !web
 !signal
+!docs/online-privacy-page.md
 !test/fault-injection
 **/node_modules
 **/.wrangler

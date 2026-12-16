@@ -28,6 +28,8 @@ COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY web/ ./
 COPY signal/src /repo/signal/src
+# the Vite plugin `marble-lantern-privacy-values` (web/tooling/privacy-values.ts) reads the privacy page of the online mode from the repository's docs/ (../../docs from web/tooling)
+COPY docs/online-privacy-page.md /repo/docs/online-privacy-page.md
 COPY test/fault-injection/harness /repo/test/fault-injection/harness
 # the production build, exactly as `npm run build` with a signal URL: the CSP of the page names that service
 # (the PWA plugin of web/ scans `dist/`, so the output directory stays the default and is copied afterwards)
