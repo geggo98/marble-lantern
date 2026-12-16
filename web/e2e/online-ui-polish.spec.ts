@@ -148,7 +148,7 @@ test.describe('criterion 55 (D11): the close codes of the service, and "Reconnec
         const w = window as unknown as { __wsCount: number };
         const t0 = performance.now();
         document.querySelector<HTMLButtonElement>('.ml-ol-conn__act .ml-btn--primary')!.click();
-        while (w.__wsCount === n) await new Promise((r) => setTimeout(r, 10));
+        while (w.__wsCount === n && performance.now() - t0 < 3_000) await new Promise((r) => setTimeout(r, 10)); // a tap that connects nothing ends here, as 3000 ms
         return performance.now() - t0;
       }, before);
       test.info().annotations.push({ type: `ms from the tap on "Reconnect" until the new socket (close ${c.code})`, description: String(Math.round(ms)) });
@@ -202,7 +202,7 @@ test.describe('criterion 55 (D11): the close codes of the service, and "Reconnec
       const n = w.__wsCount;
       const t0 = performance.now();
       document.querySelector<HTMLButtonElement>('.ml-ol-conn__act .ml-btn--primary')!.click();
-      while (w.__wsCount === n) await new Promise((r) => setTimeout(r, 10));
+      while (w.__wsCount === n && performance.now() - t0 < 3_000) await new Promise((r) => setTimeout(r, 10)); // a tap that connects nothing ends here, as 3000 ms
       return performance.now() - t0;
     });
     test.info().annotations.push({ type: `ms from the tap on "Reconnect" in a wait of ${left} s until the new socket`, description: String(Math.round(ms)) });
