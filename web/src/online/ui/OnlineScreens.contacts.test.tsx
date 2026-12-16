@@ -418,3 +418,34 @@ describe('the reset of the online identity (state 9.5, gap G10)', () => {
     await until(() => !text(m.host).includes('Grandma'), 'the contact links are gone');
   });
 });
+
+describe('one announcer per page, and alerts only where the spec lists them (criterion 67)', () => {
+  const statuses = (): number => document.querySelectorAll('[role="status"]').length;
+  const alerts = (): string[] => [...document.querySelectorAll('[role="alert"]')].map((a) => text(a).slice(0, 30));
+  it('the lobby, the contact page, the name step, the open invite and the comparison each have exactly one status region and no alert', async () => {
+    await lobby();
+    expect(statuses()).toBe(1);
+    await click(nameLink('Grandma'));
+    await until(() => text(m.host.querySelector('h1')) === 'Grandma', 'the contact page');
+    expect(statuses()).toBe(1);
+    await click(m.host.querySelector('.ml-ol-back'));
+    await click(button('Invite a contact', m.host));
+    await until(() => text(m.host.querySelector('h1')) === 'Invite a contact', 'the name step');
+    expect(statuses()).toBe(1);
+    await type(m.host.querySelector('input')!, 'Choir');
+    await click(button('Create invite', m.host));
+    await until(() => text(m.host.querySelector('h1')) === 'Invite for Choir', 'the invite');
+    await emit([pview({ phase: 'invite-open', link: 'https://game.example/join/#i=v1.x', qr: { version: 1, size: 21, modules: new Uint8Array(441) } })]);
+    expect(statuses()).toBe(1);
+    await emit([pview({ phase: 'comparing', side: 'invitee', code: '482913', acceptsEntries: true, triesLeft: 3, text: 'C9' })]);
+    expect(statuses()).toBe(1);
+    expect(alerts()).toEqual([]);
+  });
+  it('the alerts of the comparison are the form errors only', async () => {
+    await lobby();
+    await emit([pview({ id: 'p9', name: 'Sister', phase: 'comparing', side: 'invitee', code: '482913', acceptsEntries: true, triesLeft: 2, text: 'C7' })]);
+    await click([...m.host.querySelectorAll<HTMLElement>('a.ml-ol-item__name')].find((a) => text(a) === 'Sister')!);
+    expect(alerts().length).toBe(1);
+    expect(statuses()).toBe(1);
+  });
+});
