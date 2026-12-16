@@ -956,6 +956,40 @@ describe('a game that stopped when the page closed or reloaded (states 8.19 and 
     expect(text(m.host.querySelector('a[href="#/online/games"]'))).toContain('1 game on this device');
     expect(m.host.querySelector('.ml-ol-suspended')).toBeNull();
   });
+  // Oracle: WCAG 2.2 SC 2.4.3 and UI spec criterion 60 (every dialog returns the focus; the opener of the dialog is gone after the answer) and the review of slice 5: after "End game" the card leaves the lobby, and the
+  // focus goes to the next card's first button, or to the heading of the page when no card is left.
+  // Contribution: the end of the `end-stopped` answer in `OnlineScreens` (focus after the card has gone).
+  it('after "End game" the focus goes to the heading of the lobby when no card is left, not to <body>', async () => {
+    setGameHost({} as never);
+    Object.assign(net.gameView, { suspended: [stopped] });
+    net.gamesApi.leave = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 30)); // the runner writes first; the card goes after the dialog has closed and the focus has returned to the card's button
+      await emitGames({ suspended: [] });
+    });
+    await lobby();
+    await until(() => m.host.querySelector('.ml-ol-suspended') !== null, 'the card');
+    button('End game', m.host.querySelector('.ml-ol-suspended')!)!.focus(); // a click in a browser focuses the button that opens the dialog
+    await click(button('End game', m.host.querySelector('.ml-ol-suspended')!));
+    await click(button('End game', dialog()!));
+    await until(() => m.host.querySelector('.ml-ol-suspended') === null, 'the card to go');
+    await until(() => document.activeElement === m.host.querySelector('main.ml-ol-page h1'), `the focus on the heading (it is on ${document.activeElement?.tagName})`);
+  });
+  it('after "End game" the focus goes to the first button of the card that is left', async () => {
+    setGameHost({} as never);
+    const other = { contactId: 'b', gameId: 'game-78', updatedAt: Date.now() - 7200_000 };
+    Object.assign(net.gameView, { suspended: [stopped, other] });
+    net.gamesApi.leave = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      await emitGames({ suspended: [other] });
+    });
+    await lobby();
+    await until(() => m.host.querySelectorAll('.ml-ol-suspended').length === 2, 'both cards');
+    button('End game', m.host.querySelectorAll('.ml-ol-suspended')[0]!)!.focus(); // a click in a browser focuses the button that opens the dialog
+    await click(button('End game', m.host.querySelectorAll('.ml-ol-suspended')[0]!));
+    await click(button('End game', dialog()!));
+    await until(() => m.host.querySelectorAll('.ml-ol-suspended').length === 1, 'one card to go');
+    await until(() => document.activeElement === button('Resume', m.host.querySelector('.ml-ol-suspended')!), `the focus on "Resume" of the card that is left (it is on ${document.activeElement?.tagName})`);
+  });
   it('a tab without the games of the app, or without a stopped game, shows no card', async () => {
     await lobby();
     await until(() => nameLink('Grandma') !== undefined, 'the contacts');

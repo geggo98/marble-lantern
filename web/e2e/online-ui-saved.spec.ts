@@ -500,6 +500,8 @@ test('criterion 52 (en-US): a game that stopped at a reload shows in the lobby a
   await a.p.locator('.ml-ol-suspended').getByRole('button', { name: 'End game' }).click();
   await dialog(a.p).getByRole('button', { name: 'End game', exact: true }).click();
   await expect(a.p.locator('.ml-ol-suspended')).toHaveCount(0, { timeout: 30_000 });
+  // the card and its button have gone: the focus goes to the heading of the lobby, not to <body> (SC 2.4.3; review of slice 5)
+  await expect(a.p.locator('main.ml-ol-page h1')).toBeFocused();
   // the game that was ended is a finished game now: the row of the lobby counts it, and the list names it
   await expect(a.p.getByRole('link', { name: /^Finished games/ })).toContainText('1 game on this device', { timeout: 30_000 });
   await a.p.getByRole('link', { name: /^Finished games/ }).click();
@@ -577,5 +579,19 @@ test('criteria 60 and 65 (en-US, keyboard alone): the list, Delete and Undo, "De
   expect(await p.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null), `the focus is inside the dialog after Forward reached the end; it is on ${await focusOn(p)}`).toBe(true);
   await expect(dialog(p).getByRole('button', { name: 'Forward', exact: true })).toBeFocused();
   await tabStaysInside(p, 6);
+
+  // ---- "Delete all finished games" to the end with the keyboard: the button leaves the page with the last game, so the focus must go to the heading of the empty list, not to <body> (SC 2.4.3; review of slice 5)
+  await p.goto(`${APP}#/online/games`);
+  await p.reload();
+  await expect(rows(p)).toHaveCount(3);
+  await p.locator('main').focus();
+  await tabTo(p, p.getByRole('button', { name: 'Delete all finished games' }));
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toBeVisible();
+  await tabTo(p, dialog(p).getByRole('button', { name: 'Delete all', exact: true }));
+  await p.keyboard.press('Enter');
+  await expect(dialog(p)).toBeHidden();
+  await expect(p.getByRole('heading', { name: 'No finished games yet' })).toBeFocused();
+  expect(await stored(p)).toEqual([]);
   await ctx.close();
 });

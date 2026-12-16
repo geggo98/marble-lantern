@@ -15,6 +15,7 @@ import type { Mounted } from '../../online-shell/testing/dom';
 import { readSavedGames } from '../contacts/store.ts';
 import { freshIndexedDb } from '../contacts/testing.ts';
 import { encodeLevels } from '../game/levels.ts';
+import en from '../i18n/en.json';
 import { forgetOpenedGame, openedGame } from './opened-game';
 import { SavedGamesScreen, resetSavedCopyForTests } from './SavedGamesScreen';
 import { savedRecord, seed } from './testing/saved-games';
@@ -257,6 +258,38 @@ describe('"Delete all finished games" (state 12.4, criterion 47)', () => {
     await idle();
     expect(await stored()).toEqual([RUNNING.id]);
     expect(text(m.host.querySelector('h2'))).toBe('No finished games yet');
+  });
+  // Oracle: WCAG 2.2 SC 2.4.3 Focus Order and SC 4.1.3 Status Messages; UI spec criterion 60 ("every dialog returns the focus"; the opener of this dialog leaves the page with the last game) and the review of slice 5.
+  // The sentence is the catalog key `online.saved.delete_all.done` (its text waits for a writer: `[[TEXT NEEDED]]`).
+  // Contribution: the end of `deleteAll` (focus target and announcement when the list is empty afterwards).
+  it('moves the focus to the heading of the empty list and announces it once, because the button "Delete all" leaves the page with the last game', async () => {
+    await seed([A, B]);
+    const said: string[] = [];
+    await show({ onAnnounce: (s) => said.push(s) });
+    byText(m.host, 'button', 'Delete all finished games')!.focus(); // a click in a browser focuses the button that opens the dialog
+    await click(byText(m.host, 'button', 'Delete all finished games'));
+    await click(byText(document, 'button', 'Delete all'));
+    await untilStored([]);
+    await idle();
+    const heading = m.host.querySelector<HTMLElement>('h2')!;
+    expect(text(heading)).toBe('No finished games yet');
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement, `the focus is on ${document.activeElement?.tagName}`).toBe(heading);
+    expect(said).toEqual([(en as Record<string, string>)['online.saved.delete_all.done']]);
+  });
+  it('announces nothing and keeps the focus on "Delete all finished games" when a game is still there after the deletion (a running game is no finished game, so use a failed delete)', async () => {
+    await seed([A]);
+    const said: string[] = [];
+    await show({ onAnnounce: (s) => said.push(s) });
+    const store = await import('../contacts/store.ts');
+    vi.spyOn(store, 'deleteAllSavedGames').mockRejectedValue(new Error('blocked'));
+    byText(m.host, 'button', 'Delete all finished games')!.focus(); // a click in a browser focuses the button that opens the dialog
+    await click(byText(m.host, 'button', 'Delete all finished games'));
+    await click(byText(document, 'button', 'Delete all'));
+    await idle();
+    expect(rows()).toHaveLength(1);
+    expect(said).toEqual([]);
+    expect(document.activeElement).toBe(byText(m.host, 'button', 'Delete all finished games'));
   });
   it('counts a game that waits for its undo too: the deletion of all takes it with the rest', async () => {
     await seed([A, B]);

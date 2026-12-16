@@ -417,6 +417,7 @@
   "online.saved.delete": "Löschen",
   "online.saved.delete_all.button": "Alle beendeten Spiele löschen",
   "online.saved.delete_all.confirm": "Alle löschen",
+  "online.saved.delete_all.done": "[[TEXT NEEDED: announcement that all finished games were deleted]]",
   "online.saved.delete_all.text.one": "Das löscht das beendete Spiel auf diesem Gerät. Das lässt sich nicht rückgängig machen. Links, die du kopiert hast, funktionieren weiter, weil ein Link die Züge enthält.",
   "online.saved.delete_all.text.other": "Das löscht die {n} beendeten Spiele auf diesem Gerät. Das lässt sich nicht rückgängig machen. Links, die du kopiert hast, funktionieren weiter, weil ein Link die Züge enthält.",
   "online.saved.delete_all.title": "Alle beendeten Spiele löschen?",

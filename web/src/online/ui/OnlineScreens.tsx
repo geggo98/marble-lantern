@@ -282,6 +282,14 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     setPairings(sess.pairing.list());
     return sess.pairing.subscribe(setPairings);
   }, [sess]);
+  // The game that the player just ended from its card (state 8.20): when the card is gone, the focus goes to the first button of the next card, or to the heading of the page (SC 2.4.3; criterion 60).
+  const endedCard = useRef<string | null>(null);
+  useEffect(() => {
+    const id = endedCard.current;
+    if (id === null || stopped.some((g) => g.gameId === id)) return;
+    endedCard.current = null;
+    (document.querySelector<HTMLElement>('.ml-ol-suspended button') ?? stableHeading())?.focus();
+  }, [stopped]);
   // a game that was stopped and is ended now is a finished game: the row "Finished games" counts it
   useEffect(() => {
     void countFinished();
@@ -826,7 +834,10 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
               const ask = endAsk;
               openSheet(null);
               setEndAsk(null);
-              void sess?.games?.leave(ask.gameId).catch(() => undefined); // the other player sees that this one left
+              endedCard.current = ask.gameId; // the card leaves the lobby when the game has ended, and with it the button that holds the focus
+              void sess?.games?.leave(ask.gameId).catch(() => {
+                if (endedCard.current === ask.gameId) endedCard.current = null; // the card stays: the focus stays where the dialog returned it
+              }); // the other player sees that this one left
             }}
             onCancel={() => {
               openSheet(null);

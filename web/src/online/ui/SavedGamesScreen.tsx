@@ -79,7 +79,7 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
   const live = useRef(true);
   const pendingRef = useRef<Pending | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const focusAfter = useRef<{ kind: 'undo' } | { kind: 'delete'; id: string } | null>(null);
+  const focusAfter = useRef<{ kind: 'undo' } | { kind: 'delete'; id: string } | { kind: 'empty' } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const onWritten = useRef(props.onWritten);
   onWritten.current = props.onWritten;
@@ -119,6 +119,14 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
   useEffect(() => {
     const f = focusAfter.current;
     if (!f) return;
+    if (f.kind === 'empty') {
+      // after "Delete all": the button that held the focus has left the page with the last game; the heading of the empty list takes it (SC 2.4.3). Waits for the render that shows the empty list.
+      const heading = root.current?.querySelector<HTMLElement>('[data-empty-heading]');
+      if (!heading) return;
+      focusAfter.current = null;
+      heading.focus();
+      return;
+    }
     focusAfter.current = null;
     if (f.kind === 'undo') root.current?.querySelector<HTMLElement>('[data-undo]')?.focus();
     else root.current?.querySelector<HTMLElement>(`[data-delete="${f.id}"]`)?.focus();
@@ -197,7 +205,14 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
       // the games stay
     }
     const list = await readSavedGames().catch(() => null);
-    if (live.current) setRecords((list ?? []).filter((r) => r.status === 'over'));
+    if (live.current) {
+      const over = (list ?? []).filter((r) => r.status === 'over');
+      if (list !== null && over.length === 0) {
+        focusAfter.current = { kind: 'empty' };
+        props.onAnnounce(t('online.saved.delete_all.done'));
+      }
+      setRecords(over);
+    }
     onWritten.current?.();
   };
 
@@ -222,7 +237,9 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
           )}
           {records !== null && list.length === 0 ? (
             <section className="ml-ol-section">
-              <h2 className="ml-ol-section__title">{t('online.saved.empty.heading')}</h2>
+              <h2 className="ml-ol-section__title" tabIndex={-1} data-empty-heading="">
+                {t('online.saved.empty.heading')}
+              </h2>
               <p>{t('online.saved.empty.text')}</p>
             </section>
           ) : (
