@@ -181,6 +181,31 @@ test.describe('criterion 55 (D11): the close codes of the service, and "Reconnec
     await ctx.close();
   });
 
+  test('close 4001 (nothing held the connection open) is no ending: the strip says "Connecting" as the spec asks for a tab without a socket, never "Not connected", and a need wakes the tab', async ({ browser }) => {
+    // Oracle: UI spec, flow 3, the note under table 3.1 to 3.5 (`connection.kind === \'idle\'`: "the strip shows the title Connecting without seconds"); transport spec, "Close codes and reconnect" (4001: the client
+    // goes dormant, and connects again only when a need arises); D11 ("Reconnect" is for a tab that is online but not connected, which a dormant tab has no reason to be).
+    const ctx = await newContext(browser);
+    const p = await ctx.newPage();
+    const w = await wire(p);
+    await consent(p);
+    await expect(title(p)).toHaveText(ONLINE, { timeout: 30_000 });
+    const before = await wsCount(p);
+    await w.conns.at(-1)!.close({ code: 4001 });
+    await expect(strip(p)).toHaveAttribute('data-state', 'connecting');
+    await expect(title(p)).toHaveText('Connecting');
+    await expect(detail(p)).toHaveCount(0); // no seconds, no line
+    await expect(stripButtons(p)).toHaveText(['Go offline']);
+    await expect(chip(p)).toHaveText('Connecting');
+    await p.waitForTimeout(3_000);
+    expect(await wsCount(p)).toBe(before); // dormant: nothing connects by itself
+    // a need that arises wakes it: an invite needs the mailbox of the service
+    await p.getByRole('button', { name: 'Invite a contact' }).click();
+    await p.getByRole('textbox', { name: 'Name for this contact' }).fill('Anna');
+    await p.getByRole('button', { name: 'Create invite' }).click();
+    await expect.poll(() => wsCount(p), { timeout: 30_000 }).toBeGreaterThan(before);
+    await ctx.close();
+  });
+
   test('a lost connection counts to the next try (state 3.4); a tap on "Reconnect" during a wait of at least 4 s connects after about 1 s', async ({ browser }) => {
     const ctx = await newContext(browser);
     const p = await ctx.newPage();
