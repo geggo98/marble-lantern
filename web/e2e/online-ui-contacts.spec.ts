@@ -4,7 +4,7 @@
 // `online-instrument.ts`). Expected values: the criteria, ADR 0006 (the texts C1 to C11; the own code is shown, the other's is typed) and ADR 0007 (D8: nothing connects before a click); nothing is
 // computed from the code under test. The two codes are read from the two screens, as two people would read them out to each other.
 import { expect, test } from '@playwright/test';
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
@@ -148,6 +148,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await dialog(c.p).getByRole('button', { name: 'Turn on online mode', exact: true }).click();
   await expect(c.p.getByRole('heading', { level: 1 })).toHaveText(/Invite already used|Invite not valid/, { timeout: 60_000 });
   await expect(c.p.getByRole('button', { name: 'Open the game' })).toBeVisible();
+  usedMailbox();
   for (const x of [a, b, c]) await x.ctx.close();
 });
 
@@ -177,6 +178,7 @@ test('criterion 22: with consent the join page is offline until "Go online"; not
   await b.p.getByRole('button', { name: 'Go online' }).click();
   await expect(b.p.getByRole('heading', { level: 1 })).toHaveText('Add Bea', { timeout: 60_000 });
   expect((await counts(b.p)).ws).toBeGreaterThan(0);
+  usedMailbox();
   await a.ctx.close();
   await b.ctx.close();
 });
@@ -299,3 +301,240 @@ for (const l of LANGS) {
     });
   }
 }
+
+// ---- criteria 58 and 69 for the screens of slice 2 that need a second person (review finding 4): the join page with consent, the code comparison (6.1 to 6.10), "Contact added" (6.11), the contact
+// page with the rename field (4.4 to 4.7), the delete question (4.8), the replace question (6.12) and the ends of a pairing (6.9, 6.13). Two browser contexts pair three times: the first pairing
+// adds the contact, the second ends after three wrong codes, the third meets the contact that exists and asks to replace it. One run checks both criteria: 320 px wide, with 200 % text and the
+// text spacing, and under `prefers-reduced-motion: reduce`.
+const PAIR = {
+  'en-US': { goOnline: 'Go online', copy: 'Copy link', back: 'Back to the lobby', rename: 'Rename contact', renameLabel: 'Name', save: 'Save', del: 'Delete this contact', delConfirm: 'Delete', cancel: 'Cancel', keepOld: 'Keep old contact', failed: 'Pairing failed.' },
+  'de-DE': { goOnline: 'Online gehen', copy: 'Link kopieren', back: 'Zurück zur Lobby', rename: 'Kontakt umbenennen', renameLabel: 'Name', save: 'Speichern', del: 'Diesen Kontakt löschen', delConfirm: 'Löschen', cancel: 'Abbrechen', keepOld: 'Alten Kontakt behalten', failed: 'Hinzufügen fehlgeschlagen.' },
+} as const;
+// The service lets one IP pseudonym write to mailboxes 10 times in 60 s (`RL_MAILBOX`), and both browsers of a test share the pseudonym of 127.0.0.1: a pairing needs about as many writes as that, so the next
+// pairing, of this test or of the next, starts when 62 s have passed since the last one ended (otherwise its answers come late and the screens wait).
+let lastMailboxUse = 0;
+const usedMailbox = (): void => void (lastMailboxUse = Date.now());
+const mailboxWindow = async (p: Page): Promise<void> => {
+  const wait = lastMailboxUse + 62_000 - Date.now();
+  if (wait > 0) await p.waitForTimeout(wait);
+};
+const checkEntry = (p: Page) => p.locator('.ml-ol-inline').getByRole('button');
+const enterCode = async (p: Page, code: string): Promise<void> => {
+  await p.locator('input.ml-ol-entry').fill(code);
+  await checkEntry(p).click();
+};
+
+/** Creates an invite on the lobby of `a` and returns its link, read from the copy hook. */
+async function inviteLink(a: Page, l: (typeof LANGS)[number], who: string): Promise<string> {
+  await a.getByRole('button', { name: l.invite, exact: true }).click();
+  await a.getByRole('textbox', { name: l.nameLabel }).fill(who);
+  await a.getByRole('button', { name: l.create }).click();
+  await expect(a.locator('.ml-ol-qr svg[role="img"]')).toBeVisible({ timeout: 90_000 });
+  await a.evaluate(() => void delete (window as unknown as { __copied?: string }).__copied);
+  await a.locator('.ml-ol-copy button').first().click();
+  await expect.poll(() => a.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? ''), { timeout: 10_000 }).toMatch(/\/join\/#i=v1\./);
+  return a.evaluate(() => (window as unknown as { __copied: string }).__copied);
+}
+/** B opens the link on a fresh page load (offline), names the inviter and taps "Go online"; both screens then show their code. */
+async function joinAs(b: Page, a: Page, l: (typeof LANGS)[number], link: string, who: string): Promise<void> {
+  const t = PAIR[l.locale];
+  await b.goto('about:blank'); // a link that differs from the open one only in the fragment would not load the page anew
+  await b.goto(link);
+  await expect(b.getByRole('button', { name: t.goOnline })).toBeVisible();
+  await b.locator('main input').fill(who);
+  await b.getByRole('button', { name: t.goOnline }).click();
+  await expect(a.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+  await expect(b.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+}
+
+async function pairedWalk(a: Page, b: Page, l: (typeof LANGS)[number], visit: (screen: string, p: Page) => Promise<void>): Promise<void> {
+  const t = PAIR[l.locale];
+  await consentAndGoOnline(a, l.turnOn, l.online);
+  await consentAndGoOnline(b, l.turnOn, l.online); // B has the consent of an earlier visit, so the join page below is the consented page (5.8)
+  // ---- pairing 1: the contact is added
+  await mailboxWindow(a);
+  const link = await inviteLink(a, l, 'Anna');
+  await b.goto(link);
+  await expect(b.getByRole('button', { name: t.goOnline })).toBeVisible();
+  await visit('join page, consented (5.8)', b);
+  await b.locator('main input').fill('Bea');
+  await b.getByRole('button', { name: t.goOnline }).click();
+  await expect(a.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+  await expect(b.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+  await visit('comparison, inviter (6.1)', a);
+  await visit('comparison, invitee (6.2)', b);
+  const [codeA, codeB] = [await ownCode(a), await ownCode(b)];
+  await enterCode(a, codeA);
+  await expect(a.locator('.ml-ol-msg--bad')).toBeVisible();
+  await visit('comparison, own code (6.5)', a);
+  const wrong = ['000000', '000001', '000002', '000003'].filter((c) => c !== codeA && c !== codeB);
+  await enterCode(a, wrong[0]!);
+  await expect(a.locator('.ml-ol-tries')).toBeVisible();
+  await visit('comparison, wrong code (6.7)', a);
+  await enterCode(b, codeA);
+  await expect(b.locator('.ml-ol-msg--good')).toBeVisible({ timeout: 60_000 });
+  await visit('comparison, code correct (6.10)', b);
+  await enterCode(a, codeB);
+  await expect(a.locator('.ml-ol-msg--good', { hasText: /\S/ }).first()).toBeVisible({ timeout: 60_000 });
+  await expect(a.locator('.ml-ol-item__name', { hasText: 'Anna' })).toBeVisible({ timeout: 60_000 });
+  await visit('contact added, inviter (6.11)', a);
+  await expect(b.locator('.ml-ol-item__name', { hasText: 'Bea' })).toBeVisible({ timeout: 60_000 });
+  await visit('contact added, invitee (6.11)', b);
+  usedMailbox();
+  // ---- the contact page, the rename field and the delete question
+  await a.getByRole('button', { name: t.back }).click();
+  await a.locator('a.ml-ol-item__name', { hasText: 'Anna' }).click();
+  await expect(a.getByRole('button', { name: t.rename })).toBeVisible();
+  await visit('contact page (4.4)', a);
+  await a.getByRole('button', { name: t.rename }).click();
+  await expect(a.getByRole('textbox', { name: t.renameLabel })).toBeVisible();
+  await visit('contact page, rename (4.5)', a);
+  await a.getByRole('button', { name: t.save }).click();
+  await expect(a.getByRole('button', { name: t.del })).toBeVisible();
+  await a.getByRole('button', { name: t.del }).click();
+  await expect(dialog(a)).toBeVisible();
+  await visit('delete question (4.8)', a);
+  await dialog(a).getByRole('button', { name: t.cancel }).click();
+  // ---- pairing 2: the device of the contact exists already: the replace question (6.12)
+  await a.locator('.ml-ol-back').click();
+  await mailboxWindow(a);
+  const link2 = await inviteLink(a, l, 'Anna2');
+  await joinAs(b, a, l, link2, 'Bea2');
+  const [codeA2, codeB2] = [await ownCode(a), await ownCode(b)];
+  await enterCode(b, codeA2);
+  await enterCode(a, codeB2);
+  await expect(dialog(a)).toBeVisible({ timeout: 60_000 });
+  await visit('replace question (6.12)', a);
+  await dialog(a).getByRole('button', { name: t.keepOld }).click();
+  usedMailbox();
+  // ---- pairing 3: three wrong codes end it (6.9)
+  await expect(a.getByRole('button', { name: t.back })).toBeVisible();
+  await a.getByRole('button', { name: t.back }).click();
+  await mailboxWindow(a);
+  const link3 = await inviteLink(a, l, 'Anna3');
+  await joinAs(b, a, l, link3, 'Bea3');
+  const [codeA3, codeB3] = [await ownCode(a), await ownCode(b)];
+  const wrong3 = ['000000', '000001', '000002', '000003', '000004'].filter((c) => c !== codeA3 && c !== codeB3);
+  for (const c of wrong3.slice(0, 3)) await enterCode(a, c);
+  await expect(a.getByRole('alert')).toBeVisible({ timeout: 60_000 });
+  await visit('pairing ended after three wrong codes (6.9)', a);
+  await expect(b.locator('.ml-ol-msg--bad')).toHaveText(t.failed, { timeout: 60_000 }); // the other device ends too, with C11 (6.13), which is no alert (criterion 67)
+  await expect(b.getByRole('alert')).toHaveCount(0);
+  await expect(b.getByRole('status')).toHaveText(t.failed);
+  await visit('pairing ended, other device (6.13)', b);
+  usedMailbox();
+}
+
+for (const l of LANGS) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`criteria 58 and 69 (${l.locale}, ${theme}): the screens that need a second person: 320 px, 200 % text, the text spacing, 44 px targets, and no animation under reduced motion`, async ({ browser }) => {
+      test.setTimeout(600_000); // three pairings and the waits between them (`mailboxWindow`)
+      const a = await newContext(browser, l.locale, theme, 'reduce');
+      const b = await newContext(browser, l.locale, theme, 'reduce');
+      for (const x of [a, b]) await x.p.setViewportSize({ width: 320, height: 640 });
+      const bad: string[] = [];
+      const seen: string[] = [];
+      await pairedWalk(a.p, b.p, l, async (screen, p) => {
+        seen.push(screen);
+        const running = await p.evaluate(() => document.getAnimations().map((x) => `${x.constructor.name} ${(x as CSSAnimation).animationName ?? (x as CSSTransition).transitionProperty ?? ''}`));
+        if (running.length > 0) bad.push(`${screen}: animation under reduced motion: ${running.join(', ')}`);
+        const words = await p.locator(SCOPE).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.trim()).join(' ').length);
+        if (words < 20) bad.push(`${screen}: shows no text`);
+        await applyZoomAndSpacing(p);
+        for (const o of await overflowing(p)) bad.push(`${screen}: ${o}`);
+        for (const c of await visibleControls(p)) bad.push(`${screen}: ${c}`);
+      });
+      expect(seen).toHaveLength(14);
+      expect(bad, bad.join('\n')).toEqual([]);
+      await a.ctx.close();
+      await b.ctx.close();
+    });
+  }
+}
+
+// ---- criterion 60 for the screens of slice 2 (review finding 4): the keyboard alone (Tab, Enter, Escape, and typing into a field) goes through consent, invite, join, the code comparison, the paste
+// dialog and the delete question; each dialog returns the focus to the control that opened it. The address of the invite link is the one thing that is not typed: the page opens it, as a browser does.
+/** Presses Tab until `target` has the focus; the test fails if the keyboard never reaches it, so a control that Tab skips is found. */
+async function tabTo(p: Page, target: Locator, max = 60): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+    await p.keyboard.press('Tab');
+  }
+  throw new Error(`the keyboard never reached ${String(target)}; the focus is on ${await p.evaluate(() => `${document.activeElement?.tagName.toLowerCase()} ${(document.activeElement as HTMLElement | null)?.innerText?.trim().slice(0, 40) ?? ''}`)}`);
+}
+const keyboardClick = async (p: Page, target: Locator): Promise<void> => {
+  await tabTo(p, target);
+  await p.keyboard.press('Enter');
+};
+async function keyboardConsent(p: Page): Promise<void> {
+  await p.goto(`${APP}#/online`);
+  await expect(dialog(p)).toBeVisible();
+  await keyboardClick(p, dialog(p).getByRole('button', { name: 'Turn on online mode', exact: true }));
+  await expect(strip(p)).toHaveText('You are online', { timeout: 90_000 });
+}
+const keyboardCode = async (p: Page, code: string): Promise<void> => {
+  await tabTo(p, p.locator('input.ml-ol-entry'));
+  await p.keyboard.type(code);
+  await p.keyboard.press('Enter');
+};
+
+test('criterion 60: the keyboard alone goes through consent, invite, join and the code comparison, and the paste and delete dialogs return the focus to their openers', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const a = await newContext(browser);
+  const b = await newContext(browser);
+  await mailboxWindow(a.p);
+  await keyboardConsent(a.p);
+  await keyboardConsent(b.p);
+  // ---- A: invite
+  await keyboardClick(a.p, a.p.getByRole('button', { name: 'Invite a contact', exact: true }));
+  await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Invite a contact');
+  await expect(a.p.getByRole('heading', { level: 1 })).toBeFocused(); // the new screen takes the focus on its heading
+  await tabTo(a.p, a.p.getByRole('textbox', { name: 'Name for this contact' }));
+  await a.p.keyboard.type('Anna');
+  await a.p.keyboard.press('Enter'); // Enter in the field creates the invite
+  await expect(a.p.locator('.ml-ol-qr svg[role="img"]')).toBeVisible({ timeout: 90_000 });
+  await keyboardClick(a.p, a.p.getByRole('button', { name: 'Copy link' }));
+  await expect.poll(() => a.p.evaluate(() => (window as unknown as { __copied?: string }).__copied ?? ''), { timeout: 10_000 }).toMatch(/\/join\/#i=v1\./);
+  const link = await a.p.evaluate(() => (window as unknown as { __copied: string }).__copied);
+  // ---- B: join
+  await b.p.goto(link);
+  await tabTo(b.p, b.p.getByRole('textbox', { name: 'Name for the person who invited you' }));
+  await b.p.keyboard.type('Bea');
+  await keyboardClick(b.p, b.p.getByRole('button', { name: 'Go online' }));
+  await expect(a.p.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+  await expect(b.p.locator('.ml-ol-code__digits')).toBeVisible({ timeout: 60_000 });
+  // ---- the code comparison: each types the code of the other, then Enter checks
+  const [codeA, codeB] = [await ownCode(a.p), await ownCode(b.p)];
+  await keyboardCode(b.p, codeA);
+  await expect(b.p.locator('main').getByText(/^Code correct\. Waiting for/)).toBeVisible({ timeout: 60_000 });
+  await keyboardCode(a.p, codeB);
+  await expect(a.p.getByText('Contact added.')).toBeVisible({ timeout: 60_000 });
+  // ---- the lobby: the paste dialog returns the focus to "Paste an invite link"
+  await keyboardClick(a.p, a.p.getByRole('button', { name: 'Back to the lobby' }));
+  await expect(a.p.locator('a.ml-ol-item__name', { hasText: 'Anna' })).toBeVisible();
+  const paste = a.p.getByRole('button', { name: 'Paste an invite link' });
+  await keyboardClick(a.p, paste);
+  await expect(dialog(a.p)).toBeVisible();
+  await a.p.keyboard.press('Escape');
+  await expect(dialog(a.p)).toHaveCount(0);
+  await expect(paste).toBeFocused();
+  // ---- the contact page and the delete question: Escape returns the focus to the opener; the question starts on "Cancel"; "Delete" answers it
+  await keyboardClick(a.p, a.p.locator('a.ml-ol-item__name', { hasText: 'Anna' }));
+  await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Anna');
+  const del = a.p.getByRole('button', { name: 'Delete this contact' });
+  await keyboardClick(a.p, del);
+  await expect(dialog(a.p)).toBeVisible();
+  await expect(dialog(a.p).getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await a.p.keyboard.press('Escape');
+  await expect(dialog(a.p)).toHaveCount(0);
+  await expect(del).toBeFocused();
+  await a.p.keyboard.press('Enter');
+  await expect(dialog(a.p)).toBeVisible();
+  await keyboardClick(a.p, dialog(a.p).getByRole('button', { name: 'Delete', exact: true }));
+  await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Online');
+  await expect(a.p.getByRole('heading', { level: 1 })).toBeFocused(); // the opener is gone with the contact page: the heading of the lobby
+  await expect(a.p.locator('a.ml-ol-item__name', { hasText: 'Anna' })).toHaveCount(0);
+  usedMailbox();
+  await a.ctx.close();
+  await b.ctx.close();
+});
