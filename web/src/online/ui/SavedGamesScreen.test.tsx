@@ -21,6 +21,8 @@ import { gameId, savedRecord, seed } from './testing/saved-games';
 import { encodeMoves } from '../../app/game-url';
 import { makeMove } from '../../engines/engine';
 
+/** The address of a game as the spec defines it: `#g=v1.<moves>` and the variant fields, here written by the format of the game URL from the moves that the record holds (no name, no ID). */
+const gameAddressOf = (r: { moves: string; variant: { jump: 'adjacent' | 'long' } }): string => `#g=v1.${r.moves}${r.variant.jump === 'long' ? '&j=long' : ''}`;
 const NOW = Date.UTC(2026, 11, 16, 16, 0); // 16 Dec 2026, 16:00 UTC
 const at = (d: number, h: number, m: number): number => Date.UTC(2026, 11, d, h, m);
 const A = savedRecord(1, at(16, 14, 5), { moves: encodeMoves([makeMove(1, 2), makeMove(120, 0), makeMove(3, 4)]) }, 'Grandma'); // today 14:05, opponent resigned
@@ -271,7 +273,8 @@ describe('"Open" and "Copy link" (criteria 48 and 49: moves and variant only; th
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // after the store has been read: the fake IndexedDB needs real timers
     await click(btn(rowOf('Grandma'), /^Copy link/));
     expect(copy).toHaveBeenCalledTimes(1);
-    expect(copy.mock.calls[0]![0]).toMatch(/^#g=v1\./);
+    // the link is the address of this page and the game address as its fragment: moves and variant only (criterion 48)
+    expect(copy.mock.calls[0]![0]).toBe(`${window.location.origin}${window.location.pathname}${window.location.search}${gameAddressOf(A)}`);
     expect(text(rowOf('Grandma').querySelector('.ml-ol-game__tip'))).toBe('Link copied');
     expect(said).toContain('Link copied');
     await act(async () => vi.advanceTimersByTimeAsync(1999));
@@ -289,7 +292,7 @@ describe('"Open" and "Copy link" (criteria 48 and 49: moves and variant only; th
     copy.mockResolvedValue('unsupported');
     await click(btn(rowOf('Climbing club'), /^Copy link/));
     expect(btn(rowOf('Climbing club'), /^Copy link/)).toBeNull();
-    expect(text(rowOf('Climbing club'))).toContain('#g=v1.');
+    expect(text(rowOf('Climbing club'))).toContain(`${window.location.origin}${window.location.pathname}${window.location.search}${gameAddressOf(B)}`);
     expect(btn(rowOf('Grandma'), /^Copy link/)).toBeNull(); // the browser cannot copy: no row offers it
   });
 });

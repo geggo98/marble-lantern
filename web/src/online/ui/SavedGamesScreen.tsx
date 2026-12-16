@@ -43,6 +43,9 @@ export interface SavedGamesScreenProps {
   timeZone?: string;
 }
 
+/** The link of a game: the address of this page without its fragment, and the game address (moves and variant only) as the fragment. */
+const linkOf = (address: string): string => `${window.location.origin}${window.location.pathname}${window.location.search}${address}`;
+
 const RESULT_KEY: Record<Exclude<RowResult, 'limit' | 'no_moves'>, OnlineKey> = {
   won_you: 'online.saved.row.won_you',
   won_contact: 'online.saved.row.won_contact',
@@ -163,7 +166,7 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
     await done;
   };
   const onCopy = async (r: OnlineGameRecord): Promise<void> => {
-    const result = await (props.copy ?? copyInvite)(gameAddress(r));
+    const result = await (props.copy ?? copyInvite)(linkOf(gameAddress(r)));
     clearTimeout(timers.current.get(r.id));
     if (result === 'copied') {
       setTips((x) => ({ ...x, [r.id]: 'copied' }));
@@ -294,7 +297,7 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
                       <p className="ml-ol-copy__tip ml-ol-game__tip">
                         {tip === 'copied' && <Ico name="check" />}
                         {tip === 'copied' ? t('online.saved.copied') : tip === 'copy_failed' ? t('online.common.copy_failed') : ''}
-                        {copyGone && <span className="ml-ol-code__link" data-copy-link="">{gameAddress(r)}</span>}
+                        {copyGone && <span className="ml-ol-code__link" data-copy-link="">{linkOf(gameAddress(r))}</span>}
                       </p>
                     </li>
                   );

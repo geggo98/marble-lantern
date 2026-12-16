@@ -11,6 +11,7 @@ import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { setChipKind } from '../../online-shell/chip-state';
+import { announceNotice } from '../../online-shell/incoming-store';
 import { requestContact, takeContactRequest } from '../../online-shell/contact-request';
 import { activation, leaveOnline } from '../gate.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
@@ -856,6 +857,17 @@ describe('"Challenge a contact" from the dialog "Continue this game?": the lobby
   });
 });
 
+// Review finding of the browser test of slice 5 (criterion 67, one polite region per page): the online screens hold the page's one region, so the sentence of the notice of an incoming challenge goes through it.
+describe('the one announcer of the online screens (criterion 67)', () => {
+  it('the page has one element with role="status", and it says the sentence of a notice that arrives', async () => {
+    await lobby(false);
+    expect(m.host.querySelectorAll('[role="status"]')).toHaveLength(1);
+    await act(async () => announceNotice('Grandma challenges you.'));
+    expect(text(m.host.querySelector('[role="status"]'))).toBe('Grandma challenges you.');
+    await act(async () => announceNotice(''));
+  });
+});
+
 describe('a game that stopped when the page closed or reloaded (states 8.19 and 8.20; criterion 52)', () => {
   const stopped = { contactId: 'a', gameId: 'game-77', updatedAt: Date.now() - 3600_000 };
   it('shows in the lobby after "Go online" with "Resume" and "End game"; before the click nothing of it shows', async () => {
@@ -900,6 +912,22 @@ describe('a game that stopped when the page closed or reloaded (states 8.19 and 
     await click(button('End game', dialog()!));
     await until(() => net.gamesApi.leave.mock.calls.length === 1, 'the call');
     expect(net.gamesApi.leave).toHaveBeenCalledWith('game-77');
+  });
+  it('a game that is ended from the card is a finished game at once: the row "Finished games" in the lobby counts it', async () => {
+    setGameHost({} as never);
+    Object.assign(net.gameView, { suspended: [stopped] });
+    net.gamesApi.leave = vi.fn(async () => {
+      net.games = [{ contactIds: ['a'], status: 'over' }]; // what the runner wrote
+      await emitGames({ suspended: [] });
+    });
+    await lobby();
+    await until(() => m.host.querySelector('.ml-ol-suspended') !== null, 'the card');
+    expect(m.host.querySelector('a[href="#/online/games"]')).toBeNull();
+    await click(button('End game', m.host.querySelector('.ml-ol-suspended')!));
+    await click(button('End game', dialog()!));
+    await until(() => m.host.querySelector('a[href="#/online/games"]') !== null, 'the row');
+    expect(text(m.host.querySelector('a[href="#/online/games"]'))).toContain('1 game on this device');
+    expect(m.host.querySelector('.ml-ol-suspended')).toBeNull();
   });
   it('a tab without the games of the app, or without a stopped game, shows no card', async () => {
     await lobby();

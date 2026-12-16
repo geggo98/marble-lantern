@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onContactRequest, takeContactRequest } from '../../online-shell/contact-request';
-import { onLobbyRequest, setLobbyShowing } from '../../online-shell/incoming-store';
+import { onLobbyRequest, setLobbyShowing, useNoticeAnnouncement } from '../../online-shell/incoming-store';
 import { hrefOf } from '../../online-shell/routes';
 import type { OnlineRoute } from '../../online-shell/routes';
 import { activation, onActivation } from '../gate.ts';
@@ -105,6 +105,11 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const [stopped, setStopped] = useState<{ contactId: string; gameId: string }[]>([]);
   const [endAsk, setEndAsk] = useState<{ gameId: string; name: string } | null>(null);
   const bannerId = useId();
+  /** The sentence of the notice of an incoming challenge: the page's one polite region says it too, because the shell holds none beside it (criterion 67). */
+  const noticeSentence = useNoticeAnnouncement();
+  useEffect(() => {
+    if (noticeSentence !== '') setAnnounce(noticeSentence);
+  }, [noticeSentence]);
   const [view, setView] = useState<FlowView>(null);
   const [skipped, setSkipped] = useState(0);
   const [pairings, setPairings] = useState<PairingView[]>([]);
@@ -260,6 +265,10 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     setPairings(sess.pairing.list());
     return sess.pairing.subscribe(setPairings);
   }, [sess]);
+  // a game that was stopped and is ended now is a finished game: the row "Finished games" counts it
+  useEffect(() => {
+    void countFinished();
+  }, [stopped.length, countFinished]);
   useEffect(() => {
     const games = sess?.games;
     if (!games) {

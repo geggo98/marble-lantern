@@ -7,7 +7,7 @@ import type { OnlineParts } from '../ui/StartDialog';
 import { loadLocal } from './load-local';
 import type { LocalEntry } from './load-local';
 
-export function useContinueParts(enabled: boolean, ctx: { moves: readonly number[]; variant: Variant; address: string }): ((ply: number) => OnlineParts) | undefined {
+export function useContinueParts(enabled: boolean, ctx: { moves: readonly number[]; variant: Variant; address: string; fromPageLoad: boolean }): ((ply: number) => OnlineParts) | undefined {
   const [entry, setEntry] = useState<LocalEntry | null>(null);
   useEffect(() => {
     if (!enabled) return undefined;
@@ -23,7 +23,7 @@ export function useContinueParts(enabled: boolean, ctx: { moves: readonly number
   if (!enabled || !entry) return undefined;
   return (ply) => ({
     source: <entry.ContinueSource address={ctx.address} ply={ply} />,
-    notice: <entry.ContinueNotice />,
+    notice: <entry.ContinueNotice fromPageLoad={ctx.fromPageLoad} />,
     challenge: <entry.ContinueChallenge moves={ctx.moves} variant={ctx.variant} ply={ply} />,
   });
 }

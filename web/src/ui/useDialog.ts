@@ -89,7 +89,7 @@ export function useDialog<T extends HTMLElement>({ onEscape, focusKey, isolate =
     }
     if (event.key !== 'Tab') return;
     const items = Array.from(ref.current?.querySelectorAll<HTMLElement>(TABBABLE) ?? []).filter(
-      (el) => el.tabIndex >= 0 && !hiddenInClosedDetails(el) && !skippedRadio(el),
+      (el) => el.tabIndex >= 0 && !hiddenInClosedDetails(el) && !skippedRadio(el) && !el.closest('[inert]'),
     );
     const firstEl = items[0];
     const lastEl = items[items.length - 1];

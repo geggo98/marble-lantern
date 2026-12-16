@@ -7,7 +7,7 @@
  * Rationale: the dialog is eager and knows nothing of the online mode; the local tier renders these parts into its slots. Each part probes the stored consent itself (a read of an existing database that sends nothing), and
  * renders nothing until the probe says that the mode is on with the current consent. The line after a reload shows only for a page that was reloaded (the gallery draws it for 11.10 and not for 11.5), and its button is the
  * activation click of owner decision D8: it calls `goOnline()` in its click handler and opens the lobby, which lists the game as suspended.
- * Limits: the dialog cannot know who played, so the line stands for any reloaded address; "reloaded" is the navigation type of the page (`reload`, or `back_forward` for a tab that the browser restored).
+ * Limits: the dialog cannot know who played, so the line stands for any address that a reload brought back (the dialog of the page load, `fromPageLoad`); "reloaded" is the navigation type of the page (`reload`, or `back_forward` for a tab that the browser restored).
  */
 import { useEffect, useState } from 'react';
 import type { Variant } from '../../game/variant';
@@ -59,11 +59,12 @@ const reloadedByDefault = (): boolean => {
 };
 
 /** "Was this an online game? Go online to resume it." with the button "Go online": a reloaded page, the online mode on, this tab not online. */
-export function ContinueNotice({ reloaded }: { reloaded?: boolean }): React.JSX.Element | null {
+export function ContinueNotice({ reloaded, fromPageLoad = true }: { reloaded?: boolean; fromPageLoad?: boolean }): React.JSX.Element | null {
   const { t } = useOnlineT();
   const on = useModeOn();
   const wasReloaded = reloaded ?? reloadedByDefault();
-  if (!on || !wasReloaded || activation().kind === 'online') return null;
+  // the reload is of the page load: a dialog that a later navigation opened ('Open' of the list, Back, a pasted link) is not what the reload brought back
+  if (!on || !wasReloaded || !fromPageLoad || activation().kind === 'online') return null;
   return (
     <div className="ml-ol-msg" role="note">
       <Ico name="info" />

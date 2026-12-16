@@ -117,6 +117,17 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     expect(loaded.routes.length).toBeGreaterThan(0);
     expect(q('.ml-play')).toBeNull();
   });
+  // Review finding of the browser test of slice 5 (criterion 67: "Each page has exactly one element with role="status""): the online screens have their own announcer, so the region of the shell must not stand beside it.
+  // Oracle: criterion 67. Contribution: kills a shell that keeps its region on the online screens (two regions on every page of the Online tab).
+  it('the online screens have one polite region, theirs: the shell holds none beside it, and the play screen keeps the region of the shell', async () => {
+    await open('#/online');
+    await vi.waitFor(() => expect(q('[data-testid="online-screens"]')).not.toBeNull());
+    expect(host.querySelectorAll('[role="status"]')).toHaveLength(0); // the double of the screens draws no announcer; the real one draws one
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open('#/play');
+    expect(host.querySelectorAll('[role="status"]').length).toBeGreaterThan(0);
+  });
   // Slice 3 held the host back (review finding 1) because "Accept" would have replaced the offline game while no screen showed the online game. Slice 4 has that screen (the slots of `PlayScreen`),
   // so the app lends its host again. Oracle: UI spec, "Loading the tiers", item 2 ("the game screen of slice 3 or 4 lends the host"), "Build order" ("each entry point appears only with the slice that fills it").
   // Contribution: kills a build that keeps `GAME_SCREEN_BUILT` off, and one that lends the host on the play screen alone (the games instance is created only after the local tier has the host).

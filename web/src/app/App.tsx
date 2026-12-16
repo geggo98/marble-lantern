@@ -181,6 +181,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const started = useRef(false);
   const booted = useRef(false);
   const plan = useRef<Plan | null>(null);
+  /** The dialog of a game link that the page load opened is still the one on screen (no navigation, no command has opened another since). */
+  const bootDialog = useRef(flow.kind === 'link');
 
   const setFlow = (next: Flow): void => {
     flowRef.current = next;
@@ -277,6 +279,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   };
 
   const onNav = (event: NavEvent): void => {
+    bootDialog.current = false; // a navigation opens every later dialog: the line after a reload belongs to the dialog of the page load only
     const parsed = parseHash(event.hash);
     if (parsed.kind === 'screen') {
       const target = screenFromHash(event.hash);
@@ -566,6 +569,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         moves: linkFlow?.moves ?? [],
         variant: linkFlow ? variantOfLink(linkFlow) : DEFAULT_VARIANT,
         address: (flow.kind === 'link' ? flow.address : undefined) ?? nav.hash,
+        fromPageLoad: bootDialog.current,
       })
     : undefined;
   let dialogModel: StartDialogModel | null = null;
@@ -638,9 +642,13 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   useEffect(() => {
     if (!__ML_SIGNAL__) return undefined;
     setPlayCommands({
-      continueHere: () => setFlow({ kind: 'link', link: { moves: game.state.history, variant: game.state.variant } }),
+      continueHere: () => {
+        bootDialog.current = false;
+        setFlow({ kind: 'link', link: { moves: game.state.history, variant: game.state.variant } });
+      },
       // the two buttons of the desync card: "Continue this game?" on the address that the game cut to the common position, or to this side's own
       continueAt: (address: string) => {
+        bootDialog.current = false;
         const parsed = parseHash(address);
         if (parsed.kind === 'game') setFlow({ kind: 'link', link: parsed.link, address });
       },
@@ -659,7 +667,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       <div className="ml-app" data-screen={screen} {...(showDialog ? { inert: true } : {})}>
         <Sprite />
         <Header screen={screen} online={online} shell={shell} />
-        {__ML_SIGNAL__ && <IncomingNoticeHost announcer={!(screen === 'play' && onlineOwns)} />}
+        {__ML_SIGNAL__ && <IncomingNoticeHost announcer={screen !== 'online' && !(screen === 'play' && onlineOwns)} />}
         {__ML_SIGNAL__ && screen === 'online' && onlineRoute && <OnlineScreenHost route={onlineRoute} gameHost={gameHost} />}
         {screen === 'play' && <PlayScreen model={model} {...(slots ? { slots, noticeSentence } : {})} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}

@@ -1,5 +1,5 @@
 /* The start dialog reuses the overlay and sheet of the engine sheet; only the stacked buttons are new. */
-.ml-start { display: grid; gap: var(--ml-space-3); align-content: start; }
+.ml-start { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ml-space-3); align-content: start; } /* one column that may shrink: the position of the step control must not widen the dialog at 200 % text */
 .ml-start__actions { display: grid; gap: var(--ml-space-2); }
 .ml-start__actions .ml-btn { width: 100%; justify-content: center; }
 .ml-copylink { display: grid; gap: var(--ml-space-2); }
@@ -41,7 +41,7 @@
 
 /* The language switch at the end of a dialog (LanguageToggle.tsx): always 44 px targets, also on a wide screen. */
 .ml-seg--touch .ml-seg__opt { min-width: var(--ml-size-control); min-height: var(--ml-size-control); }
-.ml-langrow { display: flex; align-items: center; justify-content: space-between; gap: var(--ml-space-3); color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-langrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ml-space-3); color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
 
 /* The rules panel (docs/web-ui.md, "Rules panel"): a native <details>, collapsed whenever the dialog opens. */
 .ml-start__group > legend { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--ml-space-2); }

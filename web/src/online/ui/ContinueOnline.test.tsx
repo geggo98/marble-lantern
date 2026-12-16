@@ -155,6 +155,15 @@ describe('the line after a reload (11.10)', () => {
     await settle();
     expect(m.host.textContent).toBe('');
   });
+  it('does not show for a dialog that a later navigation opened ("Open" of the list, Back, a pasted link) in a page that was once reloaded: the reload is of the page load, not of that address', async () => {
+    await optIn('en');
+    await m.render(<ContinueNotice reloaded fromPageLoad={false} />);
+    await settle();
+    expect(m.host.textContent).toBe('');
+    await m.render(<ContinueNotice reloaded fromPageLoad />);
+    await settle();
+    expect(byText(m.host, 'button', 'Go online')).not.toBeNull();
+  });
   it('does not show while the mode is off, paused or without a database (11.6)', async () => {
     await m.render(<ContinueNotice reloaded />);
     await settle();

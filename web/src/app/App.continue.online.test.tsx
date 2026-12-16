@@ -19,14 +19,14 @@ import { wonGame2 } from '../engines/testing/won-game';
 import { playCommands } from '../online-shell/play-slots';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
-const entry = vi.hoisted(() => ({ loads: 0, seen: [] as { part: string; ply?: number; address?: string; moves?: number; players?: number }[] }));
+const entry = vi.hoisted(() => ({ loads: 0, seen: [] as { part: string; ply?: number; address?: string; moves?: number; players?: number; fromPageLoad?: boolean }[] }));
 vi.mock('../online/ui/local-entry', () => {
   entry.loads++;
   return {
     OnlineScreens: () => null,
     setGameHost: () => undefined,
     ContinueSource: (p: { address: string; ply: number }) => (entry.seen.push({ part: 'source', ply: p.ply, address: p.address }), <p data-testid="part-source">source {p.ply}</p>),
-    ContinueNotice: () => <p data-testid="part-notice">notice</p>,
+    ContinueNotice: (p: { fromPageLoad?: boolean }) => (entry.seen.push({ part: 'notice', fromPageLoad: p.fromPageLoad }), <p data-testid="part-notice">notice</p>),
     ContinueChallenge: (p: { moves: readonly number[]; variant: { players: number }; ply: number }) => (entry.seen.push({ part: 'challenge', ply: p.ply, moves: p.moves.length, players: p.variant.players }), <button type="button" data-testid="part-challenge">challenge {p.ply}</button>),
   };
 });
@@ -87,6 +87,14 @@ describe('a signal-URL build', () => {
     await act(async () => void q<HTMLElement>('[data-choice="step-back"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     expect(q('[data-testid="part-challenge"]')?.textContent).toBe('challenge 3');
     expect(q('[data-testid="part-source"]')?.textContent).toBe('source 3');
+  });
+  it('tells the line after a reload whether the dialog is the one of the page load: yes at the start, no for a dialog that a later navigation opens (a pasted link, Back)', async () => {
+    const nav = await open(hash);
+    await vi.waitFor(() => expect(entry.seen.find((s) => s.part === 'notice')).toMatchObject({ fromPageLoad: true }));
+    entry.seen = [];
+    await act(async () => nav.userNavigates(formatOnlineFragment({ moves: MOVES.slice(0, 2), variant: { jump: 'adjacent', players: 2 } })));
+    await vi.waitFor(() => expect(entry.seen.find((s) => s.part === 'notice')).toBeDefined());
+    expect(entry.seen.filter((s) => s.part === 'notice').every((s) => s.fromPageLoad === false)).toBe(true);
   });
   it('the parts stand in the dialog: the source before the position, the challenge after "Two players on this device"', async () => {
     await open(hash);
