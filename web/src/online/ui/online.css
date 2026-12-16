@@ -380,3 +380,64 @@
 
 /* "Show me how" inside a line of text (state 4.9): a button that looks like the link of running text; links inside running text are exempt from the 44 px target (UI spec, "Accessibility", rule 6) */
 .ml-ol-linkbutton { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+
+/* ===================================================================================== */
+/* Slice 3 (2026-12-16): the challenge screens. Blocks of the signed-off gallery (web/design/online/online.css, section 3), copied as the header asks, and four product additions at the end. */
+/* ===================================================================================== */
+
+/* R5: new or continued, the first line of every challenge. New: an outlined label with a plus. Continued: a solid label with a fork and the ply. Shape, fill and words differ, so the two never
+   depend on colour, and the label reads first in the dialog's reading order. */
+.ml-ol-kind {
+  justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.45rem;
+  min-block-size: 2rem; padding: 0.25rem 0.75rem 0.25rem 0.55rem; border-radius: var(--ml-radius-sm);
+  border: 2px solid var(--ml-color-ink); font: var(--ml-weight-bold) var(--ml-text-sm)/1.2 var(--ml-font-ui);
+}
+.ml-ol-kind .ml-icon { width: 1.15rem; height: 1.15rem; stroke-width: 2.1; }
+.ml-ol-kind--new { background: var(--ml-color-surface); color: var(--ml-color-ink); }
+.ml-ol-kind--continued { background: var(--ml-color-ink); color: var(--ml-color-bg); }
+.ml-ol-kind__ply { padding-inline-start: 0.45rem; border-inline-start: 1px solid currentColor; font: var(--ml-weight-medium) var(--ml-text-sm)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) { .ml-ol-kind { border-color: CanvasText; } .ml-ol-kind--continued { forced-color-adjust: none; background: CanvasText; color: Canvas; } }
+
+/* a small board of a start position, with its ply in the corner */
+.ml-ol-preview { position: relative; justify-self: center; inline-size: min(100%, 15rem); margin: 0; padding: var(--ml-space-2); border-radius: var(--ml-radius-lg); background: var(--ml-color-surface-sunken); }
+.ml-ol-preview .ml-board__svg { max-block-size: 13rem; }
+.ml-ol-preview .ml-board__svg.is-inert { opacity: 1; } /* a preview takes no move, but it is not a disabled board */
+.ml-ol-preview__ply {
+  position: absolute; inset-block-start: var(--ml-space-2); inset-inline-start: var(--ml-space-2);
+  padding: 0.15rem 0.45rem; border-radius: var(--ml-radius-sm); background: var(--ml-color-surface); border: var(--ml-border) solid var(--ml-color-line-strong);
+  font: var(--ml-weight-medium) var(--ml-text-xs)/1.2 var(--ml-font-data); font-variant-numeric: tabular-nums;
+}
+
+/* the side of a continued game and the choices of a new one: native radios in a fieldset */
+.ml-ol-fieldset { display: grid; gap: var(--ml-space-2); margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.ml-ol-fieldset > legend { padding: 0; margin-block-end: var(--ml-space-2); }
+.ml-ol-radio {
+  display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--ml-space-2); align-items: center;
+  min-block-size: var(--ml-size-control); padding: var(--ml-space-2) var(--ml-space-3);
+  border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); cursor: pointer; font-size: var(--ml-text-sm);
+}
+.ml-ol-radio b { font-weight: var(--ml-weight-bold); }
+.ml-ol-radio:has(:checked) { border: 2px solid var(--ml-color-ink); padding: calc(var(--ml-space-2) - 1px) calc(var(--ml-space-3) - 1px); }
+.ml-ol-radio input { inline-size: 1.25rem; block-size: 1.25rem; margin: 0; accent-color: var(--ml-color-ink); }
+
+/* a non-modal notice over the top edge (an incoming challenge during another screen). It is a popover in the top layer: it takes no room in the page and moves nothing */
+.ml-ol-toasts { position: relative; block-size: 0; z-index: 3; }
+.ml-ol-toasts__region { position: absolute; inset-block-start: var(--ml-space-2); inset-inline: var(--ml-gutter); display: grid; justify-items: end; }
+.ml-ol-toast {
+  display: grid; gap: var(--ml-space-2); inline-size: 100%; max-inline-size: 26rem; padding: var(--ml-space-3);
+  border-radius: var(--ml-radius-md); background: var(--ml-color-surface); color: var(--ml-color-ink);
+  border: var(--ml-border) solid var(--ml-color-line-strong); border-left: 4px solid var(--ml-color-ink); box-shadow: var(--ml-shadow-sheet);
+}
+.ml-ol-toast__title { display: flex; align-items: center; gap: var(--ml-space-2); font-weight: var(--ml-weight-bold); }
+@media (forced-colors: active) { .ml-ol-toast { border-color: CanvasText; } }
+
+/* product additions of slice 3 */
+/* the popover of the notice sits in the top layer at the top edge of the viewport, on the inline-end side (the browser's default would centre it) */
+.ml-ol-toast[popover] { position: fixed; inset: var(--ml-space-2) var(--ml-gutter) auto auto; margin: 0; inline-size: min(26rem, calc(100vw - 2 * var(--ml-gutter))); color: var(--ml-color-ink); overflow: visible; }
+/* the foot of the challenge dialog: the two buttons, then the line of the result or the pending line below them */
+.ml-ol-foot { display: grid; gap: var(--ml-space-2); }
+.ml-ol-pick { display: grid; gap: var(--ml-space-3); }
+/* "Change" in the line of the stored IP choice: a button that looks like the link of the gallery, at the size of a control */
+.ml-ol-linkbtn { display: inline-flex; align-items: center; min-block-size: var(--ml-size-control); padding: 0; background: none; border: 0; font: inherit; font-weight: var(--ml-weight-medium); color: inherit; text-decoration: underline; cursor: pointer; }
+/* the label of "Change the game" is a button that looks like the back link */
+button.ml-ol-back { background: none; border: 0; padding: 0; font: inherit; font-size: var(--ml-text-sm); cursor: pointer; }
