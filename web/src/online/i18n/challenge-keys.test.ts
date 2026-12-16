@@ -164,10 +164,13 @@ describe('the texts that only the design gallery holds (web/design/online/_tools
     ['online.challenge.incoming_title', '{name} challenges you', '{name} fordert dich heraus'],
     ['online.challenge.preview_label', 'Start position at ply {k}', 'Startstellung bei Halbzug {k}'],
     ['online.challenge.preview_ply', 'Ply {k}', 'Halbzug {k}'],
-    ['online.challenge.ran_out', 'The challenge from {name} has run out. Challenge {name} yourself, or ask for a new challenge.', 'Die Herausforderung von {name} ist abgelaufen. Fordere {name} selbst heraus oder bitte um eine neue Herausforderung.'],
+    // state 7.19 also shows when the sender withdrew (the view does not tell the two apart), so the first sentence says "has ended", not the gallery's "has run out" (writer's review of slice 3)
+    ['online.challenge.ran_out', 'The challenge from {name} has ended. Challenge {name} yourself, or ask for a new challenge.', 'Die Herausforderung von {name} ist beendet. Fordere {name} selbst heraus oder bitte um eine neue Herausforderung.'],
     ['online.challenge.close', 'Close', 'Schließen'],
     ['online.challenge.show', 'Show', 'Ansehen'],
     ['online.challenge.notice.new', '{name} challenges you to a new game.', '{name} fordert dich zu einem neuen Spiel heraus.'],
+    // the gallery's note on 7.10: "for a continued game it says "to continue a game from ply 9""; the words are those of the game spec's row "incoming challenge, continued game"
+    ['online.challenge.notice.continued', '{name} challenges you to continue a game from ply {k}.', '{name} fordert dich heraus, ein Spiel ab Halbzug {k} fortzusetzen.'],
     ['online.challenge.notice.region', 'Notifications', 'Benachrichtigungen'],
     ['online.challenge.offline', '{name} is not online any more.', '{name} ist nicht mehr online.'],
     ['online.starting.title', 'Game with {name}', 'Spiel mit {name}'],
@@ -181,6 +184,8 @@ describe('the texts that only the design gallery holds (web/design/online/_tools
     ['online.game.confirm_cancel_suspended.title', 'End the game with {name}?', 'Spiel mit {name} beenden?'],
     ['online.game.confirm_cancel_suspended.text', 'You have a game with {name} that stopped when this page closed or reloaded. A new game ends it.', 'Du hast ein Spiel mit {name}, das unterbrochen wurde, als diese Seite geschlossen oder neu geladen wurde. Ein neues Spiel beendet es.'],
     ['online.game.confirm_cancel_suspended.confirm_challenge', 'End it and challenge {name}', 'Beenden und {name} herausfordern'],
+    // not in the gallery, which draws only the challenge case: the writer's text repeats the "Accept" just tapped (R2) and stays short, because the two buttons share a row at 320 px
+    ['online.game.confirm_cancel_suspended.confirm_accept', 'End it and accept', 'Beenden und annehmen'],
     ['online.help.incoming_line', 'Move help is allowed. Everyone sees which help each player uses.', 'Zughilfen sind erlaubt. Alle sehen, welche Hilfe jeder nutzt.'],
   ];
   it.each(table)('%s', (key, e, g) => {

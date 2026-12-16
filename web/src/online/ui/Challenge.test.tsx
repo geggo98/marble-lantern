@@ -408,6 +408,7 @@ describe('a stopped game ends before a new one (state 7.24)', () => {
     expect(byText(dialog(), 'button', 'End it and challenge Grandma')).toBeNull();
     const others = [...dialog().querySelectorAll('button')].filter((b) => text(b) !== 'Cancel');
     expect(others).toHaveLength(1);
+    expect(text(others[0]!)).toBe('End it and accept');
     await click(others[0]!);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });

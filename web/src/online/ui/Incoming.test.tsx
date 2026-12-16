@@ -174,7 +174,7 @@ describe('a challenge that ran out while the dialog was open (state 7.19)', () =
     const onClose = vi.fn();
     await m.render(<RanOutDialog name="Grandma" strip={STRIP} onChallenge={onChallenge} onClose={onClose} />);
     expect(title()).toBe('Grandma challenges you');
-    expect(text(dialog().querySelector('.ml-ol-msg'))).toBe('The challenge from Grandma has run out. Challenge Grandma yourself, or ask for a new challenge.');
+    expect(text(dialog().querySelector('.ml-ol-msg'))).toBe('The challenge from Grandma has ended. Challenge Grandma yourself, or ask for a new challenge.');
     expect(button('Challenge Grandma').className).toContain('ml-btn--primary');
     await click(button('Challenge Grandma'));
     await click(button('Close'));
@@ -183,7 +183,7 @@ describe('a challenge that ran out while the dialog was open (state 7.19)', () =
   it('German', async () => {
     i18n.setLanguage('de');
     await m.render(<RanOutDialog name="Grandma" strip={STRIP} onChallenge={noop} onClose={noop} />);
-    expect(text(dialog().querySelector('.ml-ol-msg'))).toBe('Die Herausforderung von Grandma ist abgelaufen. Fordere Grandma selbst heraus oder bitte um eine neue Herausforderung.');
+    expect(text(dialog().querySelector('.ml-ol-msg'))).toBe('Die Herausforderung von Grandma ist beendet. Fordere Grandma selbst heraus oder bitte um eine neue Herausforderung.');
     expect(button('Schließen')).not.toBeNull();
   });
 });
@@ -215,9 +215,10 @@ describe('the notice of an incoming challenge during another screen (state 7.10;
     await click(buttons[1]!);
     expect([onShow.mock.calls.length, onDecline.mock.calls.length]).toEqual([1, 1]);
   });
-  it('a continued challenge says so instead (its first sentence waits for a writer, the rest is the same)', async () => {
+  it('a continued challenge says so instead, with its ply (gallery note on 7.10), and the rest is the same', async () => {
     await notice({ kind: 'continued', ply: 9 });
     expect(text(m.host)).not.toContain('challenges you to a new game.');
+    expect(text(m.host)).toContain('Grandma challenges you to continue a game from ply 9.');
     expect(text(m.host)).toContain('Your game against the engine stays as it is.');
   });
   it('the announcer gets the start once', async () => {

@@ -297,7 +297,7 @@ describe('an incoming challenge (states 7.9, 7.19, 7.27, 7.28; criterion 30)', (
     await host();
     await fake.set({ incoming: [incomingEntry()] });
     await fake.set({ incoming: [] });
-    expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('The challenge from Grandma has run out. Challenge Grandma yourself, or ask for a new challenge.');
+    expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('The challenge from Grandma has ended. Challenge Grandma yourself, or ask for a new challenge.');
     await click(button('Close'));
     expect(dialog()).toBeNull();
   });
