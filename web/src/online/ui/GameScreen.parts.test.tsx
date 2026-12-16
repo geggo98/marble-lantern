@@ -246,6 +246,27 @@ describe('OnlineResultCard (states 8.10 to 8.12, 8.21 to 8.23, 12.7; criterion 4
     await render(over(reason));
     expect(headline()).toBe(words);
   });
+  it('draws the marble of the winner: the local player\'s (a) or the co-player\'s (b); none for an end without a winner (gallery 8.10, 8.21)', async () => {
+    const marble = (): string | null => m.host.querySelector('.ml-result__headline use')?.getAttribute('href') ?? null;
+    await render(over('opponent-resigned'));
+    expect(marble()).toBe('#ml-piece-a');
+    await render(over('resigned'));
+    expect(marble()).toBe('#ml-piece-b');
+    await render(over('left'));
+    expect(marble()).toBeNull();
+    await render(over('board'), { board: { winner: 'local' } as never });
+    expect(marble()).toBe('#ml-piece-a');
+    await render(over('board'), { board: { winner: 'contact' } as never });
+    expect(marble()).toBe('#ml-piece-b');
+    await render(over('board'), { board: { winner: null, why: 'limit' } as never });
+    expect(marble()).toBeNull();
+  });
+  it('a game that ended without a winner on the board says why: the move limit or no legal move', async () => {
+    await render(over('board'), { board: { winner: null, why: 'limit' } as never });
+    expect(headline()).toBe('Move limit reached, no winner');
+    await render(over('board'), { board: { winner: null, why: 'no-moves' } as never });
+    expect(headline()).toBe('No legal move');
+  });
   it('says in meta how long it lasted, or that it ended without a result (gallery 8.10, 8.11)', async () => {
     await render(over('resigned', { levels: new Array(13).fill(0) }));
     expect(text(m.host.querySelector('.ml-result__meta'))).toBe('The game ended after 13 plies.');
