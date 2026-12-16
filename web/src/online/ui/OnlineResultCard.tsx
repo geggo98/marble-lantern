@@ -5,11 +5,13 @@
  * `end_actions()`); the game spec, "Draft texts for P6" (one text per reason; "a finished game that could not be stored"); the help spec, "What each side shows" (AI help in [m] of [n] moves, per person).
  * Rationale: the card says the result in words, then what the help was (so a result never hides how it was reached), then what the player can do: a new challenge, continue from this position, copy the link, go back.
  * "Copy link" shows what it did in words: copied, not possible here (the link stands as selectable text and the button goes for this page load), or failed (the button stays).
- * Limits: the card is no live region (the page has one announcer, which the bridge feeds once per end). A desync shows the text only; the two buttons that restart from the common position belong to slice 5.
+ * Limits: the card is no live region (the page has one announcer, which the bridge feeds once per end). After a desync it also shows the cause, when it is known, and the two buttons that open "Continue this game?" at the common
+ * position (the default, with the focus) or at the side's own position (UI slice 5, state 8.12, criterion 50; the help spec, "Restarting a desynced game"); "Continue from here" gives way to them, because "Continue from my position" does its job.
  */
 import { useEffect, useRef } from 'react';
 import { useT } from '../../ui/texts';
 import { useOnlineT } from '../i18n/index';
+import type { OnlineKey } from '../i18n/index';
 import type { GameView } from '../game/types.ts';
 import { helpSummary } from './help-summary';
 import { overWords } from './over-text';
@@ -17,6 +19,17 @@ import type { BoardEnd } from './over-text';
 import { Ico, Piece } from './icons';
 
 export type { BoardEnd } from './over-text';
+
+/** The text of each cause of a desync (the help spec, "Retries and restart"); an END `desync` carries none. */
+const CAUSE_KEY: Record<NonNullable<Extract<GameView, { phase: 'over' }>['cause']>, OnlineKey> = {
+  mismatch: 'online.restart.cause.mismatch',
+  'illegal-move': 'online.restart.cause.rules',
+  rules: 'online.restart.cause.rules',
+  conflict: 'online.restart.cause.conflict',
+  'wrong-ply': 'online.restart.cause.protocol',
+  'not-your-turn': 'online.restart.cause.protocol',
+  protocol: 'online.restart.cause.protocol',
+};
 
 export interface OnlineResultCardProps {
   game: Extract<GameView, { phase: 'over' }>;
@@ -29,6 +42,8 @@ export interface OnlineResultCardProps {
   focusHeading?: boolean;
   /** The address of the game: shown as selectable text when the browser cannot copy. */
   link: string;
+  /** After a desync: the two restart buttons (state 8.12). `commonPly` is k, the common position; `ownPly` is m, the length of this side's history; with k = m only the first button shows. */
+  restart?: { commonPly: number; ownPly: number; onCommon: () => void; onMine: () => void };
   onNewChallenge: () => void;
   onContinue: () => void;
   onCopy: () => void;
@@ -40,8 +55,12 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   const eager = useT().t;
   const { game, name } = props;
   const heading = useRef<HTMLHeadingElement | null>(null);
+  const common = useRef<HTMLButtonElement | null>(null);
+  const restart = game.reason === 'desync' ? props.restart : undefined;
   useEffect(() => {
-    if (props.focusHeading) heading.current?.focus({ preventScroll: true });
+    // after a desync the first restart button has the focus (the default of owner decision R14); otherwise the headline takes it when the player ended the game by hand
+    if (restart) common.current?.focus({ preventScroll: true });
+    else if (props.focusHeading) heading.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card appears
   }, []);
   const words = overWords(game, name, props.board, { t, tn: (base, n) => tn(base, n), eager });
@@ -89,10 +108,12 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
         <Ico name="play" />
         <span>{t('online.game.new_challenge')}</span>
       </button>
-      <button type="button" className="ml-btn" onClick={props.onContinue}>
-        <Ico name="branch" />
-        <span>{t('online.game.continue_here')}</span>
-      </button>
+      {!restart && (
+        <button type="button" className="ml-btn" onClick={props.onContinue}>
+          <Ico name="branch" />
+          <span>{t('online.game.continue_here')}</span>
+        </button>
+      )}
       {props.copy !== 'unsupported' && (
         <button type="button" className="ml-btn" onClick={props.onCopy}>
           <Ico name="link" />
@@ -105,6 +126,8 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
     </div>
   );
   if (ended) {
+    const cause = game.reason === 'desync' ? game.cause : null;
+    const causeKey = cause === null ? null : CAUSE_KEY[cause];
     const why = game.reason === 'desync' ? t('online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
     return (
       <section className="ml-alert">
@@ -112,6 +135,25 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
         <div className="ml-alert__body">
           <h2 ref={heading} tabIndex={-1} className="ml-alert__title">{t('online.game.over.ended_title')}</h2>
           <p>{why}</p>
+          {causeKey && (
+            <p data-cause="">{t(causeKey, { k: game.commonPly ?? restart?.commonPly ?? 0 })}</p>
+          )}
+          {restart && (
+            <div className="ml-ol-restart" data-restart="">
+              <p>{t('online.restart.line')}</p>
+              <div className="ml-ol-pair">
+                <button type="button" ref={common} className="ml-btn ml-btn--primary" data-autofocus="" onClick={restart.onCommon}>
+                  <Ico name="branch" />
+                  <span>{t('online.restart.common', { k: restart.commonPly })}</span>
+                </button>
+                {restart.commonPly !== restart.ownPly && (
+                  <button type="button" className="ml-btn" onClick={restart.onMine}>
+                    <span>{t('online.restart.mine', { m: restart.ownPly })}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {help}
           {notSaved}
           {copyLine}

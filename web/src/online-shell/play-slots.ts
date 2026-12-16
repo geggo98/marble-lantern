@@ -79,6 +79,8 @@ export function usePlaySlots(): PlaySlots {
 export interface PlayCommands {
   /** Opens "Continue this game?" for the position on the board (the over card's "Continue from here"). */
   continueHere?: () => void;
+  /** Opens "Continue this game?" for the game address (moves and variant) that the desync card hands over: its two buttons, at the common position and at the side's own (UI spec, state 8.12). */
+  continueAt?: (address: string) => void;
 }
 let commands: PlayCommands = {};
 export const setPlayCommands = (c: PlayCommands): void => void (commands = c);

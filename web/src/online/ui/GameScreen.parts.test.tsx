@@ -358,3 +358,77 @@ describe('ContinueRow ("Continue from here" in a live game, 11.4)', () => {
     expect(h.onCancel).toHaveBeenCalledTimes(1);
   });
 });
+
+// ---- slice 5: the desync card with the cause and the two restart buttons (state 8.12; criterion 50)
+// Oracle: the help spec, "Restarting a desynced game" and "Retries and restart": the over screen shows the cause when known (`mismatch` names different game settings; `illegal-move` and `rules` different rules and an update;
+// `conflict` the common ply c; `wrong-ply`, `not-your-turn` and `protocol` a message that does not fit; an END `desync` carries no code, so no cause), the line "The common position is the last one that all apps confirmed ...",
+// and two buttons: "Continue from the common position (ply [k])", the default with the focus, and "Continue from my position (ply [m])"; when c equals this side's history length, only the first one shows. The texts are
+// those of the help spec's table; the heading and the first sentence are the game spec's.
+describe('OnlineResultCard after a desync (state 8.12; criterion 50)', () => {
+  const baseProps = () => ({ name: 'Grandma', onNewChallenge: vi.fn(), onContinue: vi.fn(), onCopy: vi.fn(), onBack: vi.fn(), copy: null as null | 'copied' | 'unsupported' | 'failed', link: 'https://game.example/#g=v1.', board: null });
+  const desync = (extra: object = {}) => gameView('over', { reason: 'desync', levels: [0, 0, 0, 0, 0] as never, commonPly: 3, cause: null, ...extra } as never);
+  const restart = (extra: object = {}) => ({ commonPly: 3, ownPly: 5, onCommon: vi.fn(), onMine: vi.fn(), ...extra });
+  const draw = async (g: ReturnType<typeof desync>, r: ReturnType<typeof restart> | undefined, extra: object = {}) => {
+    const p = { ...baseProps(), ...extra };
+    await m.render(<OnlineResultCard game={g as never} {...p} {...(r ? { restart: r } : {})} />);
+    return p;
+  };
+  const buttons = (): HTMLButtonElement[] => [...m.host.querySelectorAll<HTMLButtonElement>('[data-restart] button')];
+  it.each([
+    ['mismatch', 'The apps use different game settings.'],
+    ['illegal-move', 'The apps disagree on the rules. One of you may need to update the app.'],
+    ['rules', 'The apps disagree on the rules. One of you may need to update the app.'],
+    ['conflict', 'The move lists differ after ply 3.'],
+    ['wrong-ply', 'An app sent a message that does not fit the game.'],
+    ['not-your-turn', 'An app sent a message that does not fit the game.'],
+    ['protocol', 'An app sent a message that does not fit the game.'],
+  ])('the cause %s reads "%s"', async (cause, line) => {
+    await draw(desync({ cause }), restart());
+    expect(text(m.host.querySelector('[data-cause]'))).toBe(line);
+  });
+  it('shows no cause line when the side learned of the desync from an END (cause null)', async () => {
+    await draw(desync({ cause: null }), restart());
+    expect(m.host.querySelector('[data-cause]')).toBeNull();
+  });
+  it('says what the common position is and that this game stays saved', async () => {
+    await draw(desync(), restart());
+    expect(text(m.host.querySelector('[data-restart]'))).toContain('The common position is the last one that all apps confirmed. You can continue from there in a new game; this game stays saved as it ended.');
+  });
+  it('offers "Continue from the common position (ply 3)" with the focus and "Continue from my position (ply 5)", and each calls its handler', async () => {
+    const r = restart();
+    await draw(desync(), r);
+    expect(buttons().map((b) => text(b))).toEqual(['Continue from the common position (ply 3)', 'Continue from my position (ply 5)']);
+    expect(document.activeElement).toBe(buttons()[0]);
+    await click(buttons()[1]!);
+    expect(r.onMine).toHaveBeenCalledTimes(1);
+    expect(r.onCommon).not.toHaveBeenCalled();
+    await click(buttons()[0]!);
+    expect(r.onCommon).toHaveBeenCalledTimes(1);
+  });
+  it('shows only the first button when the common ply is the length of this side\'s history (both sides of the boundary)', async () => {
+    await draw(desync({ commonPly: 5 }), restart({ commonPly: 5, ownPly: 5 }));
+    expect(buttons().map((b) => text(b))).toEqual(['Continue from the common position (ply 5)']);
+    await draw(desync({ commonPly: 4 }), restart({ commonPly: 4, ownPly: 5 }));
+    expect(buttons()).toHaveLength(2);
+  });
+  it('a common position at ply 0 is a new game: the button says ply 0', async () => {
+    await draw(desync({ commonPly: 0 }), restart({ commonPly: 0, ownPly: 5 }));
+    expect(text(buttons()[0])).toBe('Continue from the common position (ply 0)');
+  });
+  it('the game stays as it ended: "Continue from here" gives way to the two restart buttons, and the other end actions stay', async () => {
+    await draw(desync(), restart());
+    expect([...m.host.querySelectorAll('.ml-ol-endacts button')].map((b) => text(b))).toEqual(['New challenge', 'Copy link', 'Back to the lobby']);
+  });
+  it('shows no restart part for another end, also when the caller passes one', async () => {
+    await m.render(<OnlineResultCard game={gameView('over', { reason: 'local-error', levels: [] as never } as never) as never} {...baseProps()} restart={restart()} />);
+    expect(m.host.querySelector('[data-restart]')).toBeNull();
+    await m.render(<OnlineResultCard game={gameView('over', { reason: 'resigned', levels: [] as never } as never) as never} {...baseProps()} restart={restart()} />);
+    expect(m.host.querySelector('[data-restart]')).toBeNull();
+  });
+  it('reads German', async () => {
+    i18n.setLanguage('de');
+    await draw(desync({ cause: 'conflict' }), restart());
+    expect(buttons().map((b) => text(b))).toEqual(['Ab der gemeinsamen Stellung weiterspielen (Halbzug 3)', 'Ab meiner Stellung weiterspielen (Halbzug 5)']);
+    expect(text(m.host.querySelector('[data-cause]'))).toBe('Die Zuglisten unterscheiden sich nach Halbzug 3.');
+  });
+});

@@ -30,6 +30,7 @@ import { HelpBadge } from './HelpBadge';
 import { GuidesLine, HelpMark, ListNote, StripLine } from './HelpLines';
 import { OnlineActionBar } from './OnlineActionBar';
 import { OnlineResultCard } from './OnlineResultCard';
+import { rememberOpenedGame } from './opened-game';
 import { RelayBusyDialog } from './GameStates';
 import { gameNoteOf } from './game-note-state';
 import { gameStripViewOf } from './game-strip-state';
@@ -38,7 +39,7 @@ import type { BoardEnd, Translators } from './over-text';
 import { formatLocalTime, nextUtcMidnight } from './time';
 
 export interface GameBridgeDeps {
-  games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice'>;
+  games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice' | 'restartOffer'>;
   online: Pick<OnlineCore, 'state' | 'subscribe' | 'retryNow'>;
   store: {
     contacts(): Promise<readonly { id: string; name: string; ipChoice: 'direct' | 'hidden' | null }[]>;
@@ -233,6 +234,14 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     const canResign = g.phase === 'syncing' || g.phase === 'playing' || g.phase === 'waiting-for-opponent';
     const turnLocal = deps.controller.state.sideToMove === iAm;
 
+    // after a desync: the two offers of a new game (the common position and this side's own); each button remembers the levels of its position under its address and opens "Continue this game?" there
+    const common = g.phase === 'over' && g.reason === 'desync' ? deps.games.restartOffer('common') : null;
+    const mine = g.phase === 'over' && g.reason === 'desync' ? deps.games.restartOffer('mine') : null;
+    const restartAt = (offer: { address: string; ply: number }): void => {
+      rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name });
+      playCommands().continueAt?.(offer.address);
+    };
+
     const slots: PlaySlots = {
       game: { live },
       announcement,
@@ -308,6 +317,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
                 copy={ui.copy}
                 focusHeading={ui.focusResult}
                 link={deps.href()}
+                {...(common && mine ? { restart: { commonPly: common.ply, ownPly: mine.ply, onCommon: () => restartAt(common), onMine: () => restartAt(mine) } } : {})}
                 onNewChallenge={() => deps.goLobby(g.contactId, 'challenge')}
                 onContinue={() => playCommands().continueHere?.()}
                 onBack={() => deps.goLobby(g.contactId)}

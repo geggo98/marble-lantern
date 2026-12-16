@@ -12,6 +12,7 @@ import { click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { currentPlaySlots, playCommands, setPlayCommands, setPlaySlots } from '../../online-shell/play-slots';
 import type { PlaySlots } from '../../online-shell/play-slots';
+import { forgetOpenedGame, openedGame } from './opened-game';
 import { startGameBridge } from './game-bridge';
 import type { GameBridgeDeps } from './game-bridge';
 import { gameView, gamesView, link, online, seatsOf } from './testing/game-views';
@@ -22,7 +23,7 @@ interface Rig {
   set: (g: GameView | null, extra?: Partial<OnlineGamesView>) => Promise<void>;
   setConnection: (c: OnlineGamesView['connection']) => Promise<void>;
   controller: { state: { sideToMove: number; outcome: unknown; history: number[]; seats: string[] }; fire: () => void };
-  games: Record<'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere', ReturnType<typeof vi.fn>>;
+  games: Record<'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'restartOffer', ReturnType<typeof vi.fn>>;
   onlineCore: { retryNow: ReturnType<typeof vi.fn> };
   store: { setRelayNoticeShown: ReturnType<typeof vi.fn> };
   slots: () => PlaySlots;
@@ -43,6 +44,8 @@ async function start(initial: GameView | null, o: { relayNoticeShown?: boolean; 
     rebuild: vi.fn(),
     setHelpLevel: vi.fn(async () => undefined),
     continueFromHere: vi.fn(async () => undefined),
+    // after a desync: the common position at ply 3 and this side's own position at ply 5 (the offers of the game; the address is the game's, cut to that ply)
+    restartOffer: vi.fn((from: 'common' | 'mine') => (from === 'common' ? { ply: 3, address: '#g=v1.COMMON' } : { ply: 5, address: '#g=v1.MINE' })),
   };
   const onlineCore = { retryNow: vi.fn() };
   const store = {
@@ -491,6 +494,46 @@ describe('"Continue from here" in a live game (criterion 37)', () => {
     expect(slotsOf(rig).menuRows).toBeDefined();
     await rig.set(gameView('over', { reason: 'left' }));
     expect(slotsOf(rig).menuRows).toBeUndefined();
+  });
+});
+
+// slice 5, state 8.12 and criterion 50. Oracle: the help spec, "Restarting a desynced game" (each button opens the dialog "Continue this game?" on this side's history cut to its ply, so the position is a link; with c equal to the
+// length of the history only the first button shows) and the UI spec, "The help levels of an opened game", item 5 ("The desync card remembers its entry the same way, with `restartOffer(...).address` and the levels of the game
+// view, before it opens the dialog"). Contribution: the `restart` prop of the result card, built from the two offers, and the command `continueAt` of the app.
+describe('after a desync (state 8.12)', () => {
+  const desynced = (extra: object = {}) => gameView('over', { reason: 'desync', commonPly: 3, cause: 'conflict', levels: [0, 2, 0, 2, 1] as never, ...extra } as never);
+  const press = async (label: RegExp): Promise<void> => click([...m.host.querySelectorAll('[data-restart] button')].find((b) => label.test(text(b)))!);
+  beforeEach(() => forgetOpenedGame());
+  it('the card names the plies of the two offers, and the buttons remember the levels under the address of their offer and open the dialog there', async () => {
+    rig = await start(desynced());
+    const continueAt = vi.fn();
+    setPlayCommands({ continueAt });
+    await drawAll(slotsOf(rig));
+    expect([...m.host.querySelectorAll('[data-restart] button')].map((b) => text(b))).toEqual(['Continue from the common position (ply 3)', 'Continue from my position (ply 5)']);
+    await press(/common position/);
+    expect(rig.games.restartOffer).toHaveBeenCalledWith('common');
+    expect(continueAt).toHaveBeenLastCalledWith('#g=v1.COMMON');
+    expect(openedGame('#g=v1.COMMON')).toEqual({ address: '#g=v1.COMMON', levels: [0, 2, 0], sourceName: 'Grandma' }); // the first 3 levels: the moves of the position
+    await press(/my position/);
+    expect(rig.games.restartOffer).toHaveBeenLastCalledWith('mine');
+    expect(continueAt).toHaveBeenLastCalledWith('#g=v1.MINE');
+    expect(openedGame('#g=v1.MINE')).toEqual({ address: '#g=v1.MINE', levels: [0, 2, 0, 2, 1], sourceName: 'Grandma' });
+  });
+  it('shows one button when the common ply is the length of this side\'s history', async () => {
+    rig = await start(desynced({ commonPly: 5 }));
+    rig.games.restartOffer.mockImplementation((from: 'common' | 'mine') => (from === 'common' ? { ply: 5, address: '#g=v1.MINE' } : { ply: 5, address: '#g=v1.MINE' }));
+    await rig.set(desynced({ commonPly: 5 })); // the card is built again with the new offers
+    await drawAll(slotsOf(rig));
+    expect([...m.host.querySelectorAll('[data-restart] button')].map((b) => text(b))).toEqual(['Continue from the common position (ply 5)']);
+  });
+  it('no restart part for a game that ended in another way, or when the game has no offer', async () => {
+    rig = await start(gameView('over', { reason: 'resigned', levels: [0, 0] as never }));
+    await drawAll(slotsOf(rig));
+    expect(m.host.querySelector('[data-restart]')).toBeNull();
+    rig.games.restartOffer.mockReturnValue(null);
+    await rig.set(desynced());
+    await drawAll(slotsOf(rig));
+    expect(m.host.querySelector('[data-restart]')).toBeNull();
   });
 });
 

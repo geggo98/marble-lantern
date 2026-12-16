@@ -15,6 +15,8 @@ import { App } from './App';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { formatGameFragment, formatOnlineFragment } from './game-url';
+import { wonGame2 } from '../engines/testing/won-game';
+import { playCommands } from '../online-shell/play-slots';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
 const entry = vi.hoisted(() => ({ loads: 0, seen: [] as { part: string; ply?: number; address?: string; moves?: number; players?: number }[] }));
@@ -105,6 +107,38 @@ describe('a signal-URL build', () => {
     await open('#g=v1.&p=3');
     expect(q('[data-testid="part-challenge"]')).toBeNull();
     expect(entry.loads).toBe(before);
+  });
+});
+
+// slice 5, state 8.12 and the help levels of an opened game, item 5. Oracle: help spec, "Restarting a desynced game": each button "opens the dialog 'Continue this game?' ... on this side's history H. The step control stands at c
+// or at the length of H. If that position has an outcome, the control stands one ply earlier"; "the dialog works on the game address cut to that ply"; the entry of the levels is keyed by that address.
+// Contribution: the command `continueAt` that the app lends to the network tier, and the address that the online parts of the dialog get.
+describe('the command "continue at an address" of the desync card (a signal-URL build)', () => {
+  beforeEach(() => vi.stubGlobal('__ML_SIGNAL__', true));
+  const at = async (address: string): Promise<void> => {
+    await act(async () => playCommands().continueAt!(address));
+  };
+  it('opens the dialog on the position of the address, with the step control at its length and the online parts keyed by that address, not by the address of the page', async () => {
+    await open('#/play');
+    const address = formatOnlineFragment({ moves: MOVES.slice(0, 3), variant: { jump: 'adjacent', players: 2 } });
+    await at(address);
+    expect(q('[role="dialog"]')?.textContent).toContain('Continue this game?');
+    expect(q('output.ml-start__stepper-value')?.textContent).toBe('Ply 3 of 3');
+    await vi.waitFor(() => expect(entry.seen.find((s) => s.part === 'source')).toMatchObject({ ply: 3, address }));
+  });
+  it('stands one ply earlier when the position of the address has an outcome (the position of a finished game cannot be chosen)', async () => {
+    await open('#/play');
+    const won = wonGame2().history;
+    await at(formatOnlineFragment({ moves: won, variant: { jump: 'adjacent', players: 2 } }));
+    expect(q('output.ml-start__stepper-value')?.textContent).toBe('Ply 118 of 119');
+  });
+  it('ignores an address that is no game address', async () => {
+    await open('#/play');
+    const before = q('[role="dialog"]')?.textContent;
+    await at('#/about');
+    await at('not an address');
+    expect(q('[role="dialog"]')?.textContent).toBe(before);
+    expect(q('output.ml-start__stepper-value')).toBeNull();
   });
 });
 

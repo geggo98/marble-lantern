@@ -81,7 +81,7 @@ export interface AppProps {
 /** What stands before the game. */
 type Flow =
   | { kind: 'begin' }
-  | { kind: 'link'; link: GameLink }
+  | { kind: 'link'; link: GameLink; /** The game address that the dialog works on, where it is not the address of the page (the desync card's two buttons); the online parts key their memory by it. */ address?: string }
   | { kind: 'broken'; reason: 'moves' | 'link' }
   | { kind: 'playing' };
 
@@ -565,7 +565,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       useContinueParts(linkFlow !== null && variantOfLink(linkFlow).players === 2 && linkFlow.humanSide === undefined, {
         moves: linkFlow?.moves ?? [],
         variant: linkFlow ? variantOfLink(linkFlow) : DEFAULT_VARIANT,
-        address: nav.hash,
+        address: (flow.kind === 'link' ? flow.address : undefined) ?? nav.hash,
       })
     : undefined;
   let dialogModel: StartDialogModel | null = null;
@@ -637,7 +637,14 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   // "Continue from here" of a finished online game: the app opens "Continue this game?" for the position on the board (the network tier calls it; UI spec, state 8.10)
   useEffect(() => {
     if (!__ML_SIGNAL__) return undefined;
-    setPlayCommands({ continueHere: () => setFlow({ kind: 'link', link: { moves: game.state.history, variant: game.state.variant } }) });
+    setPlayCommands({
+      continueHere: () => setFlow({ kind: 'link', link: { moves: game.state.history, variant: game.state.variant } }),
+      // the two buttons of the desync card: "Continue this game?" on the address that the game cut to the common position, or to this side's own
+      continueAt: (address: string) => {
+        const parsed = parseHash(address);
+        if (parsed.kind === 'game') setFlow({ kind: 'link', link: parsed.link, address });
+      },
+    });
     return () => setPlayCommands({});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one registration for the life of the page
   }, []);
