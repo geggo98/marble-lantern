@@ -4,10 +4,8 @@
 // Three runs: English and light with the mouse (the texts and the layout), German and dark with the mouse (criterion 58 in both languages and themes), English with the keyboard alone (criterion 60:
 // challenge and accept, and the focus that returns to the opener).
 // Expected values: the criteria, the game spec's draft texts and the gallery; nothing is computed from the code under test.
-// The app lends its game host to the online code only with the game screen of slice 4 (`GAME_SCREEN_BUILT`, web/src/app/online-host.ts; review of slice 3, finding 1). Until then no entry point of
-// the challenge exists in the app, and the first test says so; the three runs above start when the flag is on. They were run once with the flag on, for this slice.
-// Not covered here: "one move each" of criterion 32. The board of an online game belongs to slice 4 (the board's moves go to `playLocal` through its slots); the moves over the real service are
-// covered by the integration tests of `web/src/online/game/` (`vitest.integration.config.ts`). The spec records the deferral (section "Build order", slice 3).
+// The app lends its game host to the online code since the game screen of slice 4 exists (`GAME_SCREEN_BUILT`, web/src/app/online-host.ts; review of slice 3, finding 1: until then no entry point of the
+// challenge existed, and a test here said so; with the game screen that test has no case left and is gone). "One move each" of criterion 32 is covered in full by online-ui-game.spec.ts.
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
@@ -15,7 +13,6 @@ import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
 import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
-import { GAME_SCREEN_BUILT } from '../src/app/online-host.ts';
 
 const APP = '/app/';
 const CODE = /^\d{6}$/;
@@ -269,19 +266,6 @@ async function pairAndGoOnline(a: { p: Page }, b: { p: Page }, w: Words): Promis
   await expect(b.p.locator('.ml-ol-conn__title')).toHaveText(w.online, { timeout: 90_000 });
 }
 
-test('slice 3 without the game screen: the app lends no game host, so the lobby offers no "Challenge" and no notice can stand (review finding 1; UI spec, "Build order")', async ({ browser }) => {
-  test.skip(GAME_SCREEN_BUILT, 'the entry points of the challenge appear with the game screen of slice 4');
-  test.setTimeout(420_000);
-  const a = await newContext(browser);
-  const b = await newContext(browser);
-  await pairAndGoOnline(a, b, EN);
-  await expect(a.p.locator('li', { hasText: 'Anna' })).toBeVisible();
-  await a.p.waitForTimeout(5_000); // the presence of the contact has arrived by now: a "Challenge" that was going to appear would stand
-  await expect(a.p.getByRole('button', { name: /^Challenge / })).toHaveCount(0);
-  await a.ctx.close();
-  await b.ctx.close();
-});
-
 type Run = { w: Words; theme: Theme; how: 'mouse' | 'keyboard'; name: string };
 const RUNS: Run[] = [
   { w: EN, theme: 'light', how: 'mouse', name: 'criteria 28, 30, 58, 59, 69 (en-US, light)' },
@@ -291,7 +275,6 @@ const RUNS: Run[] = [
 for (const run of RUNS) {
   const { w, theme, how } = run;
   test(`${run.name}: two people pair, A challenges B, B declines; A challenges again, B sees the notice on another page, answers from the lobby; the game starts`, async ({ browser }) => {
-    test.skip(!GAME_SCREEN_BUILT, 'the app lends its game host with the game screen of slice 4 (review finding 1)');
     test.setTimeout(480_000);
     const a = await newContext(browser, 'reduce', w.locale, theme); // reduced motion for the whole run (criterion 69); A is also a phone (criterion 58)
     const b = await newContext(browser, 'no-preference', w.locale, theme);
