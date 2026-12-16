@@ -417,7 +417,7 @@
   "online.saved.delete": "Delete",
   "online.saved.delete_all.button": "Delete all finished games",
   "online.saved.delete_all.confirm": "Delete all",
-  "online.saved.delete_all.done": "[[TEXT NEEDED: announcement that all finished games were deleted]]",
+  "online.saved.delete_all.done": "All finished games deleted.",
   "online.saved.delete_all.text.one": "This deletes the finished game on this device. You cannot undo this. Links that you copied keep working, because a link holds the moves.",
   "online.saved.delete_all.text.other": "This deletes the {n} finished games on this device. You cannot undo this. Links that you copied keep working, because a link holds the moves.",
   "online.saved.delete_all.title": "Delete all finished games?",

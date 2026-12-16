@@ -260,7 +260,7 @@ describe('"Delete all finished games" (state 12.4, criterion 47)', () => {
     expect(text(m.host.querySelector('h2'))).toBe('No finished games yet');
   });
   // Oracle: WCAG 2.2 SC 2.4.3 Focus Order and SC 4.1.3 Status Messages; UI spec criterion 60 ("every dialog returns the focus"; the opener of this dialog leaves the page with the last game) and the review of slice 5.
-  // The sentence is the catalog key `online.saved.delete_all.done` (its text waits for a writer: `[[TEXT NEEDED]]`).
+  // The sentence is the catalog key `online.saved.delete_all.done` ("All finished games deleted.", written in the writer review of slice 6).
   // Contribution: the end of `deleteAll` (focus target and announcement when the list is empty afterwards).
   it('moves the focus to the heading of the empty list and announces it once, because the button "Delete all" leaves the page with the last game', async () => {
     await seed([A, B]);
