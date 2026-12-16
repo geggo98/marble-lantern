@@ -87,6 +87,12 @@ describe('an incoming challenge to a new game (state 7.9; criteria 27, 28, 70 an
     await tick(10_000, vi);
     expect(text(p)).toContain('ends in 0 seconds.');
   });
+  it('the seconds round up: with 94.5 s left the text says 95, and with half a second left it says 1, never 0 while the challenge can still be answered (R3: the window ends at its time)', async () => {
+    await incoming({ answerBy: NOW + 94_500 });
+    expect(text(byText(dialog(), 'p', /^Grandma challenges you to a new game\./))).toContain('ends in 95 seconds.');
+    await incoming({ answerBy: NOW + 500 });
+    expect(text(byText(dialog(), 'p', /^Grandma challenges you to a new game\./))).toContain('ends in 1 second.');
+  });
   it('the announcer gets one sentence with the starting value and never the running seconds', async () => {
     const onAnnounce = vi.fn();
     await incoming({ onAnnounce });

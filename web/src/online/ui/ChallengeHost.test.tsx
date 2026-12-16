@@ -147,6 +147,16 @@ describe('sending a challenge (states 7.1, 7.29; criteria 28, 64 and 81)', () =>
     await act(async () => resolve('sent'));
     expect(closed).toHaveBeenCalledTimes(1);
   });
+  it('7.29: two taps in the same instant send once (the second finds the call pending before the page has drawn it)', async () => {
+    fake.challenge.mockImplementation(() => new Promise(() => undefined));
+    await host({ challengeTo: 'o' });
+    const send = button('Send challenge');
+    await act(async () => {
+      send.click();
+      send.click();
+    });
+    expect(fake.challenge).toHaveBeenCalledTimes(1);
+  });
   it('7.29: the dialog closes as soon as the view shows the game in `challenging`, before the call resolves', async () => {
     fake.challenge.mockImplementation(() => new Promise(() => undefined));
     await host({ challengeTo: 'o' });
@@ -289,6 +299,13 @@ describe('an incoming challenge (states 7.9, 7.19, 7.27, 7.28; criterion 30)', (
     await fake.set({ incoming: [] });
     expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('The challenge from Grandma has run out. Challenge Grandma yourself, or ask for a new challenge.');
     await click(button('Close'));
+    expect(dialog()).toBeNull();
+  });
+  it('7.19: a challenge that came and went while only the notice stood (no dialog) does not make the lobby say that it ran out', async () => {
+    await host({ showIncoming: false });
+    await fake.set({ incoming: [incomingEntry()] });
+    await fake.set({ incoming: [] });
+    await host({ showIncoming: true });
     expect(dialog()).toBeNull();
   });
   it('7.19: "Challenge Grandma" opens the challenge dialog for that contact', async () => {
