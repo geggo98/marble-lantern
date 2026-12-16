@@ -77,3 +77,19 @@ describe('the texts that wait for a writer', () => {
     expect(keys.filter((k) => (de as Record<string, string>)[k]!.includes('[[TEXT NEEDED'))).toEqual(open);
   });
 });
+
+// ADR 0007, "Labels of the controls": a label taken from W-DETAILS "never differs" from layer 2. The contact page has keys of its own (a consent key would change the consent hash when it is split), so this
+// test keeps them from drifting: the label is the part of the W-DETAILS line before its colon or semicolon, and the text under the switch is the rest of the line.
+describe('the labels of the contact page follow the lines of W-DETAILS (ADR 0007, "Labels of the controls")', () => {
+  const cat = { en, de } as Record<'en' | 'de', Record<string, string>>;
+  const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  it.each(['en', 'de'] as const)('%s: "Hide from this contact" and its text are the two parts of the W-DETAILS line', (lang) => {
+    const line = cat[lang]['online.consent.details.choices.contact_hide']!;
+    const label = cat[lang]['online.contact.hide.label']!;
+    expect(line.startsWith(`${label}: `)).toBe(true);
+    expect(upper(line.slice(label.length + 2))).toBe(upper(cat[lang]['online.contact.hide.text']!));
+  });
+  it.each(['en', 'de'] as const)('%s: "Delete this contact" is the start of its W-DETAILS line', (lang) => {
+    expect(cat[lang]['online.consent.details.choices.contact_delete']!.startsWith(`${cat[lang]['online.contact.delete.button']!};`)).toBe(true);
+  });
+});
