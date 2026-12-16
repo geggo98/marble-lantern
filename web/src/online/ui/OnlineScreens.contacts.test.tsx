@@ -385,6 +385,19 @@ describe('inviting (states 5.1 to 5.5, 10.3, 10.4; criteria 19 and 82)', () => {
       expect(net.watches).toBe(1);
       expect(net.released).toBe(0);
     });
+    it('an older invite of the same name in the list is not taken for the new one: only an entry that is new after the tap shows the "Preparing" screen', async () => {
+      const d = deferred();
+      net.pairing.createInvite = vi.fn(() => d.promise);
+      const old = pview({ id: 'old', name: 'Choir', phase: 'ended', text: 'C11' });
+      net.views = [old];
+      await nameStep();
+      await click(button('Create invite', m.host));
+      await emit([old]);
+      expect(text(m.host.querySelector('h1'))).toBe('Invite a contact');
+      await emit([old, pview({ id: 'n2', name: 'Choir', phase: 'preparing' })]);
+      await until(() => text(m.host.querySelector('h1')) === 'Invite for Choir', 'the new invite');
+      expect(text(m.host)).toContain('Preparing the invite …');
+    });
     it('"Back" during the wait is not undone when the result arrives later', async () => {
       const d = deferred();
       net.pairing.createInvite = vi.fn(() => d.promise);

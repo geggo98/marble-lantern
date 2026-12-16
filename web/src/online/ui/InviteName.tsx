@@ -2,7 +2,7 @@
  * Step 1 of "Invite a contact": the name that only this device knows (UI spec state 5.1; contacts spec, `createInvite(name)`; ADR 0006 step 1).
  * Origin: the gallery (`invite_name()`). The name is the pairing name of ADR 0006 and never leaves the device.
  * Limits: an empty name creates nothing (the runner throws for it); the button says so with `aria-disabled`, so it keeps its place in the tab order. While the container waits for the runner
- * (`pending`) the button says the same and a tap or Enter does nothing: one invite is one mailbox and one of the 96 slots (review finding 1 of slice 2).
+ * (`pending`) the button says the same; the container ignores the tap or Enter (one invite is one mailbox and one of the 96 slots; review finding 1 of slice 2).
  */
 import { useState } from 'react';
 import { hrefOf } from '../../online-shell/routes';
@@ -15,7 +15,7 @@ export function InviteName(props: { strip: React.ReactNode; onBack: () => void; 
   const [name, setName] = useState('');
   const trimmed = name.trim();
   const create = (): void => {
-    if (trimmed !== '' && !props.pending) props.onCreate(trimmed);
+    if (trimmed !== '') props.onCreate(trimmed);
   };
   return (
     <main className="ml-ol-page">
