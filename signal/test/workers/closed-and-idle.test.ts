@@ -110,8 +110,8 @@ describe("criterion 43 (D1), real refusal paths: 1003, 1009 and 1008 mark the co
   const triggers: Array<[number, string, (inst: Rendezvous, ws: WebSocket) => Promise<void>]> = [
     [1003, "a binary frame", async (inst, ws) => { await inst.webSocketMessage(ws, new ArrayBuffer(1)); }],
     [1009, "a frame of 32,769 bytes", async (inst, ws) => { await inst.webSocketMessage(ws, "a".repeat(32_769)); }],
-    // the clock is held still: 20 pings pass the bucket, the next 100 are refused with rate_limited, the 101st refusal drops the connection
-    [1008, "101 refusals", async (inst, ws) => { for (let i = 0; i < 125; i++) await inst.webSocketMessage(ws, '{"t":"ping" }'); }],
+    // the clock is held still: 20 pings pass the bucket, the next ones are refused with rate_limited, and the 11th refusal within 10,000 ms drops the connection (burst close)
+    [1008, "11 refusals in a burst", async (inst, ws) => { for (let i = 0; i < 125; i++) await inst.webSocketMessage(ws, '{"t":"ping" }'); }],
   ];
   for (const [code, name, trigger] of triggers) {
     it(`${code} (${name}): a later subscribe of the peer's token gets no reply and causes no presence at the peer`, async () => {

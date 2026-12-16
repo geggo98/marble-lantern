@@ -531,8 +531,8 @@ describe("goal b/e, TURN with failing storage or a failing request in flight (ch
 describe("goal b, a neighbour on the same IP pseudonym that keeps the shared bucket empty (characterised, not derived)", () => {
   // Oracle: characterised, not derived. Spec "Rate limits" (shared bucket 40, refill 2 a second; the 101st rate_limited reply closes a connection with 1008) gives
   // no rule for a connection whose refusals come only from the neighbour's traffic. OPEN QUESTION for the owner: may the honest connection be closed (today it is)
-  // or only slowed? The test pins today's behaviour.
-  it("an honest connection whose frames the shared bucket refuses 101 times is closed with 1008", async () => {
+  // or only slowed? The test pins today's behaviour. Since the burst close (more than 10 refusals within 10,000 ms; burst-close.test.ts) the 11th refusal closes it, not the 101st.
+  it("an honest connection whose frames the shared bucket refuses 11 times within 10,000 ms is closed with 1008", async () => {
     await setClock(Date.now());
     const ip = freshIp();
     const honest = await connect(ip);
@@ -540,9 +540,9 @@ describe("goal b, a neighbour on the same IP pseudonym that keeps the shared buc
     const n2 = await connect(ip);
     const noop = () => ({ t: "unsubscribe", tokens: [freshB16()] });
     for (const n of [n1, n2]) for (let i = 0; i < 19; i++) await n.request(noop()); // each neighbour: claim + 19 frames = its own 20 tokens; shared: 1 + 20 + 20 = 41 > 40
-    for (let i = 0; i < 101; i++) honest.send({ ...noop(), id: 1000 + i });
+    for (let i = 0; i < 11; i++) honest.send({ ...noop(), id: 1000 + i });
     expect((await honest.waitClosed()).code).toBe(1008);
-    expect(honest.frames.filter((f) => f.code === "rate_limited")).toHaveLength(101);
+    expect(honest.frames.filter((f) => f.code === "rate_limited")).toHaveLength(11);
     expect(n1.closed).toBeNull();
   });
 });

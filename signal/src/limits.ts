@@ -29,6 +29,14 @@ export const PSEUDONYM_BUCKET_REFILL_PER_SECOND = 2;
 /** More `rate_limited` replies than this on one connection close it with 1008. */
 export const MAX_RATE_LIMITED_REPLIES = 100;
 
+/**
+ * More `rate_limited` replies than this within RATE_LIMITED_BURST_WINDOW_MS on one connection close it with 1008 (review finding "refused frames are still billed"; proposal).
+ * A refused frame is billed like an accepted one, so a client that floods and reconnects would otherwise cost 20 accepted and 101 refused frames per connection.
+ * The window lives in memory only: an eviction starts it again, and the lifetime count above still holds.
+ */
+export const MAX_RATE_LIMITED_BURST = 10;
+export const RATE_LIMITED_BURST_WINDOW_MS = 10_000;
+
 /** Period of the three `ratelimit` bindings, reported as `retryAfter`. */
 export const RATE_LIMIT_PERIOD_SECONDS = 60;
 

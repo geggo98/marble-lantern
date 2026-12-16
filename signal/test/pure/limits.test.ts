@@ -8,7 +8,9 @@ import {
   MAX_CONNECTIONS,
   MAX_CONNECTIONS_PER_PSEUDONYM,
   MAX_HOLDERS_PER_TOKEN,
+  MAX_RATE_LIMITED_BURST,
   MAX_RATE_LIMITED_REPLIES,
+  RATE_LIMITED_BURST_WINDOW_MS,
   TURN_DAILY_BUDGET,
   TURN_TIMEOUT_MS,
   PSEUDONYM_BUCKET_CAPACITY,
@@ -104,6 +106,10 @@ describe("constants that the spec states as numbers", () => {
   });
   it("the daily TURN budget is 200", () => {
     expect(TURN_DAILY_BUDGET).toBe(200);
+  });
+  // The burst close is a proposal of this change (review finding on billed refusals): the owner decides the numbers.
+  it("burst close: more than 10 rate_limited replies within 10,000 ms", () => {
+    expect([MAX_RATE_LIMITED_BURST, RATE_LIMITED_BURST_WINDOW_MS]).toEqual([10, 10_000]);
   });
   it("caps: 4 holders per token, 8 connections per pseudonym, 1,000 in total, 100 rate_limited replies, 5 s TURN timeout", () => {
     expect([MAX_HOLDERS_PER_TOKEN, MAX_CONNECTIONS_PER_PSEUDONYM, MAX_CONNECTIONS, MAX_RATE_LIMITED_REPLIES, TURN_TIMEOUT_MS]).toEqual([4, 8, 1000, 100, 5000]);

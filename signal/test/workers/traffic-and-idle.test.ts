@@ -249,11 +249,11 @@ describe("criterion 55: traffic limit, 1,000,000 bytes of frames other than app 
   it("a frame that a bucket refuses still counts its bytes: the traffic check comes before the buckets (spec, order of checks)", async () => {
     await setClock(T0); // clock held still: the bucket of 20 frames runs empty
     const A = await connectUnclaimed();
-    for (let i = 0; i < 31; i++) A.ws.send(pingOf(32_000)); // 992,000 bytes: 20 get pong, 11 get rate_limited
-    await A.waitFor((f) => f.t === "error" && f.code === "rate_limited" && A.frames.filter((g) => g.t === "error").length === 11);
+    for (let i = 0; i < 30; i++) A.ws.send(pingOf(32_700)); // 981,000 bytes: 20 get pong, 10 get rate_limited (an 11th refusal within 10,000 ms would close with 1008, the burst close)
+    await A.waitFor((f) => f.t === "error" && f.code === "rate_limited" && A.frames.filter((g) => g.t === "error").length === 10);
     expect(A.closed).toBeNull();
-    A.ws.send(pingOf(9_000)); // 1,001,000: the bucket would refuse it too, but the traffic limit comes first
+    A.ws.send(pingOf(32_700)); // 1,013,700: the bucket would refuse it too, but the traffic limit comes first
     expect((await A.waitClosed()).code).toBe(4003);
-    expect(A.frames.filter((f) => f.t === "error").length).toBe(11); // no 12th error: dropped, not refused
+    expect(A.frames.filter((f) => f.t === "error").length).toBe(10); // no 11th error: dropped, not refused
   });
 });

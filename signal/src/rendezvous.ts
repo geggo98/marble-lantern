@@ -34,10 +34,12 @@ import {
   MAX_DAY_RECORDS,
   MAX_HOLDERS_PER_TOKEN,
   MAX_OPEN_ROOMS_PER_PSEUDONYM,
+  MAX_RATE_LIMITED_BURST,
   MAX_RATE_LIMITED_REPLIES,
   PSEUDONYM_BUCKET_CAPACITY,
   PSEUDONYM_BUCKET_REFILL_PER_SECOND,
   RATE_LIMIT_PERIOD_SECONDS,
+  RATE_LIMITED_BURST_WINDOW_MS,
   ROOM_BYTES,
   ROOM_RENEW_BELOW_MS,
   RETENTION_SLACK_MS,
@@ -135,6 +137,8 @@ interface Conn {
   connId?: string;
   bucket?: TokenBucket;
   rateLimitedReplies: number;
+  /** Times (ms) of the recent rate_limited replies, for the burst close; in memory only. */
+  refusedAt: number[];
   /** True while this connection counts against the connection caps. */
   counted: boolean;
   /** True once the server dropped the connection: later frames of it are ignored. The connection still counts against the caps until it has ended. */
@@ -348,6 +352,7 @@ export class Rendezvous extends DurableObject<Env> {
         pseudonym: a?.p ?? "",
         connId: a?.c,
         rateLimitedReplies: a?.r ?? 0,
+        refusedAt: [],
         counted: false,
         dropped: a?.d === true ? true : undefined,
         lastFrame: a?.f ?? this.now(),
@@ -458,9 +463,14 @@ export class Rendezvous extends DurableObject<Env> {
     if (code === "rate_limited") {
       const c = this.conn(ws);
       c.rateLimitedReplies += 1;
+      // Burst close: a refused frame is billed like an accepted one (review finding), so more than MAX_RATE_LIMITED_BURST refusals within the window end the connection.
+      const now = this.now();
+      c.refusedAt = c.refusedAt.filter((t) => now - t < RATE_LIMITED_BURST_WINDOW_MS);
+      c.refusedAt.push(now);
+      const abuse = c.rateLimitedReplies > MAX_RATE_LIMITED_REPLIES || c.refusedAt.length > MAX_RATE_LIMITED_BURST;
       // A failing attachment must not leave the handler (spec, "Failure modes", goal c, C5); the counter then lives in memory only until the next successful save.
-      if (c.rateLimitedReplies <= MAX_RATE_LIMITED_REPLIES) this.trySaveAttachment(ws, c);
-      if (c.rateLimitedReplies > MAX_RATE_LIMITED_REPLIES) this.drop(ws, 1008, "rate limit abuse");
+      if (!abuse) this.trySaveAttachment(ws, c);
+      else this.drop(ws, 1008, "rate limit abuse");
     }
   }
 

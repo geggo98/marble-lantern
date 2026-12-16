@@ -111,6 +111,29 @@ export async function skipConnectDelay(): Promise<void> {
   });
 }
 
+/**
+ * Gives an unclaimed connection `n` rate_limited replies without ever reaching the burst close (spec "Rate limits", row Abuse, burst rule):
+ * each round sets the clock to `t`, sends 20 frames that the bucket of the connection passes and `k <= 10` that it refuses, waits for the last reply,
+ * and moves the clock on by the burst window plus 1 ms, so that the refusals of the round are out of the window and the bucket is full again.
+ * Returns the clock for the next round. The frames are answered with not_claimed or rate_limited, so the connection must be unclaimed.
+ */
+export async function refuseInRounds(c: Client, n: number, t: number): Promise<number> {
+  let left = n;
+  while (left > 0) {
+    await setClock(t);
+    const k = Math.min(left, 10);
+    let last = 0;
+    for (let i = 0; i < 20 + k; i++) {
+      last = nextId++;
+      c.send({ t: "unsubscribe", id: last, tokens: [freshB16()] });
+    }
+    await c.waitFor((f) => f.id === last);
+    left -= k;
+    t += 10_001;
+  }
+  return t;
+}
+
 /** Opens a connection and claims a fresh connection ID (spec: the first request of a connection). */
 export async function connect(ip: string = freshIp(), origin: string = ORIGIN, connId: string = freshB16()): Promise<Client> {
   const c = await connectUnclaimed(ip, origin);

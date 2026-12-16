@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { b64urlEncode } from "../../src/protocol";
-import { blobOfSize, bytesB64, CAP_A, closeAll, connect, connectUnclaimed, freshB16, freshB32, freshIp, setClock, tickingClock, VER_A, type Client } from "../support/client";
+import { blobOfSize, bytesB64, CAP_A, closeAll, connect, connectUnclaimed, freshB16, freshB32, freshIp, refuseInRounds, setClock, stub, tickingClock, VER_A, type Client } from "../support/client";
 
 afterEach(async () => {
   closeAll();
@@ -344,35 +344,39 @@ describe("criterion 18: token bucket, 20 and 5 per second (plan; spike P0a)", ()
 });
 
 describe("criterion 19: abuse close (spec)", () => {
-  const flood = async (n: number) => {
+  // The lifetime rule of the spec ("the 101st rate_limited reply on one connection is followed by close 1008") is tested with rounds of at most 10 refusals,
+  // 10,001 ms apart: the burst close (more than 10 refusals within 10,000 ms; tests/workers/burst-close.test.ts) is a second rule that a fast flood meets first.
+  const unclaimed = async () => {
     await setClock(Date.now());
-    const c = await connectUnclaimed(); // no claim, so that all 20 + n frames below count: the replies are not_claimed or rate_limited
-    for (let i = 0; i < 20 + n; i++) c.send({ t: "unsubscribe", id: i, tokens: [freshB16()] });
-    return c;
+    return connectUnclaimed(); // no claim, so that the accepted frames are answered with not_claimed and only the refused ones with rate_limited
   };
   it("the 100th rate_limited reply leaves the connection open", async () => {
-    const c = await flood(100);
-    await c.waitFor((f) => f.t === "error" && f.id === 119);
+    const c = await unclaimed();
+    await refuseInRounds(c, 100, Date.now());
     await c.sync();
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(100);
     expect(c.closed).toBeNull();
   });
   it("the 101st rate_limited reply is followed by close 1008", async () => {
-    const c = await flood(101);
+    const c = await unclaimed();
+    const t = await refuseInRounds(c, 100, Date.now());
+    await setClock(t);
+    for (let i = 0; i < 21; i++) c.send({ t: "unsubscribe", id: 9000 + i, tokens: [freshB16()] }); // 20 pass, the 21st is the 101st refusal
     expect((await c.waitClosed()).code).toBe(1008);
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(101);
   });
   // G2-2; expected value from spec, criterion 19 ("101st rate_limited reply ... close 1008") and Security goals a, b; contribution: the new branch of the restored counter in conn().
   it("the count of rate_limited replies survives eviction: 60 before and 41 after make the 101st, followed by close 1008", async () => {
     const { evictDurableObject } = await import("cloudflare:test");
-    const { stub } = await import("../support/client");
-    const c = await flood(60);
-    await c.waitFor((f) => f.t === "error" && f.id === 79);
-    await c.sync();
+    const c = await unclaimed();
+    const t = await refuseInRounds(c, 60, Date.now());
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(60);
     await evictDurableObject(stub());
-    await setClock(Date.now());
-    for (let i = 100; i < 100 + 20 + 41; i++) c.send({ t: "unsubscribe", id: i, tokens: [freshB16()] });
+    const t2 = await refuseInRounds(c, 40, t); // a new instance: its fresh bucket and its fresh burst window; the lifetime count of 60 comes from the attachment
+    expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(100);
+    expect(c.closed).toBeNull();
+    await setClock(t2);
+    for (let i = 0; i < 21; i++) c.send({ t: "unsubscribe", id: 9000 + i, tokens: [freshB16()] });
     expect((await c.waitClosed()).code).toBe(1008);
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(101);
   });

@@ -13,6 +13,7 @@ import {
   freshB16,
   freshB32,
   freshIp,
+  refuseInRounds,
   setClock,
   stub,
   VER_A,
@@ -49,13 +50,12 @@ describe("abuse counter: the 100th reply is saved before an eviction", () => {
   it("100 replies, an eviction, then one more refused frame: that is the 101st, followed by close 1008", async () => {
     await setClock(Date.now());
     const c = await connectUnclaimed(); // no claim: each counted frame is answered with not_claimed or rate_limited
-    for (let i = 0; i < 120; i++) c.send({ t: "unsubscribe", id: i, tokens: [freshB16()] });
-    await c.waitFor((f) => f.t === "error" && f.id === 119);
-    await c.sync();
+    // rounds of 10 refusals, 10,001 ms apart, so that the burst close (more than 10 within 10,000 ms) does not end the connection before the lifetime count of 100
+    const t = await refuseInRounds(c, 100, Date.now());
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(100);
     expect(c.closed).toBeNull();
     await evictDurableObject(stub());
-    await setClock(Date.now()); // a new instance: its fresh bucket holds 20 tokens, the 21st frame is refused
+    await setClock(t); // a new instance: its fresh bucket holds 20 tokens, the 21st frame is refused
     for (let i = 200; i < 221; i++) c.send({ t: "unsubscribe", id: i, tokens: [freshB16()] });
     expect((await c.waitClosed()).code).toBe(1008);
     expect(c.frames.filter((f) => f.code === "rate_limited")).toHaveLength(101);
@@ -164,14 +164,15 @@ describe("rate_limited reply of a mailbox write (spec, 'Server to client', row e
 describe("two token buckets: the connection's bucket first (spec, 'Rate limits')", () => {
   // Oracle: spec, 'Rate limits': "A frame that counts takes a token from the connection's bucket first. If that bucket is empty, the frame is refused and the bucket per IP pseudonym is not touched."
   // Contribution: kills the mutant that charges the shared bucket first (Rendezvous.webSocketMessage, the order of the two take calls).
-  it("20 frames refused by the connection's own bucket leave the shared bucket untouched: a neighbour of the same IP still gets 20 frames", async () => {
+  // The 10 refused frames (not 20): more than 10 refusals within 10,000 ms close the connection (burst close), and then A could not be asked again.
+  it("10 frames refused by the connection's own bucket leave the shared bucket untouched: a neighbour of the same IP still gets 20 frames", async () => {
     await setClock(Date.now());
     const ip = freshIp();
     const A = await connectUnclaimed(ip);
     const B = await connectUnclaimed(ip);
     const noop = () => ({ t: "unsubscribe", tokens: [freshB16()] });
     for (let i = 0; i < 20; i++) expect((await A.request(noop())).code, `A ${i}`).not.toBe("rate_limited");
-    for (let i = 0; i < 20; i++) expect((await A.request(noop())).code, `A refused ${i}`).toBe("rate_limited");
+    for (let i = 0; i < 10; i++) expect((await A.request(noop())).code, `A refused ${i}`).toBe("rate_limited");
     for (let i = 0; i < 20; i++) expect((await B.request(noop())).code, `B ${i}`).not.toBe("rate_limited");
     expect((await B.request(noop())).code).toBe("rate_limited");
   });
