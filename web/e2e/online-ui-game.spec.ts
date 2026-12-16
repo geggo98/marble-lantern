@@ -271,13 +271,25 @@ for (const run of RUNS) {
     await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 60_000 });
     await expect(b.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Bea'), { timeout: 60_000 });
     // criterion 33: every seat shows its help badge, the own seat too, and B reads what A uses
-    const badge = (p: Page, row: number): Locator => p.locator('.ml-seats__row').nth(row).locator('[data-help]');
-    const sees = async (p: Page, row: number): Promise<string> => (await badge(p, row).textContent())!.trim();
-    await expect(a.p.locator('.ml-seats__row')).toHaveCount(2);
-    for (const [p, row] of [[a.p, 0], [a.p, 1], [b.p, 0], [b.p, 1]] as const) expect(w.badges).toContain(await sees(p, row));
-    expect(await sees(b.p, 1)).toBe(await sees(a.p, 0)); // the row of the co-player on B's screen is A, whose own badge is the same text
+    // on a phone the card "Players" stands in the menu: it opens for the look and closes again
+    const inCards = async <T,>(p: Page, fn: () => Promise<T>): Promise<T> => {
+      const menu = p === a.p && run.phone;
+      if (menu) await p.getByRole('button', { name: /^(Menu|Menü)$/ }).click();
+      const r = await fn();
+      if (menu) await p.keyboard.press('Escape');
+      return r;
+    };
+    const badges = (p: Page): Promise<string[]> =>
+      inCards(p, async () => {
+        await expect(p.locator('.ml-seats__row')).toHaveCount(2);
+        return p.locator('.ml-seats__row [data-help]').allTextContents();
+      });
+    const [mine, theirs] = [await badges(a.p), await badges(b.p)];
+    expect(mine).toHaveLength(2);
+    for (const text of [...mine, ...theirs]) expect(w.badges).toContain(text.trim());
+    expect(theirs[1]!.trim()).toBe(mine[0]!.trim()); // B reads what A uses: the row of the co-player on B's screen is A, whose own badge is the same text
     // criterion 35: the line stands where the advantage strip stands (the default guide level shows no AI help)
-    if ((await sees(a.p, 0)) !== w.badges[2]) await expect(a.p.locator('.ml-play__adv[data-adv-state="line"]')).toHaveText(w.line);
+    if (mine[0]!.trim() !== w.badges[2]) await expect(a.p.locator('.ml-play__adv[data-adv-state="line"]')).toHaveText(w.line);
     // criterion 41: no Undo, "Resign" and "End game" stand in its place; criterion 38: "Rebuild connection" in the strip
     if (!run.phone) {
       await expect(a.p.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
