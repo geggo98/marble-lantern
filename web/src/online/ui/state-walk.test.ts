@@ -4,7 +4,7 @@
 // title that names a range of states ("states 7.6 to 7.8") points at a test that loops over them.
 // Oracle: the manifest of the gallery and the flow tables of the spec; the evidence column is a list of tests that were read for this walk on 2026-12-16, not computed from any code under test.
 // Contribution: none to branch coverage; the file fails when the gallery gets a state without evidence, when a named test is renamed or deleted, and when a state loses its row in the spec.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -286,6 +286,29 @@ describe('the walk of the 148 states of the gallery (slice 6)', () => {
     const haveE = new Set(rows.filter((r) => r.layer === 'E').map((r) => r.id));
     const gaps = [...needsE].filter((id) => !haveE.has(id)).sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b) || a.localeCompare(b, 'en', { numeric: true }));
     expect(gaps).toEqual(E_GAPS);
+  });
+});
+
+describe('criterion 55: the 4004 / rule C6 clause has evidence at a named layer (review finding, slice 6)', () => {
+  // Oracle: criterion 55 of the spec says "after 4004 a live game that must send a signalling message connects again (rule C6 of the signal spec)" and names layer E.
+  // No browser test covers that clause; the transport unit test does. The spec must name that evidence and record the missing E test as an open gap, as row 8.5 does.
+  // Contribution: none to code coverage; it keeps the spec's layer claim true (a documentation guard).
+  const spec = readFileSync(join(WEB, '..', 'docs', 'plans', '2026-12-15-online-ui.spec.md'), 'utf8');
+  const row55 = spec.split('\n').find((l) => /^\|\s*55\s*\|/.test(l)) ?? '';
+  const evidenceFile = 'src/online/transport/connect-delay.test.ts';
+  const evidenceTitle = 'a session request after 4004 reconnects on its own';
+  const e2eHasIt = readdirSync(join(WEB, 'e2e'))
+    .filter((f) => f.startsWith('online-') && f.endsWith('.spec.ts'))
+    .some((f) => /\b(?:it|test)\(\s*[`'"][^`'"]*after 4004[^`'"]*reconnect/i.test(read(`e2e/${f}`)));
+  it('the evidence the spec names exists', () => {
+    expect(row55).not.toBe('');
+    expect(existsSync(join(WEB, evidenceFile))).toBe(true);
+    expect(read(evidenceFile)).toContain(evidenceTitle);
+  });
+  it('row 55 names the unit test as the evidence of the 4004 clause and records the missing browser test as an open gap, unless a browser test covers it', () => {
+    if (e2eHasIt) return;
+    expect(row55).toContain('connect-delay.test.ts');
+    expect(row55).toMatch(/E test[^|]*is open/);
   });
 });
 
