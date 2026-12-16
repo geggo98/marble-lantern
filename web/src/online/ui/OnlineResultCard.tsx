@@ -7,6 +7,7 @@
  * "Copy link" shows what it did in words: copied, not possible here (the link stands as selectable text and the button goes for this page load), or failed (the button stays).
  * Limits: the card is no live region (the page has one announcer, which the bridge feeds once per end). A desync shows the text only; the two buttons that restart from the common position belong to slice 5.
  */
+import { useEffect, useRef } from 'react';
 import { useT } from '../../ui/texts';
 import { useOnlineT } from '../i18n/index';
 import type { GameView } from '../game/types.ts';
@@ -24,6 +25,8 @@ export interface OnlineResultCardProps {
   board: BoardEnd | null;
   /** The result of the last "Copy link", or `null` before one. */
   copy: null | 'copied' | 'unsupported' | 'failed';
+  /** The player ended the game by hand: the headline takes the focus when the card appears (the button that opened the question is disabled by then). */
+  focusHeading?: boolean;
   /** The address of the game: shown as selectable text when the browser cannot copy. */
   link: string;
   onNewChallenge: () => void;
@@ -36,6 +39,11 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   const { t, tn } = useOnlineT();
   const eager = useT().t;
   const { game, name } = props;
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (props.focusHeading) heading.current?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card appears
+  }, []);
   const words = overWords(game, name, props.board, { t, tn: (base, n) => tn(base, n), eager });
   const ended = words === null;
   const youName = t('online.game.seat.you');
@@ -102,7 +110,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
       <section className="ml-alert">
         <Ico name="alert" />
         <div className="ml-alert__body">
-          <h2 className="ml-alert__title">{t('online.game.over.ended_title')}</h2>
+          <h2 ref={heading} tabIndex={-1} className="ml-alert__title">{t('online.game.over.ended_title')}</h2>
           <p>{why}</p>
           {help}
           {notSaved}
@@ -115,7 +123,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   return (
     <section className="ml-card ml-result">
       <div className="ml-result__said">
-        <h2 className="ml-result__headline">
+        <h2 ref={heading} tabIndex={-1} className="ml-result__headline">
           {words.swatch && <Piece side={words.swatch} />}
           <span>{words.headline}</span>
         </h2>

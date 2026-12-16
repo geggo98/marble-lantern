@@ -69,8 +69,10 @@ type Ui = {
   copy: null | CopyOutcome;
   /** The player pressed "Rebuild connection" and the view has not changed since. */
   rebuilding: boolean;
+  /** The player confirmed "End game": its opener is disabled once the game is over, so the focus goes to the card that says how it ended. */
+  focusResult: boolean;
 };
-const freshUi = (): Ui => ({ confirm: null, continueAsk: false, copy: null, rebuilding: false });
+const freshUi = (): Ui => ({ confirm: null, continueAsk: false, copy: null, rebuilding: false, focusResult: false });
 
 /** The outcome of the controller as the result card words it. */
 function boardEndOf(outcome: unknown, localSeat: number): BoardEnd | null {
@@ -262,7 +264,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
             onCancel={() => patch({ confirm: null })}
             onConfirm={() => {
               const c = ui.confirm;
-              patch({ confirm: null });
+              patch({ confirm: null, focusResult: c?.kind === 'end' });
               void leave().then(() => c?.kind === 'new' && c.proceed());
             }}
           />
@@ -289,10 +291,10 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
                 onCancel={() => patch({ continueAsk: false })}
                 onConfirm={() => {
                   patch({ continueAsk: false });
-                  void deps.games.continueFromHere().then(
-                    () => deps.openNewTab(deps.href()),
-                    () => undefined,
-                  );
+                  // the tab opens in the task of the click: `continueFromHere()` forces the level to `ai` before its first wait, and a popup that opens after the wait for the database is blocked where the activation of the click does not last (WebKit)
+                  const started = deps.games.continueFromHere();
+                  deps.openNewTab(deps.href());
+                  void started.catch(() => undefined);
                 }}
               />
             ),
@@ -304,6 +306,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
                 name={name}
                 board={boardEndOf(deps.controller.state.outcome, iAm)}
                 copy={ui.copy}
+                focusHeading={ui.focusResult}
                 link={deps.href()}
                 onNewChallenge={() => deps.goLobby(g.contactId, 'challenge')}
                 onContinue={() => playCommands().continueHere?.()}

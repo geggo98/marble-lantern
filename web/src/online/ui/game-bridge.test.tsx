@@ -373,6 +373,33 @@ describe('the board and the action bar', () => {
     await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'End game')!);
     expect(rig.games.leave).toHaveBeenCalledTimes(1);
   });
+  it('after "End game" the focus lands on the headline of the result card (the button that opened the question is disabled by then); a game that the co-player ends takes no focus', async () => {
+    // Oracle: UI spec, "Accessibility", rule 1 ("focus returns to the control that opened it", SC 2.4.3) and criterion 60 ("end game"); decision of this fix: the opener of "End game" is disabled once the game is over, so the focus goes to the
+    // first thing the card says. Contribution: kills a focus that falls to the page after "End game", and a card that takes the focus from a player who did not end the game.
+    rig = await start(gameView('playing'));
+    await drawAll(slotsOf(rig));
+    const endButton = [...m.host.querySelectorAll('button')].find((b) => text(b) === 'End game')!;
+    endButton.focus();
+    await click(endButton);
+    await drawAll(slotsOf(rig));
+    await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'End game')!);
+    await flush();
+    await rig.set(gameView('over', { reason: 'left' }));
+    await drawAll(slotsOf(rig));
+    await flush();
+    const heading = m.host.querySelector('.ml-result__headline, .ml-alert__title');
+    expect(heading, 'the card of the end stands').not.toBeNull();
+    expect(document.activeElement, `focus is on ${document.activeElement?.tagName}`).toBe(heading);
+    rig.stop();
+    setPlaySlots(null);
+    await draw(null); // the first card goes, and its focus with it
+    expect(document.activeElement).toBe(document.body);
+    rig = await start(gameView('playing'));
+    await rig.set(gameView('over', { reason: 'opponent-resigned' }));
+    await drawAll(slotsOf(rig));
+    await flush();
+    expect(document.activeElement).toBe(document.body);
+  });
   it('"Resign" calls resign() at once', async () => {
     rig = await start(gameView('playing'));
     await drawAll(slotsOf(rig));
@@ -422,6 +449,33 @@ describe('"Continue from here" in a live game (criterion 37)', () => {
     await flush();
     expect(rig.games.continueFromHere).toHaveBeenCalledTimes(1);
     expect(rig.deps.openNewTab).toHaveBeenCalledWith('https://game.example/#g=v1.');
+  });
+  it('opens the tab in the task of the click, not after continueFromHere() has resolved (a browser lets a popup open only while the click\'s activation lasts, and WebKit does not carry it across the wait for the database)', async () => {
+    // Oracle: the game spec, "Continuing a position" ("From a live game the continuation opens in a new browser tab") and the review of UI slice 4 (finding 4: `window.open` after an `await` is blocked in browsers that
+    // do not carry the user activation across it, and the level was forced to `ai` all the same). Contribution: kills an `openNewTab` that is chained to the promise of `continueFromHere()`.
+    rig = await start(gameView('playing'));
+    let resolve!: () => void;
+    rig.games.continueFromHere.mockImplementation(() => new Promise<void>((r) => void (resolve = r)));
+    await drawAll(slotsOf(rig));
+    await click([...m.host.querySelectorAll('button')].find((b) => text(b) === 'Continue from here')!);
+    await drawAll(slotsOf(rig));
+    await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'Continue')!);
+    expect(rig.games.continueFromHere).toHaveBeenCalledTimes(1);
+    expect(rig.deps.openNewTab, 'the promise of continueFromHere() is still pending').toHaveBeenCalledWith('https://game.example/#g=v1.');
+    resolve();
+    await flush();
+    expect(rig.deps.openNewTab).toHaveBeenCalledTimes(1);
+  });
+  it('a continueFromHere() that fails does not open a second tab and does not stop the bridge', async () => {
+    rig = await start(gameView('playing'));
+    rig.games.continueFromHere.mockRejectedValue(new Error('no'));
+    await drawAll(slotsOf(rig));
+    await click([...m.host.querySelectorAll('button')].find((b) => text(b) === 'Continue from here')!);
+    await drawAll(slotsOf(rig));
+    await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'Continue')!);
+    await flush();
+    expect(rig.deps.openNewTab).toHaveBeenCalledTimes(1);
+    expect(slotsOf(rig).game).toEqual({ live: true });
   });
   it('Cancel does neither', async () => {
     rig = await start(gameView('playing'));
