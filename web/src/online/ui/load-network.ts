@@ -8,6 +8,7 @@
  */
 import { activation, leaveOnline, onActivation, openOnline } from '../gate.ts';
 import type { OpenOnlineResult } from '../gate.ts';
+import { clearDismissed } from './dismissed-cards.ts';
 import type { OnlineGames, OnlineGamesDeps, Pairing } from './network-entry.ts';
 import type { ContactsStore } from '../contacts/store.ts';
 import type { OnlineCore } from '../gate.ts';
@@ -56,6 +57,7 @@ function dispose(): void {
   creating = null;
   stopNotice?.();
   stopNotice = null;
+  clearDismissed();
   if (s) {
     s.pairing.close();
     s.games?.shutdown();

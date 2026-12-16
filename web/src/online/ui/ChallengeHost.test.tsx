@@ -13,6 +13,7 @@ import { byText, click, mount, text, tick } from '../../online-shell/testing/dom
 import type { Mounted } from '../../online-shell/testing/dom';
 import type { OnlineGames } from '../game/index.ts';
 import type { GameView, OnlineGamesView, OnlineVariant } from '../game/types.ts';
+import { clearDismissed } from './dismissed-cards';
 import { ChallengeHost } from './ChallengeHost';
 import type { ChallengeHostProps } from './ChallengeHost';
 import { startMoves } from './testing/start-moves';
@@ -63,6 +64,7 @@ beforeEach(() => {
   announced = [];
 });
 afterEach(async () => {
+  clearDismissed();
   await m.unmount();
   i18n.setLanguage('en');
   vi.useRealTimers();
@@ -260,6 +262,38 @@ describe('a challenge that was sent, and its ends (states 7.5, 7.6 to 7.8, 7.20 
     expect(dialog()).toBeNull();
     await fake.set({}); // the same view again
     expect(dialog()).toBeNull();
+  });
+  // Review finding (slice 3): the runner keeps a `not-started` game in the view until the next game starts, so a card that was closed must stay closed when the player leaves the Online tab and returns.
+  // Oracle: UI spec, state 7.6 ("Back to the lobby" closes the card; nothing in the spec brings it back). Contribution: kills "the dismissal lives in the component".
+  it('a card that was closed stays closed when the page is left and opened again (the host is mounted anew)', async () => {
+    await host();
+    await fake.set({ game: game({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: null, commonPly: null, cause: null }) });
+    await click(button('Back to the lobby'));
+    expect(dialog()).toBeNull();
+    await m.render(<div />); // the Play tab: the host unmounts
+    await host();
+    expect(dialog()).toBeNull();
+    expect(announced.filter((a) => a === 'Grandma declined.')).toHaveLength(1);
+  });
+  it('a game that ended later in the same way (another game ID) shows its own card again', async () => {
+    await host();
+    const over = (gameId: string) => game({ gameId, phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: null, commonPly: null, cause: null });
+    await fake.set({ game: over('game-1') });
+    await click(button('Back to the lobby'));
+    await fake.set({ game: over('game-2') });
+    expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('Grandma declined.');
+  });
+  // Review finding (slice 3): while a card stood, a new challenge was invisible (the card won, and the lobby hid the notice). Oracle: UI spec, state 7.9 / criterion 30 (an incoming challenge is shown, and announced, wherever the player is).
+  it('a challenge that arrives while a card of an ended challenge stands is shown as the incoming dialog; the card is back after the answer', async () => {
+    await host();
+    await fake.set({ game: game({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: null, commonPly: null, cause: null }) });
+    expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('Grandma declined.');
+    await fake.set({ incoming: [incomingEntry({ contactId: 'o', gameId: 'in-2' })] });
+    expect(title()).toBe('Office challenges you');
+    expect(announced).toContain('Office challenges you to a new game. Office begins. The challenge ends in 120 seconds.');
+    await click(button('Decline'));
+    await fake.set({ incoming: [] });
+    expect(text(dialog()!.querySelector('.ml-ol-msg'))).toBe('Grandma declined.');
   });
   it('a game that is playing shows none of these screens (the game screen is slice 4)', async () => {
     await host();

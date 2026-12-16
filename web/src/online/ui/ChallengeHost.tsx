@@ -18,6 +18,7 @@ import type { ChallengeChoice, ChallengeError } from './ChallengeDialog';
 import type { IpMode } from './challenge-parts';
 import { ChallengeWaiting, NotStartedCard, RelayBusyDialog, StartingSteps, SuspendedConfirm } from './GameStates';
 import type { NotStartedDetail } from './GameStates';
+import { dismissCard, isDismissed } from './dismissed-cards';
 import { IncomingChallengeDialog, RanOutDialog } from './IncomingChallenge';
 
 export interface HostContact {
@@ -72,7 +73,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   const sendingRef = useRef(false);
   const [error, setError] = useState<ChallengeError | null>(null);
   const [offlineFor, setOfflineFor] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [, redraw] = useState(0); // the closed cards live in `dismissed-cards.ts`, which outlives this component
   const [confirm, setConfirm] = useState<Pending | null>(null);
   const [ranOut, setRanOut] = useState<string | null>(null);
   const [showing, setShowing] = useState<string | null>(null); // the incoming entry (game ID) that the dialog has shown
@@ -224,8 +225,9 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     }
     return <StartingSteps name={name(g.contactId)} strip={props.strip} session={g.session} onCancel={() => void games.leave()} />;
   }
-  const overCard = g && g.phase === 'over' && g.reason === 'not-started' && g.gameId !== dismissed ? g : null;
-  if (overCard && !(overCard.detail === 'crossed' && incoming)) {
+  const overCard = g && g.phase === 'over' && g.reason === 'not-started' && !isDismissed(g.gameId) ? g : null;
+  // a challenge that arrives while a card stands is shown first: the card waits (7.28 is the case in which the card is the crossed challenge itself)
+  if (overCard && !(incoming && (props.showIncoming || overCard.detail === 'crossed'))) {
     return (
       <NotStartedCard
         name={name(overCard.contactId)}
@@ -234,7 +236,10 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
         startPly={overCard.startPly}
         variant={overCard.variant}
         detail={endOf(overCard)}
-        onClose={() => setDismissed(overCard.gameId)}
+        onClose={() => {
+          dismissCard(overCard.gameId);
+          redraw((n) => n + 1);
+        }}
         onAnnounce={props.onAnnounce}
       />
     );

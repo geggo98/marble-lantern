@@ -210,6 +210,18 @@ describe('the end of an activation', () => {
     expect(calls.games).toHaveLength(2);
     expect(session()).not.toBe(first);
   });
+  // Oracle: the dismissed cards are memory of this activation (dismissed-cards.ts, "Limits"); a new activation starts with every card open. Contribution: kills "dispose() keeps the closed cards".
+  it('forgets the closed cards of challenges when the tab returns to offline-default', async () => {
+    const { goOnline, setGameHost } = await fresh();
+    const { dismissCard, isDismissed } = await import('./dismissed-cards');
+    setGameHost(host);
+    await goOnline();
+    dismissCard('game-1');
+    expect(isDismissed('game-1')).toBe(true);
+    activationNow = { kind: 'offline-default', leaderGone: false };
+    activationListener?.(activationNow);
+    expect(isDismissed('game-1')).toBe(false);
+  });
   it('an activation that ended while the network tier was loading creates nothing', async () => {
     const { goOnline, session } = await fresh();
     const pending = goOnline();
