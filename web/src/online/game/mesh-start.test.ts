@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { canDeadline, canSendLinked, canStart, onCancel, onEnd, onLinked } from './mesh-start';
 import type { StartNode, StartPhase } from './mesh-start';
+import { modelInputsSha256, staleVectors } from './testing/model-inputs';
 import type { Seat } from './types';
 
 interface Vector {
@@ -26,7 +27,7 @@ interface Vector {
   sig?: 'linked' | 'cancel' | 'end';
   res: boolean | { ph: StartPhase; got: string };
 }
-interface VectorFile { schema: string; generator: { dafny: string }; rules: string; vectors: Vector[] }
+interface VectorFile { schema: string; generator: { dafny: string; inputsSha256: string }; rules: string; vectors: Vector[] }
 
 const file = JSON.parse(readFileSync(new URL('./testing/dafny-start-vectors.json', import.meta.url), 'utf8')) as VectorFile;
 /** "011" is [false, true, true]: the flag of each seat, the own seat's entry unused. */
@@ -35,6 +36,11 @@ const nodeOf = (v: Vector): StartNode => ({ phase: v.ph, hello: flags(v.hello), 
 const textOf = (bits: readonly boolean[]): string => bits.map((b) => (b ? '1' : '0')).join('');
 
 describe('start rule against the Dafny model (Start.dfy, FixedStart)', () => {
+  it('the vectors were generated from the model files as they are now (the sha256 of the inputs)', () => {
+    // Oracle: the generator writes the sha256 of ['StartVectors.dfy', 'Start.dfy', 'Rules.dfy'] (in this order) into `generator.inputsSha256`; the file is fresh when that is still their hash.
+    expect(modelInputsSha256(['StartVectors.dfy', 'Start.dfy', 'Rules.dfy']), staleVectors('gen-dafny-start-vectors.zsh')).toBe(file.generator.inputsSha256);
+  });
+
   it('the file holds ids 0..n-1 for the three sides, five phases and the four decisions, and a Dafny version', () => {
     expect(file.schema).toBe('dafny-start-vectors-v1');
     expect(file.rules).toBe('FixedStart');
