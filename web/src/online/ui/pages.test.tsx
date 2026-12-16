@@ -97,6 +97,10 @@ describe('the lobby (states 1.2, 1.4, 1.5, 1.6 and 4.3)', () => {
     expect(text(m.host.querySelector('h1'))).toBe('Online');
     expect(text(m.host)).toContain('Only the people you added see you here. There is no search and no list of other players.');
   });
+  it('the line about the other tab shows in a follower tab only', async () => {
+    await lobby({ presenceMode: 'live', follower: false, presence: { a: 'online' } });
+    expect(text(m.host)).not.toContain('Games run in the other tab.');
+  });
   it('while activated but not connected it reads "Not known while you are not connected"', async () => {
     await lobby({ presenceMode: 'not-connected' });
     expect(text(m.host.querySelectorAll('.ml-ol-item')[0])).toContain('Not known while you are not connected');
@@ -163,7 +167,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     }
   });
   it('mode off with data kept (2.10, 9.7): the switch is off; the links and "Delete all online data" show, no other control', async () => {
-    const p = await render({ mode: 'off', settings: null });
+    const p = await render({ mode: 'off', settings: { hideIp: true, lobbyOnly: true } }); // the stored settings exist; the page shows none of them while the mode is off
     expect(sw('Online mode').checked).toBe(false);
     expect(text(m.host)).toContain('Off. The app sends nothing for online mode.');
     expect(byText(m.host, 'summary', 'More details')).not.toBeNull(); // layer 2 is one tap away here too (ADR 0007, "Layers")
@@ -223,7 +227,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
   });
   it('paused after a material change (9.4, criterion 6): the switch reads Paused, "Review the change" opens W-CHANGE, and the switch turns the mode off', async () => {
     const p = await render({ mode: 'paused' });
-    expect(text(m.host)).toContain('Paused');
+    expect(text(m.host.querySelector('.ml-ol-switchwrap__state'))).toBe('Paused');
     expect(text(m.host)).toContain('Paused until you review a change to how online mode handles your data.');
     expect(sw('Online mode').checked).toBe(true);
     expect(m.host.querySelectorAll('input[role="switch"]')).toHaveLength(1);

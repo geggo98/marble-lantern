@@ -49,6 +49,16 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
     expect(t).toContain('If you are under 16, a parent or guardian must agree first.');
     expect(t).toContain('By tapping "Turn on online mode", you agree to this and go online now.');
   });
+  it('makes the page behind it inert while it is open (a screen reader and the keyboard cannot leave it) and gives it back when it closes', async () => {
+    await m.render(<div />); // the sheet of the surrounding describe goes
+    const page = document.createElement('div');
+    document.body.appendChild(page);
+    await m.render(<ConsentSheet onTurnOn={onTurnOn} onNotNow={onNotNow} />);
+    expect(page.hasAttribute('inert')).toBe(true);
+    await m.render(<div />);
+    expect(page.hasAttribute('inert')).toBe(false);
+    page.remove();
+  });
   it('holds the global warning under its own heading, with the alert icon and a text label', () => {
     const w = dialog().querySelector('.ml-netwarn__item')!;
     expect(text(w.querySelector('h3'))).toBe('Your data can leave your country and the EU');
@@ -86,6 +96,7 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
   });
   it('starts on no answer button, and Enter on the sheet answers nothing (criterion 3)', async () => {
     const active = document.activeElement as HTMLElement;
+    expect(active).toBe(dialog());
     expect(buttonsOf(dialog())).not.toContain(active);
     expect(active.tagName).not.toBe('BUTTON');
     expect(active.tagName).not.toBe('SUMMARY');
@@ -131,7 +142,7 @@ describe('W-CHANGE (criteria 3 and 6)', () => {
     expect(answers.map((b) => text(b))).toEqual(['Keep online mode on', 'Turn it off']);
     expect(answers.map((b) => b.className)).toEqual(layer1Classes);
     expect(answers[0]!.className).toBe(answers[1]!.className);
-    expect(buttonsOf(d)).not.toContain(document.activeElement); // starts on no answer
+    expect(document.activeElement).toBe(d); // starts on the sheet itself: on no answer and on no link
     await key(document.activeElement!, 'Enter');
     expect(onKeep).not.toHaveBeenCalled();
     expect(onTurnOff).not.toHaveBeenCalled();

@@ -142,6 +142,40 @@ describe('the waiting step (3.1, 3.2, 10.2; criterion 17)', () => {
     await strip(ON, delayed(48));
     expect(m.host.querySelector('.ml-ol-conn')!.hasAttribute('data-busy')).toBe(true);
   });
+  it('the dashed ring starts one second above the usual wait: 3 s is the ON point, 4 s the OFF point (spec, state 3.2: "a total wait above 3 s")', async () => {
+    await strip(ON, delayed(4));
+    expect(m.host.querySelector('.ml-ol-conn')!.hasAttribute('data-busy')).toBe(true);
+    await strip(ON, delayed(3));
+    expect(m.host.querySelector('.ml-ol-conn')!.hasAttribute('data-busy')).toBe(false);
+  });
+  it('rounds the remaining time up: a wait of 2.5 s still says 3 seconds, so a wait is never announced as shorter than it is', async () => {
+    await strip(ON, { kind: 'delayed', attempt: 1, readyAt: Date.now() + 2500 });
+    expect(text(m.host.querySelector('.ml-ol-ring__num'))).toBe('3');
+    await tick(1000, vi); // 1.5 s left: rounded up 2, rounded down 1
+    expect(text(m.host.querySelector('.ml-ol-ring__num'))).toBe('2');
+  });
+  it('the bar keeps the total of the wait while the seconds run down: the fill grows, the ring and the bar never restart', async () => {
+    await strip(ON, delayed(60));
+    expect(m.host.querySelector('progress')!.getAttribute('max')).toBe('60');
+    expect(m.host.querySelector('progress')!.getAttribute('value')).toBe('0');
+    await tick(10_000, vi);
+    expect(m.host.querySelector('progress')!.getAttribute('max')).toBe('60');
+    expect(m.host.querySelector('progress')!.getAttribute('value')).toBe('10');
+    expect(text(m.host.querySelector('.ml-ol-ring__num'))).toBe('50');
+  });
+  it('a new wait of the same state (the next attempt: a new readyAt) announces again with its own starting value', async () => {
+    const onAnnounce = vi.fn();
+    await strip(ON, delayed(3), { onAnnounce });
+    await strip(ON, { kind: 'delayed', attempt: 2, readyAt: Date.now() + 9000 }, { onAnnounce });
+    expect(onAnnounce).toHaveBeenCalledTimes(2);
+    expect(onAnnounce).toHaveBeenLastCalledWith('Connecting. Please wait 9 seconds.');
+  });
+  it('only the one action that the state asks for has the primary look', async () => {
+    await strip(ON, { kind: 'unreachable' });
+    expect(m.host.querySelectorAll('.ml-ol-conn__act .ml-btn--primary')).toHaveLength(1);
+    await strip(ON, { kind: 'online' });
+    expect(m.host.querySelectorAll('.ml-ol-conn__act .ml-btn--primary')).toHaveLength(0);
+  });
   it('the bar repeats the ring and is hidden from screen readers', async () => {
     await strip(ON, delayed(60));
     const bar = m.host.querySelector('progress')!;

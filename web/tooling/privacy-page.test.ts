@@ -39,6 +39,13 @@ describe('parsePrivacyPage', () => {
     const p = s.blocks.find((b) => b.t === 'p');
     expect(p?.t === 'p' && p.text).toMatch(/^Online mode is off until you turn it on\./);
   });
+  it('a section that is no language section ends the language before it, wherever it stands in the file', () => {
+    const md = '## English\n\n### 1. One\n\nText en\n\n## For maintainers\n\n### 2. Not a heading of the page\n\nsecret\n\n## Deutsch\n\n### 1. Eins\n\nText de\n';
+    const p = parsePrivacyPage(md);
+    expect(p.en.map((s) => s.title)).toEqual(['One']);
+    expect(p.de.map((s) => s.title)).toEqual(['Eins']);
+    expect(JSON.stringify(p)).not.toContain('secret');
+  });
   it('the raw text of a section starts at its heading line and stops before the next', () => {
     expect(page.en[1]!.raw.startsWith('### 2. Who is responsible')).toBe(true);
     expect(page.en[1]!.raw).not.toContain('### 3.');

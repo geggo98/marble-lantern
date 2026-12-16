@@ -17,6 +17,7 @@ describe('consentStatusOf', () => {
     expect(consentStatusOf({ record: null, settings: settings(false) })).toBe('off');
     expect(consentStatusOf({ record: record({ withdrawnAt: 5 }), settings: settings(false) })).toBe('off');
     expect(consentStatusOf({ record: record(), settings: null })).toBe('off');
+    expect(consentStatusOf({ record: record(), settings: settings(false) })).toBe('off'); // the mode off wins over a record of the current version
   });
   it('the mode is on with the current version: "current"', () => {
     expect(consentStatusOf({ record: record(), settings: settings(true) })).toBe('current');

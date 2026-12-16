@@ -11,6 +11,17 @@ describe('formatDay', () => {
     expect(formatDay('2026-12-15', 'en')).toBe('Dec 15, 2026');
     expect(formatDay('2026-12-15', 'de')).toBe('15.12.2026');
   });
+  it('does not shift the day in a time zone west of Greenwich either', () => {
+    const before = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles'; // midnight UTC is the evening of the day before there
+    try {
+      expect(formatDay('2026-12-15', 'en')).toBe('Dec 15, 2026');
+      expect(formatDay('2026-12-15', 'de')).toBe('15.12.2026');
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
   it('does not shift the day: a day at the edge of a month stays that day', () => {
     expect(formatDay('2026-12-01', 'de')).toBe('01.12.2026');
     expect(formatDay('2026-12-31', 'en')).toBe('Dec 31, 2026');

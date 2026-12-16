@@ -35,6 +35,7 @@ const CASES: [string, Activation, ConnectionState | null, boolean, StripId, stri
   ['an instance that is off (the gate returns the tab to offline at once)', ON, { kind: 'off' }, false, 'offline', ['go-online']],
   ['a build without a signal URL', ON, { kind: 'not-configured' }, false, 'offline', ['go-online']],
   ['leaving', { kind: 'leaving' }, { kind: 'online' }, false, 'offline', ['go-online']],
+  ['activating, with a connection value that is left over', { kind: 'activating' }, { kind: 'online' }, false, 'connecting', ['go-offline']],
 ];
 
 describe('stripViewOf: one strip state per activation and connection state (criterion 15)', () => {

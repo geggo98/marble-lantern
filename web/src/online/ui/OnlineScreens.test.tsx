@@ -12,7 +12,7 @@ import { currentChipKind, setChipKind } from '../../online-shell/chip-state';
 import { activation, leaveOnline } from '../gate.ts';
 import { CONSENT_VERSION } from '../consent.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
-import { optIn, probeConsent } from '../contacts/store.ts';
+import { optIn, optOut, probeConsent } from '../contacts/store.ts';
 import type { OnlineState } from '../gate.ts';
 import { resetIosWarningForTests } from './ios';
 import { OnlineScreens } from './local-entry';
@@ -23,6 +23,9 @@ const net = vi.hoisted(() => ({
   created: [] as { signalUrl: string }[],
   online: null as null | { shutdown: ReturnType<typeof vi.fn>; takeOver: ReturnType<typeof vi.fn>; retryNow: ReturnType<typeof vi.fn> },
   connection: { kind: 'online' } as { kind: string; [k: string]: unknown },
+  presence: {} as Record<string, string>,
+  contacts: [] as { id: string; name: string; hidePresence: boolean }[],
+  deleteBlocked: false,
   dialogsAtShutdown: [] as number[],
   pairingCloses: 0,
   pairingsCreated: 0,
@@ -31,7 +34,7 @@ vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
   createOnline: vi.fn(async (d: { signalUrl: string }) => {
     net.created.push({ signalUrl: d.signalUrl });
-    let state = { connection: net.connection as unknown as Conn, contacts: {}, sessions: [] } as OnlineState;
+    let state = { connection: net.connection as unknown as Conn, contacts: net.presence, sessions: [] } as unknown as OnlineState;
     const listeners = new Set<(s: OnlineState) => void>();
     const online = {
       mailbox: { fake: true },
@@ -52,14 +55,19 @@ vi.mock('../transport/index.ts', () => ({
   }),
 }));
 // The real store, with one change: `health()` answers "ok". In the jsdom realm the bytes that the fake IndexedDB hands back are no `Uint8Array` of the realm of the crypto code, so the check of
-// the identity would report a damaged one although it is not (the same test with the node environment says "ok"). The screens' reaction to a damaged identity is tested with the notice itself.
+// the identity would report a damaged one although it is not (the same test with the node environment says "ok"). The same realm mismatch makes the validation of a contact record reject
+// the records of the test kit, so `readContacts()` and `contacts()` answer with the contacts that a test plants in `net.contacts`. The screens' reaction to a damaged identity is tested with
+// the notice itself.
 vi.mock('../contacts/store.ts', async (orig) => {
   const real = await orig<typeof import('../contacts/store.ts')>();
   return {
     ...real,
+    readContacts: async () => (await real.readContacts()) && (net.contacts as never),
+    deleteAllOnlineData: async () => (net.deleteBlocked ? ('blocked' as const) : real.deleteAllOnlineData()),
     openStore: async (...a: Parameters<typeof real.openStore>) => {
       const store = await real.openStore(...a);
       store.health = async () => ({ state: 'ok' as const, skippedContacts: 0 });
+      store.contacts = async () => net.contacts as never;
       return store;
     },
   };
@@ -96,6 +104,9 @@ beforeEach(() => {
   net.created = [];
   net.online = null;
   net.connection = { kind: 'online' };
+  net.presence = {};
+  net.contacts = [];
+  net.deleteBlocked = false;
   net.dialogsAtShutdown = [];
   net.pairingCloses = 0;
   net.pairingsCreated = 0;
@@ -212,12 +223,71 @@ describe('a visit with consent (owner decision D8, ADR 0007 "What the app never 
     await click(button('Reconnect', m.host));
     expect(net.online!.retryNow).toHaveBeenCalledTimes(1);
   });
-  it('lists the contacts that the device holds, with their presence unknown while the tab is offline', async () => {
-    const { testIdentity } = await import('../crypto/testkit.ts');
-    void testIdentity;
+  it('lists the contacts that the device holds: presence unknown while the tab is offline, the presence of the instance once it is connected, and "Hidden" for a hidden contact', async () => {
+    const a = { id: 'id-grandma', name: 'Grandma', hidePresence: false };
+    const b = { id: 'id-office', name: 'Office', hidePresence: false };
+    const c = { id: 'id-uncle', name: 'Uncle', hidePresence: true };
+    net.contacts = [a, b, c];
+    net.presence = { [a.id]: 'online', [b.id]: 'offline', [c.id]: 'online' };
     await open('lobby');
-    await until(() => text(m.host).includes('You are offline'), 'the lobby');
-    expect(text(m.host)).toContain('No contacts yet'); // the fresh store has none; with contacts the Lobby test checks the rows
+    await until(() => text(m.host).includes('Grandma'), 'the names');
+    const row = (name: string): string => text([...m.host.querySelectorAll('.ml-ol-item')].find((r) => text(r).includes(name)));
+    expect(row('Grandma')).toContain('Not known while you are offline');
+    expect(row('Uncle')).toContain('Hidden from each other');
+    await click(button('Go online', m.host));
+    await until(() => row('Grandma').includes('Online'), 'presence');
+    expect(row('Office')).toContain('Offline');
+    expect(row('Uncle')).toContain('Hidden from each other'); // hiding wins over what the instance reports
+    expect(button('Challenge', m.host)).toBeNull(); // slice 3 adds the button
+  });
+  it('a tab that is activated but not connected shows "Not known while you are not connected"', async () => {
+    net.contacts = [{ id: 'id-grandma', name: 'Grandma', hidePresence: false }];
+    net.connection = { kind: 'unreachable' };
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    await click(button('Go online', m.host));
+    await until(() => text(m.host).includes('Not known while you are not connected'), 'not connected');
+  });
+});
+
+describe('what the page learns while it is open', () => {
+  beforeEach(async () => {
+    await optIn('en');
+  });
+  it('a "Go online" after the consent was withdrawn in another tab asks again instead of connecting', async () => {
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    await optOut(); // another tab turned the online mode off
+    await click(button('Go online', m.host));
+    await until(() => dialog() !== null, 'layer 1');
+    expect(dialogTitle()).toBe('Play online with your contacts');
+    expect(net.created).toEqual([]);
+    expect(activation().kind).toBe('offline-default');
+  });
+  it('in a follower tab the contacts show the presence that the instance mirrors', async () => {
+    net.contacts = [{ id: 'id-grandma', name: 'Grandma', hidePresence: false }];
+    net.presence = { 'id-grandma': 'online' };
+    net.connection = { kind: 'follower' };
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    await click(button('Go online', m.host));
+    await until(() => text(m.host).includes('Online through another tab'), 'follower');
+    expect(text(m.host.querySelector('.ml-ol-item'))).toContain('Online');
+    expect(text(m.host.querySelector('.ml-ol-item'))).not.toContain('Not known');
+  });
+  it('"Reset online identity" waits while the tab is offline and acts once it is online, with a confirmation that starts on "Cancel"', async () => {
+    await open('privacy');
+    await until(() => button('Reset online identity', m.host) !== null, 'the button');
+    expect(button('Reset online identity', m.host)!.getAttribute('aria-disabled')).toBe('true');
+    await click(button('Reset online identity', m.host));
+    expect(dialog()).toBeNull();
+    await click(button('Go online', m.host));
+    await until(() => activation().kind === 'online' && button('Reset online identity', m.host)?.getAttribute('aria-disabled') === null, 'enabled');
+    await click(button('Reset online identity', m.host));
+    expect(dialogTitle()).toBe('Reset online identity');
+    expect(text(document.activeElement)).toBe('Cancel');
+    await click(button('Reset'));
+    await until(() => dialog() === null, 'closed');
   });
 });
 
@@ -332,6 +402,25 @@ describe('turning the mode off (criterion 7) and deleting (criterion 8)', () => 
     await until(() => text(m.host).includes('All online data on this device are deleted.'), 'state 2.11');
     expect(await probeConsent()).toBeNull();
     expect(button('Delete all online data', m.host)).toBeNull();
+  });
+  it('"Delete all online data" in an activated tab closes the connections first and then deletes', async () => {
+    await onlinePrivacyPage();
+    await click(button('Delete all online data', m.host));
+    await click(button('Delete'));
+    await until(() => text(m.host).includes('All online data on this device are deleted.'), 'deleted');
+    expect(net.online!.shutdown).toHaveBeenCalledTimes(1);
+    expect(activation().kind).toBe('offline-default');
+    expect(networkSession()).toBeNull();
+  });
+  it('a delete that another tab blocks says so and keeps the data (state 10.6)', async () => {
+    net.deleteBlocked = true;
+    await open('privacy');
+    await until(() => button('Delete all online data', m.host) !== null, 'the button');
+    await click(button('Delete all online data', m.host));
+    await click(button('Delete'));
+    await until(() => text(m.host).includes('Deleting is not finished yet: another tab of this app still uses the data.'), 'the notice');
+    expect(await probeConsent()).not.toBeNull();
+    expect(text(m.host)).not.toContain('All online data on this device are deleted.');
   });
   it('W-OFF "Delete now" leads to the same confirmation, which also starts on Cancel', async () => {
     await open('privacy');

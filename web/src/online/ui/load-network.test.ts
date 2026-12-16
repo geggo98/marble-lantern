@@ -150,6 +150,27 @@ describe('the end of an activation', () => {
     expect(calls.pairings).toHaveLength(0);
     expect(session()).toBeNull();
   });
+  it('an activation that ended while the games instance was created ends what was created', async () => {
+    const { goOnline, session, setGameHost } = await fresh();
+    vi.doMock('./network-entry.ts', () => ({
+      createPairing: vi.fn(() => {
+        const p = { close: vi.fn(() => calls.order.push('pairing.close')) };
+        calls.pairings.push(p);
+        return p;
+      }),
+      createOnlineGames: vi.fn(async () => {
+        activationNow = { kind: 'offline-default', leaderGone: false }; // the tab leaves while the games load
+        const g = { shutdown: vi.fn(() => calls.order.push('games.shutdown')) };
+        calls.games.push(g);
+        return g;
+      }),
+    }));
+    setGameHost(host);
+    const r = await goOnline();
+    expect(r.kind).toBe('cancelled');
+    expect(session()).toBeNull();
+    expect(calls.order).toEqual(expect.arrayContaining(['pairing.close', 'games.shutdown']));
+  });
   it('goOffline() stops the games before it leaves, so that no game is left without its connection', async () => {
     const { goOnline, goOffline, setGameHost } = await fresh();
     setGameHost(host);

@@ -15,6 +15,11 @@ describe('translateIn (criterion 73)', () => {
   it('a key whose German value is an empty string shows the English value, never an empty string', () => {
     expect(fake.translateIn('de', 'online.x.empty')).toBe('en text');
   });
+  it('a text that is empty in both languages shows the key, not an empty string', () => {
+    const both = createTranslator({ en: { 'online.x.blank': '  ' }, de: { 'online.x.blank': '' } });
+    expect(both.translateIn('de', 'online.x.blank')).toBe('online.x.blank');
+    expect(both.translateIn('en', 'online.x.blank')).toBe('online.x.blank');
+  });
   it('a key that no catalog has shows the key itself', () => {
     expect(fake.translateIn('en', 'online.x.nowhere' as never)).toBe('online.x.nowhere');
   });
