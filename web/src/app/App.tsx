@@ -621,7 +621,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one registration for the life of the page
   }, []);
   // what the online game needs of the app: its controller and the hooks of its engine (lent to the online code when the player opens an online screen), once the game screen exists (slice 4)
-  const gameHost = useMemo(() => (GAME_SCREEN_BUILT ? gameHostOf(game, engine) : undefined), [game, engine]);
+  const gameHost = useMemo(() => (__ML_SIGNAL__ && GAME_SCREEN_BUILT ? gameHostOf(game, engine) : undefined), [game, engine]);
   // The online mode's own parts of the page: only a build with a valid signal URL has them (the constant makes the rest dead code in every other build).
   const shell: HeaderShell | undefined = __ML_SIGNAL__
     ? { chip: <OnlineChip />, tab: <OnlineTab current={screen === 'online' && (onlineRoute === 'lobby' || onlineRoute === 'games')} /> }

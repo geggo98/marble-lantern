@@ -51,7 +51,8 @@ export interface PlaySlots {
   game?: { live: boolean };
 }
 
-export const NO_PLAY_SLOTS: PlaySlots = Object.freeze({});
+// `@__PURE__`: without it the bundler keeps the call `Object.freeze({})` and with it a byte of this file in an offline build (criterion 11; `analyse.mjs --offline` checks it)
+export const NO_PLAY_SLOTS: PlaySlots = /* @__PURE__ */ Object.freeze({});
 
 let current: PlaySlots = NO_PLAY_SLOTS;
 const listeners = new Set<() => void>();

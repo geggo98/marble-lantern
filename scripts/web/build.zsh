@@ -140,6 +140,12 @@ if [[ -z ${VITE_ML_SIGNAL_URL:-} ]]; then
     die "web:build: the online scan saw no file\n" unless $files && $bytes;
     die "web:build: the offline build holds the online mode:\n  " . join("\n  ", @leaks) . "\n" if @leaks;
     print STDERR "web:build: offline build holds nothing of the online mode ($files files, $bytes bytes, " . scalar(@markers) . " markers, 0 hits)\n";'
+  # Check 6c (UI spec criterion 11, rule 5): the markers above are texts and cannot see a source that holds none (a frozen empty record, a function that returns a constant). A build of its own with source maps
+  # names the source of every output byte: no byte may come from web/src/online/, web/src/online-shell/ or the app's game host.
+  rm -rf dist-maps
+  npm exec --no -- vite build --sourcemap --manifest --outDir dist-maps --emptyOutDir > /dev/null
+  node e2e/bundle/analyse.mjs dist-maps --offline
+  rm -rf dist-maps
 else
   # Check 6 (control): a signal-URL build holds every marker, so that check 6 reads the right files and the markers survive minification.
   online_markers | perl -e '

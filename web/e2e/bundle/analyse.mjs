@@ -1,11 +1,13 @@
 // Reads a measurement build (vite.measure.config.ts or the normal build with --sourcemap --manifest) and prints, per JavaScript chunk, whether it is eager (entry chunk of an
 // HTML or script entry, or reachable from one through static `imports` of .vite/manifest.json) or lazy, its raw and gzip -9 sizes, and how its output bytes divide over the source
 // groups (from the source map: for each mapped segment, the output columns up to the next segment belong to that segment's source).
-// Usage: node e2e/bundle/analyse.mjs <build directory> [--json | --tiers]
+// Usage: node e2e/bundle/analyse.mjs <build directory> [--json | --tiers | --offline]
 // --tiers (UI spec docs/plans/2026-12-15-online-ui.spec.md, "Code splitting, network and build", "Where the build checks the tiers"): checks the three tiers and exits 1 on a failure.
 //   The first failure: the static import closure (dynamic imports excluded) of the chunk whose entry module is `local-entry.ts` holds bytes of a source of the network tier.
 //   The second: an eager chunk holds bytes of any source under web/src/online/ (the shell's own modules lie in web/src/online-shell/, outside it, so the check needs no list of exceptions).
 //   It prints the sizes of the budgets (rule 5) and never fails for them: "if a budget is exceeded, the builder records the number and the owner decides".
+// --offline (UI spec, criterion 11 and "Code splitting, network and build", rule 5; review of UI slice 4): reads a plain build WITHOUT a signal URL (`vite build --sourcemap --manifest`) and exits 1 when any chunk holds a byte of a source
+//   under web/src/online/ or web/src/online-shell/, or of the app's game host (web/src/app/online-host.ts, which only an online build lends). The text markers of check 6 of scripts/web/build.zsh cannot see a source that holds no text (a frozen empty record, a function that returns a constant).
 // Limits: the split by source is an attribution of output columns, exact to the segment; gzip of a part is the chunk's gzip scaled by its share of mapped bytes (an estimate, marked as one).
 import { gzipSync } from 'node:zlib';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -105,7 +107,9 @@ const share = (r, names) => {
 const isCrypto = (g) => g === 'src/online/crypto/' || g.startsWith('npm:@noble/');
 const isOnlineP2P4 = (g) => g === 'src/online/transport/' || g === 'src/online/contacts/' || g === 'src/online/' || g === 'signal/src/';
 const online = rows.filter((r) => Object.keys(r.parts).some((g) => g.startsWith('src/online') || g.startsWith('npm:@noble/')));
-if (process.argv.includes('--tiers')) {
+if (process.argv.includes('--offline')) {
+  process.exit(offline());
+} else if (process.argv.includes('--tiers')) {
   process.exit(tiers());
 } else if (process.argv.includes('--json')) {
   console.log(JSON.stringify({ rows: online, eagerFiles: [...eagerFiles] }, null, 1));
@@ -179,5 +183,20 @@ function tiers() {
   console.log(`budget: estimated gzip of all of src/online/ in lazy chunks: ${Math.round(gzOf(/src\/online\//))} B`);
   for (const p of problems) console.error(`tiers: FAIL ${p}`);
   if (problems.length === 0) console.log('tiers: ok (no eager chunk holds a source of web/src/online/; no chunk of the local tier holds a source of the network tier)');
+  return problems.length ? 1 : 0;
+}
+
+/** The check of an offline build; returns the exit code. */
+function offline() {
+  const problems = [];
+  for (const r of rows) {
+    const hit = Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && /(^|\/)src\/(online\/|online-shell\/|app\/online-host\.ts)/.test(src)).map(([src, n]) => `${src} (${n} B)`);
+    if (hit.length) problems.push(`the offline build's chunk ${r.file} holds source of the online mode: ${hit.join(', ')}`);
+  }
+  // control: the scan must see the app's own sources, or it reads the wrong files or source maps are off
+  const seen = rows.reduce((a, r) => a + Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && /(^|\/)src\/app\//.test(src)).length, 0);
+  if (seen === 0) problems.push('control failed: no chunk holds a byte of src/app/ (are source maps on?)');
+  for (const p of problems) console.error(`offline: FAIL ${p}`);
+  if (problems.length === 0) console.log(`offline: ok (${rows.length} chunks, ${seen} app sources seen, none from src/online/, src/online-shell/ or the game host)`);
   return problems.length ? 1 : 0;
 }
