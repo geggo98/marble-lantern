@@ -6,6 +6,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { CspGuard, expectNoRegisteredViolations, guard } from './csp-guard.ts';
+import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 
@@ -409,6 +410,50 @@ for (const lang of LANGUAGES) {
       });
       expect(seen).toHaveLength(11);
       expect(bad, bad.join('\n')).toEqual([]);
+      await ctx.close();
+    });
+  }
+}
+
+// ---- criterion 59: the automated accessibility scan of every screen of slice 1 in both themes and both languages (decided by delegation on 2026-12-16, UI spec, open question 8)
+
+test('criterion 59, negative control: the scan reports a button without a name as critical and a faint text as serious, and fails on an empty scope', async ({ browser }) => {
+  const { ctx } = await newContext(browser);
+  const p = await ctx.newPage();
+  await p.goto(`${APP}#/privacy-notice`);
+  await expect(p.getByRole('heading', { level: 2 })).toHaveCount(16);
+  expect((await scan(p, 'clean page')).failing).toEqual([]); // the page as it ships
+  await p.evaluate(() => {
+    const main = document.querySelector('main.ml-ol-page')!;
+    const empty = document.createElement('button'); // a button without an accessible name
+    const faint = document.createElement('p');
+    faint.textContent = 'A faint line that nobody can read';
+    faint.style.setProperty('color', '#cccccc');
+    faint.style.setProperty('background', '#ffffff');
+    main.append(empty, faint);
+  });
+  const { failing } = await scan(p, 'broken page');
+  expect(failing.map((f) => `${f.rule}:${f.impact}`).sort()).toEqual(['button-name:critical', 'color-contrast:serious']);
+  await expect(scan(p, 'empty scope', '#no-such-element')).rejects.toThrow(/would check nothing/);
+  await ctx.close();
+});
+
+for (const lang of LANGUAGES) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`criterion 59 (${lang.locale}, ${theme}) (decided by delegation): an automated scan finds no serious or critical violation on any screen of slice 1`, async ({ browser }) => {
+      const { ctx, p } = await screenContext(browser, lang.locale, theme);
+      const found: string[] = [];
+      const lower: string[] = [];
+      const seen: string[] = [];
+      await walkScreens(p, lang, async (screen) => {
+        seen.push(screen);
+        const r = await scan(p, screen);
+        found.push(...r.failing.map(line));
+        lower.push(...r.others.map(line));
+      });
+      test.info().annotations.push({ type: 'moderate and minor findings (not failed)', description: lower.join('\n') || 'none' });
+      expect(seen).toHaveLength(11); // the walk reached every screen
+      expect(found, found.join('\n')).toEqual([]);
       await ctx.close();
     });
   }

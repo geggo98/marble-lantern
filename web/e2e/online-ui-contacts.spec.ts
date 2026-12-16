@@ -5,6 +5,7 @@
 // computed from the code under test. The two codes are read from the two screens, as two people would read them out to each other.
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import { line, scan } from './a11y-scan.ts';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
@@ -302,6 +303,29 @@ for (const l of LANGS) {
   }
 }
 
+// ---- criterion 59 (decided by delegation on 2026-12-16, UI spec open question 8): an automated scan finds no serious or critical violation on the screens of slice 2. The screens that one visitor reaches alone
+// are scanned in both languages and both themes; the screens that need a second person (a pairing takes about 5 minutes with the waits of the service's rate limit) in English and light and in German and dark.
+for (const l of LANGS) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`criterion 59 (${l.locale}, ${theme}) (decided by delegation): an automated scan finds no serious or critical violation on the screens of slice 2 that one visitor reaches alone`, async ({ browser }) => {
+      const { ctx, p } = await newContext(browser, l.locale, theme);
+      const found: string[] = [];
+      const lower: string[] = [];
+      const seen: string[] = [];
+      await walk(p, l, async (screen) => {
+        seen.push(screen);
+        const r = await scan(p, screen);
+        found.push(...r.failing.map(line));
+        lower.push(...r.others.map(line));
+      });
+      test.info().annotations.push({ type: 'moderate and minor findings (not failed)', description: lower.join('\n') || 'none' });
+      expect(seen).toHaveLength(7);
+      expect(found, found.join('\n')).toEqual([]);
+      await ctx.close();
+    });
+  }
+}
+
 // ---- criteria 58 and 69 for the screens of slice 2 that need a second person (review finding 4): the join page with consent, the code comparison (6.1 to 6.10), "Contact added" (6.11), the contact
 // page with the rename field (4.4 to 4.7), the delete question (4.8), the replace question (6.12) and the ends of a pairing (6.9, 6.13). Two browser contexts pair three times: the first pairing
 // adds the contact, the second ends after three wrong codes, the third meets the contact that exists and asks to replace it. One run checks both criteria: 320 px wide, with 200 % text and the
@@ -450,6 +474,28 @@ for (const l of LANGS) {
       await b.ctx.close();
     });
   }
+}
+
+for (const [l, theme] of [[LANGS[0], 'light'], [LANGS[1], 'dark']] as const) {
+  test(`criterion 59 (${l.locale}, ${theme}) (decided by delegation): an automated scan finds no serious or critical violation on the screens of slice 2 that need a second person`, async ({ browser }) => {
+    test.setTimeout(600_000); // three pairings and the waits between them (`mailboxWindow`)
+    const a = await newContext(browser, l.locale, theme);
+    const b = await newContext(browser, l.locale, theme);
+    const found: string[] = [];
+    const lower: string[] = [];
+    const seen: string[] = [];
+    await pairedWalk(a.p, b.p, l, async (screen, p) => {
+      seen.push(screen);
+      const r = await scan(p, screen);
+      found.push(...r.failing.map(line));
+      lower.push(...r.others.map(line));
+    });
+    test.info().annotations.push({ type: 'moderate and minor findings (not failed)', description: lower.join('\n') || 'none' });
+    expect(seen).toHaveLength(14);
+    expect(found, found.join('\n')).toEqual([]);
+    await a.ctx.close();
+    await b.ctx.close();
+  });
 }
 
 // ---- criterion 60 for the screens of slice 2 (review finding 4): the keyboard alone (Tab, Enter, Escape, and typing into a field) goes through consent, invite, join, the code comparison, the paste

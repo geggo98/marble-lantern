@@ -11,6 +11,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
+import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 import { GAME_SCREEN_BUILT } from '../src/app/online-host.ts';
@@ -287,8 +288,8 @@ test('slice 3 without the game screen: the app lends no game host, so the lobby 
 
 type Run = { w: Words; theme: Theme; how: 'mouse' | 'keyboard'; name: string };
 const RUNS: Run[] = [
-  { w: EN, theme: 'light', how: 'mouse', name: 'criteria 28, 30, 58, 69 (en-US, light)' },
-  { w: DE, theme: 'dark', how: 'mouse', name: 'criteria 58 and 69 (de-DE, dark)' },
+  { w: EN, theme: 'light', how: 'mouse', name: 'criteria 28, 30, 58, 59, 69 (en-US, light)' },
+  { w: DE, theme: 'dark', how: 'mouse', name: 'criteria 58, 59 and 69 (de-DE, dark)' },
   { w: EN, theme: 'light', how: 'keyboard', name: 'criterion 60 (en-US, keyboard alone)' },
 ];
 for (const run of RUNS) {
@@ -300,7 +301,16 @@ for (const run of RUNS) {
     const b = await newContext(browser, 'no-preference', w.locale, theme);
     if (how === 'mouse') await a.p.setViewportSize({ width: 320, height: 640 });
     const bad: string[] = [];
-    const check = (p: Page, screen: string): Promise<void> => (how === 'mouse' ? checkScreen(p, screen, bad) : Promise.resolve());
+    // criterion 59 (decided by delegation on 2026-12-16): the scan of each screen that criterion 58 measures, in the settled state; the two mouse runs are the two languages and the two themes
+    const axe: string[] = [];
+    const lower: string[] = [];
+    const check = async (p: Page, screen: string): Promise<void> => {
+      if (how !== 'mouse') return;
+      const r = await scan(p, screen, SCOPE);
+      axe.push(...r.failing.map(line));
+      lower.push(...r.others.map(line));
+      await checkScreen(p, screen, bad);
+    };
     /** The answer of a person: a tap, or the keyboard alone (Tab to the control, Enter). */
     const press = async (p: Page, target: Locator): Promise<void> => {
       if (how === 'mouse') return target.click();
@@ -388,6 +398,10 @@ for (const run of RUNS) {
     await expect(dialog(a.p)).toHaveCount(0, { timeout: 120_000 });
     await expect(dialog(b.p)).toHaveCount(0, { timeout: 120_000 });
     expect(bad, bad.join('\n')).toEqual([]);
+    if (how === 'mouse') {
+      test.info().annotations.push({ type: 'moderate and minor findings of the scan (not failed)', description: lower.join('\n') || 'none' });
+      expect(axe, axe.join('\n')).toEqual([]);
+    }
     await a.ctx.close();
     await b.ctx.close();
   });
