@@ -517,8 +517,9 @@ describe("criterion 33: cost bound of 5 rows read and 5 rows written per request
     await startRowCounts();
     expect((await new Box().offer()).t).toBe("ok");
     const n = await rowCountsSince();
-    // spec: "reads each expired row once"; the bound is one read per expired row plus a few for the counter and the new row
-    expect(n.read).toBeLessThanOrEqual(MAX + BOUND);
+    // spec: "reads each expired row once"; the bound is one read per expired row plus a few for the counter and the new row,
+    // plus 1 for the count of the sender's live mailboxes (the cap per IP pseudonym; the sender has none live here; review finding)
+    expect(n.read).toBeLessThanOrEqual(MAX + BOUND + 1);
     expect(await counter()).toBe(1);
   }, 90000);
 

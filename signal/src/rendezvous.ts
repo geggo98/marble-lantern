@@ -28,6 +28,7 @@ import {
   MAILBOX_CLEANUP_RETRY_MS,
   MAILBOX_CLEANUP_SLACK_MS,
   MAILBOX_MAX_LIVE,
+  MAILBOX_MAX_LIVE_PER_PSEUDONYM,
   MAILBOX_TTL_MS,
   MAX_CONNECTIONS,
   MAX_CONNECTIONS_PER_PSEUDONYM,
@@ -257,9 +258,12 @@ export class Rendezvous extends DurableObject<Env> {
     sql.exec(
       `CREATE TABLE IF NOT EXISTS mailbox (
          invite_id TEXT PRIMARY KEY, expiry INTEGER NOT NULL, va BLOB NOT NULL, vb BLOB,
-         offer BLOB NOT NULL, answer BLOB, confirm BLOB, sas_ok_b BLOB, sas_ok_a BLOB
+         offer BLOB NOT NULL, answer BLOB, confirm BLOB, sas_ok_b BLOB, sas_ok_a BLOB, owner BLOB
        ) WITHOUT ROWID`,
     );
+    // `owner` is 8 bytes of SHA-256 over a fixed prefix and the IP pseudonym of the connection that wrote the offer; it lives and dies with the row, and the count of live
+    // rows per owner is the cap per pseudonym (review finding). The index makes that count read only the owner's own rows.
+    sql.exec("CREATE INDEX IF NOT EXISTS mailbox_owner ON mailbox (owner, expiry)");
     // Without this index every offer at the cap and every clean-up scans the whole table.
     sql.exec("CREATE INDEX IF NOT EXISTS mailbox_expiry ON mailbox (expiry)");
     // Numbers only: 'mailbox' = rows in `mailbox` (expired ones included until the clean-up), 'daily/turn/<UTC day>' = credentials issued that day.
@@ -958,9 +962,10 @@ export class Rendezvous extends DurableObject<Env> {
       await this.rearmCleanup();
       this.ensureSchema();
       const presented = "cap" in m ? await this.verifierOf(m.cap) : null;
+      const owner = m.slot === "offer" ? await this.ownerTag(this.conn(ws).pseudonym) : null;
       if (m.slot === "offer") await this.ensureCleanupAlarm();
       // One transaction for the row statements and the counter update: a throw rolls all of them back (spec, "Failure modes").
-      const refused = this.ctx.storage.transactionSync(() => this.applyWrite(m, presented));
+      const refused = this.ctx.storage.transactionSync(() => this.applyWrite(m, presented, owner));
       if (refused !== null) return this.error(ws, m.id, refused);
       this.ok(ws, m.id);
     } catch {
@@ -980,7 +985,12 @@ export class Rendezvous extends DurableObject<Env> {
     return v === null || v === undefined ? null : b64urlEncode(new Uint8Array(v as ArrayBuffer));
   }
 
-  private applyWrite(m: MailboxWrite, presented: string | null): ErrorCode | null {
+  /** The owner of an offer as the row stores it: 8 bytes of SHA-256("mailbox-owner:" + pseudonym). Never the pseudonym itself. */
+  private async ownerTag(pseudonym: string): Promise<Uint8Array> {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`mailbox-owner:${pseudonym}`))).slice(0, 8);
+  }
+
+  private applyWrite(m: MailboxWrite, presented: string | null, owner: Uint8Array | null): ErrorCode | null {
     const sql = this.ctx.storage.sql;
     const now = this.now();
     const row = sql
@@ -1003,11 +1013,13 @@ export class Rendezvous extends DurableObject<Env> {
         if (replaced) replaced = false; // it was expired, so the purge deleted it
       }
       if (stored >= MAILBOX_MAX_LIVE) return "mailbox_full";
+      // The share of one IP pseudonym: its live mailboxes, counted over the index on (owner, expiry), read at most as many rows as the cap.
+      if (owner !== null && (sql.exec("SELECT COUNT(*) AS n FROM mailbox WHERE owner = ? AND expiry > ?", owner, now).one().n as number) >= MAILBOX_MAX_LIVE_PER_PSEUDONYM) return "mailbox_full";
       if (replaced) {
         sql.exec("DELETE FROM mailbox WHERE invite_id = ?", m.inviteId);
         stored -= 1;
       }
-      sql.exec("INSERT INTO mailbox (invite_id, expiry, va, offer) VALUES (?, ?, ?, ?)", m.inviteId, now + MAILBOX_TTL_MS, this.pack((m as { verifier: string }).verifier), this.pack(m.blob));
+      sql.exec("INSERT INTO mailbox (invite_id, expiry, va, offer, owner) VALUES (?, ?, ?, ?, ?)", m.inviteId, now + MAILBOX_TTL_MS, this.pack((m as { verifier: string }).verifier), this.pack(m.blob), owner);
       this.setMailboxCounter(stored + 1);
       return null;
     }

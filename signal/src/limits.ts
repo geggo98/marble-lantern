@@ -8,6 +8,11 @@ export const MAX_HOLDERS_PER_TOKEN = 4;
 
 /** At most this many live mailboxes (one row each); while they are stored, every offer write fails with `mailbox_full`. */
 export const MAILBOX_MAX_LIVE = 2_000;
+/**
+ * At most this many live mailboxes were offered by one IP pseudonym; the next offer of that pseudonym fails with `mailbox_full` (review finding: the global cap had no share
+ * per pseudonym, so one address could keep it full with about 0.7 offers a minute; proposal, the owner decides the number).
+ */
+export const MAILBOX_MAX_LIVE_PER_PSEUDONYM = 20;
 /** A mailbox lives 48 hours from its offer; all five slots share this expiry. */
 export const MAILBOX_TTL_MS = 172_800_000;
 /** The clean-up alarm runs this long after the earliest expiry, so that rows expiring in between go in one run. At most 1 hour (spec). */
