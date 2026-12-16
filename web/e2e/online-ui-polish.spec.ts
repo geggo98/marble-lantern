@@ -87,12 +87,13 @@ test.describe('criterion 54 (D10): the waiting step of the strip', () => {
       await wire(p, { kind: 'service', ...(c.wait === undefined ? {} : { wait: c.wait }) });
       await consent(p);
       await expect(strip(p)).toHaveAttribute('data-state', 'wait', { timeout: 30_000 });
-      if (c.busy) await expect(strip(p)).toHaveAttribute('data-busy', '');
-      else await expect(strip(p)).not.toHaveAttribute('data-busy', '');
-      await expect(title(p)).toHaveText('Connecting');
-      const ring = Number(await p.locator('.ml-ol-ring__num').innerText());
-      expect(ring).toBeGreaterThan(c.max - 3); // the ring starts at the delay (a second or two may have passed)
-      expect(ring).toBeLessThanOrEqual(c.max);
+      // one snapshot of the strip: a polling assertion on a missing attribute would pass as soon as the wait is over
+      const snap = await strip(p).evaluate((el) => ({ state: el.getAttribute('data-state'), busy: el.hasAttribute('data-busy'), title: el.querySelector('.ml-ol-conn__title')!.textContent, ring: Number(el.querySelector('.ml-ol-ring__num')!.textContent) }));
+      expect(snap.state).toBe('wait');
+      expect(snap.busy, `a wait of ${c.max} s is ${c.busy ? '' : 'not '}drawn in dashes`).toBe(c.busy);
+      expect(snap.title).toBe('Connecting');
+      expect(snap.ring).toBeGreaterThan(c.max - 3); // the ring starts at the delay (a second or two may have passed)
+      expect(snap.ring).toBeLessThanOrEqual(c.max);
       await expect(p.locator('.ml-ol-progress')).toHaveAttribute('max', String(c.max));
       await expect(detail(p)).toContainText(/Please wait \d+ seconds?\./);
       // plain text, never in a live region (design rule 3), and the announcer says the starting value once
