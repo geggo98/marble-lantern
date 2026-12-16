@@ -110,4 +110,52 @@ perl -e '
   -f "dist/$_" or die "web:build: dist/$_ is missing\n" for qw(manifest.webmanifest icons/icon-192.png icons/icon-512.png icons/icon-maskable-512.png icons/apple-touch-icon.png);
   print STDERR "web:build: installable app ok (manifest linked under $base, sw.js precaches shell, engine and table)\n";
 ' $BASE_PATH
+# The online mode (UI spec docs/plans/2026-12-15-online-ui.spec.md, "Code splitting, network and build"). A build has it only with a valid signal URL: VITE_ML_SIGNAL_URL.
+# Markers: one plain run of each of a few texts of the online catalog (in both languages), the name of the online database and a class of the online styles. The shell texts and the lantern
+# have markers too. The control: the markers must come out of the catalog (a marker the scan could not find in its source stops the build).
+online_markers() {
+  perl -MJSON::PP -e '
+    local $/;
+    my @markers = ("marble-lantern-online", "ml-ol-conn", "online.shell.chip");
+    for my $lang (qw(en de)) {
+      open my $h, "<:raw", "src/online/i18n/$lang.json" or die "web:build: src/online/i18n/$lang.json: $!\n"; my $cat = decode_json(<$h>); close $h;
+      for my $key (qw(online.consent.layer1.title online.presence.unknown online.strip.offline.detail online.privacy.switch_off_text)) {
+        my $text = $cat->{$key} // die "web:build: no key $key in the online catalog\n"; utf8::encode($text);
+        my ($run) = sort { length($b) <=> length($a) } ($text =~ /([A-Za-z0-9 ,.-]{12,})/g);
+        die "web:build: the text of $key has no plain run of 12 characters for the scan\n" unless defined $run;
+        push @markers, $run;
+      }
+    }
+    print "$_\n" for @markers;'
+}
+if [[ -z ${VITE_ML_SIGNAL_URL:-} ]]; then
+  # Check 6: an offline build holds no tab "Online", no online key, no online text and no source of web/src/online/ or web/src/online-shell/ in any chunk or style.
+  online_markers | perl -e '
+    my @markers = map { chomp; $_ } <STDIN>; die "web:build: no markers for the online scan\n" unless @markers >= 8;
+    my ($files, $bytes, @leaks) = (0, 0);
+    for my $f (glob "dist/assets/*.js dist/assets/*.css dist/index.html dist/sw.js") {
+      open my $h, "<:raw", $f or die "$f: $!"; local $/; my $s = <$h>; close $h; $files++; $bytes += length $s;
+      for my $m (@markers) { push @leaks, "$f: $m" if index($s, $m) >= 0; }
+    }
+    die "web:build: the online scan saw no file\n" unless $files && $bytes;
+    die "web:build: the offline build holds the online mode:\n  " . join("\n  ", @leaks) . "\n" if @leaks;
+    print STDERR "web:build: offline build holds nothing of the online mode ($files files, $bytes bytes, " . scalar(@markers) . " markers, 0 hits)\n";'
+else
+  # Check 6 (control): a signal-URL build holds every marker, so that check 6 reads the right files and the markers survive minification.
+  online_markers | perl -e '
+    my @markers = map { chomp; $_ } <STDIN>; my $all = "";
+    for my $f (glob "dist/assets/*.js dist/assets/*.css") { open my $h, "<:raw", $f or die "$f: $!"; local $/; $all .= <$h>; close $h; }
+    my @missing = grep { index($all, $_) < 0 } @markers;
+    die "web:build: the signal-URL build lacks markers of the online mode (the offline scan would see nothing): @missing\n" if @missing;
+    print STDERR "web:build: signal-URL build holds all " . scalar(@markers) . " online markers\n";'
+  # Check 7: the operator's details (UI spec, "Texts and languages", rule 10): ML_PRIVACY_VALUES_FILE is set, lies outside the repository, has a value for every placeholder in angle
+  # brackets, and no chunk holds one.
+  node tooling/privacy-release-check.ts dist
+  # Check 8: the three tiers (web/e2e/bundle/analyse.mjs --tiers): no eager chunk holds a source of web/src/online/, no chunk of the local tier holds one of the network tier; it also prints the
+  # sizes of the budgets of rule 5. The measurement build is a signal-URL build of its own.
+  rm -rf dist-measure
+  npm exec --no -- vite build --config e2e/bundle/vite.measure.config.ts --outDir dist-measure
+  node e2e/bundle/analyse.mjs dist-measure --tiers
+  rm -rf dist-measure
+fi
 print -u2 "web:build: dist/ is ready (base $BASE_PATH)"

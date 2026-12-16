@@ -1,7 +1,11 @@
 // Reads a measurement build (vite.measure.config.ts or the normal build with --sourcemap --manifest) and prints, per JavaScript chunk, whether it is eager (entry chunk of an
 // HTML or script entry, or reachable from one through static `imports` of .vite/manifest.json) or lazy, its raw and gzip -9 sizes, and how its output bytes divide over the source
 // groups (from the source map: for each mapped segment, the output columns up to the next segment belong to that segment's source).
-// Usage: node e2e/bundle/analyse.mjs <build directory> [--json]
+// Usage: node e2e/bundle/analyse.mjs <build directory> [--json | --tiers]
+// --tiers (UI spec docs/plans/2026-12-15-online-ui.spec.md, "Code splitting, network and build", "Where the build checks the tiers"): checks the three tiers and exits 1 on a failure.
+//   The first failure: the static import closure (dynamic imports excluded) of the chunk whose entry module is `local-entry.ts` holds bytes of a source of the network tier.
+//   The second: an eager chunk holds bytes of any source under web/src/online/ (the shell's own modules lie in web/src/online-shell/, outside it, so the check needs no list of exceptions).
+//   It prints the sizes of the budgets (rule 5) and never fails for them: "if a budget is exceeded, the builder records the number and the owner decides".
 // Limits: the split by source is an attribution of output columns, exact to the segment; gzip of a part is the chunk's gzip scaled by its share of mapped bytes (an estimate, marked as one).
 import { gzipSync } from 'node:zlib';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -43,7 +47,9 @@ function vlq(seg) {
   return out;
 }
 const perFile = {}; // source file -> { bytes: mapped output bytes, gz: estimated gzip bytes }
+const normSource = (s) => s.replaceAll('\\', '/').replace(/^(\.\.\/)+/, '');
 function attribute(code, map, gzip) {
+  const bySrc = {};
   const lines = code.split('\n');
   const sizes = {};
   const mine = {};
@@ -67,6 +73,7 @@ function attribute(code, map, gzip) {
       const n = Buffer.byteLength(text.slice(c, Math.max(c, end)));
       sizes[g] = (sizes[g] ?? 0) + n;
       const src = map.sources[si].replaceAll('\\', '/');
+      bySrc[normSource(src)] = (bySrc[normSource(src)] ?? 0) + n;
       if (/src\/online\/|signal\/src\//.test(src)) mine[src.replace(/^(\.\.\/)+/, '')] = (mine[src.replace(/^(\.\.\/)+/, '')] ?? 0) + n;
     });
   });
@@ -76,6 +83,7 @@ function attribute(code, map, gzip) {
     e.bytes += n;
     e.gz += (gzip * n) / total;
   }
+  attribute.last = bySrc;
   return sizes;
 }
 
@@ -85,7 +93,7 @@ for (const f of readdirSync(`${dir}/assets`).filter((x) => x.endsWith('.js'))) {
   const mapFile = `${dir}/assets/${f}.map`;
   const gz = gzipSync(raw, { level: 9 }).length;
   const parts = existsSync(mapFile) ? attribute(raw.toString('utf8'), JSON.parse(readFileSync(mapFile, 'utf8')), gz) : {};
-  rows.push({ file: `assets/${f}`, eager: eagerFiles.has(`assets/${f}`), raw: raw.length, gzip: gz, parts });
+  rows.push({ file: `assets/${f}`, eager: eagerFiles.has(`assets/${f}`), raw: raw.length, gzip: gz, parts, sources: existsSync(mapFile) ? attribute.last : {} });
 }
 const mapped = (r) => Object.values(r.parts).reduce((a, b) => a + b, 0);
 const share = (r, names) => {
@@ -97,7 +105,9 @@ const share = (r, names) => {
 const isCrypto = (g) => g === 'src/online/crypto/' || g.startsWith('npm:@noble/');
 const isOnlineP2P4 = (g) => g === 'src/online/transport/' || g === 'src/online/contacts/' || g === 'src/online/' || g === 'signal/src/';
 const online = rows.filter((r) => Object.keys(r.parts).some((g) => g.startsWith('src/online') || g.startsWith('npm:@noble/')));
-if (process.argv.includes('--json')) {
+if (process.argv.includes('--tiers')) {
+  process.exit(tiers());
+} else if (process.argv.includes('--json')) {
   console.log(JSON.stringify({ rows: online, eagerFiles: [...eagerFiles] }, null, 1));
 } else {
   for (const r of online.sort((a, b) => b.gzip - a.gzip)) {
@@ -112,4 +122,59 @@ if (process.argv.includes('--json')) {
   for (const [f, e] of Object.entries(perFile).filter(([f]) => !f.includes('src/online/crypto/')).sort((a, b) => b[1].bytes - a[1].bytes).slice(0, 14)) console.log(`  ${String(e.bytes).padStart(7)}  ${String(Math.round(e.gz)).padStart(6)}  ${f}`);
   console.log(`eager chunks with any src/online or @noble source: ${online.filter((r) => r.eager).map((r) => r.file).join(', ') || 'none'}`);
   console.log(`eager chunks: ${[...eagerFiles].join(', ')}`);
+}
+
+/** The check of the tiers; returns the exit code. */
+function tiers() {
+  // the sources of the network tier (spec tier table): transport with the protocol, the pairing runner with its machine, QR and invite, the game except levels.ts and address.ts, the network entry
+  const NETWORK = /src\/online\/(transport\/|contacts\/(pairing-runner|pairing-machine|qr|invite)\.ts|game\/(?!levels\.ts|address\.ts)|ui\/network-entry\.ts)|signal\/src\/protocol\.ts/;
+  const byFile = Object.fromEntries(rows.map((r) => [r.file, r]));
+  const problems = [];
+  const key = Object.keys(manifest).find((k) => /(^|\/)online\/ui\/local-entry\.ts$/.test(manifest[k].src ?? k));
+  if (!key) problems.push('no chunk has local-entry.ts as its entry module (the build does not hold the local tier)');
+  const closure = new Set();
+  const walk = (k) => {
+    if (closure.has(k) || !manifest[k]) return;
+    closure.add(k);
+    for (const i of manifest[k].imports ?? []) walk(i);
+  };
+  if (key) walk(key);
+  const closureFiles = [...closure].map((k) => manifest[k].file);
+  for (const f of closureFiles) {
+    const r = byFile[f];
+    if (!r) continue;
+    const hit = Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && NETWORK.test(src)).map(([src]) => src);
+    if (hit.length) problems.push(`the local tier's chunk ${f} holds network-tier source: ${hit.join(', ')}`);
+  }
+  for (const r of rows.filter((x) => x.eager)) {
+    const hit = Object.entries(r.sources ?? {}).filter(([src, n]) => n > 0 && /src\/online\//.test(src)).map(([src]) => src);
+    if (hit.length) problems.push(`the eager chunk ${r.file} holds source of web/src/online/: ${hit.join(', ')}`);
+  }
+  // control: the scan must see the network tier somewhere, outside the local tier's closure, or it reads the wrong files
+  const networkSeen = rows.filter((r) => !closureFiles.includes(r.file) && Object.keys(r.sources ?? {}).some((src) => NETWORK.test(src)));
+  if (networkSeen.length === 0) problems.push('control failed: no chunk outside the local tier holds a source of the network tier (does the build hold the network entry? are source maps on?)');
+  const sourcesSeen = rows.reduce((a, r) => a + Object.keys(r.sources ?? {}).length, 0);
+  if (sourcesSeen === 0) problems.push('control failed: the source maps attribute nothing');
+  // sizes (rule 5): the budgets are proposals; the numbers are recorded, not enforced
+  const gzOf = (re) => Object.entries(perFile).filter(([f]) => re.test(f)).reduce((a, [, e]) => a + e.gz, 0);
+  const eager = rows.filter((r) => r.eager);
+  console.log(`tiers: local-tier closure ${closureFiles.join(', ') || 'none'}`);
+  console.log(`tiers: network-tier chunks ${networkSeen.map((r) => r.file).join(', ') || 'none'}`);
+  console.log(`tiers: eager chunks ${eager.map((r) => `${r.file} (gzip ${r.gzip} B)`).join(', ')}`);
+  // the shell of the online mode inside the eager chunks (rule 5: at most 2 KB gzip): its mapped bytes, and their share of the chunk's gzip size (an estimate)
+  let shellBytes = 0;
+  let shellGz = 0;
+  for (const r of eager) {
+    const mappedAll = Object.values(r.sources ?? {}).reduce((a, b) => a + b, 0) || 1;
+    const n = Object.entries(r.sources ?? {}).filter(([src]) => /src\/online-shell\//.test(src)).reduce((a, [, b]) => a + b, 0);
+    shellBytes += n;
+    shellGz += (r.gzip * n) / mappedAll;
+  }
+  console.log(`budget: the shell of the online mode in the eager chunks (src/online-shell/): ${shellBytes} B of output, estimated gzip ${Math.round(shellGz)} B (proposal: at most 2048 B)`);
+  if (shellBytes === 0) problems.push('control failed: the eager chunks hold no byte of src/online-shell/ (the entry does not import the app shell)');
+  console.log(`budget: estimated gzip of the online screens (src/online/ui/, the catalogs src/online/i18n/ and the page of the notice): ${Math.round(gzOf(/src\/online\/(ui|i18n)\//) + gzOf(/privacy-page|docs\/online-privacy-page/))} B (proposal: at most 40960 B beyond the 30 KB of P2 and P4)`);
+  console.log(`budget: estimated gzip of all of src/online/ in lazy chunks: ${Math.round(gzOf(/src\/online\//))} B`);
+  for (const p of problems) console.error(`tiers: FAIL ${p}`);
+  if (problems.length === 0) console.log('tiers: ok (no eager chunk holds a source of web/src/online/; no chunk of the local tier holds a source of the network tier)');
+  return problems.length ? 1 : 0;
 }
