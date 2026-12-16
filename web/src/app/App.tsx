@@ -145,7 +145,13 @@ const continuesAtOnce = (link: GameLink): boolean => decideContinuation(link, { 
 
 export function App({ manifestLoader, benchRunner = null, navigation, ledgerStore, initialSetup, netSelection, pwa }: AppProps): React.JSX.Element {
   const nav = useMemo(() => navigation ?? browserNavigation(), [navigation]);
-  const [screen, setScreen] = useState<Screen>(() => screenFromHash(nav.hash));
+  const [screen, setScreenState] = useState<Screen>(() => screenFromHash(nav.hash));
+  /** The screen as the last navigation set it: the listener of the controller runs outside the render and reads it (the address is the game's only while the play screen shows). */
+  const screenRef = useRef(screen);
+  const setScreen = (next: Screen): void => {
+    screenRef.current = next;
+    setScreenState(next);
+  };
   const [onlineRoute, setOnlineRoute] = useState<OnlineRoute | null>(() => onlineRouteFromHash(nav.hash));
   const [about, setAboutState] = useState<AboutRoute>(() => aboutFromHash(nav.hash));
   const setAbout = (next: AboutRoute): void => setAboutState((current) => (sameAbout(current, next) ? current : next));
@@ -292,6 +298,12 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       return;
     }
     setScreen('play');
+    if (onlineLiveRef.current && !isOwnEntry(event.state)) {
+      // A game link, pasted or opened from the list of finished games, while an online game is live: only P5 changes the controller's game, and "New game" asks first (game spec, "Interplay", rule 1). The
+      // least destructive answer is that the link changes nothing: no dialog, no load, and the address shows the live game again.
+      nav.replace(formatGameFragment(snapshot()));
+      return;
+    }
     if (parsed.kind === 'broken') {
       setFlow({ kind: 'broken', reason: 'link' });
       return;
@@ -361,6 +373,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       if (state.history === seen) return; // a patch (thinking, figures), not a move
       seen = state.history;
       if (flowRef.current.kind !== 'playing' || isDemo(setupRef.current)) return;
+      // The entry of another screen (`#/online`, `#/about`, the privacy notice) is not the game's entry: a move that comes while it shows does not rewrite it. The way back to the play screen writes the address.
+      if (screenRef.current !== 'play') return;
       // An online game and a hot-seat game write an address without seats (spec "The address of an online game"): the controller says which.
       sync.observe(urlSnapshotOf(state, setupRef.current, lastHuman.current, levelRef.current));
     });

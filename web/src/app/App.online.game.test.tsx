@@ -19,6 +19,7 @@ import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { GAME_SCREEN_BUILT } from './online-host';
 import { humanVsEngine } from '../game/setup';
+import { encodeMoves, formatGameFragment, formatOnlineFragment } from './game-url';
 import { DEFAULT_VARIANT } from '../game/variant';
 import { announceNotice, setIncomingNotice } from '../online-shell/incoming-store';
 import { playCommands, setPlayCommands, setPlaySlots } from '../online-shell/play-slots';
@@ -38,6 +39,7 @@ vi.mock('../online/ui/local-entry', () => ({
 const file = { path: 'engines/cpp/engine-cpp.wasm', bytes: 1, gzipBytes: 1, sha256: '0'.repeat(64) };
 const manifest = { v: 1 as const, version: 't', engines: { 'cpp-wasm': { files: [file], binaryBytes: 1, binaryGzipBytes: 1 } } };
 
+const twoPlayers = { jump: 'adjacent' as const, players: 2 as const };
 let host: HTMLElement;
 let root: Root;
 const q = <T extends Element = HTMLElement>(s: string): T | null => host.querySelector<T>(s);
@@ -161,6 +163,22 @@ describe('an online game takes the board', () => {
     expect(nav.hashes[nav.index]).not.toBe(offlineHash);
     expect(q('.ml-play')).not.toBeNull();
   });
+  it('Back from the live game brings the browser to the game\'s entry and rewrites no entry: the offline game\'s entries stay as they are (criterion 42; rule 2: "the offline game\'s entries stay for Back")', async () => {
+    // Oracle: game spec, "Interplay", rule 2 ("Back and Forward do not change the loaded game: the app shell brings the browser back to the game's entry") and UI spec, "The online game on the play screen", item 2 (the offline game keeps its entries).
+    // Contribution: kills a guard for links that also takes the entries of this page (it would rewrite the offline entry with the live address).
+    const nav = await open('#/play');
+    const offlineHash = nav.hashes.at(-1)!;
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const entries = nav.hashes;
+    const replaces = nav.replaces.length;
+    await act(async () => nav.back());
+    await settle();
+    expect(nav.hashes).toEqual(entries); // no entry was rewritten
+    expect(nav.replaces.length).toBe(replaces);
+    expect(nav.hashes).toContain(offlineHash);
+    expect(nav.hashes[nav.index]).toBe('#g=v1.');
+  });
   it('after the game has ended, Back works as in a local game: the offline game of the earlier entry loads', async () => {
     const nav = await open('#/play');
     await viaLobby(nav);
@@ -169,6 +187,78 @@ describe('an online game takes the board', () => {
     await act(async () => nav.back());
     await settle(80);
     expect(theHost().controller.state.seats).not.toContain('remote');
+  });
+});
+
+describe('a game link during a live online game (review finding: App.onNav)', () => {
+  // Oracle: game spec, "Interplay with the offline default and the app shell", rule 1: "While a game of P5 is loaded and not `over`, from `challenging` to `waiting-for-opponent`, only P5 changes the
+  // controller's game. ... "New game" first asks the player and then calls `leave()`." UI spec, criterion 41: "'End game' and 'New game' ask first". No rule names a pasted or opened link; the least destructive
+  // reading of rule 1 and of rule 2 ("the app shell brings the browser back to the game's entry") is that such a link changes nothing: no dialog, no load, the address is the live game's again
+  // (reported to the owner as delegated, UI spec open question). Contribution: the true arm of the live-game guard of `onNav` for a link that is not an entry of this page.
+  const links: [string, (legal: number) => string][] = [
+    ['a two-player link without h (it opens "Continue this game?")', (m) => formatOnlineFragment({ moves: [m], variant: twoPlayers })],
+    ['a two-player link with h and l (the old dialog)', (m) => formatGameFragment({ moves: [m], humanSide: 1, level: 2 })],
+    ['a link for three players that names its seats (it continues at once)', (m) => `#g=v1.${encodeMoves([m])}&l=2&p=3&s=hhe`],
+    ['a broken link (it opens the dialog "Link is broken")', () => '#g=v1.!!!'],
+  ];
+  it.each(links)('%s: no dialog, no load, the controller keeps the online game and the address is the game\'s again', async (_name, link) => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    const history = [...controller.state.history];
+    const liveAddress = nav.hash;
+    await act(async () => nav.userNavigates('#/online')); // the player is on the list of finished games and presses "Open", or pastes a link
+    await act(async () => nav.userNavigates(link(controller.state.legal[0]!)));
+    await settle(80);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(controller.state.seats).toContain('remote');
+    expect([...controller.state.history]).toEqual(history);
+    expect(nav.hash).toBe(liveAddress);
+    expect(q('.ml-play')).not.toBeNull();
+  });
+  it('control: after the online game is over, the same link opens "Continue this game?" as before', async () => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    await act(async () => setPlaySlots({ game: { live: false }, statusText: 'over' }));
+    await act(async () => nav.userNavigates(formatOnlineFragment({ moves: [theHost().controller.state.legal[0]!], variant: twoPlayers })));
+    await settle(80);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Continue this game?');
+  });
+});
+
+describe('the address while another screen shows (review finding: the controller listener)', () => {
+  // Oracle: game spec, "Interplay", rule 2: "the app shell adds one history entry with the address of the online game (`pushState`), and after each move it replaces that entry's address". The entry of
+  // `#/online` is not the game's entry; a move that arrives while that screen shows must not rewrite it. When the player returns to the play screen, the address shows the game again (`onNav`, the way back from another screen).
+  // Contribution: the true arm of the screen condition of the listener (a move while another screen shows).
+  it.each(['#/online', '#/online/games', '#/about', '#/privacy-notice'])('a move of the co-player while %s shows leaves that entry alone; back on the play screen the address shows the game', async (route) => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!)); // the player's move, written to the game's entry
+    await act(async () => nav.userNavigates(route));
+    const entries = nav.hashes;
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 })); // the co-player's move arrives
+    await settle();
+    expect(nav.hash).toBe(route);
+    expect(nav.hashes).toEqual(entries);
+    await act(async () => nav.userNavigates('#/play'));
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    expect(controller.state.history).toHaveLength(2);
+  });
+  it('on the play screen the co-player\'s move still replaces the game\'s entry (no new entry)', async () => {
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    const before = nav.entries.length;
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await settle();
+    expect(nav.entries.length).toBe(before);
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
   });
 });
 
