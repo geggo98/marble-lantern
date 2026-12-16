@@ -1,7 +1,7 @@
 // The texts of the challenge in the online game (spec docs/plans/2026-12-10-online-game.spec.md, "Draft texts for P6"; owner decisions R2 and R5):
 // the answer button says "Accept" / "Annehmen" (R2), and a challenge says whether the game is new or continued (R5).
 // Oracle: the spec's draft-text table, row by row; the placeholders are the spec's `[name]`, `[side]`, `[n]`, `[k]` and `[side to move]`.
-// Moved from web/src/i18n/ to the lazy catalogs on 2026-12-16 (UI spec, "Texts and languages", rule 3); the assertions are unchanged.
+// Moved from web/src/i18n/ to the lazy catalogs on 2026-12-16 (UI spec, "Texts and languages", rule 3). Slice 3 changed the two placeholder rows (rule 9: seats are named by turn, never by colour).
 import { describe, expect, it } from 'vitest';
 import de from './de.json';
 import en from './en.json';
@@ -20,8 +20,9 @@ describe('online.game keys', () => {
   const table: [OnlineKey, string[]][] = [
     ['online.game.challenging_new', ['{n}', '{name}']],
     ['online.game.challenging_continued', ['{k}', '{n}', '{name}']],
-    ['online.game.incoming_new', ['{first}', '{n}', '{name}', '{side}']],
-    ['online.game.incoming_continued', ['{k}', '{n}', '{name}', '{side}', '{sideToMove}']],
+    // rule 9 (slice 3): seats are named by turn; the colour placeholders are gone and the sentences [who begins] and [who moves next] come in
+    ['online.game.incoming_new', ['{n}', '{name}', '{whoBegins}']],
+    ['online.game.incoming_continued', ['{k}', '{n}', '{name}', '{whoMovesNext}']],
   ];
   it.each(table)('%s has the same placeholders in both languages', (key, expected) => {
     expect(placeholders(en[key])).toEqual([...expected].sort());
