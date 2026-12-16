@@ -21,11 +21,11 @@ Three layers cause faults:
 - **toxiproxy** sits between a player and the signalling service and changes the connection, which is a Transmission Control Protocol (TCP) stream. It can reset the stream, silence one direction, hold back a close that the player never sees, or take the link down and up.
 - **page** faults act on the harness page: today only "send every game message twice".
 
-The online mode has no screens yet (phase P6). The production build of the app is served and checked, but it cannot start a game. The players therefore load a harness page (`test/fault-injection/harness/game.ts`). It does what the P6 app shell will do: it creates the real online transport, and `createOnlineGames` on top of it. Only the engine is a stand-in (the fake engine of the unit tests), because the suite tests the message protocol, not the strength of play.
+The suite does not drive the screens of phase P6; slices 1 to 6 of them exist since 2026-12-16, but the suite was written before them and tests the message protocol below them. The production build of the app is served and checked. The players load a harness page (`test/fault-injection/harness/game.ts`). It does what the P6 app shell will do: it creates the real online transport, and `createOnlineGames` on top of it. Only the engine is a stand-in (the fake engine of the unit tests), because the suite tests the message protocol, not the strength of play.
 
 ## Run it
 
-Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to use another) and about 4 gigabytes of disk for the images. The production build comes from the working tree of `web/`, including whatever sits in `web/public`.
+Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to use another) and about 4 gigabytes of disk for the images. The production build comes from the working tree of `web/`, including whatever sits in `web/public`. It also reads `docs/online-privacy-page.md`, the text of the privacy notice, which the stage `web-build` of `test/fault-injection/Dockerfile` copies into the image and `Dockerfile.dockerignore` lets through (since commit `20ed09f` of 2026-12-16; without it the build fails with `ENOENT`, which a warning about a missing `engines.json` hides; `web/tooling/fault-injection-build.test.ts` guards both lines).
 
 1. Run `test/fault-injection/run.zsh smoke`. The first run builds the images (a few minutes, with `npm ci`) and starts the stack; later runs reuse both.
 2. Read the summary at the end of the output. Every test appears with `PASSED`, `EXPECTED-FAIL`, `UNEXPECTED-PASS`, `FAILED` or `SKIPPED`. Each expected failure and each skip carries its reason.
@@ -172,7 +172,7 @@ A scenario for the game of three people: add the name to `MESH_SCENARIO_NAMES` i
 
 - **Why forwarders in the player containers.** The consent gate accepts `ws:` only on loopback, the service allows one origin, and WebCrypto and Web Locks need a secure context. All three hold for `http://127.0.0.1:8080` only. So each player container runs a small forwarder (`player-main.mjs`) that serves `127.0.0.1:8080` and `127.0.0.1:8787` and carries the bytes over the fault-injected network. The same forwarder adds the header `CF-Connecting-IP` with a fixed address from the range that Request for Comments (RFC) 5737 reserves for documentation. Each player thus has its own Internet Protocol (IP) pseudonym at the service, as in production. Without the header, all players would share one pseudonym and meet the per-address rate limits.
 - **Why a netem container next to each player.** The Playwright image has no `tc`. The netem container (`netshoot`, pinned by digest) shares the player's network namespace, so `tc` changes that player's interface and nothing on the host. It finds the interface by the route to the player's proxy, so the control network stays clean. For incoming packets it mirrors the interface to an `ifb0` device; if the kernel has no `ifb`, the reply says `directions=egress`.
-- **Why a harness page.** See "What the suite does": the app has no online screens yet.
+- **Why a harness page.** The suite drives the online game through its API, not through the screens. When the suite was written, on 2026-12-15, the app had no online screens; slices 1 to 6 of P6 followed on 2026-12-16, and the suite does not use them yet.
 - **Why toxiproxy per player.** One proxy per player lets a fault hit one player's link while the other stays clean.
 
 ## Rules of this directory
@@ -191,5 +191,5 @@ Origin of all four rules: the request that created this suite (2026-12-15), plus
 - The engine is the fake engine of the unit tests. The suite finds protocol faults, not engine faults.
 - Faults hit the signalling link and the interface. A netem or toxiproxy fault hits every link of a player, because all of them run over the one `ws` connection of that player; `link-blackhole-10s+rebuild` silences one link at the page. Every measured game ran over the `ws` relay path. The direct path and the relay through Traversal Using Relays around Network Address Translation (TURN) are not exercised.
 - netem applies a profile per direction, so `lossy-5` costs a round trip about 10 % loss. The profile names say what is set, not what a user experiences.
-- The controller (`test/fault-injection/controller/`) is not type-checked; Playwright transpiles it. The harness page is, with the strict settings of `web/tsconfig.json`.
+- The controller (`test/fault-injection/controller/`) is not type-checked; Playwright transpiles it. The harness page is: since commit `e4b83c9` of 2026-12-16, `web/tsconfig.json` includes the harness page `test/fault-injection/harness/game.ts`, so `npm run typecheck` in `web/` checks it with the strict settings.
 - Timing depends on the host. The service delays every WebSocket upgrade by at least 3 s (connect delay), so a scenario that reconnects often is slow.

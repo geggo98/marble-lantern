@@ -1,10 +1,10 @@
 # Assumption ledger of the online game model
 
-**TL;DR:** The proofs in this directory hold only if seventeen assumptions about the real system and the model's scope hold. This ledger lists each one with where the model states it, its source, the reason to believe it, and the check against the real system. The tool `dafny audit` finds no assumption inside the model's own logic. Of the seventeen rows, A1, A2, A3, A4, A16 and A17 are checked by named tests, partly or for some cases; A5 and A8 are partly checked; the others have no check yet or are limits of the result. Rows A16 (time in the sync pause) and A17 (rule 9 before the start) are new on 2026-12-15. The model and its results are described in [`README.md`](README.md).
+**TL;DR:** The proofs in this directory hold only if seventeen assumptions about the real system and the model's scope hold. This ledger lists each one with where the model states it, its source, the reason to believe it, and the check against the real system. The tool `dafny audit` finds no assumption inside the model's own logic. Of the seventeen rows, A1, A2, A3, A4, A12, A16 and A17 are checked by named tests, partly or for some cases; A5 and A8 are partly checked; the others have no check yet or are limits of the result. Rows A16 (time in the sync pause) and A17 (rule 9 before the start) are new on 2026-12-15. Row A12 is checked since 2026-12-16 for the decision tables of `match.ts`, within the bounds that the vector generator enumerates: two oracle tests feed vectors of the model to `match.ts`, and a freshness check fails when the model files change after the vectors were generated. The runner and the wiring of `mesh-game.ts` stay unchecked against the model. The model and its results are described in [`README.md`](README.md).
 
 ## Scope of this ledger
 
-- **Date and commit:** the rows A16 and A17, the run of `dafny audit` and the readings of `web/src/online/game/mesh-game.ts` and its tests took place on 2026-12-15, on the files of the commit that adds `SessionPauseProof.dfy` (parent commit `48e54ca`). Every other run and reading of a test file named here took place on 2026-12-14, at commit `3efa728` of the online-mode feature branch.
+- **Date and commit:** the rows A16 and A17, the run of `dafny audit` and the readings of `web/src/online/game/mesh-game.ts` and its tests took place on 2026-12-15, on the files of the commit that adds `SessionPauseProof.dfy` (parent commit `48e54ca`). Every other run and reading of a test file named here took place on 2026-12-14, at commit `3efa728` of the online-mode feature branch, except rows A3 and A12, which were read and run again on 2026-12-17 at commit `13f56b8`.
 - **Terms:** words in capitals, such as HELLO, SYNC, MOVE, ACK, RESIGN, LINKED, END, CANCEL and START, are the names of game messages and app signals in the spec, not abbreviations. Artificial intelligence (AI) names the engine that plays one seat. An architecture decision record (ADR) records a design decision of this repository. An ICE restart (Interactive Connectivity Establishment) finds a new network path for an open session.
 - **Model files:** `docs/verification/online-mesh/*.dfy`.
 - **Spec:** the model follows [`docs/plans/2026-12-14-online-help-and-three-players.spec.md`](../../plans/2026-12-14-online-help-and-three-players.spec.md), with the parts of the P5 spec [`docs/plans/2026-12-10-online-game.spec.md`](../../plans/2026-12-10-online-game.spec.md) and the P4 spec [`docs/plans/2026-12-08-online-transport.spec.md`](../../plans/2026-12-08-online-transport.spec.md) that it builds on.
@@ -25,7 +25,7 @@ The legality function `legal` is a function value in `Rules.Config`, not a decla
 |---|---|---|
 | A1 | one legality function for all honest sides | checked for one build; unchecked across builds |
 | A2 | once and in order within a session | checked at the record layer; unchecked at session level |
-| A3 | no forged messages | checked for records; unchecked for app signals |
+| A3 | no forged messages | checked for records and for app signals; a replay of an app signal after a reload stays open |
 | A4 | store before send; the store keeps every move | checked for two players and moves; unchecked for levels and three players |
 | A5 | one message at a time, as one step | partly checked; unchecked for a crash inside the step |
 | A6 | the same start for all sides | unchecked for three players |
@@ -34,7 +34,7 @@ The legality function `legal` is a function value in `Rules.Config`, not a decla
 | A9 | the Session model's environment covers the real mesh | unchecked; argued, not machine-checked |
 | A10 | the Mesh model covers the tables | proved per message; argued for whole runs; unchecked against the system |
 | A11 | no time, no rate limits | unchecked; outside the model |
-| A12 | the tables are the spec, not the code | unchecked; open work |
+| A12 | the tables are the spec, not the code | checked for the decision tables of `match.ts` within the enumerated bounds; runner and `mesh-game.ts` wiring unchecked |
 | A13 | at most one faulty side | a limit of the result; no check applies |
 | A14 | no fairness, no liveness | a limit of the result; no check applies |
 | A15 | the tools that check the proofs | rerun after every tool upgrade |
@@ -69,8 +69,8 @@ Each row names: what is assumed; where the model states it; the source; the reas
 - **Stated in:** `Mesh.dfy`, step `Deliver`: `pk in s.sent || c.byz == Some(pk.from)`; `Node.dfy`, the parameter `peer`.
 - **Source:** [ADR 0006](../../adr/0006-online-crypto-suite-and-threat-model.md), the session handshake on the keys of one pair (`pskMode 0x01`).
 - **Reason:** only the two contacts of a pair hold the keys of their sessions, so a third side cannot produce a record that opens on that session (ADR 0006).
-- **Check:** `web/src/online/crypto/handshake.test.ts`, and the test "a record from a channel with other keys" in `record.test.ts`. For the app signals END, CANCEL and START, `web/src/online/crypto/signalling.test.ts` exists, but it was not read.
-- **State:** checked for records; unchecked for app signals until someone confirms that `signalling.test.ts` covers their authenticity.
+- **Check:** `web/src/online/crypto/handshake.test.ts`, and the test "a record from a channel with other keys" in `record.test.ts`. For the app signals END, CANCEL and START: `#handle` in `web/src/online/transport/hub.ts` (lines 350 to 366, read on 2026-12-17) opens every signalling blob with `openSignal` under the keys of its contact and drops a blob that fails, before an app signal reaches the game. `web/src/online/crypto/signalling.test.ts`, group "criterion 30: openSignal rejects", checks the refusal of a blob of another pair, an own blob reflected back, a flipped bit in every region and a `sentAt` more than 300,000 ms away (read on 2026-12-17; the test review of 2026-12-16 named both places).
+- **State:** checked for records and for the authenticity of app signals. Residual risk: a replay. `openSignal` accepts a `sentAt` within `MAX_SKEW_MS` = 300,000 ms of the clock (`web/src/online/crypto/signalling.ts`, lines 29 and 97), and the table of `seq` values that drops a copy lives in memory only (`web/src/online/transport/acceptance.ts`, header, Limits: "after a reload a replayed app message with a fresh `sentAt` passes again"). So whoever saw an app signal of the pair, the signalling service for one, can replay it within 300 s after the receiver reloads. The model assumes that this does not happen; no test shows what a replayed END, CANCEL or START does to a game.
 
 ### A4: store before send
 
@@ -146,12 +146,16 @@ Each row names: what is assumed; where the model states it; the source; the reas
 
 ### A12: the tables are the spec, not the code
 
-- **Assumption:** the tables of `Node.dfy` are the spec of 2026-12-14, written from the spec text. The code at commit `3efa728` implements the P5 tables for two players only (`web/src/online/game/match.ts`, `runner.ts`).
+- **Assumption:** the tables of `Node.dfy` are the spec of 2026-12-14, written from the spec text. When the row was written, the code at commit `3efa728` implemented the P5 tables for two players only (`web/src/online/game/match.ts`, `runner.ts`); since commit `022c451` of 2026-12-15, `match.ts` also holds the MOVE, ACK and held-move tables of a game of three people.
 - **Stated in:** `Node.dfy`.
-- **Source:** spec, "Status": "Nothing of this spec is built".
-- **Reason:** there is no code of this spec to model yet, so the tables follow the spec text.
-- **Check:** none yet. When the spec is built, the tests of spec criteria 25, 34, 37, 38 and 40 to 43 check the code against the tables. A stronger check compiles `Node.dfy` to JavaScript and uses it as the oracle of a property test of `match.ts`.
-- **State:** unchecked; open work.
+- **Source:** spec, "Status": "Nothing of this spec is built" (2026-12-14).
+- **Reason:** there was no code of this spec to model, so the tables follow the spec text. The code now follows the tables, and the check below compares the two.
+- **Check:** the decision functions of `match.ts` against vectors of the model, which the Dafny program `Vectors.dfy` writes by sending exhaustively enumerated small states of one link end through `Receive` (and `Release` for the mesh) of `Node.dfy`:
+  - `scripts/online/gen-dafny-vectors.zsh` runs `dafny run --no-verify Vectors.dfy` in a scratch copy of the model and writes `web/src/online/game/testing/dafny-vectors.json` (rule sets `FixedRules(TwoPlayers)` and `FixedRules(AiSeat)`) and, with the program argument `mesh`, `dafny-vectors-mesh.json` (`FixedRules(Mesh)`, the six ordered pairs of sides). The bounds are plies 0 to 4, an ACK queue of up to two plies, a held MOVE absent or present, histories of up to three entries, and the board rule `move < 3`. A run with 0 cases or an unparsable document fails instead of writing.
+  - `web/src/online/game/dafny-oracle.test.ts` feeds 15,671 vectors to `moveVerdict`, `entryVerdict`, `ackVerdict`, `syncCopyVerdict`, `relateHistories`, `acceptedPly` and `allowedInPhase`; `web/src/online/game/dafny-oracle.mesh.test.ts` feeds 16,536 vectors to the rows that only a game of three people has (`meshMoveVerdict`, `meshAckVerdict`, `heldVerdict`, `meshAcceptedPly`). Every expected value comes from the `res` field of a vector. Cases where the model refuses for a reason that `match.ts` leaves to the codec or the controller count as delegated, not skipped; one model gap (LEAVE after HELLO, which `Node.dfy` refuses and the P5 spec allows) takes the spec's value.
+  - Freshness: each vector file records the sha256 of the model files that the generator read (`generator.inputsSha256`). Since commit `83da8ea` of 2026-12-16, a test in each oracle file and in `mesh-start.test.ts` compares it with the sha256 of the files as they are (`web/src/online/game/testing/model-inputs.ts`). The check found both vector files stale on 2026-12-16; they were generated again with Dafny 4.11.0, and only the hash line changed. A one-character change in `Node.dfy` or `Start.dfy` failed exactly these tests.
+  - On 2026-12-17 `npx vitest run src/online/game/dafny-oracle.test.ts src/online/game/dafny-oracle.mesh.test.ts src/online/game/mesh-start.test.ts` in `web/` passed 24 of 24 tests in 3 files.
+- **State:** checked for the decision tables of `match.ts`, within the bounds that the generator enumerates. Unchecked: states outside those bounds; the board rules, which the driver replaces by `move < 3`; and the wiring in `runner.ts` and `mesh-game.ts`, which decides when a table is asked and what happens with its verdict. The tests of spec criteria 25, 34, 37, 38 and 40 to 43 cover parts of that wiring, but no test compares it with the model.
 
 ### A13: at most one faulty side
 
@@ -202,8 +206,9 @@ Each row names: what is assumed; where the model states it; the source; the reas
 
 These rows have no check against the real system yet, and count as open findings of the ledger:
 
-- A1 across two builds; A5 for a crash inside a step; A6 for three players; A7; A9; A11; A12; A16 for the delivery time of a SYNC.
-- A2 and A3: nobody read `web/src/online/transport/session.test.ts` and `web/src/online/crypto/signalling.test.ts` during this work. A reader must confirm that they cover "once, in order, or the session ends" at session level, and the authenticity of app signals.
+- A1 across two builds; A5 for a crash inside a step; A6 for three players; A7; A9; A11; A12 for the wiring of `runner.ts` and `mesh-game.ts` and for states outside the generator's bounds; A16 for the delivery time of a SYNC.
+- A2: nobody read `web/src/online/transport/session.test.ts` during this work. A reader must confirm that it covers "once, in order, or the session ends" at session level.
+- A3: a replay of an app signal within 300 s after the receiver reloads.
 
 ## When a row re-opens
 

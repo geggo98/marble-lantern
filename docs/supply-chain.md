@@ -17,6 +17,13 @@ Origin: the project owner's global setup already sets `min-release-age=14` and `
 
 The rows name `signal/` since 2026-12-09 (decided by delegation 2026-12-09, revisit after the first tests; finding R3-4 of [the abuse argument](online-abuse-and-client-security-argument.md)). The Dependabot entry for `/signal` exists since commit `a25ccd4`, and the test `web/tooling/dependabot-signal.test.ts` guards it. The rows name `test/fault-injection/` since 2026-12-15: the fault-injection suite of the online mode added the directory `test/fault-injection/controller/` with its own `.npmrc`, `package.json` and lock file, and images pinned by digest ([its README](../test/fault-injection/README.md), section "Rules of this directory"). The other new packages of the online mode (the three `@noble` packages `curves`, `hashes` and `post-quantum` as runtime dependencies; `fake-indexeddb`, `uqr` and `@axe-core/playwright` 4.14.1 as dev dependencies) live in `web/package.json`, which the rows already cover. `@axe-core/playwright` came with the automated accessibility scan of the online screens (commit `a6d7e11`, criterion 59 of the [UI spec](plans/2026-12-15-online-ui.spec.md)) and brings `axe-core` 4.14.1 into `web/package-lock.json`; both are licensed MPL-2.0 and run only in the Playwright tests, never in a build.
 
+| Package | Version | Kind | Licence | Released | Known vulnerabilities |
+|---|---|---|---|---|---|
+| `@axe-core/playwright` | 4.14.1, exact | dev dependency in `web/` | MPL-2.0 | 2026-11-24 | none in OSV on 2026-12-17; the build of 2026-12-16 reported the same |
+| `axe-core` | 4.14.1, locked (`~4.14.1` in the range of `@axe-core/playwright`) | transitive dev dependency | MPL-2.0 | 2026-11-16 | none in OSV on 2026-12-17; the build of 2026-12-16 reported the same |
+
+The release dates and licences come from `npm view <package> time` and `npm view <package>@4.14.1 license`, the vulnerability state from a query of `https://api.osv.dev/v1/query` for each package and version, which answered `{}`; both read on 2026-12-17. Both versions were more than 14 days old when commit `a6d7e11` added them on 2026-12-16, so `min-release-age=14` let them in. The scan was decided by delegation on 2026-12-16 (UI spec, open question 8).
+
 Limits:
 
 - `min-release-age` needs npm 11.10 or newer. The devenv Node (24) ships npm 11.19.0 and honors it (`npm config get min-release-age` prints `14`). An older npm ignores the key silently, so do not run the project with an npm from outside devenv.
