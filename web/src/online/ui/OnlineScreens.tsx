@@ -7,7 +7,7 @@
  * Limits: it reads the device (`probeConsent`, `readContacts`) before the first click and opens no connection by itself; finished games, contact pages and invites belong to later slices
  * (the route `games` shows the lobby until slice 5).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { onContactRequest, takeContactRequest } from '../../online-shell/contact-request';
 import { onLobbyRequest, setLobbyShowing } from '../../online-shell/incoming-store';
 import { hrefOf } from '../../online-shell/routes';
@@ -22,6 +22,7 @@ import { storageRisk } from '../contacts/storage-risk.ts';
 import type { ContactRecord } from '../contract.ts';
 import type { OnlineState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
+import { campsOf, rowsOf } from '../../game/variant';
 import { Announcer } from './Announcer';
 import { Ico } from './icons';
 import { recordConsent } from './consent-flow';
@@ -48,6 +49,7 @@ import type { AddingRow } from './Lobby';
 import { OnlineOffPage } from './OnlineOffPage';
 import { OnlinePrivacyPage } from './OnlinePrivacyPage';
 import { PrivacyNoticePage } from './PrivacyNoticePage';
+import { clearContinue, onContinue, peekContinue } from './continue-request';
 import { SavedGamesScreen } from './SavedGamesScreen';
 import { startSweep, sweepNoticeOnce } from './saved-sweep';
 import { withStore, writeSettings } from './settings-write';
@@ -55,7 +57,7 @@ import { WithdrawSheet } from './WithdrawSheet';
 import './online.css';
 
 type Meta = Awaited<ReturnType<typeof probeConsent>>;
-type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset' | 'paste' | 'delete-contact' | 'go-offline';
+type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset' | 'paste' | 'delete-contact' | 'go-offline' | 'end-stopped';
 /** The screens of the contacts that replace the page of the route; which contact or pairing is open is memory only (no address names it). */
 type FlowView =
   | null
@@ -97,6 +99,12 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   /** How many finished games the device holds (the row "Finished games"); read from the device, with or without consent and an activation. */
   const [finished, setFinished] = useState(0);
   const [swept, setSwept] = useState(0);
+  /** The position that "Challenge a contact" of the dialog "Continue this game?" handed over: the lobby shows the banner and starts a continued challenge from it. */
+  const continuing = useSyncExternalStore(onContinue, peekContinue);
+  /** The games that stopped when the page closed or reloaded; only a tab that has the games instance lists them (state 8.19). */
+  const [stopped, setStopped] = useState<{ contactId: string; gameId: string }[]>([]);
+  const [endAsk, setEndAsk] = useState<{ gameId: string; name: string } | null>(null);
+  const bannerId = useId();
   const [view, setView] = useState<FlowView>(null);
   const [skipped, setSkipped] = useState(0);
   const [pairings, setPairings] = useState<PairingView[]>([]);
@@ -251,6 +259,15 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
     }
     setPairings(sess.pairing.list());
     return sess.pairing.subscribe(setPairings);
+  }, [sess]);
+  useEffect(() => {
+    const games = sess?.games;
+    if (!games) {
+      setStopped([]);
+      return undefined;
+    }
+    setStopped(games.view().suspended);
+    return games.subscribe((v) => setStopped(v.suspended));
   }, [sess]);
   const pairingId = view?.kind === 'pairing' ? view.id : null;
   useEffect(() => {
@@ -625,6 +642,55 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         presence={state?.contacts ?? {}}
         follower={connection?.kind === 'follower'}
         finished={{ count: finished }}
+        {...(continuing && route === 'lobby'
+          ? {
+              banner: (
+                <section className="ml-ol-msg ml-ol-banner" aria-labelledby={bannerId}>
+                  <Ico name="branch" />
+                  <div className="ml-ol-msg__body">
+                    <h2 className="ml-ol-ip__title" id={bannerId}>
+                      {t('online.continue.banner.title', { k: continuing.moves.length })}
+                    </h2>
+                    <p>{t('online.continue.banner.text')}</p>
+                    <div>
+                      <button
+                        type="button"
+                        className="ml-btn"
+                        onClick={() => {
+                          clearContinue();
+                          window.history.back(); // to the address that the dialog stood on
+                        }}
+                      >
+                        <span>{t('online.common.cancel')}</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              ),
+            }
+          : {})}
+        {...(sess?.games && stopped.length > 0
+          ? {
+              suspended: (
+                <>
+                  {stopped.map((g) => {
+                    const name = contacts?.find((c) => c.id === g.contactId)?.name ?? '';
+                    return (
+                      <sess.screens.SuspendedCard
+                        key={g.gameId}
+                        name={name}
+                        onResume={() => void sess.games?.resume(g.gameId).catch(() => undefined)}
+                        onEnd={() => {
+                          setEndAsk({ gameId: g.gameId, name });
+                          openSheet('end-stopped');
+                        }}
+                      />
+                    );
+                  })}
+                </>
+              ),
+            }
+          : {})}
         notice={
           <>
             {notice}
@@ -724,6 +790,24 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
             onCancel={() => openSheet(null)}
           />
         )}
+        {sheet === 'end-stopped' && endAsk && (
+          <ConfirmDialog
+            title={t('online.game.confirm_end.title', { name: endAsk.name })}
+            text={t('online.game.confirm_end.text', { name: endAsk.name })}
+            confirm={t('online.game.end')}
+            cancel={t('online.common.cancel')}
+            onConfirm={() => {
+              const ask = endAsk;
+              openSheet(null);
+              setEndAsk(null);
+              void sess?.games?.leave(ask.gameId).catch(() => undefined); // the other player sees that this one left
+            }}
+            onCancel={() => {
+              openSheet(null);
+              setEndAsk(null);
+            }}
+          />
+        )}
         {sheet === 'reset' && (
           <ConfirmDialog
             title={t('online.privacy.reset.title')}
@@ -743,6 +827,8 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           globalHideIp={meta?.settings?.hideIp ?? false}
           challengeTo={challengeTo}
           onChallengeClosed={() => setChallengeTo(null)}
+          onSent={() => clearContinue()}
+          {...(continuing ? { start: continuing.moves, initialVariant: { jump: continuing.variant.jump, rows: rowsOf(continuing.variant), camps: campsOf(continuing.variant) } } : {})}
           onChallengeFor={openChallenge}
           returnFocus={challengeBack}
           returnFocusUnasked={headingBack}

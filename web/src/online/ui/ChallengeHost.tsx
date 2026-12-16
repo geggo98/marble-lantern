@@ -35,6 +35,8 @@ export interface ChallengeHostProps {
   /** The contact that the player tapped "Challenge" for, or `null`. */
   challengeTo: string | null;
   onChallengeClosed: () => void;
+  /** The challenge went out (`challenge()` answered `sent`): the lobby drops the position of a continued challenge. */
+  onSent?: () => void;
   /** Asks the page to open the challenge dialog of a contact (the "Challenge" button of the dialog that says a challenge ran out). */
   onChallengeFor: (contactId: string) => void;
   /** The start position of a challenge of a continued game (slice 5): empty for a new game. */
@@ -141,7 +143,10 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     if (!live.current || mine !== attempt.current) return; // the dialog closed or opened again meanwhile: this result belongs to no dialog
     sendingRef.current = false;
     setSending(false);
-    if (r === 'sent') props.onChallengeClosed();
+    if (r === 'sent') {
+      props.onChallengeClosed();
+      props.onSent?.();
+    }
     else if (r === 'offline') {
       props.onChallengeClosed();
       setOfflineFor(contactId);

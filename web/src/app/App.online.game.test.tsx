@@ -29,6 +29,10 @@ const loaded = vi.hoisted(() => ({ hosts: [] as unknown[] }));
 vi.mock('../online/ui/local-entry', () => ({
   OnlineScreens: ({ route }: { route: string }) => <div data-testid="online-screens" data-route={route} />,
   setGameHost: (h: unknown) => void loaded.hosts.push(h),
+  // the online parts of "Continue this game?" (slice 5): this test opens that dialog for the position of a finished game and looks at nothing of them
+  ContinueSource: () => null,
+  ContinueNotice: () => null,
+  ContinueChallenge: () => null,
 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const file = { path: 'engines/cpp/engine-cpp.wasm', bytes: 1, gzipBytes: 1, sha256: '0'.repeat(64) };

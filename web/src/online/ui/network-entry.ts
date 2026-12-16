@@ -16,3 +16,5 @@ export { startNoticeBridge } from './notice-bridge';
 // The game screen (UI slice 4): the bridge that fills the slots of the play screen while an online game owns the board, and what it needs of the browser.
 export { startGameBridge } from './game-bridge';
 export { browserBridgeDeps } from './game-bridge-browser';
+// A game that stopped when the page closed or reloaded, in the lobby (UI slice 5, state 8.19).
+export { SuspendedCard } from './SuspendedCard';

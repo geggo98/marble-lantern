@@ -21,6 +21,8 @@ import { resetInviteCapabilitiesForTests } from './InviteOpen';
 import { resetIosWarningForTests } from './ios';
 import { OnlineScreens } from './local-entry';
 import { setGameHost } from './load-network';
+import { clearContinue, peekContinue, requestContinue } from './continue-request';
+import { startMoves } from './testing/start-moves';
 
 type Conn = OnlineState['connection'];
 const net = vi.hoisted(() => ({
@@ -39,7 +41,7 @@ const net = vi.hoisted(() => ({
   pairing: {} as Record<'resetIdentity' | 'createInvite' | 'answerInvite' | 'enterCode' | 'cancel' | 'decideReplace', ReturnType<typeof vi.fn>>,
   gameView: { game: null } as { game: null | { phase: string; contactId: string } } & Record<string, unknown>,
   gameListeners: new Set<(v: unknown) => void>(),
-  gamesApi: {} as Record<'challenge' | 'answer' | 'cancelChallenge' | 'relayChoice', ReturnType<typeof vi.fn>>,
+  gamesApi: {} as Record<'challenge' | 'answer' | 'cancelChallenge' | 'relayChoice' | 'resume' | 'leave', ReturnType<typeof vi.fn>>,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
@@ -91,7 +93,8 @@ vi.mock('./network-entry.ts', async (orig) => ({
     shutdown: vi.fn(),
     view: () => ({ incoming: [], suspended: [], ...net.gameView }),
     subscribe: (l: (v: unknown) => void) => (net.gameListeners.add(l), () => void net.gameListeners.delete(l)),
-    leave: vi.fn(async () => void net.order.push('leave')),
+    leave: (...a: unknown[]) => (net.gamesApi.leave as unknown as (...x: unknown[]) => unknown)(...a),
+    resume: (...a: unknown[]) => (net.gamesApi.resume as unknown as (...x: unknown[]) => unknown)(...a),
     challenge: net.gamesApi.challenge, answer: net.gamesApi.answer, cancelChallenge: net.gamesApi.cancelChallenge, relayChoice: net.gamesApi.relayChoice,
   })),
 }));
@@ -149,6 +152,8 @@ beforeEach(async () => {
   net.gamesApi.challenge = vi.fn(async () => (net.order.push('challenge'), 'sent'));
   net.gamesApi.answer = vi.fn(async () => void net.order.push('answer'));
   net.gamesApi.cancelChallenge = vi.fn();
+  net.gamesApi.leave = vi.fn(async () => void net.order.push('leave'));
+  net.gamesApi.resume = vi.fn(async () => void net.order.push('resume'));
   net.gamesApi.relayChoice = vi.fn();
   net.pairing.resetIdentity = vi.fn(async () => undefined);
   // the runner lists a pairing as soon as it returns its view (`adopt` emits before `createInvite` resolves)
@@ -780,3 +785,127 @@ describe('what the game screen asks of the online screens (UI slice 4: state 8.1
   });
 });
 
+
+// ---- slice 5: continue a position with a contact (states 11.7, 11.8, 11.9) and a stopped game in the lobby (states 8.19, 8.20)
+const V4 = { jump: 'adjacent', players: 2 } as const;
+describe('"Challenge a contact" from the dialog "Continue this game?": the lobby with a banner (states 11.7 to 11.9; criterion 51)', () => {
+  beforeEach(() => clearContinue());
+  afterEach(() => clearContinue());
+  it('offline (11.7): the banner names the ply and keeps the purpose in view, the strip offers "Go online", and nobody can be challenged yet', async () => {
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    await lobby(false);
+    await until(() => nameLink('Grandma') !== undefined, 'the contacts');
+    const banner = m.host.querySelector('.ml-ol-banner')!;
+    expect(text(banner.querySelector('h2'))).toBe('Continue from ply 2 with a contact');
+    expect(text(banner)).toContain('Choose the contact you want to challenge. The game starts when the contact accepts.');
+    expect(button('Go online', m.host)).not.toBeNull();
+    expect(challengeButtons()).toHaveLength(0);
+    expect(banner.compareDocumentPosition(m.host.querySelector('.ml-ol-conn')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // the banner stands above the strip
+  });
+  it('without a request there is no banner (the lobby as before)', async () => {
+    await lobby(false);
+    await until(() => nameLink('Grandma') !== undefined, 'the contacts');
+    expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
+  });
+  it('"Cancel" drops the request and goes back to the address that the dialog stood on', async () => {
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    await lobby(false);
+    await click(button('Cancel', m.host.querySelector('.ml-ol-banner')!));
+    expect(peekContinue()).toBeNull();
+    expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+  it('online (11.9): "Challenge" opens the continued challenge with the position (7.25), and "Send challenge" offers that start position; after "sent" the banner goes', async () => {
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    const start = startMoves(2);
+    requestContinue({ moves: start, variant: { jump: 'long', players: 2, rows: 5 } });
+    await lobby();
+    await until(() => challengeButtons().length === 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    expect(text(dialog()!.querySelector('.ml-ol-kind'))).toContain('Continued game');
+    expect(text(dialog()!)).toContain('from ply 2');
+    await click(button('Send challenge', dialog()!));
+    await until(() => net.gamesApi.challenge.mock.calls.length === 1, 'the call');
+    const offer = net.gamesApi.challenge.mock.calls[0]![0] as { start: number[]; variant: Record<string, unknown>; seats: unknown[] };
+    expect(offer.start).toEqual(start);
+    expect(offer.variant).toMatchObject({ jump: 'long', rows: 5 }); // the rules of the position, not the stored choice of the start dialog
+    await until(() => peekContinue() === null, 'the banner goes after "sent"');
+    expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
+  });
+  it('a request for a start of 0 plies is a new game (the dialog sends none, but the lobby is robust)', async () => {
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    requestContinue({ moves: [], variant: V4 });
+    await lobby();
+    await until(() => challengeButtons().length === 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    expect(text(dialog()!.querySelector('.ml-ol-kind'))).toContain('New game');
+  });
+  it('a second tab (11.8) keeps the banner and offers no "Challenge", and the line says why', async () => {
+    net.connection = { kind: 'follower' };
+    net.presence = { a: 'online' };
+    setGameHost({} as never);
+    requestContinue({ moves: startMoves(2), variant: V4 });
+    await lobby();
+    await until(() => text(m.host).includes('Online through another tab'), 'the follower strip');
+    expect(m.host.querySelector('.ml-ol-banner')).not.toBeNull();
+    expect(challengeButtons()).toHaveLength(0);
+    expect(text(m.host)).toContain('Games run in the other tab.');
+  });
+});
+
+describe('a game that stopped when the page closed or reloaded (states 8.19 and 8.20; criterion 52)', () => {
+  const stopped = { contactId: 'a', gameId: 'game-77', updatedAt: Date.now() - 3600_000 };
+  it('shows in the lobby after "Go online" with "Resume" and "End game"; before the click nothing of it shows', async () => {
+    setGameHost({} as never);
+    Object.assign(net.gameView, { suspended: [stopped] });
+    await lobby(false);
+    await until(() => nameLink('Grandma') !== undefined, 'the contacts');
+    expect(m.host.querySelector('.ml-ol-suspended')).toBeNull();
+    await click(button('Go online', m.host));
+    await until(() => m.host.querySelector('.ml-ol-suspended') !== null, 'the card');
+    const card = m.host.querySelector('.ml-ol-suspended')!;
+    expect(text(card.querySelector('h2'))).toBe('Game with Grandma');
+    expect(text(card)).toContain('Your game with Grandma stopped when this page closed or reloaded.');
+    expect(button('Resume', card)).not.toBeNull();
+    expect(button('End game', card)).not.toBeNull();
+    expect(net.gamesApi.resume).not.toHaveBeenCalled();
+  });
+  it('only "Resume" calls resume(), with the game of the card, from the click; nothing else does', async () => {
+    setGameHost({} as never);
+    Object.assign(net.gameView, { suspended: [stopped] });
+    await lobby();
+    await until(() => m.host.querySelector('.ml-ol-suspended') !== null, 'the card');
+    expect(net.gamesApi.resume).not.toHaveBeenCalled();
+    await click(button('Resume', m.host.querySelector('.ml-ol-suspended')!));
+    expect(net.gamesApi.resume).toHaveBeenCalledTimes(1);
+    expect(net.gamesApi.resume).toHaveBeenCalledWith('game-77');
+    expect(net.gamesApi.leave).not.toHaveBeenCalled();
+  });
+  it('"End game" asks first (8.20) and starts on "Cancel"; "Cancel" leaves the game stopped; the answer ends exactly that game', async () => {
+    setGameHost({} as never);
+    Object.assign(net.gameView, { suspended: [stopped] });
+    await lobby();
+    await until(() => m.host.querySelector('.ml-ol-suspended') !== null, 'the card');
+    await click(button('End game', m.host.querySelector('.ml-ol-suspended')!));
+    expect(text(dialog()!.querySelector('h2'))).toBe('End the game with Grandma?');
+    expect(text(dialog()!)).toContain('This ends your game with Grandma. Grandma sees that you left.');
+    expect(document.activeElement).toBe(button('Cancel', dialog()!));
+    await click(button('Cancel', dialog()!));
+    expect(dialog()).toBeNull();
+    expect(net.gamesApi.leave).not.toHaveBeenCalled();
+    await click(button('End game', m.host.querySelector('.ml-ol-suspended')!));
+    await click(button('End game', dialog()!));
+    await until(() => net.gamesApi.leave.mock.calls.length === 1, 'the call');
+    expect(net.gamesApi.leave).toHaveBeenCalledWith('game-77');
+  });
+  it('a tab without the games of the app, or without a stopped game, shows no card', async () => {
+    await lobby();
+    await until(() => nameLink('Grandma') !== undefined, 'the contacts');
+    expect(m.host.querySelector('.ml-ol-suspended')).toBeNull();
+    setGameHost({} as never);
+    await act(async () => undefined);
+  });
+});

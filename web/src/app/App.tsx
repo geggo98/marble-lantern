@@ -34,6 +34,7 @@ import { IncomingNoticeHost } from '../online-shell/IncomingNoticeHost';
 import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
 import { OnlineTab } from '../online-shell/OnlineTab';
 import { PrivacyMenuRow } from '../online-shell/PrivacyMenuRow';
+import { useContinueParts } from '../online-shell/use-continue-parts';
 import { parseOnlineRoute } from '../online-shell/routes';
 import { useNoticeAnnouncement } from '../online-shell/incoming-store';
 import { setPlayCommands, usePlaySlots } from '../online-shell/play-slots';
@@ -557,6 +558,16 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     },
   };
 
+  // the online parts of the dialog of a two-player link without `h` (a signal-URL build only; the constant makes the call dead code in every other build, so the hook order never changes)
+  const linkFlow = flow.kind === 'link' ? flow.link : null;
+  const continueParts = __ML_SIGNAL__
+    ? // eslint-disable-next-line react-hooks/rules-of-hooks -- behind a build-time constant
+      useContinueParts(linkFlow !== null && variantOfLink(linkFlow).players === 2 && linkFlow.humanSide === undefined, {
+        moves: linkFlow?.moves ?? [],
+        variant: linkFlow ? variantOfLink(linkFlow) : DEFAULT_VARIANT,
+        address: nav.hash,
+      })
+    : undefined;
   let dialogModel: StartDialogModel | null = null;
   if (flow.kind === 'begin') {
     dialogModel = {
@@ -583,7 +594,11 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       // the step control and "Two players on this device" serve every two-player link without `h` (the address of an online game, of a saved game, of a position of the dialog); a link with `h` keeps its dialog
       // (UI spec, "StartDialog in the eager shell", item 1; the game spec, "The address of an online game")
       ...(variantOfLink(link).players === 2 && link.humanSide === undefined
-        ? { steps: { moves: link.moves }, onTwoPlayers: (ply: number) => startSetup(hotSeat(variantOfLink(link)), link.moves.slice(0, ply)) }
+        ? {
+            steps: { moves: link.moves },
+            onTwoPlayers: (ply: number) => startSetup(hotSeat(variantOfLink(link)), link.moves.slice(0, ply)),
+            ...(continueParts ? { online: continueParts } : {}),
+          }
         : {}),
       onNew: () => {
         // the linked game stays reachable with Back: its entry becomes an entry of this page

@@ -44,6 +44,10 @@ export interface LobbyProps {
   lobbyOnly?: { checked: boolean; onChange: (on: boolean) => void } | null;
   /** The button "Challenge" of a contact (slice 3): drawn only next to a contact that is online, while this tab is connected and is no follower. */
   challengeAction?: ((contactId: string) => React.ReactNode) | null;
+  /** The banner of a continued challenge ("Continue from ply [k] with a contact", state 11.7), above the strip. */
+  banner?: React.ReactNode;
+  /** The cards of the games that stopped when the page closed or reloaded (state 8.19): the first thing of the contacts column. */
+  suspended?: React.ReactNode;
   /** The row "Finished games" with the count of the games that the device holds (UI spec, "Saved games without the online mode", rule 3): shown in every state of the lobby, as long as there is one. */
   finished?: { count: number } | null;
   /** Above the side column: the iPhone hint of state 4.9. */
@@ -68,9 +72,11 @@ export function Lobby(props: LobbyProps): React.JSX.Element {
     <main className="ml-ol-page">
       <h1 className="ml-ol-page__title">{t('online.lobby.title')}</h1>
       {props.notice}
+      {props.banner}
       {props.strip}
       <div className="ml-ol-cols">
         <div className="ml-ol-col">
+          {props.suspended}
           {contacts.length === 0 ? (
             <section className="ml-ol-section">
               <h2 className="ml-ol-section__title">{t('online.lobby.empty.heading')}</h2>
