@@ -173,7 +173,13 @@ describe('vectors from the Dafny model (Node.dfy, FixedRules(Mesh))', () => {
             return bad === modelCode ? undefined : `${where}: match.ts refuses the extension as ${refused}, Dafny says ${bad ?? 'accepts'}`;
           }
           if (bad === undefined) {
-            const same = (v.res.hist ?? []).length === v.hist.length + got.extension.moves.length;
+            // the model adopts the peer's history: it is the local history plus the extension, with their moves and levels, entry by entry
+            const joined = history(v.hist);
+            const want = history(v.res.hist ?? []);
+            const same = want.moves.length === joined.moves.length + got.extension.moves.length
+              && want.levels.length === joined.levels.length + got.extension.levels.length
+              && [...joined.moves, ...got.extension.moves].every((m, i) => m === want.moves[i])
+              && [...joined.levels, ...got.extension.levels].every((l, i) => l === want.levels[i]);
             return same ? undefined : `${where}: Dafny adopts ${JSON.stringify(v.res.hist)}, match.ts extension ${JSON.stringify(got.extension)}`;
           }
           return bad === 'Conflict' || bad === 'Protocol' ? 'delegated' : `${where}: unexpected Dafny code ${bad}`;
@@ -200,16 +206,24 @@ describe('vectors from the Dafny model (Node.dfy, FixedRules(Mesh))', () => {
 
   it('allowedInPhase: which message each phase lets through (a valid message is refused only by the phase)', () => {
     const phases: Record<string, SessionPhase> = { opened: 'after-hello', merged: 'after-sync', playing: 'playing' };
-    const types: Record<string, GameMessage['type'][]> = { 'phase-sync': ['sync'], 'phase-ack': ['ack'], 'phase-move': ['move'], 'phase-resign': ['resign'] };
+    const types: Record<string, GameMessage['type'][]> = { 'phase-sync': ['sync'], 'phase-ack': ['ack'], 'phase-move': ['move'], 'phase-resign': ['resign', 'leave'] };
     const failures = run(Object.keys(types), (v) => {
       const phase = phases[v.end.phase];
       if (phase === undefined) return `unknown phase ${v.end.phase}`;
+      let modelGap = false;
       for (const type of types[v.op]!) {
-        const want = v.res.bad === undefined;
+        let want = v.res.bad === undefined;
+        // Model gap, as in dafny-oracle.test.ts: Node.dfy has one message for RESIGN and LEAVE, so its phase table refuses LEAVE after HELLO, where the P5 spec table
+        // "Session protocol" lists LEAVE ("after HELLO, before the peer's SYNC | SYNC, REJECT, LEAVE"); the spec's value is taken and the case counts as delegated.
+        if (type === 'leave' && phase === 'after-hello') {
+          expect(want, 'the model refuses RESIGN after HELLO').toBe(false);
+          want = true;
+          modelGap = true;
+        }
         const got = allowedInPhase(phase, type, true);
-        if (got !== want) return `phase ${v.end.phase}, message ${type}: Dafny says allowed=${want}, got ${got}`;
+        if (got !== want) return `phase ${v.end.phase}, message ${type}: ${modelGap ? 'spec' : 'Dafny'} says allowed=${want}, got ${got}`;
       }
-      return undefined;
+      return modelGap ? 'delegated' : undefined;
     });
     expect(failures.slice(0, 20)).toEqual([]);
     expect(failures.length).toBe(0);

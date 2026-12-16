@@ -30,7 +30,8 @@
 // the oracle"), decision of the session of 2026-12-15 to use JSON vectors instead of a JS target.
 // Limits: the vectors are exhaustive only within the bounds below (plies 0..4, one ack queue of
 // up to two plies, histories of up to three entries over two or three entry values); the model
-// has no board rules, no time and no held `Release`.
+// has no board rules and no time. The held MOVE and its release (`Release`) are enumerated: `MoveCases`
+// and `ReleaseCases`.
 
 include "Node.dfy"
 
@@ -176,8 +177,9 @@ module Vectors {
   const MoveDomain: seq<Entry> := [Entry(0, 0), Entry(0, 1), Entry(0, 2), Entry(0, 3), Entry(1, 0), Entry(1, 1), Entry(1, 2), Entry(1, 3),
                                    Entry(3, 0), Entry(3, 1), Entry(3, 2), Entry(3, 3)]
 
-  // MOVE in a playing session: ply 0..L+2, ack queue empty or not, held move absent or present (TwoPlayers only: no other kind of a
-  // game with one link holds a move, so a held move would add vectors that say nothing).
+  // MOVE in a playing session: ply 0..L+2, ack queue empty or not, held move absent or present (TwoPlayers: absent or one held MOVE; Mesh: absent or
+  // one of two; only `FixedRules(Mesh)` has rows that read the held move: `FixedRules(TwoPlayers)` has heldRow and heldCopy off,
+  // so the TwoPlayers vectors with a held move repeat the cases without one and the two-player oracle ignores `end.held`).
   method MoveCases(cfgs: seq<Config>) returns (cs: seq<Case>)
     requires forall c :: c in cfgs ==> WF(c)
   {
