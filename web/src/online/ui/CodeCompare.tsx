@@ -9,7 +9,7 @@
  * whether the app runs as an installed app); the address that the text names is the build's `<app origin>`, never `location.origin`, because a copy of the app at another origin would otherwise
  * name itself.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useOnlineT } from '../i18n/index';
 import type { EntryOutcome } from '../contacts/pairing-runner.ts';
 import type { Text } from '../contacts/pairing-machine.ts';
@@ -54,15 +54,14 @@ export function CodeCompare(props: CodeCompareProps): React.JSX.Element {
   }, []);
 
   const c9 = t('online.pair.c9', { name, namePoss });
-  const announced = useRef(false);
   const matched = view.text === 'C9';
   useEffect(() => {
-    if (matched && !announced.current) props.onAnnounce(c9);
-    announced.current = matched;
+    if (matched) props.onAnnounce(c9);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of the text of the view
   }, [matched]);
 
-  const canEnter = view.acceptsEntries && view.phase === 'comparing';
+  // the runner sets `acceptsEntries` only while the comparison runs and the code has not matched (UI spec, "Results of `enterCode()`": the field is disabled while it is false)
+  const canEnter = view.acceptsEntries;
   const submit = (): void => {
     if (!canEnter) return;
     void props.onEnter(typed).then((r) => setNote(r === 'format' ? 'format' : r === 'not-yet' ? 'not-yet' : null));

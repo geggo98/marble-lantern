@@ -81,7 +81,8 @@ export function Lobby(props: LobbyProps): React.JSX.Element {
               <ul className="ml-ol-list">
                 {contacts.map((c) => {
                   const kind = presenceKindOf(c, props.presenceMode, props.presence);
-                  const canChallenge = props.challengeAction && kind === 'online' && props.presenceMode === 'live' && !props.follower;
+                  // `kind === 'online'` is only possible while the tab is connected (`presenceKindOf` answers "unknown" in every other mode)
+                  const canChallenge = props.challengeAction && kind === 'online' && !props.follower;
                   return (
                     <li key={c.id} className="ml-ol-item" {...(kind === 'offline' || kind === 'hidden' || kind.startsWith('unknown') ? { 'data-quiet': '' } : {})}>
                       <div className="ml-ol-item__main">

@@ -178,7 +178,7 @@ describe('the lobby of a tab that is offline and of a tab that is online (criter
     await emit([pview({ id: 'x1', name: 'Choir', phase: 'invite-open' }), pview({ id: 'x2', name: 'Sister', phase: 'comparing', side: 'invitee', deadline: Date.now() + 2 * DAY }), pview({ id: 'x3', name: 'Gone', phase: 'ended' }), pview({ id: 'x4', name: 'Done', phase: 'added' })]);
     const rows = [...m.host.querySelectorAll('section')].find((s) => text(s.querySelector('h2')) === 'Adding contacts')!;
     expect([...rows.querySelectorAll('.ml-ol-item__name')].map((a) => text(a))).toEqual(['Choir', 'Sister']);
-    expect(text(rows)).toContain('Invite open until');
+    expect(text(rows)).toContain('Invite open until tomorrow, '); // the invite is valid until the day before the pairing deadline (deadline in two days)
     expect(text(rows)).toContain('Compare codes before');
   });
   it('"Show me online only in the lobby" writes the setting', async () => {
@@ -187,6 +187,14 @@ describe('the lobby of a tab that is offline and of a tab that is online (criter
     await click(m.host.querySelector('input[role="switch"]'));
     await until(() => net.writes.some((w) => w[0] === 'setSettings'), 'the write');
     expect(net.writes.find((w) => w[0] === 'setSettings')).toEqual(['setSettings', { lobbyOnly: true }]);
+  });
+  it('while the consent text is paused (W-CHANGE) the lobby behind the sheet has no switch, because the write needs current consent', async () => {
+    const record = (await rawGet<{ consentVersion: number }>('meta', 'consent'))!;
+    await rawPut('meta', { ...record, consentVersion: 0 }, 'consent');
+    await m.render(<OnlineScreens route="lobby" />);
+    await until(() => dialog() !== null, 'W-CHANGE');
+    expect(text(dialog()!.querySelector('h2'))).toBe('Online mode has changed');
+    expect(m.host.querySelector('input[role="switch"]')).toBeNull();
   });
   it('a damaged contact shows the notice of state 10.9 with the count', async () => {
     net.skipped = 2;
@@ -215,6 +223,14 @@ describe('the contact page (criterion 26 and state 4.4 to 4.7)', () => {
     await click(hide!);
     await until(() => net.writes.length === 2, 'the second write');
     expect(net.writes).toEqual([['setContactSettings', 'a', { ipChoice: 'hidden' }], ['setContactSettings', 'a', { hidePresence: true }]]);
+  });
+  // characterised, not derived: ADR 0007 gives no value for a switch turned off again; the page stores the explicit choice "direct", so that W-IP does not ask again at the next challenge
+  it('characterised, not derived: the IP switch turned off again stores the choice "direct", not "no choice"', async () => {
+    net.contacts = [{ ...GRANDMA, ipChoice: 'hidden' }, OFFICE];
+    await openGrandma();
+    await click(m.host.querySelector('input[role="switch"]'));
+    await until(() => net.writes.length === 1, 'the write');
+    expect(net.writes).toEqual([['setContactSettings', 'a', { ipChoice: 'direct' }]]);
   });
   it('under the global setting the per-contact IP switch writes nothing', async () => {
     await rawPut('meta', { ...(await rawGet<object>('meta', 'settings')), hideIp: true }, 'settings');

@@ -206,7 +206,13 @@ describe('the open invite (states 5.2 to 5.5, 5.12, 10.3; criteria 19 and 82)', 
     await open({ share: async () => 'shared' });
     await click(byText(m.host, 'button', 'Share'));
     expect(text(m.host.querySelector('.ml-ol-copy__tip'))).toBe('');
-    await open({ share: async () => 'cancelled' });
+    // the system's share sheet takes the focus while it is open: when the player cancels it, the app puts the focus back on the button that opened it
+    await open({
+      share: async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        return 'cancelled';
+      },
+    });
     const share = byText(m.host, 'button', 'Share')!;
     share.focus();
     await click(share);

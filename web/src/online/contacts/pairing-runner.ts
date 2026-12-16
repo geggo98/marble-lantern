@@ -143,7 +143,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     else if (e.stage === 'answered') phase = 'answered';
     else phase = e.side === 'invitee' && e.ownOk ? 'waiting' : 'comparing';
     const v: PairingView = {
-      id: e.id, side: e.side, name: e.name, phase, acceptsEntries: accepts, needsReplaceDecision: e.needsReplace && !e.ended, waitingForServer: phase === 'preparing' && e.serverFull, deadline: e.deadline,
+      id: e.id, side: e.side, name: e.name, phase, acceptsEntries: accepts, needsReplaceDecision: e.needsReplace && !e.ended, waitingForServer: e.serverFull, deadline: e.deadline,
     };
     if (phase === 'invite-open' && e.link !== undefined) {
       v.link = e.link;

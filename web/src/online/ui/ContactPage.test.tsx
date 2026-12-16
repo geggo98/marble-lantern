@@ -214,6 +214,13 @@ describe('the question when deleting a contact (states 4.8, 4.10, 4.11; criterio
     expect([...dialog().querySelectorAll('button')].map((b) => text(b))).toEqual(['Keep the games', 'Delete the games too', 'Cancel']);
     expect(document.activeElement).toBe(btn('Keep the games'));
   });
+  it('one saved game is already a question: [Keep the games] [Delete the games too] [Cancel] (the boundary between "no games" and "games"; the text of the singular waits for a writer)', async () => {
+    await dlg({ games: 1 });
+    expect([...dialog().querySelectorAll('button')].map((b) => text(b))).toEqual(['Keep the games', 'Delete the games too', 'Cancel']);
+    expect(text(dialog())).toContain('TEXT NEEDED');
+    await dlg({ games: 2 });
+    expect(text(dialog())).toContain('You have 2 saved games with Grandma.');
+  });
   it('the two choices weigh the same: the same element, no primary button among them', async () => {
     await dlg();
     const [keep, del] = [btn('Keep the games')!, btn('Delete the games too')!];
