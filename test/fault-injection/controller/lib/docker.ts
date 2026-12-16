@@ -5,7 +5,7 @@
  * and has no Docker command, so it speaks the Engine API over the socket (`POST /containers/{name}/stop`, `/start`, `/restart`).
  * Rationale: the socket gives whoever holds it control of the Docker engine. The allow-list below limits this module to the containers `player-X` and `netem-X` of this
  * compose project and to three actions; nothing else in the controller touches the socket.
- * Limits: a stopped `player-X` takes its network namespace with it, and `netem-X` (which shares it) keeps a stale one, so `restartPlayer` restarts `netem-X` after the player.
+ * Limits: a stopped `player-X` takes its network namespace with it, and `netem-X` (which shares it) keeps a stale one, so `startPlayer` restarts `netem-X` after the player.
  */
 import http from 'node:http';
 

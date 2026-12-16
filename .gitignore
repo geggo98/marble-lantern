@@ -66,6 +66,9 @@ __pycache__/
 /web/public/tables/
 /web/public/models/
 /web/test-results/
+
+# Local `wrangler dev` output of the signalling service (source maps hold absolute paths)
+.wrangler/
 /app/node_modules/
 /app/src/main/frontend/generated/
 /tablebase/tables/rows1.bin

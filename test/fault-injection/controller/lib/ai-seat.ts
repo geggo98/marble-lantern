@@ -3,7 +3,7 @@
  * AI plays seat 2; the host's page answers `chooseMove` with the fake engine (harness/game.ts).
  *
  * Origin: step 2 of docs/plans/2026-12-14-online-help-and-three-players.spec.md ("Part C: the AI seat", "Seat binding and validation", "Moves and ACKs with two peers"); it replaces the
- * skipped three-player stubs of `three-player.spec.ts` for the case "two people and the AI". Three people (step 3, a mesh of three browsers) stay stubs.
+ * skipped three-player stubs of `three-player.spec.ts` for the case "two people and the AI". Three people (step 3, a mesh of three browsers) are in mesh.ts and three-player.spec.ts.
  * Rationale: the AI's moves are sent by the host as MOVEs, so every wire fault that hits a game of two also hits the AI's moves, and the ACK queue of the host holds two entries at once.
  * Limits: the AI is the fake engine, not a real one; the game has one link per side, the mesh of three links is not exercised.
  */

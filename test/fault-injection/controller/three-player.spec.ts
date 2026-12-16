@@ -217,7 +217,7 @@ for (const name of RUN) {
         expect(d[p]?.reason, `player ${p} reason`).toBe('desync');
       }
       expect(d.a!.cause, 'a found the conflict on its own session').toBe('conflict');
-      expect(d.c!.cause, 'c found the conflict on its own session or learned it from the END').toMatch(/^(conflict|null)$/);
+      expect(['conflict', null], 'c found the conflict on its own session (conflict) or learned it from the END (null)').toContain(d.c!.cause);
       expect(d.a!.commonPly, 'the common ply of a is the forged ply').toBe(ply);
     });
     continue;
