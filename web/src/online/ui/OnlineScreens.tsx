@@ -250,8 +250,13 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   }, [countFinished, route, meta]);
   // the notice of state 12.5 shows once per page load, the first time the list opens
   useEffect(() => {
-    if (route !== 'games') return;
-    void sweepNoticeOnce().then((n) => live.current && n > 0 && setSwept(n));
+    if (route !== 'games') return undefined;
+    let open = true;
+    void sweepNoticeOnce().then((n) => open && live.current && n > 0 && setSwept(n));
+    return () => {
+      open = false;
+      setSwept(0); // the notice belongs to this visit of the list: a later visit in the same page load shows none
+    };
   }, [route]);
   useEffect(() => {
     void storageRisk().then((r) => live.current && setRisk(r === 'ios-safari-tab'));
@@ -663,7 +668,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
         presence={state?.contacts ?? {}}
         follower={connection?.kind === 'follower'}
         finished={{ count: finished }}
-        {...(continuing && route === 'lobby'
+        {...(continuing
           ? {
               banner: (
                 <section className="ml-ol-msg ml-ol-banner" aria-labelledby={bannerId}>

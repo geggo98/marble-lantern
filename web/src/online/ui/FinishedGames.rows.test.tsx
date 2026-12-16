@@ -168,9 +168,13 @@ describe('the route "Finished games" works on the device alone (criterion 44)', 
       for (let i = 0; i < 100 && !m.host.querySelector('.ml-ol-msg'); i++) await act(async () => new Promise((r) => setTimeout(r, 10))); // the sweep reads and deletes through the fake database
       expect(estimate).toHaveBeenCalled();
       expect(text(m.host.querySelector('.ml-ol-msg'))).toContain('the 10 oldest finished games');
+      await open('lobby'); // the same screens, another page and back: the notice belonged to the first visit
+      await open('games');
+      await flush();
+      expect(m.host.querySelector('.ml-ol-msg')).toBeNull();
       await m.unmount();
       m = mount();
-      await open('games'); // the list opens again in the same page load: no second notice
+      await open('games'); // the screens open again in the same page load: no second notice
       expect(m.host.querySelector('.ml-ol-msg')).toBeNull();
     } finally {
       delete (navigator as unknown as { storage?: unknown }).storage;
