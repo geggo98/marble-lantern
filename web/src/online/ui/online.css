@@ -447,3 +447,34 @@ button.ml-ol-back { background: none; border: 0; padding: 0; font: inherit; font
 @media (max-width: 34rem) {
   .ml-ol-sheet .ml-ol-conn--compact { grid-template-columns: 2rem minmax(0, 1fr); grid-template-areas: "icon text" "act act"; }
 }
+
+/* ===================================================================================== */
+/* The game screen (UI slice 4, 2026-12-16): the line where the strip stands, the help badge and mark, the end actions, the sync icon.                                   */
+/* ===================================================================================== */
+
+/* the line in the slot of the advantage strip while the help level is below "AI" (gallery `.ml-ol-nohints`): a dashed edge is the app's sign for "not available", so "off" is a shape, not a colour */
+.ml-play__adv[data-adv-state="line"] {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ml-space-2); align-items: center;
+  padding: var(--ml-space-1) var(--ml-space-3); border: var(--ml-border) dashed var(--ml-color-line-strong); border-radius: var(--ml-radius-md);
+  color: var(--ml-color-ink-muted); font-size: var(--ml-text-xs); line-height: 1.3;
+}
+.ml-play__adv[data-adv-state="line"] .ml-icon { width: 1rem; height: 1rem; }
+.ml-play__adv[data-adv-state="line"] p { margin: 0; }
+@container ml-app (min-width: 60rem) { .ml-play__adv[data-adv-state="line"] { background: transparent; box-shadow: none; } }
+
+/* the actions after a game: four buttons that wrap on a phone (gallery `.ml-ol-endacts`) */
+.ml-ol-endacts .ml-btn { flex: 1 1 9rem; }
+.ml-ol-endacts .ml-btn--primary, .ml-ol-endacts .ml-btn--quiet { flex-basis: 100%; }
+.ml-ol-endacts { display: flex; flex-wrap: wrap; gap: var(--ml-space-2); }
+.ml-ol-code__link { overflow-wrap: anywhere; user-select: all; font-family: var(--ml-font-mono); }
+
+/* the help of a player: the level is text; the AI level is also heavier, so that a glance tells it from the others without colour */
+.ml-ol-helpbadge[data-help="ai"] { font-weight: var(--ml-weight-bold); border-style: double; border-width: 3px; }
+.ml-ol-helpbadge[data-help="targets"] { border-style: dashed; }
+.ml-ol-aimark { margin-inline-start: var(--ml-space-1); font-weight: var(--ml-weight-bold); }
+.ml-moves__note { margin: var(--ml-space-2) 0 0; font-size: var(--ml-text-xs); color: var(--ml-color-ink-muted); }
+
+/* the sync icon turns while the motion is allowed; under reduced motion the state stays readable from the text */
+@keyframes ml-ol-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) { .ml-ol-spin { animation: ml-ol-turn 2.4s linear infinite; } }
+@media (prefers-reduced-motion: reduce) { .ml-ol-spin { animation: none; } }

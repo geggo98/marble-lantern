@@ -168,7 +168,6 @@
   "online.game.note.unconfirmed": "Die App von {name} hat deinen Zug noch nicht bestätigt.",
   "online.game.note.waits": "Das Spiel wartet, bis du neu verbindest.",
   "online.game.note.ws_server_ended": "Dein Spiel mit {name} läuft über diesen Server, deshalb wartet es, bis du neu verbindest.",
-  "online.game.over.board_lost": "[[TEXT NEEDED: result headline when the co-player wins on the board, with {name}]]",
   "online.game.over.busy": "{name} spielt gerade ein anderes Spiel.",
   "online.game.over.cancelled": "Das Spiel wurde abgesagt, bevor es begann.",
   "online.game.over.crossed": "Du und {name} habt euch gleichzeitig herausgefordert. Deine Herausforderung wurde zurückgezogen; du kannst die von {name} beantworten.",

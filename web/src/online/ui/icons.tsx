@@ -25,6 +25,15 @@ const PATHS = {
   door: 'M13 4H6v16h7M10 12h10M17 9l3 3-3 3',
   shield: 'M12 3l7.5 3v5.5c0 4.5-3.3 8-7.5 9.5-4.2-1.5-7.5-5-7.5-9.5V6z',
   lantern: 'M9.5 4.8a2.5 2.5 0 0 1 5 0M8 4.8h8l1.6 2.7H6.4zM7.4 7.5h9.2v9.8a2.4 2.4 0 0 1-2.4 2.4H9.8a2.4 2.4 0 0 1-2.4-2.4zM9 21.2h6',
+  broken: 'M2 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8 12h2.2M13.8 12H16M10.6 16l2.8-8',
+  interrupted: 'M2 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8.2 12h1.4M11.3 12h1.4M14.4 12h1.4',
+  // the two icons of the sync indicator (UI spec, "The sync indicator"): arrows that follow each other round a circle, and two bars; both draw on the theme through currentColor
+  sync: 'M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5',
+  pause: 'M8 5v14M16 5v14',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2',
+  flag: 'M5 21V4M5 4.5h11l-2 4 2 4H5',
+  ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  hidden: 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6zM9.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M4 4l16 16',
   'p-online': 'M6 12a6 6 0 1 0 12 0 6 6 0 1 0-12 0',
   'p-offline': 'M6 12a6 6 0 1 0 12 0 6 6 0 1 0-12 0',
   'p-probing': 'M6 12a6 6 0 1 0 12 0 6 6 0 1 0-12 0',
@@ -34,9 +43,9 @@ const PATHS = {
 } as const;
 export type IconName = keyof typeof PATHS;
 
-export function Ico({ name, fill = false, dashed = false }: { name: IconName; fill?: boolean; dashed?: boolean }): React.JSX.Element {
+export function Ico({ name, fill = false, dashed = false, spin = false }: { name: IconName; fill?: boolean; dashed?: boolean; spin?: boolean }): React.JSX.Element {
   return (
-    <svg className="ml-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <svg className={spin ? 'ml-icon ml-ol-spin' : 'ml-icon'} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d={PATHS[name]} {...(fill ? { fill: 'currentColor' } : {})} {...(dashed ? { strokeDasharray: '2.4 2.4' } : {})} />
     </svg>
   );
@@ -64,5 +73,14 @@ export function Ring({ seconds, fraction }: { seconds: number; fraction: number 
       </svg>
       <span className="ml-ol-ring__num" aria-hidden="true">{seconds}</span>
     </>
+  );
+}
+
+/** The marble of a side, from the sprite of the app (the app draws `Sprite` once). A component of its own, because the app's `Swatch` takes a prop named `style`, which the policy check of the markup refuses. */
+export function Piece({ side }: { side: 'a' | 'b' }): React.JSX.Element {
+  return (
+    <svg className="ml-swatch" viewBox="-16 -16 32 32" aria-hidden="true">
+      <use href={`#ml-piece-${side}`} />
+    </svg>
   );
 }

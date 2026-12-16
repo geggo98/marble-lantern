@@ -1,0 +1,334 @@
+// @vitest-environment jsdom
+// The parts of the game screen that the network tier hands to the slots (UI spec: `GameStrip`, `GameNote`, `HelpBadge`, the AI mark, the lines of the help disclosure, `OnlineActionBar`, `OnlineResultCard`,
+// the row "Continue from here"; flow 8; criteria 33, 36, 38, 39, 41, 43, 61, 62, 63, 66).
+// Oracle: the gallery (flows_b.py flow 8, `GAME_STRIP`, `game_conn`, `end_actions`, `result_card`), the game spec and help spec draft texts, and the spec's rules: "the seconds of the connect delay are plain text, never a
+// live region", "a link that is not playing adds last known", "the AI seat shows its strength", "Sync paused with the pause icon and no number", "Rebuild connection keeps its slot with aria-disabled while rebuildAt is
+// set", "End game and New game ask first, starting on Cancel", "the result card shows AI help in [m] of [n] moves per person". Contribution: kills a wrong title, control, state attribute, text or focus.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '../../i18n/i18n';
+import { click, mount, text } from '../../online-shell/testing/dom';
+import type { Mounted } from '../../online-shell/testing/dom';
+import { ContinueRow } from './ContinueRow';
+import { GameNote } from './GameNote';
+import { GameStrip } from './GameStrip';
+import { GuidesLine, HelpMark, ListNote, StripLine } from './HelpLines';
+import { HelpBadge } from './HelpBadge';
+import { OnlineActionBar } from './OnlineActionBar';
+import { OnlineResultCard } from './OnlineResultCard';
+import { gameStripViewOf } from './game-strip-state';
+import { gameView, link, online, seatsOf } from './testing/game-views';
+
+let m: Mounted;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+  vi.setSystemTime(new Date('2026-12-16T10:00:00Z'));
+  i18n.setLanguage('en');
+  m = mount();
+});
+afterEach(async () => {
+  await m.unmount();
+  i18n.setLanguage('en');
+  vi.useRealTimers();
+});
+const names = (id: string): string => ({ 'contact-a': 'Grandma', 'contact-b': 'Office' })[id] ?? id;
+const handlers = () => ({ onReconnect: vi.fn(), onRebuild: vi.fn(), onContactPage: vi.fn() });
+
+describe('GameStrip', () => {
+  const strip = async (g: Parameters<typeof gameView>, connection = online, h = handlers()): Promise<ReturnType<typeof handlers>> => {
+    await m.render(<GameStrip view={gameStripViewOf(gameView(g[0], g[1] as never), connection)!} nameOf={names} {...h} />);
+    return h;
+  };
+  const buttons = (): string[] => [...m.host.querySelectorAll('.ml-ol-conn__act button, .ml-ol-conn__act a')].map((b) => text(b));
+  it('is one region named by its title, in the fixed game form (gallery 8.1)', async () => {
+    await strip(['playing', {}]);
+    const section = m.host.querySelector('section.ml-ol-conn.ml-ol-conn--game')!;
+    expect(text(m.host.querySelector(`#${section.getAttribute('aria-labelledby')}`))).toBe('Direct connection to Grandma');
+    expect(section.getAttribute('data-state')).toBe('direct');
+  });
+  it('names the titles of the other states, in English and German', async () => {
+    await strip(['waiting-for-opponent', { cause: 'lost' }]);
+    expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Connection to Grandma lost');
+    i18n.setLanguage('de');
+    await strip(['waiting-for-opponent', { cause: 'lost' }]);
+    expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Verbindung zu Grandma abgebrochen');
+  });
+  it('"Rebuild connection" in playing; a click calls onRebuild with the contact', async () => {
+    const h = await strip(['playing', {}]);
+    expect(buttons()).toEqual(['Rebuild connection']);
+    await click(m.host.querySelector('.ml-ol-conn__act button'));
+    expect(h.onRebuild).toHaveBeenCalledWith('contact-a');
+  });
+  it('a rebuild that waits keeps its slot with aria-disabled, and a click does nothing (criterion 63)', async () => {
+    const h = await strip(['playing', { rebuildAt: 99 }]);
+    const b = m.host.querySelector<HTMLButtonElement>('.ml-ol-conn__act button')!;
+    expect(text(b)).toBe('Rebuild connection');
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.disabled).toBe(false); // aria-disabled, not disabled: it keeps focus and its place
+    await click(b);
+    expect(h.onRebuild).not.toHaveBeenCalled();
+  });
+  it('"Reconnect" in waiting-for-opponent calls onReconnect; no "Rebuild connection" there (criterion 38)', async () => {
+    const h = await strip(['waiting-for-opponent', { cause: 'lost' }]);
+    expect(buttons()).toEqual(['Reconnect']);
+    await click(m.host.querySelector('.ml-ol-conn__act button'));
+    expect(h.onReconnect).toHaveBeenCalledWith('contact-a');
+  });
+  it('a direct game while the service ended its connection offers both buttons', async () => {
+    await strip(['playing', {}], { kind: 'ended', cause: 'idle' });
+    expect(buttons()).toEqual(['Reconnect', 'Rebuild connection']);
+  });
+  it('a hidden contact: a link to the contact page in the action slot (8.17)', async () => {
+    const h = await strip(['waiting-for-opponent', { cause: 'hidden' }]);
+    expect(buttons()).toEqual(['Contact page']);
+    await click(m.host.querySelector('.ml-ol-conn__act a'));
+    expect(h.onContactPage).toHaveBeenCalledWith('contact-a');
+  });
+  it('the connect delay: the seconds are plain text that count down, outside every live region (state 3.5, criterion 61)', async () => {
+    const g = gameView('playing');
+    const v = gameStripViewOf(g, { kind: 'delayed', attempt: 1, readyAt: Date.now() + 7_000 })!;
+    await m.render(<GameStrip view={v} nameOf={names} {...handlers()} />);
+    expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Connecting. Please wait 7 seconds.');
+    expect(m.host.querySelector('[role="status"], [role="alert"], [aria-live]')).toBeNull();
+    await import('react').then(({ act }) => act(async () => void (await vi.advanceTimersByTimeAsync(2_000))));
+    expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Connecting. Please wait 5 seconds.');
+  });
+  it('"Sync" has the sync icon, which turns; "Sync paused" has the pause icon and no number (criteria 39, 62)', async () => {
+    await strip(['syncing', {}]);
+    expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Sync');
+    expect(m.host.querySelector('.ml-ol-conn__icon .ml-ol-spin')).not.toBeNull();
+    const three = gameView('syncing', { players: 3, links: [link({ phase: 'syncing', syncPaused: true })] } as never);
+    await m.render(<GameStrip view={gameStripViewOf(three, online)!} nameOf={names} {...handlers()} />);
+    const title = text(m.host.querySelector('.ml-ol-conn__title'));
+    expect(title).toBe('Sync paused');
+    expect(title).not.toMatch(/\d/);
+    expect(m.host.querySelector('.ml-ol-conn__icon .ml-ol-spin')).toBeNull(); // paused: nothing turns
+    expect(m.host.querySelector('.ml-ol-conn__icon path')?.getAttribute('d')).toBe('M8 5v14M16 5v14'); // the pause icon
+    expect(m.host.querySelector('section')!.getAttribute('data-state')).toBe('sync-paused');
+  });
+  it('a state that needs the player carries the heavy edge', async () => {
+    await strip(['waiting-for-opponent', { cause: 'lost' }]);
+    expect(m.host.querySelector('section')!.hasAttribute('data-needs-user')).toBe(true);
+    await strip(['playing', {}]);
+    expect(m.host.querySelector('section')!.hasAttribute('data-needs-user')).toBe(false);
+  });
+});
+
+describe('GameNote', () => {
+  it('joins the sentences of the note with the name of the contact and sits in a note region (gallery: gamenote)', async () => {
+    await m.render(<GameNote note={{ icon: 'broken', parts: ['online.game.note.traffic', 'online.game.note.waits'], contactId: 'contact-a' }} nameOf={names} />);
+    const note = m.host.querySelector('.ml-ol-gamenote')!;
+    expect(note.getAttribute('role')).toBe('note');
+    expect(text(note)).toBe('The app ended the game connection because it carried more data than a game needs. The game waits until you reconnect.');
+  });
+  it('fills {name}', async () => {
+    await m.render(<GameNote note={{ icon: 'wait', parts: ['online.game.note.unconfirmed'], contactId: 'contact-a' }} nameOf={names} />);
+    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toBe("Grandma's app has not confirmed your move yet.");
+  });
+  it('fills the time of the relay limit in the local zone', async () => {
+    await m.render(<GameNote note={{ icon: 'broken', parts: ['online.strip.ended.relay_limit.detail', 'online.game.note.waits'], contactId: 'contact-a' }} nameOf={names} timeZone="UTC" />);
+    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toContain('start again at 00:00 at the latest');
+  });
+});
+
+describe('the help badge (criteria 33 and 66)', () => {
+  const badge = async (seat: ReturnType<typeof seatsOf>[number]): Promise<string> => {
+    await m.render(<HelpBadge seat={seat} strengthName="Level 3" />);
+    return text(m.host);
+  };
+  it.each([['none', 'No help'], ['targets', 'Targets'], ['ai', 'AI help']] as const)('shows the level %s as text: %s', async (help, words) => {
+    expect(await badge({ ...seatsOf()[1]!, help })).toBe(words);
+  });
+  it('adds "last known" while the link has not delivered a HELLO since it dropped', async () => {
+    expect(await badge({ ...seatsOf()[1]!, help: 'ai', lastKnown: true })).toBe('AI help (last known)');
+  });
+  it('shows nothing before the first HELLO of the co-player', async () => {
+    expect(await badge({ ...seatsOf()[1]!, help: null })).toBe('');
+  });
+  it('the AI seat shows its strength, not a level', async () => {
+    expect(await badge({ seat: 2, who: 'ai', contactId: null, strength: 2, help: null, lastKnown: false })).toBe('AI player (Level 3)');
+  });
+  it('reads in German: "Zielfelder", "KI-Hilfe (zuletzt bekannt)"', async () => {
+    i18n.setLanguage('de');
+    expect(await badge({ ...seatsOf()[1]!, help: 'targets' })).toBe('Zielfelder');
+    expect(await badge({ ...seatsOf()[1]!, help: 'ai', lastKnown: true })).toBe('KI-Hilfe (zuletzt bekannt)');
+  });
+  it('carries the level as a data attribute for the style, and the text is what a reader hears', async () => {
+    await m.render(<HelpBadge seat={{ ...seatsOf()[1]!, help: 'ai' }} strengthName="x" />);
+    expect(m.host.querySelector('[data-help]')?.getAttribute('data-help')).toBe('ai');
+  });
+});
+
+describe('the lines of the help disclosure', () => {
+  it('the AI mark is the text "AI" with the accessible name "made with AI help" (criterion 36); "KI" and "mit KI-Hilfe gezogen" in German', async () => {
+    await m.render(<HelpMark />);
+    const mark = m.host.querySelector('[data-move-mark]')!;
+    expect(text(mark)).toBe('AI');
+    expect(mark.getAttribute('role')).toBe('img');
+    expect(mark.getAttribute('aria-label')).toBe('made with AI help');
+    i18n.setLanguage('de');
+    await m.render(<HelpMark />);
+    expect(text(m.host.querySelector('[data-move-mark]'))).toBe('KI');
+    expect(m.host.querySelector('[data-move-mark]')!.getAttribute('aria-label')).toBe('mit KI-Hilfe gezogen');
+  });
+  it('the line in "Move guides" names the level the others see', async () => {
+    await m.render(<GuidesLine level="ai" />);
+    expect(text(m.host)).toBe('The other players see which help you use: AI help. Moves you make with AI help are marked.');
+  });
+  it('the line where the strip stands', async () => {
+    await m.render(<StripLine />);
+    expect(text(m.host)).toBe('In an online game, the advantage bar and "Explain this position" count as AI help. They appear at "With evaluation", and the other players then see "AI help".');
+  });
+  it('the line under the move list names the start position', async () => {
+    await m.render(<ListNote startPly={3} />);
+    expect(text(m.host.querySelector('[data-moves-note]'))).toBe('AI: made with AI help. Moves up to ply 3 are the start position.');
+  });
+});
+
+describe('OnlineActionBar (criterion 41)', () => {
+  const props = () => ({ name: 'Grandma', live: true, canResign: true, confirm: null as 'end' | 'new' | null, cancelsStart: false, onResign: vi.fn(), onEnd: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn() });
+  const labels = (): string[] => [...m.host.querySelectorAll('button')].map((b) => text(b));
+  it('has Resign and End game and no Undo', async () => {
+    await m.render(<OnlineActionBar {...props()} />);
+    expect(labels()).toEqual(['Resign', 'End game']);
+  });
+  it('Resign and End game call their handlers; after the game they are disabled (gallery 8.10)', async () => {
+    const p = props();
+    await m.render(<OnlineActionBar {...p} />);
+    await click(m.host.querySelectorAll('button')[0]!);
+    await click(m.host.querySelectorAll('button')[1]!);
+    expect(p.onResign).toHaveBeenCalledTimes(1);
+    expect(p.onEnd).toHaveBeenCalledTimes(1);
+    await m.render(<OnlineActionBar {...p} live={false} />);
+    expect([...m.host.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
+  });
+  it('Resign is disabled where P5 rejects it (outside syncing, playing and waiting-for-opponent)', async () => {
+    await m.render(<OnlineActionBar {...props()} canResign={false} />);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[0]!.disabled).toBe(true);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[1]!.disabled).toBe(false);
+  });
+  it('the question stands on Cancel, names the contact and says that the contact sees it (8.20)', async () => {
+    const p = props();
+    await m.render(<OnlineActionBar {...p} confirm="end" />);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(text(dialog.querySelector('h2'))).toBe('End the game with Grandma?');
+    expect(text(dialog)).toContain('This ends your game with Grandma. Grandma sees that you left.');
+    expect(text(document.activeElement)).toBe('Cancel');
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'End game')!);
+    expect(p.onConfirm).toHaveBeenCalledTimes(1);
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!);
+    expect(p.onCancel).toHaveBeenCalledTimes(1);
+  });
+  it('before a game has started the question says that it cancels the game', async () => {
+    await m.render(<OnlineActionBar {...props()} confirm="new" cancelsStart />);
+    expect(text(document.querySelector('[role="dialog"]'))).toContain('This cancels your game with Grandma before it starts.');
+  });
+  it('shows no dialog without a question', async () => {
+    await m.render(<OnlineActionBar {...props()} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe('OnlineResultCard (states 8.10 to 8.12, 8.21 to 8.23, 12.7; criterion 43)', () => {
+  const baseProps = () => ({ name: 'Grandma', onNewChallenge: vi.fn(), onContinue: vi.fn(), onCopy: vi.fn(), onBack: vi.fn(), copy: null as null | 'copied' | 'unsupported' | 'failed', link: 'https://game.example/#g=v1.', board: null });
+  const over = (reason: string, extra: object = {}) => gameView('over', { reason, levels: [0, 2, 0, 2, 3] as never, ...extra } as never);
+  const render = async (g: ReturnType<typeof over>, extra: Partial<ReturnType<typeof baseProps>> = {}) => {
+    const p = { ...baseProps(), ...extra };
+    await m.render(<OnlineResultCard game={g as never} {...p} />);
+    return p;
+  };
+  const headline = (): string => text(m.host.querySelector('.ml-result__headline'));
+  it.each([
+    ['resigned', 'You resigned. Grandma wins.'],
+    ['opponent-resigned', 'Grandma resigned. You win.'],
+    ['left', 'You left the game.'],
+    ['opponent-left', 'Grandma left the game.'],
+  ])('%s: "%s"', async (reason, words) => {
+    await render(over(reason));
+    expect(headline()).toBe(words);
+  });
+  it('says in meta how long it lasted, or that it ended without a result (gallery 8.10, 8.11)', async () => {
+    await render(over('resigned', { levels: new Array(13).fill(0) }));
+    expect(text(m.host.querySelector('.ml-result__meta'))).toBe('The game ended after 13 plies.');
+    await render(over('left'));
+    expect(text(m.host.querySelector('.ml-result__meta'))).toBe('The game ended without a result.');
+  });
+  it('a win on the board names the winner: "You win" or "Grandma wins"', async () => {
+    await render(over('board'), { board: { winner: 'local' } as never });
+    expect(headline()).toBe('You win');
+    await render(over('board'), { board: { winner: 'contact' } as never });
+    expect(headline()).toBe('Grandma wins');
+  });
+  it('shows for each person how many moves had AI help (criterion 43)', async () => {
+    await render(over('resigned', { levels: [2, 0, 2, 2, 0, 3] }));
+    const lines = [...m.host.querySelectorAll('[data-help-summary] li')].map((l) => text(l));
+    // seat 0 is the local player: plies 0, 2, 4 -> 2 of 3; seat 1 is Grandma: plies 1, 3 (ply 5 is not recorded) -> 1 of 2
+    expect(lines).toEqual(['You: AI help in 2 of 3 moves', 'Grandma: AI help in 1 of 2 moves']);
+  });
+  it('desync and a local error are an error card with the heading "The game has ended" (gallery 8.12, 8.23)', async () => {
+    await render(over('desync', { commonPly: 3 }));
+    expect(text(m.host.querySelector('.ml-alert__title'))).toBe('The game has ended');
+    expect(text(m.host.querySelector('.ml-alert'))).toContain("The game ended because your app and Grandma's app no longer agree on the moves.");
+    await render(over('local-error'));
+    expect(text(m.host.querySelector('.ml-alert'))).toContain('The game ended because of an error in this app.');
+  });
+  it('the end actions: New challenge, Continue from here, Copy link, Back to the lobby; each calls its handler', async () => {
+    const p = await render(over('opponent-resigned'));
+    const all = [...m.host.querySelectorAll('.ml-ol-endacts button')];
+    expect(all.map((b) => text(b))).toEqual(['New challenge', 'Continue from here', 'Copy link', 'Back to the lobby']);
+    for (const b of all) await click(b);
+    expect(p.onNewChallenge).toHaveBeenCalledTimes(1);
+    expect(p.onContinue).toHaveBeenCalledTimes(1);
+    expect(p.onCopy).toHaveBeenCalledTimes(1);
+    expect(p.onBack).toHaveBeenCalledTimes(1);
+  });
+  it('the card is no live region of its own: the page has one announcer, which says the result once (criterion 67)', async () => {
+    await render(over('opponent-resigned'));
+    expect(m.host.querySelector('[role="status"], [role="alert"], [aria-live]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-result__said'))).toContain('Grandma resigned. You win.');
+    expect(m.host.querySelector('.ml-result__said button')).toBeNull();
+  });
+  it('a game that could not be saved says so and offers "Copy link" (12.7)', async () => {
+    await render(over('resigned', { saved: false }));
+    expect(text(m.host)).toContain('This game could not be saved on this device. Copy its link to keep it.');
+    await render(over('resigned', { saved: true }));
+    expect(text(m.host)).not.toContain('could not be saved');
+  });
+  it('the result of "Copy link": copied, not possible (the link as text), failed', async () => {
+    await render(over('left'), { copy: 'copied' });
+    expect(text(m.host.querySelector('[data-copy-line]'))).toBe('Link copied');
+    await render(over('left'), { copy: 'failed' });
+    expect(text(m.host.querySelector('[data-copy-line]'))).toBe('The app could not copy the link. Select the link and copy it yourself.');
+    expect(text(m.host.querySelector('[data-copy-line]'))).not.toBe('Link copied');
+    await render(over('left'), { copy: 'unsupported', link: 'https://game.example/#g=v1.abc' });
+    expect(text(m.host.querySelector('[data-copy-line]'))).toContain('This browser cannot copy or share. Select the link and copy it:');
+    expect(text(m.host.querySelector('[data-copy-link]'))).toBe('https://game.example/#g=v1.abc');
+    expect([...m.host.querySelectorAll('.ml-ol-endacts button')].map((b) => text(b))).not.toContain('Copy link'); // the button goes for this page load
+  });
+});
+
+describe('ContinueRow ("Continue from here" in a live game, 11.4)', () => {
+  const row = async (confirming: boolean) => {
+    const h = { onAsk: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn() };
+    await m.render(<ContinueRow name="Grandma" confirming={confirming} {...h} />);
+    return h;
+  };
+  it('is a card with the button and the note that the game goes on here (gallery NEW_TAB)', async () => {
+    const h = await row(false);
+    expect(text(m.host.querySelector('h2'))).toBe('This position');
+    expect(text(m.host.querySelector('button'))).toBe('Continue from here');
+    expect(text(m.host)).toContain('Opens in a new tab. Your game with Grandma goes on here.');
+    await click(m.host.querySelector('button'));
+    expect(h.onAsk).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it('asks first and says that the co-players see AI help (criterion 37); the question starts on Cancel', async () => {
+    const h = await row(true);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(text(dialog)).toContain('This opens the position in a new tab with all analysis. The other players will see AI help for your next move.');
+    expect(text(document.activeElement)).toBe('Cancel');
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'Continue')!);
+    expect(h.onConfirm).toHaveBeenCalledTimes(1);
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!);
+    expect(h.onCancel).toHaveBeenCalledTimes(1);
+  });
+});
