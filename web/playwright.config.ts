@@ -9,7 +9,9 @@ const LIVE = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: 'e2e',
-  testIgnore: /online-transport\.spec\.ts/, // needs the local signalling service: playwright.online.config.ts
+  // Every online spec but online-contacts.spec.ts (it builds its own harness with `vite build`) needs the harness server and the local signalling service of
+  // playwright.online.config.ts, and fails against this offline build. tooling/e2e-config.test.ts checks that this pattern and the `testMatch` of that config agree.
+  testIgnore: /online-(?!contacts\.spec)[\w-]*\.spec\.ts/,
   outputDir: 'test-results/e2e',
   // A search of 20,000 nodes in the slowest engine (Java as JavaScript) takes under a second on a normal machine;
   // the budget covers a loaded CI runner and the download of the table.
