@@ -177,7 +177,7 @@ const EN: Words = {
   waitingFor: (n) => new RegExp(`You challenged ${n} to a new game\\. Waiting for the answer\\. The challenge ends in \\d+ seconds?\\.`),
   declined: (n) => `${n} declined.`,
   noticeNew: (n) => `${n} challenges you to a new game.`,
-  noticeStays: 'Your game against the engine stays as it is.',
+  noticeStays: 'Your game against the engine goes on until you accept.',
   incomingNew: (n) => `${n} challenges you to a new game.`,
   presence: 'Online',
 };
@@ -213,7 +213,7 @@ const DE: Words = {
   waitingFor: (n) => new RegExp(`Du hast ${n} zu einem neuen Spiel herausgefordert\\. Warte auf die Antwort\\. Die Herausforderung endet in \\d+ Sekunden?\\.`),
   declined: (n) => `${n} hat abgelehnt.`,
   noticeNew: (n) => `${n} fordert dich zu einem neuen Spiel heraus.`,
-  noticeStays: 'Dein Spiel gegen die Engine bleibt, wie es ist.',
+  noticeStays: 'Dein Spiel gegen die Engine läuft weiter, bis du annimmst.',
   incomingNew: (n) => `${n} fordert dich zu einem neuen Spiel heraus.`,
   presence: null,
 };

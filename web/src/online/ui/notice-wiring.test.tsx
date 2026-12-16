@@ -66,7 +66,7 @@ describe('a challenge that arrives while no lobby shows', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(m.host.querySelector('.ml-ol-toast')).not.toBeNull();
-    expect(region()!.textContent).toBe('Grandma challenges you to a new game. Your game against the engine stays as it is. The challenge ends in 120 seconds.');
+    expect(region()!.textContent).toBe('Grandma challenges you to a new game. Your game against the engine goes on until you accept. The challenge ends in 120 seconds.');
     expect(m.host.querySelector('.ml-ol-toast [aria-live], .ml-ol-toast [role="status"], .ml-ol-toast [role="alert"]')).toBeNull(); // the notice itself holds no live region (design rule 3)
     await act(async () => {
       calls.view = { ...calls.view, incoming: [] };

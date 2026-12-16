@@ -170,7 +170,7 @@ describe('the status line and the strip (criteria 61 and 68, state 8.13)', () =>
     rig.controller.state.sideToMove = 1;
     rig.controller.fire();
     await flush();
-    expect(slotsOf(rig).statusText).toBe("Waiting for Grandma's move.");
+    expect(slotsOf(rig).statusText).toBe("Waiting for Grandma's move");
   });
   it('the strip follows the view: a lost connection shows "Reconnect", whose click asks the game', async () => {
     rig = await start(gameView('waiting-for-opponent', { cause: 'lost' }), { connection: { kind: 'waiting', cause: 'network', retryAt: 99 } });
@@ -229,7 +229,8 @@ describe('the help disclosure (criteria 33 to 36)', () => {
     await draw(<>{[0, 1, 2, 3, 4].map((i) => <span key={i}>{s.moveMark!(i)}</span>)}</>);
     expect([...m.host.children].map((x) => x.querySelector('[data-move-mark]') !== null)).toEqual([false, true, false, true, false]);
     await draw(s.moveListNote);
-    expect(text(m.host)).toBe('AI: made with AI help. Moves up to ply 0 are the start position.');
+    // a new game has no start position: the note explains the mark only (regression: it read "Moves up to ply 0 are the start position")
+    expect(text(m.host)).toBe('AI: made with AI help.');
   });
   it('no mark and no list note while no move was made with AI help and no start position exists', async () => {
     rig = await start(gameView('playing', { levels: [0, 1, 0] as never }));
@@ -239,6 +240,10 @@ describe('the help disclosure (criteria 33 to 36)', () => {
   it('a continued game names its start position in the list note: moves up to ply k', async () => {
     rig = await start(gameView('playing', { kind: 'continued', startPly: 3, levels: [3, 3, 3, 0] as never }));
     await draw(slotsOf(rig).moveListNote);
+    // no move has a mark yet, so the note does not explain one (regression: "AI: made with AI help." stood without any mark)
+    expect(text(m.host)).toBe('Moves up to ply 3 are the start position.');
+    await rig.set(gameView('playing', { kind: 'continued', startPly: 3, levels: [3, 3, 3, 0, 2] as never }));
+    await draw(slotsOf(rig).moveListNote);
     expect(text(m.host)).toBe('AI: made with AI help. Moves up to ply 3 are the start position.');
   });
   it('the line in "Move guides" names the level that the play screen reported', async () => {
@@ -246,7 +251,7 @@ describe('the help disclosure (criteria 33 to 36)', () => {
     await slotsOf(rig).reportHelp!('targets');
     await flush();
     await draw(slotsOf(rig).guidesLine);
-    expect(text(m.host)).toBe('The other players see which help you use: Targets. Moves you make with AI help are marked.');
+    expect(text(m.host)).toBe('Everyone in this game sees which help you use: “Targets”. Moves you make with AI help are marked.');
   });
 });
 
@@ -321,7 +326,7 @@ describe('engine output waits for the raise of the help level (criterion 35)', (
   it('the line stands where the strip stands, in the words of the help spec', async () => {
     rig = await start(gameView('playing'));
     await draw(slotsOf(rig).engineOutput!.line);
-    expect(text(m.host)).toContain('In an online game, the advantage bar and "Explain this position" count as AI help.');
+    expect(text(m.host)).toContain('In an online game, the advantage bar and “Explain this position” count as AI help.');
   });
   it('a failing report leaves the engine output off', async () => {
     rig = await start(gameView('playing'));
@@ -410,7 +415,7 @@ describe('"Continue from here" in a live game (criterion 37)', () => {
     await drawAll(slotsOf(rig));
     await click([...m.host.querySelectorAll('button')].find((b) => text(b) === 'Continue from here')!);
     await drawAll(slotsOf(rig));
-    expect(text(dialogs()[0]!)).toContain('The other players will see AI help for your next move.');
+    expect(text(dialogs()[0]!)).toContain('Your next move then counts as made with AI help, and everyone in this game sees that.');
     expect(rig.games.continueFromHere).not.toHaveBeenCalled();
     expect(rig.deps.openNewTab).not.toHaveBeenCalled();
     await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'Continue')!);
@@ -488,6 +493,20 @@ describe('the sentences of the announcer (criteria 34 and 67)', () => {
     expect(slotsOf(rig).announcement).toBe(
       'Connection to Grandma lost. The connection to Grandma was lost. The app is trying to reconnect. The game waits; you can still make your move, and Grandma gets it after the reconnect.',
     );
+  });
+  // Oracle: W-ENDED "relay limit" (ADR 0007) names the local time at which the limits restart, and the announcer says what the note shows (spec, "Accessibility", rule 3). Regression: the sentence read
+  // "start again at  at the latest" (the time was left empty). The clock is 2026-12-16T10:00Z and the zone UTC, so the next 00:00 UTC reads "00:00".
+  it('the relay limit is said with the time at which the limits restart, as the note shows it', async () => {
+    rig = await start(gameView('waiting-for-opponent', { cause: 'relay-limit' }));
+    expect(slotsOf(rig).announcement).toBe(
+      'Server limit reached. The game reached the time or data limit of the Cloudflare server. These limits start again at 00:00 at the latest; before then, a new game through this server can fail. The game waits until you reconnect.',
+    );
+  });
+  // Oracle: the title of the connect delay is a full sentence that ends with a full stop (gallery, `GAME_STRIP` "game-wait"); the sentences of the announcer join as written prose. Regression: "seconds.. Grandma's".
+  it('a title that ends with a full stop gets no second one before the note', async () => {
+    rig = await start(gameView('playing', { unconfirmed: true }));
+    await rig.setConnection({ kind: 'delayed', attempt: 1, readyAt: Date.now() + 7_000 });
+    expect(slotsOf(rig).announcement).toBe("Connecting. Please wait 7 seconds. Grandma's app has not confirmed your move yet.");
   });
   it('says "Sync paused. The app goes on by itself." for a link that stands still (criterion 62), and "Sync" again when it goes on', async () => {
     rig = await start(gameView('syncing', { players: 3, links: [link({ phase: 'syncing', syncPaused: true })] } as never));

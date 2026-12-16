@@ -1,6 +1,7 @@
 // The texts of the game screen (UI slice 4): each is typed here from its source, not read from the catalog.
 // Oracle: the gallery (web/design/online/_tools/gen/core.py `GAME_STRIP`, flows_b.py flow 8), the game spec "Draft texts for P6" (P5), the help spec "Draft texts for P6" (help disclosure, retries) and ADR 0007 (W-RELAY);
-// the sync texts are the table of the UI spec, "The sync indicator". Contribution: kills a changed word, a swapped language and a lost placeholder in any of these keys.
+// the sync texts are the table of the UI spec, "The sync indicator". The rows marked "final" are the wording of the writer review of 2026-12-16, which the UI spec records in "Final texts of slice 4" (P6 owns the
+// final wording: game spec and help spec, "Draft texts for P6"). Contribution: kills a changed word, a swapped language and a lost placeholder in any of these keys.
 import { describe, expect, it } from 'vitest';
 import de from './de.json';
 import en from './en.json';
@@ -25,7 +26,8 @@ const TABLE: [OnlineKey, string, string][] = [
   ['online.game.rebuilding', 'Rebuilding the connection to {name} …', 'Die Verbindung zu {name} wird neu aufgebaut …'],
   // P5 draft rows
   ['online.game.syncing', 'Checking that both boards match …', 'Prüfe, ob beide Bretter übereinstimmen …'],
-  ['online.game.status.waiting_for', "Waiting for {name}'s move.", 'Warte auf den Zug von {name}.'],
+  // final: no full stop, as the app's own status line ("Your move")
+  ['online.game.status.waiting_for', "Waiting for {name}'s move", 'Warte auf den Zug von {name}'],
   ['online.game.note.unconfirmed', "{name}'s app has not confirmed your move yet.", 'Die App von {name} hat deinen Zug noch nicht bestätigt.'],
   ['online.game.note.traffic', 'The app ended the game connection because it carried more data than a game needs.', 'Die App hat die Spielverbindung beendet, weil sie mehr Daten übertragen hat, als ein Spiel braucht.'],
   ['online.game.note.hidden', 'You hide your presence from {name}, so the game cannot connect. To go on, turn this off on the contact page.', 'Du verbirgst deine Anwesenheit vor {name}, deshalb kann das Spiel nicht verbinden. Um weiterzuspielen, schalte das auf der Kontaktseite aus.'],
@@ -37,6 +39,8 @@ const TABLE: [OnlineKey, string, string][] = [
   ['online.game.over.desync', "The game ended because your app and {name}'s app no longer agree on the moves.", 'Das Spiel wurde beendet, weil deine App und die App von {name} sich über die Züge nicht mehr einig sind.'],
   ['online.game.over.local_error', 'The game ended because of an error in this app.', 'Das Spiel wurde wegen eines Fehlers in dieser App beendet.'],
   ['online.game.not_saved', 'This game could not be saved on this device. Copy its link to keep it.', 'Dieses Spiel konnte auf diesem Gerät nicht gespeichert werden. Kopiere den Link, um es zu behalten.'],
+  // final: "goes on over the direct connection", because "directly" also reads as "at once" (gallery GOES_ON)
+  ['online.game.note.goes_on_directly', 'Your game with {name} goes on over the direct connection. “Reconnect” connects to the server again; the app needs it for new games and to repair this connection.', 'Dein Spiel mit {name} läuft über die direkte Verbindung weiter. „Neu verbinden“ verbindet wieder mit dem Server; die App braucht ihn für neue Spiele und um diese Verbindung zu reparieren.'],
   // W-RELAY (ADR 0007)
   ['online.relay.notice.first', 'Connected through a Cloudflare server.', 'Verbunden über einen Server von Cloudflare.'],
   ['online.relay.notice.hidden', '{name} does not see your IP address.', '{name} sieht deine IP-Adresse nicht.'],
@@ -49,12 +53,17 @@ const TABLE: [OnlineKey, string, string][] = [
   ['online.help.announce.none', '{name} now plays without help.', '{name} spielt jetzt ohne Hilfe.'],
   ['online.help.announce.targets', '{name} now plays with targets.', '{name} spielt jetzt mit Zielfeldern.'],
   ['online.help.announce.ai', '{name} now plays with AI help.', '{name} spielt jetzt mit KI-Hilfe.'],
-  ['online.help.guides_line', 'The other players see which help you use: {level}. Moves you make with AI help are marked.', 'Die anderen sehen, welche Hilfe du nutzt: {level}. Züge mit KI-Hilfe werden markiert.'],
-  ['online.help.strip_line', 'In an online game, the advantage bar and "Explain this position" count as AI help. They appear at "With evaluation", and the other players then see "AI help".', 'In einem Online-Spiel zählen der Vorteilsbalken und „Diese Stellung erklären“ als KI-Hilfe. Sie erscheinen bei „Mit Bewertung“, und die anderen sehen dann „KI-Hilfe“.'],
+  // final: "everyone in this game" fits a game of two (one co-player) and of three, and the own badge too; the level is a label in quotes
+  ['online.help.guides_line', 'Everyone in this game sees which help you use: “{level}”. Moves you make with AI help are marked.', 'Alle in diesem Spiel sehen, welche Hilfe du nutzt: „{level}“. Züge mit KI-Hilfe werden markiert.'],
+  // final: as guides_line; typographic quotes as in the rest of the catalog
+  ['online.help.strip_line', 'In an online game, the advantage bar and “Explain this position” count as AI help. They appear at “With evaluation”, and then everyone in this game sees “AI help” next to your name.', 'In einem Online-Spiel zählen der Vorteilsbalken und „Diese Stellung erklären“ als KI-Hilfe. Sie erscheinen bei „Mit Bewertung“, und dann sehen alle in diesem Spiel „KI-Hilfe“ neben deinem Namen.'],
   ['online.help.mark', 'AI', 'KI'],
   ['online.help.mark_name', 'made with AI help', 'mit KI-Hilfe gezogen'],
-  ['online.help.list_note', 'AI: made with AI help. Moves up to ply {k} are the start position.', 'KI: mit KI-Hilfe gezogen. Die Züge bis Halbzug {k} sind die Ausgangsstellung.'],
-  ['online.help.continue_confirm.text', 'This opens the position in a new tab with all analysis. The other players will see AI help for your next move.', 'Das öffnet die Stellung in einem neuen Tab mit aller Analyse. Die anderen sehen bei deinem nächsten Zug KI-Hilfe.'],
+  // final: two keys, so that each sentence stands only when its thing shows (a mark; a start position)
+  ['online.help.list_note', 'AI: made with AI help.', 'KI: mit KI-Hilfe gezogen.'],
+  ['online.help.list_note_start', 'Moves up to ply {k} are the start position.', 'Die Züge bis Halbzug {k} sind die Ausgangsstellung.'],
+  // final: says what the help spec's rule does (the next move carries `ai`, HELP goes out at the click), for one co-player or two
+  ['online.help.continue_confirm.text', 'This opens the position in a new tab with full analysis. Your next move then counts as made with AI help, and everyone in this game sees that.', 'Das öffnet die Stellung in einem neuen Tab mit voller Analyse. Dein nächster Zug zählt dann als Zug mit KI-Hilfe, und alle in diesem Spiel sehen das.'],
   ['online.help.continue_confirm.confirm', 'Continue', 'Weiter'],
   ['online.help.summary.other', '{name}: AI help in {m} of {n} moves', '{name}: KI-Hilfe bei {m} von {n} Zügen'],
 ];

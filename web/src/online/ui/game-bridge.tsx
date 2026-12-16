@@ -35,6 +35,7 @@ import { gameNoteOf } from './game-note-state';
 import { gameStripViewOf } from './game-strip-state';
 import { overWords } from './over-text';
 import type { BoardEnd, Translators } from './over-text';
+import { formatLocalTime, nextUtcMidnight } from './time';
 
 export interface GameBridgeDeps {
   games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice'>;
@@ -189,8 +190,11 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
         if (l.id === 'wait') return tn('online.game.strip.wait.title', Math.max(0, Math.ceil(((l.countdownTo ?? 0) - (deps.clock ?? Date.now)()) / 1000)));
         return t(l.titleKey, { name: nameOf(l.contactId) });
       });
-      const noteText = note ? note.parts.map((p) => t(p, { name: nameOf(note.contactId), time: '' })).join(' ') : '';
-      return [...titles, ...(noteText ? [noteText] : [])].join('. ');
+      // the note says the same words as `GameNote` shows, the local time of the relay limit included
+      const time = formatLocalTime(nextUtcMidnight((deps.clock ?? Date.now)()), lang(), deps.timeZone);
+      const noteText = note ? note.parts.map((p) => t(p, { name: nameOf(note.contactId), time })).join(' ') : '';
+      // a title without an end mark gets a full stop; one that ends with "." or "…" keeps its own
+      return [...titles, ...(noteText ? [noteText] : [])].map((s, i, all) => (i < all.length - 1 && !/[.…!?]$/.test(s) ? `${s}.` : s)).join(' ');
     };
     const nextKey = live ? `${(strip?.lines ?? []).map((l) => `${l.contactId}:${l.id}`).join('+')}|${note?.parts.join(',') ?? ''}` : `over:${g.reason}`;
     if (nextKey !== stateKey) {
@@ -243,7 +247,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
         return s?.who === 'local' ? t('online.game.seat.you') : s?.who === 'contact' ? nameOf(s.contactId ?? g.contactId) : null;
       },
       moveMark: (index) => (g.levels[index] === 2 ? <HelpMark /> : null),
-      ...(g.startPly > 0 || g.levels.includes(2) ? { moveListNote: <ListNote startPly={g.startPly} /> } : {}),
+      ...(g.startPly > 0 || g.levels.includes(2) ? { moveListNote: <ListNote startPly={g.startPly} marks={g.levels.includes(2)} /> } : {}),
       ...(live ? { guidesLine: <GuidesLine level={reported} />, engineOutput: { allowed: engineOutputAllowed(g, confirmed), line: <StripLine /> } } : {}),
       actionBar: (
         <>

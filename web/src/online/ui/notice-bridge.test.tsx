@@ -74,7 +74,7 @@ describe('the notice of an incoming challenge outside the lobby (criterion 30)',
   it('a continued challenge says so with its ply', async () => {
     await set({ incoming: [entry({ kind: 'continued', start: [1, 2, 3] })] });
     await flush();
-    expect(text(m.host)).toContain('Your game against the engine stays as it is.');
+    expect(text(m.host)).toContain('Your game against the engine goes on until you accept.');
     expect(text(m.host)).not.toContain('to a new game');
   });
   it('the notice goes while the lobby shows (the dialog stands there) and comes back when it does not', async () => {
@@ -110,7 +110,7 @@ describe('the announcement of the notice', () => {
   it('says the sentence of the notice once, with the starting seconds', async () => {
     await set({ incoming: [entry()] });
     await flush();
-    expect(heard).toEqual(['Grandma challenges you to a new game. Your game against the engine stays as it is. The challenge ends in 120 seconds.']);
+    expect(heard).toEqual(['Grandma challenges you to a new game. Your game against the engine goes on until you accept. The challenge ends in 120 seconds.']);
   });
   it('says it once although the notice mounts again after the lobby showed in between; a next challenge is announced', async () => {
     await set({ incoming: [entry()] });

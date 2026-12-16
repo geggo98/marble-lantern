@@ -41,11 +41,13 @@ export function StripLine(): React.JSX.Element {
 }
 
 /** The line under the move list: what the mark means, and where the start position ends. */
-export function ListNote({ startPly }: { startPly: number }): React.JSX.Element {
+export function ListNote({ startPly, marks }: { startPly: number; marks: boolean }): React.JSX.Element {
   const { t } = useOnlineT();
+  // the key of the mark only while a mark shows, the start position only for a continued game: a new game never reads "up to ply 0"
+  const parts = [...(marks ? [t('online.help.list_note')] : []), ...(startPly > 0 ? [t('online.help.list_note_start', { k: startPly })] : [])];
   return (
     <p className="ml-moves__note" data-moves-note="">
-      {t('online.help.list_note', { k: startPly })}
+      {parts.join(' ')}
     </p>
   );
 }

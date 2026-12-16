@@ -172,15 +172,20 @@ describe('the lines of the help disclosure', () => {
   });
   it('the line in "Move guides" names the level the others see', async () => {
     await m.render(<GuidesLine level="ai" />);
-    expect(text(m.host)).toBe('The other players see which help you use: AI help. Moves you make with AI help are marked.');
+    expect(text(m.host)).toBe('Everyone in this game sees which help you use: “AI help”. Moves you make with AI help are marked.');
   });
   it('the line where the strip stands', async () => {
     await m.render(<StripLine />);
-    expect(text(m.host)).toBe('In an online game, the advantage bar and "Explain this position" count as AI help. They appear at "With evaluation", and the other players then see "AI help".');
+    expect(text(m.host)).toBe('In an online game, the advantage bar and “Explain this position” count as AI help. They appear at “With evaluation”, and then everyone in this game sees “AI help” next to your name.');
   });
-  it('the line under the move list names the start position', async () => {
-    await m.render(<ListNote startPly={3} />);
+  // Oracle: help spec, "Draft texts for P6", row "line under the move list, when a mark or a start position shows": each sentence stands for the thing that shows. Regression: a new game read "up to ply 0".
+  it('the line under the move list explains the mark while one shows and names the start position of a continued game', async () => {
+    await m.render(<ListNote startPly={3} marks />);
     expect(text(m.host.querySelector('[data-moves-note]'))).toBe('AI: made with AI help. Moves up to ply 3 are the start position.');
+    await m.render(<ListNote startPly={0} marks />);
+    expect(text(m.host.querySelector('[data-moves-note]')), 'a new game has no start position').toBe('AI: made with AI help.');
+    await m.render(<ListNote startPly={1} marks={false} />);
+    expect(text(m.host.querySelector('[data-moves-note]')), 'no mark shows, start ply 1 (the smallest start position)').toBe('Moves up to ply 1 are the start position.');
   });
 });
 
@@ -345,7 +350,7 @@ describe('ContinueRow ("Continue from here" in a live game, 11.4)', () => {
   it('asks first and says that the co-players see AI help (criterion 37); the question starts on Cancel', async () => {
     const h = await row(true);
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(text(dialog)).toContain('This opens the position in a new tab with all analysis. The other players will see AI help for your next move.');
+    expect(text(dialog)).toContain('This opens the position in a new tab with full analysis. Your next move then counts as made with AI help, and everyone in this game sees that.');
     expect(text(document.activeElement)).toBe('Cancel');
     await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'Continue')!);
     expect(h.onConfirm).toHaveBeenCalledTimes(1);

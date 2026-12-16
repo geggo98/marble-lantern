@@ -192,9 +192,10 @@ describe('the texts that only the design gallery holds (web/design/online/_tools
     expect(cat.en[key], key).toBe(e);
     expect(cat.de[key], key).toBe(g);
   });
-  it('the notice during a game says that the game stays, with the countdown as plain text (gallery, 7.10)', () => {
-    expect(cat.en['online.challenge.notice.stays.other']).toBe('Your game against the engine stays as it is. The challenge ends in {n} seconds.');
-    expect(cat.de['online.challenge.notice.stays.other']).toBe('Dein Spiel gegen die Engine bleibt, wie es ist. Die Herausforderung endet in {n} Sekunden.');
+  // the gallery's "stays as it is" became untrue with slice 4, where Accept gives the board to the online game; the wording of the writer review of 2026-12-16 (UI spec, "Final texts of slice 4")
+  it('the notice during a game says that the game goes on until Accept, with the countdown as plain text (gallery, 7.10)', () => {
+    expect(cat.en['online.challenge.notice.stays.other']).toBe('Your game against the engine goes on until you accept. The challenge ends in {n} seconds.');
+    expect(cat.de['online.challenge.notice.stays.other']).toBe('Dein Spiel gegen die Engine läuft weiter, bis du annimmst. Die Herausforderung endet in {n} Sekunden.');
   });
 });
 
