@@ -15,6 +15,8 @@ const frames = {
   get: { t: "mailbox.get", id: 5, inviteId: I1 },
   del: { t: "mailbox.delete", id: 6, inviteId: I1, cap: I2 },
   turn: { t: "turn", id: 7, token: T1 },
+  room_open: { t: "room.open", id: 8, token: T1 },
+  app: { t: "app", token: T1, blob: blob(10) },
 };
 const out = (dir, name, data) => {
   fs.mkdirSync(path.join(__dirname, "seeds", dir), { recursive: true });

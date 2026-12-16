@@ -88,6 +88,22 @@ describe("fuzz corpus replay (oracles of fuzz/oracles.cjs)", () => {
     ["JSON array", [{ t: "ping" }]],
     ["JSON null", null],
     ["unknown type with bad id", { t: "x", id: -1 }],
+    // Message types added with the WebSocket relay (spec "Client to server", rows `room.open` and `app`;
+    // review finding "fuzz oracle predates room.open and app message types").
+    // Oracle: row `room.open`: `id`, `token: B16`; row `app`: `token: B16`, `blob: Blob`, no `id`.
+    ["room.open (ON)", { t: "room.open", token: T }],
+    ["room.open with id 0 (ON)", { t: "room.open", id: 0, token: T }],
+    ["room.open with id -1 (OFF)", { t: "room.open", id: -1, token: T }],
+    ["room.open with a B16 of non-zero padding bits", { t: "room.open", token: "A".repeat(21) + "I" }],
+    ["room.open without token", { t: "room.open" }],
+    ["app (ON)", { t: "app", token: T, blob: blob(1) }],
+    ["app with blob 16384 bytes (ON)", { t: "app", token: T, blob: blob(16384) }],
+    ["app with blob 16385 bytes (OFF)", { t: "app", token: T, blob: blob(16385) }],
+    ["app with blob 0 bytes", { t: "app", token: T, blob: "" }],
+    ["app with a valid id, which is ignored", { t: "app", id: 5, token: T, blob: blob(1) }],
+    ["app with id -1, which is ignored", { t: "app", id: -1, token: T, blob: blob(1) }],
+    ["app with a valid id and a blob of 16385 bytes: no id is echoed", { t: "app", id: 5, token: T, blob: blob(16385) }],
+    ["app with a bad token", { t: "app", token: "x", blob: blob(1) }],
   ];
   it.each(cases)("parseClientMessage boundary: %s", (_name, frame) => {
     O.checkParse(protocol, JSON.stringify(frame));

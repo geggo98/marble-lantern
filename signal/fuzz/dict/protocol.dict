@@ -10,6 +10,8 @@
 "mailbox.get"
 "mailbox.delete"
 "turn"
+"room.open"
+"app"
 "ping"
 "\"connId\""
 "\"tokens\""

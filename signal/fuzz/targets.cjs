@@ -15,7 +15,7 @@ module.exports.parseRaw = (d) => {
   O.checkParse(P, utf8(d));
 };
 
-const TYPES = ["claim", "subscribe", "unsubscribe", "relay", "mailbox.write", "mailbox.get", "mailbox.delete", "turn", "ping", "x"];
+const TYPES = ["claim", "subscribe", "unsubscribe", "relay", "mailbox.write", "mailbox.get", "mailbox.delete", "turn", "room.open", "app", "ping", "x"];
 const SLOT = ["offer", "answer", "confirm", "sasOkB", "sasOkA", "other"];
 const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
 

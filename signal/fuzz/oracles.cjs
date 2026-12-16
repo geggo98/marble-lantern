@@ -33,12 +33,14 @@ const refB32 = (s) => typeof s === "string" && refB64Bytes(s)?.length === 32 && 
 function refVerdict(o) {
   if (typeof o !== "object" || o === null || Array.isArray(o) || typeof o.t !== "string") return "bad";
   if (o.t === "ping") return "ok";
-  if (Object.hasOwn(o, "id") && !(typeof o.id === "number" && Number.isInteger(o.id) && o.id >= 0 && o.id <= MAX_ID)) return "bad";
   const blob = (b) => {
     const buf = refB64Bytes(b);
     if (buf === null || buf.length === 0) return "bad";
     return buf.length > BLOB_BYTES ? "too_large" : "ok";
   };
+  // spec, row `app`: `token: B16`, `blob: Blob`, no `id`; a bad id does not fail the frame (it is ignored, never echoed).
+  if (o.t === "app") return refB16(o.token) ? blob(o.blob) : "bad";
+  if (Object.hasOwn(o, "id") && !(typeof o.id === "number" && Number.isInteger(o.id) && o.id >= 0 && o.id <= MAX_ID)) return "bad";
   switch (o.t) {
     case "claim": return refB16(o.connId) ? "ok" : "bad";
     case "subscribe": case "unsubscribe":
@@ -55,6 +57,7 @@ function refVerdict(o) {
     case "mailbox.get": return refB32(o.inviteId) ? "ok" : "bad";
     case "mailbox.delete": return refB32(o.inviteId) && refB32(o.cap) ? "ok" : "bad";
     case "turn": return refB16(o.token) ? "ok" : "bad";
+    case "room.open": return refB16(o.token) ? "ok" : "bad"; // spec, row `room.open`
     default: return "unknown";
   }
 }
@@ -78,10 +81,10 @@ function checkParse(P, text) {
     check(Object.getPrototypeOf(m) === Object.prototype, "msg is no plain object");
     const keys = Object.keys(m).sort().join(",");
     const exact = {
-      ping: "t", claim: "connId,t", subscribe: "t,tokens", unsubscribe: "t,tokens", relay: "blob,t,token",
-      "mailbox.get": "inviteId,t", "mailbox.delete": "cap,inviteId,t", turn: "t,token",
+      ping: "t", claim: "connId,t", subscribe: "t,tokens", unsubscribe: "t,tokens", relay: "blob,t,token", app: "blob,t,token",
+      "mailbox.get": "inviteId,t", "mailbox.delete": "cap,inviteId,t", turn: "t,token", "room.open": "t,token",
     };
-    const idKey = (k) => (m.id === undefined ? k : [...k.split(","), "id"].sort().join(","));
+    const idKey = (k) => (m.id === undefined || m.t === "app" ? k : [...k.split(","), "id"].sort().join(","));
     if (m.t === "mailbox.write") {
       const extra = m.slot === "offer" || m.slot === "answer" ? "verifier" : "cap";
       check(keys === idKey(["blob", "inviteId", "slot", "t", extra].sort().join(",")), `mailbox.write keys ${keys}`);
@@ -98,6 +101,7 @@ function checkParse(P, text) {
     check(ERROR_CODES.has(r.code), `code ${r.code} is none of a parser`);
     const want = { bad: "bad_request", too_large: "too_large", too_many: "too_many_tokens", unknown: "unknown_type" }[verdict];
     check(r.code === want, `refused with ${r.code}, the spec verdict is ${verdict}`);
+    if (raw && raw.t === "app") check(r.id === undefined, "an app frame has no id, so a refusal must not echo one"); // spec, row app: no id
     if (r.id !== undefined) {
       check(raw && Number.isInteger(raw.id) && raw.id >= 0 && raw.id <= MAX_ID && r.id === raw.id, "error echoes an id that the request did not carry validly");
     }
