@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["vite/client", "node", "@webgpu/types"]
   },
-  "include": ["src", "bench", "e2e", "tooling", "vite.config.ts", "playwright.config.ts", "playwright.online.config.ts", "vitest.integration.config.ts"]
+  "include": ["src", "bench", "e2e", "tooling", "vite.config.ts", "playwright.config.ts", "playwright.online.config.ts", "vitest.integration.config.ts", "../test/fault-injection/harness/game.ts"]
 }
