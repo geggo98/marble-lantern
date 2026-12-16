@@ -276,6 +276,18 @@ describe('engine output waits for the raise of the help level (criterion 35)', (
     expect(slotsOf(rig).engineOutput!.allowed).toBe(false); // before the call has resolved
     resolve();
   });
+  it('a raise that resolves after the player lowered the level again does not allow engine output (the report that is newest decides)', async () => {
+    rig = await start(gameView('playing'));
+    let resolve!: () => void;
+    rig.games.setHelpLevel.mockImplementationOnce(() => new Promise<void>((r) => (resolve = r)));
+    const raise = slotsOf(rig).reportHelp!('ai');
+    await flush();
+    await slotsOf(rig).reportHelp!('none'); // the player went back to "Off" while the raise was on its way
+    resolve();
+    await raise;
+    await flush();
+    expect(slotsOf(rig).engineOutput!.allowed).toBe(false);
+  });
   it('after the game the engine output is allowed again, whatever the level', async () => {
     rig = await start(gameView('playing'));
     await rig.set(gameView('over', { reason: 'opponent-resigned' }));
@@ -292,6 +304,19 @@ describe('engine output waits for the raise of the help level (criterion 35)', (
     await slotsOf(rig).reportHelp!('ai').catch(() => undefined);
     await flush();
     expect(slotsOf(rig).engineOutput!.allowed).toBe(false);
+  });
+});
+
+describe('a board that takes no move (criterion 68)', () => {
+  it('is inert while the boards are checked and after the game; it takes moves while the game plays and while it waits (a move may be made while waiting)', async () => {
+    rig = await start(gameView('syncing'));
+    expect(slotsOf(rig).boardInert).toBe(true);
+    await rig.set(gameView('playing'));
+    expect(slotsOf(rig).boardInert).toBe(false);
+    await rig.set(gameView('waiting-for-opponent', { cause: 'lost' }));
+    expect(slotsOf(rig).boardInert).toBe(false);
+    await rig.set(gameView('over', { reason: 'left' }));
+    expect(slotsOf(rig).boardInert).toBe(true);
   });
 });
 

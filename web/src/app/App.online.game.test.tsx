@@ -164,17 +164,35 @@ describe('an online game takes the board', () => {
 });
 
 describe('the skill tracker and the board of a game without its online game', () => {
-  it('the tracker measures nothing in an online game (the offline game of the same position is analysed)', async () => {
-    const analyse = vi.spyOn(WorkerEngine.prototype, 'analyse');
-    const nav = await open('#/play');
+  it('the skill tracker measures nothing in an online game: the human move of an offline game is analysed and written to the ledger, the same move in an online game is not', async () => {
+    // the tracker analyses the person's moves after a quiet time of 800 ms and keeps the measured losses in the ledger (docs/web-ui.md, "Skill estimate")
+    const saved: unknown[] = [];
+    const ledgerStore = { load: () => ({ paused: false, entries: [] }) as never, save: (d: unknown) => void saved.push(d) };
+    const nav = new FakeNavigation('#/play');
+    await act(async () => {
+      root.render(<App navigation={nav} manifestLoader={async () => manifest} initialSetup={humanVsEngine(1, 2)} ledgerStore={ledgerStore as never} />);
+    });
+    await vi.waitFor(() => expect(status()).toBe('Your move'), { timeout: 4000 });
     await viaLobby(nav);
-    await settle(1200); // the quiet time of the tracker is 800 ms: an offline game of the human's turn is analysed
-    const offlineCalls = analyse.mock.calls.length;
-    expect(offlineCalls).toBeGreaterThan(0);
-    analyse.mockClear();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!)); // the person's move in the offline game
+    await vi.waitFor(() => expect(saved.length).toBeGreaterThan(0), { timeout: 6000 }); // measured
+    saved.length = 0;
     await onlineGameStarts();
-    await settle(1200);
-    expect(analyse).not.toHaveBeenCalled();
+    await act(async () => controller.play(controller.state.legal[0]!)); // the person's move in the online game (seat 0)
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await settle(1500);
+    expect(saved).toHaveLength(0);
+  });
+  it('an online game that takes a page with no game started yet (the player only accepted a challenge) writes its address, opens no dialog, and "New game" afterwards offers "Keep my current game"', async () => {
+    const nav = await open('#/online');
+    await vi.waitFor(() => expect(loaded.hosts.length).toBeGreaterThan(0));
+    await onlineGameStarts();
+    expect(nav.hashes.at(-1)).toBe('#g=v1.'); // the address follows the game although no offline game was ever written
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => setPlaySlots({ game: { live: false } })); // the game is over
+    await act(async () => void [...host.querySelectorAll('button')].find((b) => b.textContent === 'New game')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(document.querySelector('[data-choice="begin-keep"]')).not.toBeNull(); // a game is on the board that can be kept: the dialog offers it
   });
   it('a board whose online game is gone (the tab went offline) is inert and says that the game is over; no tap plays on', async () => {
     await viaLobby(await open('#/play'));
