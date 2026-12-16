@@ -61,21 +61,31 @@ describe('PairingScreen: one screen per phase (criterion 83)', () => {
   it('ended by the third wrong code (text C8) shows C8; ended by anything else shows "Pairing failed." (C11); an end without a text shows C11 too', async () => {
     await screen({ view: view({ phase: 'ended', text: 'C8' }) });
     expect(text(m.host.querySelector('[role="alert"]'))).toContain('The codes did not match, so no contact was added.');
-    await screen({ view: view({ phase: 'ended', text: 'C11' }) });
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Pairing failed.');
-    await screen({ view: view({ phase: 'ended' }) });
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Pairing failed.');
+    // criterion 67: C11 (6.13) is no entry of the list of alerts; the page shows the text and the announcer speaks it
+    const onAnnounce = vi.fn();
+    await screen({ view: view({ phase: 'ended', text: 'C11' }), onAnnounce });
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('Pairing failed.');
+    expect(onAnnounce).toHaveBeenCalledExactlyOnceWith('Pairing failed.');
+    await screen({ view: view({ phase: 'ended' }), onAnnounce });
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('Pairing failed.');
   });
   it('ended with "invalid-invite" or "invite-used" shows the join page texts of states 5.10 and 5.11, and "Open the game" calls back', async () => {
     const onOpenGame = vi.fn();
-    await screen({ view: view({ side: 'invitee', phase: 'ended', text: 'invalid-invite' }), onOpenGame });
+    const onAnnounce = vi.fn();
+    await screen({ view: view({ side: 'invitee', phase: 'ended', text: 'invalid-invite' }), onOpenGame, onAnnounce });
     expect(text(m.host.querySelector('h1'))).toBe('Invite not valid');
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('This invite is invalid or has expired. Ask for a new invite.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull(); // criterion 67: 5.10 and 5.11 are no alerts
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('This invite is invalid or has expired. Ask for a new invite.');
+    expect(onAnnounce).toHaveBeenCalledExactlyOnceWith('This invite is invalid or has expired. Ask for a new invite.');
     await click(byText(m.host, 'button', 'Open the game'));
     expect(onOpenGame).toHaveBeenCalledTimes(1);
-    await screen({ view: view({ side: 'invitee', phase: 'ended', text: 'invite-used' }) });
+    await screen({ view: view({ side: 'invitee', phase: 'ended', text: 'invite-used' }), onAnnounce });
     expect(text(m.host.querySelector('h1'))).toBe('Invite already used');
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('This invite was already used. Ask for a new invite.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('This invite was already used. Ask for a new invite.');
+    expect(onAnnounce).toHaveBeenLastCalledWith('This invite was already used. Ask for a new invite.');
   });
   it('a pairing that needs the replace decision shows the question over the comparison; the answers call back with true and false', async () => {
     const onDecideReplace = vi.fn();

@@ -63,7 +63,7 @@ export function JoinPageView(props: JoinPageViewProps): React.JSX.Element {
     return frame(
       <>
         <h1 className="ml-ol-page__title">{t(used ? 'online.join.used_title' : 'online.join.invalid_title')}</h1>
-        <div className="ml-ol-msg ml-ol-msg--bad" role="alert">
+        <div className="ml-ol-msg ml-ol-msg--bad">
           <Ico name="alert" />
           <div className="ml-ol-msg__body">{t(used ? 'online.join.used' : 'online.join.invalid')}</div>
         </div>

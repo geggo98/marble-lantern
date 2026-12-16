@@ -110,7 +110,8 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await expect(a.p.getByText('Ask Anna to read out the web address')).toBeVisible();
   await expect(b.p.getByText('This page must come from')).toBeVisible();
   await typeCode(a.p, codeA); // the own code: C6, the entry does not count
-  await expect(a.p.getByRole('alert')).toContainText("That is the code on your screen. Type the code that Anna's device shows.");
+  await expect(a.p.locator('.ml-ol-msg--bad')).toContainText("That is the code on your screen. Type the code that Anna's device shows."); // 6.5 is no alert (criterion 67)
+  await expect(a.p.getByRole('alert')).toHaveCount(0);
   await expect(a.p.locator('.ml-ol-tries')).toHaveText('3 tries left');
   const wrong = codeB === '000000' ? '000001' : '000000';
   await typeCode(a.p, wrong);

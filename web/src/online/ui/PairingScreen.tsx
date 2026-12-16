@@ -4,6 +4,8 @@
  * Origin: contacts spec, "Pairing API for P6" (`PairingView.phase` and `.text`); ADR 0006, "What the SAS screen says" and "Errors". The join page and the app use this one component.
  * Limits: the container gives it the compact strip, the old contact's name for the replace question and the presence word of the new contact; it holds no state of the pairing.
  */
+import { useEffect } from 'react';
+import { useOnlineT } from '../i18n/index';
 import type { EntryOutcome, PairingView } from '../contacts/pairing-runner.ts';
 import { CodeCompare } from './CodeCompare';
 import { InviteOpen } from './InviteOpen';
@@ -40,6 +42,13 @@ export interface PairingScreenProps {
 
 export function PairingScreen(props: PairingScreenProps): React.JSX.Element {
   const { view } = props;
+  const { t } = useOnlineT();
+  // The ends that are no alert (criterion 67: 5.10, 5.11 and 6.13) are plain text in the page; the announcer of the page speaks them once.
+  const endText = view.phase !== 'ended' ? null : view.text === 'invalid-invite' ? t('online.join.invalid') : view.text === 'invite-used' ? t('online.join.used') : view.text === 'C8' ? null : t('online.pair.c11');
+  useEffect(() => {
+    if (endText !== null) props.onAnnounce(endText);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of the text
+  }, [endText]);
   switch (view.phase) {
     case 'preparing':
     case 'invite-open':

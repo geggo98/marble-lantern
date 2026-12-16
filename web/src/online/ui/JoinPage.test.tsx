@@ -336,7 +336,8 @@ describe('a fragment that is no invite (state 5.10)', () => {
   it.each([['invalid'], ['none']] as const)('%s: "Invite not valid", the text, and "Open the game"; no consent sheet, no connection', async (kind) => {
     await page({ kind } as JoinState);
     await until(() => text(m.host.querySelector('h1')) === 'Invite not valid', 'the page');
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('This invite is invalid or has expired. Ask for a new invite.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull(); // criterion 67: 5.10 is no alert, the page itself says it
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('This invite is invalid or has expired. Ask for a new invite.');
     expect(dialog()).toBeNull();
     expect(net.created).toBe(0);
   });

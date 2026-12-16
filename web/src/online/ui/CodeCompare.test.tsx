@@ -144,9 +144,14 @@ describe('what each entry shows (criterion 83; the table "Results of `enterCode(
     await act(async () => void field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     expect(onEnter).toHaveBeenCalledTimes(1);
   });
-  it('own (C6): the text of the view, in an alert, the field keeps the entry, the dots stay at three', async () => {
-    await screen({ view: view({ text: 'C6' }) });
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe("That is the code on your screen. Type the code that Grandma's device shows.");
+  // Review finding 3 (UI slice 2), criterion 67: `role="alert"` occurs only in 5.6 and 6.6 to 6.9. State 6.5 (own code, C6) and the note `not-yet` are no entries of that list: they stand in the
+  // page and the announcer speaks them (UI spec, "Accessibility", rule 3).
+  it('own (C6): the text of the view, in no alert but told to the announcer, the field keeps the entry, the dots stay at three', async () => {
+    const onAnnounce = vi.fn();
+    await screen({ view: view({ text: 'C6' }), onAnnounce });
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe("That is the code on your screen. Type the code that Grandma's device shows.");
+    expect(onAnnounce).toHaveBeenCalledExactlyOnceWith("That is the code on your screen. Type the code that Grandma's device shows.");
     expect(text(m.host.querySelector('.ml-ol-tries'))).toBe('3 tries left');
   });
   it('wrong (C7): "2 tries left", then "1 try left", in the right form, with the dots', async () => {
@@ -179,11 +184,14 @@ describe('what each entry shows (criterion 83; the table "Results of `enterCode(
     await type('706251');
     expect(m.host.querySelector('[role="alert"]')).toBeNull();
   });
-  it('not-yet: the typed code stays, the note says the device is not ready, and the field is not cleared', async () => {
-    await screen({ onEnter: async () => 'not-yet' });
+  it('not-yet: the typed code stays, the note says the device is not ready (no alert; the announcer is told), and the field is not cleared', async () => {
+    const onAnnounce = vi.fn();
+    await screen({ onEnter: async () => 'not-yet', onAnnounce });
     await type('706251');
     await check();
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Your device is not ready to check the code yet. Wait a moment, then tap “Check” again.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('Your device is not ready to check the code yet. Wait a moment, then tap “Check” again.');
+    expect(onAnnounce).toHaveBeenCalledExactlyOnceWith('Your device is not ready to check the code yet. Wait a moment, then tap “Check” again.');
     expect(field().value).toBe('706251');
   });
   it('match, waiting for the other device (C9): the text, in no alert, the field and "Check" accept nothing more; the announcer is told once', async () => {
@@ -208,7 +216,7 @@ describe('what each entry shows (criterion 83; the table "Results of `enterCode(
   it('the German text carries the possessive of the German rule ("Omas Gerät")', async () => {
     i18n.setLanguage('de');
     await screen({ view: view({ name: 'Oma', text: 'C6' }) });
-    expect(text(m.host.querySelector('[role="alert"]'))).toContain('Tippe den Code ein, den Omas Gerät zeigt.');
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toContain('Tippe den Code ein, den Omas Gerät zeigt.');
     expect(text(m.host.querySelector('label'))).toBe('Code auf Omas Gerät:');
   });
   it('an alert stands only where the spec lists one: the form errors; a good message is no alert', async () => {
@@ -249,7 +257,8 @@ describe('the other screens of the pairing', () => {
     await click(byText(m.host, 'button', 'Back to the lobby'));
     expect([cb.onNewInvite.mock.calls.length, cb.onBack.mock.calls.length]).toEqual([1, 1]);
     await m.render(<PairingEnded name="Grandma" reason="C11" strip={null} {...cb} />);
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Pairing failed.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull(); // criterion 67: 6.13 is no alert
+    expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('Pairing failed.');
   });
   it('replace an existing contact (6.12): names the old contact, and the answers weigh the same; "Keep old contact" is the one with the focus and ends the pairing', async () => {
     const cb = { onReplace: vi.fn(), onKeep: vi.fn() };

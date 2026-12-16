@@ -5,6 +5,7 @@
  * `not-yet` have no text in the view and show the note of the result); criteria 23 and 83; the gallery (`sas_screen()`).
  * Rationale: the screen never shows the expected code and has no control that copies or sends the own code; it is not selectable text, so the easy way to "compare" is not to copy it. The reading
  * order puts the channel line (C2) and the address check (C3 or C4) above the field, so that neither the keyboard nor a screen reader skips them.
+ * Criterion 67: `role="alert"` stands only on the form errors 6.6 (format) and 6.7, 6.8 (C7); the own code (6.5, C6) and the note `not-yet` stand in the page and the announcer speaks them.
  * Limits: `format-detection` is set by this screen while it is shown (ADR 0006 asks the page to set it; the join page also carries it statically). C4 shows only in a browser tab (the caller says
  * whether the app runs as an installed app); the address that the text names is the build's `<app origin>`, never `location.origin`, because a copy of the app at another origin would otherwise
  * name itself.
@@ -67,12 +68,18 @@ export function CodeCompare(props: CodeCompareProps): React.JSX.Element {
     void props.onEnter(typed).then((r) => setNote(r === 'format' ? 'format' : r === 'not-yet' ? 'not-yet' : null));
   };
 
-  let feedback: { text: string; bad: boolean } | null = null;
-  if (note === 'format') feedback = { text: t('online.pair.format'), bad: true };
-  else if (note === 'not-yet') feedback = { text: t('online.pair.not_yet'), bad: true };
-  else if (view.text === 'C6') feedback = { text: t('online.pair.c6', { name, namePoss }), bad: true };
-  else if (view.text === 'C7') feedback = { text: tn('online.pair.c7', view.triesLeft ?? 0, { name }), bad: true };
-  else if (view.text === 'C9') feedback = { text: c9, bad: false };
+  // `alert`: a form error (6.6 to 6.8); `speak`: no alert, the announcer says it (6.5 and `not-yet`)
+  let feedback: { text: string; bad: boolean; alert: boolean; speak: boolean } | null = null;
+  if (note === 'format') feedback = { text: t('online.pair.format'), bad: true, alert: true, speak: false };
+  else if (note === 'not-yet') feedback = { text: t('online.pair.not_yet'), bad: true, alert: false, speak: true };
+  else if (view.text === 'C6') feedback = { text: t('online.pair.c6', { name, namePoss }), bad: true, alert: false, speak: true };
+  else if (view.text === 'C7') feedback = { text: tn('online.pair.c7', view.triesLeft ?? 0, { name }), bad: true, alert: true, speak: false };
+  else if (view.text === 'C9') feedback = { text: c9, bad: false, alert: false, speak: false };
+  const spoken = feedback?.speak ? feedback.text : null;
+  useEffect(() => {
+    if (spoken !== null) props.onAnnounce(spoken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of the sentence
+  }, [spoken]);
 
   const c2Id = `${uid}c2`;
   const triesId = `${uid}t`;
@@ -144,7 +151,7 @@ export function CodeCompare(props: CodeCompareProps): React.JSX.Element {
             }
           />
           {feedback && (
-            <div className={`ml-ol-msg ${feedback.bad ? 'ml-ol-msg--bad' : 'ml-ol-msg--good'}`} id={feedbackId} {...(feedback.bad ? { role: 'alert' } : {})}>
+            <div className={`ml-ol-msg ${feedback.bad ? 'ml-ol-msg--bad' : 'ml-ol-msg--good'}`} id={feedbackId} {...(feedback.alert ? { role: 'alert' } : {})}>
               <Ico name={feedback.bad ? (view.text === 'C6' || note ? 'info' : 'alert') : 'check'} />
               <div className="ml-ol-msg__body">{feedback.text}</div>
             </div>
