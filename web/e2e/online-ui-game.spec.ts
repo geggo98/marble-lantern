@@ -1,9 +1,10 @@
-// Browser tests of the game screen of slice 4 (UI spec docs/plans/2026-12-15-online-ui.spec.md: flow 8; criteria 32 in full, 33 to 43, 58, 59, 61, 65, 67, 69 and 84).
+// Browser tests of the game screen of slice 4 (UI spec docs/plans/2026-12-15-online-ui.spec.md: flow 8; criteria 32 in full, 33 to 43, 58, 59, 60, 61, 65, 67, 69 and 84).
 // The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges, B accepts.
 // They pair through the screens first (as online-ui-challenge.spec.ts does), A challenges B to a new game, B accepts, and both land on the game screen without a click: the strip, the card "Players" with the
 // help badges, the line where the advantage strip stands, the action bar and the note. Then each makes one move (criterion 32: "challenge, accept, start, and one move each"), A rebuilds the connection, Back
 // does not change the live game (criterion 42), B resigns, and A reads the result card. Two runs: English and light on a desktop window, and German and dark on a phone window (criteria 58 and 59 in both
-// languages and themes).
+// languages and themes). A third run plays the game screen with the keyboard alone (criteria 37, 60 and 65): the board, "Rebuild connection", "Continue from here" in a live game (a new tab opens), and "End game"
+// with both dialogs (the focus enters on "Cancel", Tab stays inside, Escape cancels and the focus returns to the opener; after "End game" the focus lands on the headline of the result card).
 // Expected values: the criteria, the game spec's and the help spec's draft texts and the gallery; nothing is computed from the code under test.
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
@@ -76,6 +77,8 @@ async function checkScreen(p: Page, screen: string, bad: string[]): Promise<void
     document.adoptedStyleSheets = (window as unknown as { __sheets: CSSStyleSheet[] }).__sheets;
   });
 }
+/** The elements with `role="status"` of the page (criterion 67: exactly one). */
+const liveRegions = (p: Page): Promise<string[]> => p.evaluate(() => [...document.querySelectorAll('[role="status"]')].map((e) => `${e.tagName.toLowerCase()}.${e.getAttribute('class') ?? ''}`));
 const animations = (p: Page): Promise<string[]> => p.evaluate(() => document.getAnimations().map((a) => `${a.constructor.name} ${(a as CSSAnimation).animationName ?? ''}`));
 /** The screenshots for the comparison with the gallery: written only when `E2E_SHOTS` names a directory. */
 const shot = async (p: Page, name: string, fullPage = false): Promise<void> => {
@@ -153,7 +156,7 @@ const EN: Words = {
   waitingFor: (n) => `Waiting for ${n}'s move`,
   direct: (n) => new RegExp(`^(Direct connection to ${n}|Via Cloudflare)$`),
   badges: ['No help', 'Targets', 'AI help'],
-  line: /^In an online game, the advantage bar and "Explain this position" count as AI help\./,
+  line: /^In an online game, the advantage bar and “Explain this position” count as AI help\./,
   resign: 'Resign',
   endGame: 'End game',
   rebuild: 'Rebuild connection',
@@ -323,6 +326,7 @@ for (const run of RUNS) {
     }
     await expect(a.p.getByRole('button', { name: w.rebuild })).toBeVisible();
     // criterion 67 and 69: one polite region says things, nothing runs under reduced motion
+    expect(await liveRegions(a.p), 'the game screen has exactly one element with role="status"').toHaveLength(1);
     expect(await animations(a.p)).toEqual([]);
     await check(a.p, 'game screen, A');
     const steady = await layout(a.p); // criterion 40: the same boxes through every state below
@@ -368,6 +372,7 @@ for (const run of RUNS) {
     expect(summary).toHaveLength(2);
     for (const s of summary) expect(s.trim()).toMatch(w.summary);
     await expect(a.p.locator('.ml-ol-endacts button')).toHaveText([w.newChallenge, w.cont2, w.copyLink, w.back]);
+    expect(await liveRegions(a.p), 'the result card has exactly one element with role="status"').toHaveLength(1);
     await check(a.p, 'result card, A');
     await shot(a.p, `8.10-${w.locale}-${theme}${run.phone ? '-phone' : ''}`, true); // gallery state 8.10
     await a.p.locator('.ml-ol-endacts button', { hasText: w.cont2 }).click();
@@ -380,3 +385,94 @@ for (const run of RUNS) {
     await b.ctx.close();
   });
 }
+
+/** Presses Tab until `target` has the focus; the test fails if the keyboard never reaches it (as in online-ui-challenge.spec.ts). */
+async function tabTo(p: Page, target: Locator, max = 80): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
+    await p.keyboard.press('Tab');
+  }
+  throw new Error(`the keyboard never reached ${String(target)}; the focus is on ${await focusOn(p)}`);
+}
+const focusOn = (p: Page): Promise<string> => p.evaluate(() => `${document.activeElement?.tagName.toLowerCase()} ${(document.activeElement as HTMLElement | null)?.innerText?.trim().slice(0, 40) ?? ''}`.trim());
+/** The focus is inside the open dialog after each of `n` presses of Tab, then of Shift+Tab (criterion 65: Tab stays inside). */
+async function tabStaysInside(p: Page, n: number): Promise<void> {
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (let i = 0; i < n; i++) {
+      await p.keyboard.press(key);
+      expect(await p.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null), `${key} ${i + 1}: the focus is inside the dialog; it is on ${await focusOn(p)}`).toBe(true);
+    }
+  }
+}
+
+test('criteria 37, 60 and 65 (en-US, keyboard alone): move, rebuild, "Continue from here" in a live game and "End game", each with its dialog', async ({ browser }) => {
+  test.setTimeout(540_000);
+  const w = EN;
+  const a = await newContext(browser, 'reduce', w.locale, 'light');
+  const b = await newContext(browser, 'no-preference', w.locale, 'light');
+  await pairAndGoOnline(a, b, w);
+  // the start is not under test here (the runs above and online-ui-challenge.spec.ts do it): a tap answers
+  await a.p.getByRole('button', { name: w.challengeTo('Anna') }).click({ timeout: 90_000 });
+  await dialog(a.p).getByRole('button', { name: w.send }).click();
+  await dialog(b.p).getByRole('button', { name: w.accept }).click({ timeout: 90_000 });
+  for (const person of [a, b]) await expect(person.p.locator('.ml-play')).toBeVisible({ timeout: 120_000 });
+  await expect(a.p.locator('.ml-status__who span')).toHaveText(w.yourMove, { timeout: 60_000 });
+  await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 60_000 });
+  await a.p.locator('main').focus(); // the keyboard starts at the top of the play screen
+
+  // ---- a move with the keyboard alone: Tab to the board (one tab stop), PageDown to a piece that can move, Enter, PageDown to a target, Enter
+  await tabTo(a.p, a.p.locator('[data-cell][tabindex="0"]'));
+  const before = await plies(a.p);
+  await a.p.keyboard.press('PageDown');
+  await a.p.keyboard.press('Enter');
+  await a.p.keyboard.press('PageDown');
+  await a.p.keyboard.press('Enter');
+  await expect.poll(() => plies(a.p), { timeout: 30_000 }).toBe(before + 1);
+  await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(before + 1);
+
+  // ---- "Rebuild connection" with the keyboard: the game goes on
+  await a.p.locator('main').focus(); // the strip stands before the board in reading order: Tab starts again at the top (Firefox does not wrap round the page as Chromium does)
+  await tabTo(a.p, a.p.getByRole('button', { name: w.rebuild }));
+  await a.p.keyboard.press('Enter');
+  await expect(a.p.locator('.ml-ol-conn--game .ml-ol-conn__title')).toHaveText(w.direct('Anna'), { timeout: 120_000 });
+  await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(before + 1);
+
+  // ---- criterion 37: "Continue from here" in a live game asks first, starting on "Cancel"; Escape cancels and the focus returns to the opener; the confirmation opens a new tab
+  const contButton = a.p.getByRole('button', { name: w.cont2, exact: true });
+  await tabTo(a.p, contButton);
+  await a.p.keyboard.press('Enter');
+  await expect(dialog(a.p)).toBeVisible();
+  expect(await focusOn(a.p)).toBe('button Cancel');
+  await tabStaysInside(a.p, 4);
+  await a.p.keyboard.press('Escape');
+  await expect(dialog(a.p)).toBeHidden();
+  await expect(contButton).toBeFocused();
+  await a.p.keyboard.press('Enter');
+  await expect(dialog(a.p)).toBeVisible();
+  await tabTo(a.p, dialog(a.p).getByRole('button', { name: 'Continue', exact: true }));
+  const [tab] = await Promise.all([a.ctx.waitForEvent('page', { timeout: 30_000 }), a.p.keyboard.press('Enter')]);
+  await tab.close(); // a tab starts offline (owner decision D8); nothing more is asked of it here
+  await expect(dialog(a.p)).toBeHidden();
+
+  // ---- criterion 60 "end game": the question starts on "Cancel", Tab stays inside, Escape cancels and the focus returns to "End game"
+  const endButton = a.p.getByRole('button', { name: w.endGame, exact: true });
+  await a.p.locator('main').focus(); // "End game" stands before "Continue from here" in reading order
+  await tabTo(a.p, endButton);
+  await a.p.keyboard.press('Enter');
+  await expect(dialog(a.p)).toBeVisible();
+  expect(await focusOn(a.p)).toBe('button Cancel');
+  await tabStaysInside(a.p, 4);
+  await a.p.keyboard.press('Escape');
+  await expect(dialog(a.p)).toBeHidden();
+  await expect(endButton).toBeFocused();
+  // the confirmation: both buttons of the card go disabled, so the focus goes to the headline of the result card, where the screen reader reads how the game ended
+  await a.p.keyboard.press('Enter');
+  await tabTo(a.p, dialog(a.p).getByRole('button', { name: w.endGame, exact: true }));
+  await a.p.keyboard.press('Enter');
+  await expect(a.p.locator('.ml-result .ml-result__headline, .ml-alert .ml-alert__title').first()).toBeFocused({ timeout: 60_000 });
+  expect(await liveRegions(a.p), 'one element with role="status" after the end too').toHaveLength(1);
+  await a.p.keyboard.press('Tab');
+  expect(await focusOn(a.p)).toBe(`button ${w.newChallenge}`); // the card's buttons follow in reading order
+  await a.ctx.close();
+  await b.ctx.close();
+});
