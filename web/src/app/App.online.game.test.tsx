@@ -116,6 +116,15 @@ describe('an online game takes the board', () => {
     expect(nav.hashes.at(-1)).toBe('#g=v1.'); // the online game's own entry, without h and l
     expect(nav.hashes.filter((h) => h === '#g=v1.')).toHaveLength(1);
   });
+  it('the pieces of the co-player read as those of a person ("player 2 piece"), never "engine piece" (criterion 66)', async () => {
+    const nav = await open('#/play');
+    expect(host.querySelectorAll('[data-cell][aria-label$="engine piece"]').length).toBeGreaterThan(0); // the offline game against the engine
+    await viaLobby(nav);
+    await onlineGameStarts();
+    expect(host.querySelectorAll('[data-cell][aria-label$="engine piece"]')).toHaveLength(0);
+    expect(host.querySelectorAll('[data-cell][aria-label="M5, player 2 piece"], [data-cell][aria-label$="player 2 piece"]').length).toBeGreaterThan(0);
+    expect(host.querySelectorAll('[data-cell][aria-label$="your piece"]').length).toBeGreaterThan(0);
+  });
   it('each move of the online game replaces its entry; none adds one (criterion 42)', async () => {
     const nav = await open('#/play');
     await viaLobby(nav);

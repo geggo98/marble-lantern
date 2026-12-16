@@ -304,6 +304,8 @@ export function PlayScreen({ model, slots = NO_SLOTS }: { model: PlayModel; slot
       if (demo) return t(`cell_side_${v.style}` as 'cell_side_a');
       return t(v.you ? 'cell_seat_you' : v.kind === 'engine' ? 'cell_seat_engine' : 'cell_seat', { n: v.number });
     }
+    // the other seat of an online game is a person, not an engine
+    if (!demo && state.seats.includes('remote') && side !== humanSide) return t('cell_seat', { n: side + 1 });
     return demo ? t(styleOf(side) === 'a' ? 'cell_side_a' : 'cell_side_b') : t(side === humanSide ? 'cell_own' : 'cell_other');
   };
   const who = (side: number): string => {
