@@ -11,6 +11,13 @@ import type { Engine } from '../engines/engine';
 import type { GameController } from '../game/game';
 import type { Variant } from '../game/variant';
 
+/**
+ * Whether the app has a game screen for an online game (slice 4). While it has none, the app lends no host: a lent host lets "Accept" start a real game, and the runner then replaces the offline
+ * game on the app's own controller (`newGame`, `loadGame`) with nothing on screen that shows or plays it. Slice 4 turns the flag on with the screen. Origin: review of UI slice 3, finding 1; UI spec,
+ * "Build order" ("each entry point appears only with the slice that fills it").
+ */
+export const GAME_SCREEN_BUILT = false;
+
 export interface OnlineGameHost {
   controller: GameController;
   ensureVariant(variant: Variant): Promise<boolean>;
