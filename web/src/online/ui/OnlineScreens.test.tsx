@@ -173,6 +173,30 @@ describe('"Turn on online mode" (criterion 4; owner decision D8: the tap is the 
   });
 });
 
+describe('a request for persistent storage that stays pending (Firefox asks the player)', () => {
+  afterEach(() => void delete (navigator as unknown as { storage?: unknown }).storage);
+  it('does not hold back the tap on "Turn on online mode": the tab goes online once the consent is recorded', async () => {
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { persist: () => new Promise<boolean>(() => undefined) } });
+    await open('lobby');
+    await until(() => dialog() !== null, 'layer 1');
+    await click(button('Turn on online mode'));
+    await until(() => activation().kind === 'online', 'the activation');
+    expect(net.created).toHaveLength(1);
+  });
+  it('the same for "Keep online mode on": the new record is stored and the page follows', async () => {
+    await optIn('en');
+    const record = (await rawGet<{ consentVersion: number }>('meta', 'consent'))!;
+    await rawPut('meta', { ...record, consentVersion: CONSENT_VERSION - 1 }, 'consent');
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { persist: () => new Promise<boolean>(() => undefined) } }); // from here on the request stays pending
+    await open('privacy');
+    await until(() => text(m.host).includes('Paused'), 'paused');
+    await click(button('Review the change', m.host));
+    await click(button('Keep online mode on'));
+    await until(() => !text(m.host).includes('Paused until'), 'no longer paused');
+    expect((await probeConsent())?.record?.consentVersion).toBe(CONSENT_VERSION);
+  });
+});
+
 describe('a visit with consent (owner decision D8, ADR 0007 "What the app never does", item 13)', () => {
   beforeEach(async () => {
     await optIn('en');

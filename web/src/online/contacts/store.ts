@@ -233,8 +233,12 @@ export function sweepSavedGames(now: number, estimate: (() => Promise<{ usage?: 
   return onExisting<number>(0, async (db) => (hasGames(db) ? sweepIn(db, false, now, estimate) : 0));
 }
 
-/** The only function that creates the database (P2 spec, "Opt-in, withdrawal, delete and reset"). */
-export async function optIn(language: 'en' | 'de', clock: Clock = systemClock): Promise<{ persisted: boolean | 'unsupported' }> {
+/**
+ * The only function that creates the database (P2 spec, "Opt-in, withdrawal, delete and reset").
+ * `onRecorded` is called once, after the consent record is stored and broadcast and before the request for persistent storage: that request can stay pending (Firefox asks the player), and a
+ * caller that goes online on the player's tap must not wait for the answer (UI spec, flow 2; the promise still resolves with the answer, as before).
+ */
+export async function optIn(language: 'en' | 'de', clock: Clock = systemClock, options: { onRecorded?: () => void } = {}): Promise<{ persisted: boolean | 'unsupported' }> {
   if (language !== 'en' && language !== 'de') throw new RangeError('language must be en or de');
   const db = await open();
   if (db === 'too-new') throw new StoreUnavailableError('too-new');
@@ -261,6 +265,7 @@ export async function optIn(language: 'en' | 'de', clock: Clock = systemClock): 
     db.close();
   }
   broadcast(['consent', 'settings', 'identity']);
+  options.onRecorded?.();
   let persisted: boolean | 'unsupported' = 'unsupported';
   if (typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function') {
     try {

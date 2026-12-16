@@ -38,6 +38,18 @@ type Meta = Awaited<ReturnType<typeof probeConsent>>;
 type Sheet = null | 'ios' | 'layer1' | 'change' | 'withdraw' | 'delete' | 'reset';
 type Problem = null | 'delete-blocked' | 'too-new' | 'identity-damaged';
 
+/**
+ * Stores the consent and goes on as soon as it is recorded: the request for persistent storage that `optIn()` makes afterwards can stay pending (Firefox asks the player), and the tap on
+ * "Turn on online mode" must not wait for that answer (found by the browser test `criterion 4` in Firefox).
+ */
+async function recordConsent(language: 'en' | 'de'): Promise<void> {
+  let recorded!: () => void;
+  const recordedSignal = new Promise<void>((resolve) => (recorded = resolve));
+  const done = optIn(language, undefined, { onRecorded: recorded });
+  void done.catch(() => undefined); // a failure after the record is of no interest; a failure before it comes out of the race
+  await Promise.race([recordedSignal, done]);
+}
+
 /** The relay mode of the service is not exposed to the screens yet (gap G7): the committed default, `ws` (ADR 0008). */
 const RELAY_MODE = 'ws' as const;
 
@@ -150,7 +162,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const onTurnOn = async (): Promise<void> => {
     setSheet(null);
     try {
-      await optIn(language);
+      await recordConsent(language);
     } catch (e) {
       if (e instanceof StoreUnavailableError) setProblem('too-new');
       return;
@@ -160,7 +172,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   };
   const onKeep = async (): Promise<void> => {
     setSheet(null);
-    await optIn(language); // W-CHANGE: the new record replaces the old one; the tap is no activation click
+    await recordConsent(language); // W-CHANGE: the new record replaces the old one; the tap is no activation click
     await load();
   };
   const switchOff = async (): Promise<void> => {
