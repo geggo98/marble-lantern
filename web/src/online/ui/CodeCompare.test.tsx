@@ -183,7 +183,7 @@ describe('what each entry shows (criterion 83; the table "Results of `enterCode(
     await screen({ onEnter: async () => 'not-yet' });
     await type('706251');
     await check();
-    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Your device is not ready to check the code yet. Wait a moment, then confirm again.');
+    expect(text(m.host.querySelector('[role="alert"]'))).toBe('Your device is not ready to check the code yet. Wait a moment, then tap “Check” again.');
     expect(field().value).toBe('706251');
   });
   it('match, waiting for the other device (C9): the text, in no alert, the field and "Check" accept nothing more; the announcer is told once', async () => {
@@ -256,7 +256,7 @@ describe('the other screens of the pairing', () => {
     await m.render(<ReplaceContactDialog newName="Grandma" oldName="Gran" {...cb} />);
     const dlg = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(text(document.getElementById(dlg.getAttribute('aria-labelledby')!))).toBe('Replace the contact “Gran”?');
-    expect(text(dlg)).toContain('You already have a contact for this person’s device: Gran. Replace it with Grandma? Your settings for Gran stay.');
+    expect(text(dlg)).toContain("You already have a contact for this person's device: Gran. Replace it with Grandma? Your settings for Gran stay.");
     expect(text(dlg)).toContain('If you keep the old contact, this pairing ends.');
     const [a, b] = [byText(dlg, 'button', 'Replace contact')!, byText(dlg, 'button', 'Keep old contact')!];
     expect(a.className).toBe(b.className);

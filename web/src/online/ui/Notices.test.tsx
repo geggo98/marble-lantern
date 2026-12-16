@@ -43,11 +43,18 @@ describe('the notices of the device data (states 10.4 and 10.9)', () => {
   });
   it('skipped contacts: the count in the plural form, in both languages', async () => {
     await m.render(<ErrorNotice kind="skipped-contacts" count={2} />);
-    expect(text(m.host)).toBe('2 contacts on this device are damaged and are not shown. Add them again to play them.');
+    expect(text(m.host)).toBe('2 contacts on this device are damaged and are not shown. Add them again to play with them.');
     i18n.setLanguage('de');
     await m.render(<ErrorNotice kind="skipped-contacts" count={2} />);
     expect(text(m.host)).toBe('2 Kontakte auf diesem Gerät sind beschädigt und werden nicht angezeigt. Füge sie neu hinzu, um mit ihnen zu spielen.');
     expect(m.host.querySelector('[role="alert"]')).toBeNull();
+  });
+  it('one skipped contact: the singular form (state 10.9), in both languages', async () => {
+    await m.render(<ErrorNotice kind="skipped-contacts" count={1} />);
+    expect(text(m.host)).toBe('1 contact on this device is damaged and is not shown. Add the person again to play with them.');
+    i18n.setLanguage('de');
+    await m.render(<ErrorNotice kind="skipped-contacts" count={1} />);
+    expect(text(m.host)).toBe('1 Kontakt auf diesem Gerät ist beschädigt und wird nicht angezeigt. Füge die Person neu hinzu, um mit ihr zu spielen.');
   });
 });
 

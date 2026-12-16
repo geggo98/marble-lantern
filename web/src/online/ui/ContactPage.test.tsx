@@ -130,7 +130,7 @@ describe('a contact that is hidden (state 4.6) and the place of "Challenge"', ()
     await page({ challenge, presenceKind: 'hidden', contact: { id: 'a', name: 'Grandma', createdAt: CREATED, hidePresence: true, ipChoice: null } });
     expect(m.host.querySelector('[data-challenge]')).toBeNull();
     expect(text(m.host.querySelector('.ml-ol-presence'))).toBe('Hidden from each other');
-    expect(text(m.host.querySelector('[role="note"]'))).toContain('TEXT NEEDED'); // the text waits for a writer; the key stands where the spec puts it
+    expect(text(m.host.querySelector('[role="note"]'))).toBe('While you hide from this contact, neither of you can challenge the other. To play, turn off “Hide from this contact” below.');
   });
   it('not hidden: the slot of slice 3 shows, and no note', async () => {
     await page({ challenge });
@@ -214,10 +214,10 @@ describe('the question when deleting a contact (states 4.8, 4.10, 4.11; criterio
     expect([...dialog().querySelectorAll('button')].map((b) => text(b))).toEqual(['Keep the games', 'Delete the games too', 'Cancel']);
     expect(document.activeElement).toBe(btn('Keep the games'));
   });
-  it('one saved game is already a question: [Keep the games] [Delete the games too] [Cancel] (the boundary between "no games" and "games"; the text of the singular waits for a writer)', async () => {
+  it('one saved game is already a question: [Keep the games] [Delete the games too] [Cancel] (the boundary between "no games" and "games"; the singular form of the text)', async () => {
     await dlg({ games: 1 });
     expect([...dialog().querySelectorAll('button')].map((b) => text(b))).toEqual(['Keep the games', 'Delete the games too', 'Cancel']);
-    expect(text(dialog())).toContain('TEXT NEEDED');
+    expect(text(dialog())).toContain('You have 1 saved game with Grandma. Keep it? A kept game shows the name Grandma but is no longer linked to a contact.');
     await dlg({ games: 2 });
     expect(text(dialog())).toContain('You have 2 saved games with Grandma.');
   });

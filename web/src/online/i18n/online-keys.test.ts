@@ -64,11 +64,7 @@ describe('plural forms (criterion 74, rule 5)', () => {
 
 // The keys whose text a writer has still to fill (`[[TEXT NEEDED: ...]]` in both languages). This list is the hand-over: a key that is filled leaves the list, a key that waits stays on it,
 // and a placeholder that is not on it fails the test, so no marker slips into a release unseen.
-const WAITING_FOR_A_WRITER = [
-  'online.contact.delete.games.one',
-  'online.contact.hidden_note',
-  'online.error.skipped_contacts.one',
-];
+const WAITING_FOR_A_WRITER: string[] = [];
 describe('the texts that wait for a writer', () => {
   it('a placeholder text is the same marker in both languages, and only the keys on the hand-over list carry one', () => {
     const open = keys.filter((k) => (en as Record<string, string>)[k]!.includes('[[TEXT NEEDED'));
