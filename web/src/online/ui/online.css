@@ -96,7 +96,7 @@
 .ml-ol-conn--game .ml-ol-conn__icon { width: 2rem; height: 2rem; }
 .ml-ol-conn--game .ml-ol-conn__icon > .ml-icon { width: 1.4rem; height: 1.4rem; }
 .ml-ol-conn--game .ml-ol-conn__title { font-size: var(--ml-text-sm); }
-.ml-ol-conn--game .ml-ol-conn__act .ml-btn { min-width: 0; flex: none; }
+.ml-ol-conn--game .ml-ol-conn__act .ml-btn { min-width: 0; flex: 0 1 auto; max-width: 100%; } /* may shrink and wrap: "Verbindung neu aufbauen" at 200 % text on 320 px (found by the browser test of criterion 58) */
 /* with large text (below 22rem of container width) the action moves under the title instead of past the edge;
    at the normal text size a phone is 24rem wide, so this never changes the height during a game */
 @container ml-app (max-width: 22rem) {

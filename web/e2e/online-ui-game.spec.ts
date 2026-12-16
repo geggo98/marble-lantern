@@ -7,6 +7,7 @@
 // Expected values: the criteria, the game spec's and the help spec's draft texts and the gallery; nothing is computed from the code under test.
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
+import { join } from 'node:path';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
@@ -76,6 +77,10 @@ async function checkScreen(p: Page, screen: string, bad: string[]): Promise<void
   });
 }
 const animations = (p: Page): Promise<string[]> => p.evaluate(() => document.getAnimations().map((a) => `${a.constructor.name} ${(a as CSSAnimation).animationName ?? ''}`));
+/** The screenshots for the comparison with the gallery: written only when `E2E_SHOTS` names a directory. */
+const shot = async (p: Page, name: string, fullPage = false): Promise<void> => {
+  if (process.env.E2E_SHOTS) await p.screenshot({ path: join(process.env.E2E_SHOTS, `${name}.png`), fullPage });
+};
 const plies = async (p: Page): Promise<number> => Number(/(\d+)\//.exec((await p.locator('.ml-status__ply').textContent()) ?? '')?.[1] ?? -1);
 
 test.afterEach(() => expectNoRegisteredViolations());
@@ -311,7 +316,7 @@ for (const run of RUNS) {
     // criterion 67 and 69: one polite region says things, nothing runs under reduced motion
     expect(await animations(a.p)).toEqual([]);
     await check(a.p, 'game screen, A');
-    await test.info().attach('game screen, A', { body: await a.p.screenshot(), contentType: 'image/png' }); // for the comparison with the gallery (state 8.1)
+    await shot(a.p, `8.1-${w.locale}-${theme}${run.phone ? '-phone' : ''}`); // for the comparison with the gallery (state 8.1)
 
     // ---- criterion 32: one move each. A (the host) moves first
     await expect(a.p.locator('.ml-status__who span')).toHaveText(w.yourMove, { timeout: 60_000 });
@@ -350,7 +355,7 @@ for (const run of RUNS) {
     for (const s of summary) expect(s.trim()).toMatch(w.summary);
     await expect(a.p.locator('.ml-ol-endacts button')).toHaveText([w.newChallenge, w.cont2, w.copyLink, w.back]);
     await check(a.p, 'result card, A');
-    await test.info().attach('result card, A', { body: await a.p.screenshot({ fullPage: true }), contentType: 'image/png' }); // gallery state 8.10
+    await shot(a.p, `8.10-${w.locale}-${theme}${run.phone ? '-phone' : ''}`, true); // gallery state 8.10
     await a.p.locator('.ml-ol-endacts button', { hasText: w.cont2 }).click();
     await expect(a.p.getByRole('dialog')).toContainText(w.continueTitle);
 
