@@ -28,7 +28,7 @@ process.env.ML_PRIVACY_VALUES_FILE = TEST_VALUES_FILE;
 
 export default defineConfig({
   testDir: 'e2e',
-  testMatch: /online-(transport|activation|ui|ui-contacts|ui-challenge|ui-game|ui-saved|ui-polish)\.spec\.ts/,
+  testMatch: /online-(transport|activation|contacts|ui|ui-contacts|ui-challenge|ui-game|ui-saved|ui-polish)\.spec\.ts/,
   outputDir: 'test-results/e2e-online',
   timeout: 240_000,
   expect: { timeout: 60_000 },
