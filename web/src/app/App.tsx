@@ -294,6 +294,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       setAbout(aboutFromHash(event.hash));
       if (target === 'play' && flowRef.current.kind === 'playing' && !isDemo(setupRef.current)) {
         nav.replace(formatGameFragment(snapshot())); // the way back from another screen: the address shows the game again
+        sync.adopt(snapshot()); // the entry holds this address now: the Back guard of a live online game compares with it
       }
       return;
     }
@@ -302,6 +303,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       // A game link, pasted or opened from the list of finished games, while an online game is live: only P5 changes the controller's game, and "New game" asks first (game spec, "Interplay", rule 1). The
       // least destructive answer is that the link changes nothing: no dialog, no load, and the address shows the live game again.
       nav.replace(formatGameFragment(snapshot()));
+      sync.adopt(snapshot());
       return;
     }
     if (parsed.kind === 'broken') {
@@ -311,7 +313,15 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     if (flowRef.current.kind === 'playing' && isOwnEntry(event.state)) {
       if (onlineLiveRef.current) {
         // A live online game never changes by Back or Forward: that would be a takeback that the co-players never agreed to. The browser goes back to the game's entry (UI spec, criterion 42).
-        if (event.hash !== formatGameFragment(snapshot())) nav.go(1);
+        const current = formatGameFragment(snapshot());
+        if (event.hash === current) return;
+        if (event.hash === sync.fragment) {
+          // The game's own entry, reached from another screen's entry: a move came meanwhile and was not written there, so the entry still holds the older address. This is the way back, not a takeback: the address shows the game again.
+          nav.replace(current);
+          sync.adopt(snapshot());
+          return;
+        }
+        nav.go(1); // an older entry (the offline game's): the browser goes on to the game's entry
         return;
       }
       travel(parsed.link); // Back or Forward through the entries of this page

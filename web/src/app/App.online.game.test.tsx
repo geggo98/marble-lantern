@@ -248,6 +248,115 @@ describe('the address while another screen shows (review finding: the controller
     expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
     expect(controller.state.history).toHaveLength(2);
   });
+  it.each(['#/online', '#/about', '#/privacy-notice'])('Back from %s to the game\'s entry shows the play screen with the current game and writes its address; the co-player moved meanwhile (regression of the Back guard)', async (route) => {
+    // Oracle: UI spec, criterion 42 ("Back and Forward never change a live online game"; the browser comes back to the game's entry) and game spec, "Interplay", rule 2 (one entry holds the online
+    // game's address, rewritten after each move), read with the commit text of the fix of the screens: "the way back writes the address". A Back from another screen's entry is the way back, not a takeback:
+    // the game is the current one, the play screen shows, the address is the current game's and the player stays on the game's entry (no bounce forward to the screen).
+    // Contribution: the arm of the guard for the game's own entry whose address is older than the game (a move came while another screen showed); kills a guard that compares with the current address only.
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => nav.userNavigates(route));
+    const gameEntry = nav.index - 1;
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 })); // the co-player's move: this screen shows, so no address is written
+    await settle();
+    const current = `#g=v1.${encodeMoves([...controller.state.history])}`;
+    expect(nav.hashes[gameEntry]).not.toBe(current); // the premise: the entry still holds the older address
+    await act(async () => nav.back());
+    await settle();
+    expect(nav.index).toBe(gameEntry); // not bounced forward to the screen
+    expect(nav.hash).toBe(current);
+    expect(controller.state.history).toHaveLength(2);
+    expect(controller.state.seats).toContain('remote');
+    expect(q('.ml-play')).not.toBeNull();
+  });
+  it('the way back through "#/play" writes the address, and a second round trip with Back still ends on the game\'s entry', async () => {
+    // Oracle: as above (criterion 42; "the way back writes the address"). Contribution: the sync's record of the written address follows the rewrite of the way back (kills a rewrite that leaves it stale).
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => nav.userNavigates('#/online'));
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.userNavigates('#/play')); // the way back by a link: the address shows the game again
+    const current = `#g=v1.${encodeMoves([...controller.state.history])}`;
+    expect(nav.hash).toBe(current);
+    const gameEntry = nav.index;
+    await act(async () => nav.userNavigates('#/about'));
+    await act(async () => controller.play(controller.state.legal[0]!)); // and the game moves on while the second screen shows (the player's own move this time)
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.back());
+    await settle();
+    expect(nav.index).toBe(gameEntry);
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    expect(controller.state.history).toHaveLength(4);
+    expect(q('.ml-play')).not.toBeNull();
+  });
+  it('two round trips by Back, a move each time while the screen shows, both end on the game\'s entry', async () => {
+    // Oracle: as above (criterion 42; "the way back writes the address"). Contribution: the sync's record follows the rewrite of the guard (kills a guard that rewrites the entry and leaves the record stale).
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => nav.userNavigates('#/online'));
+    const gameEntry = nav.index - 1;
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.back());
+    expect(nav.index).toBe(gameEntry);
+    await act(async () => nav.forward()); // the screen again (a forward is a navigation like the first one)
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.back());
+    await settle();
+    expect(nav.index).toBe(gameEntry);
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    expect(controller.state.history).toHaveLength(4);
+  });
+  it('a game link pasted on another screen turns that entry into the game\'s entry; Back to it after more moves ends on it', async () => {
+    // Oracle: as above (criterion 42; the link changes nothing and "the address shows the live game again", the commit text of the fix of the game link). Contribution: the sync's record follows the rewrite for a link (kills a rewrite that leaves it stale).
+    const nav = await open('#/play');
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => nav.userNavigates('#/online'));
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.userNavigates(formatOnlineFragment({ moves: [controller.state.legal[0]!], variant: twoPlayers }))); // a pasted link: replaced by the live address
+    await settle(80);
+    const gameEntry = nav.index;
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    await act(async () => nav.userNavigates('#/about'));
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    await act(async () => nav.back());
+    await settle();
+    expect(nav.index).toBe(gameEntry);
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    expect(controller.state.history).toHaveLength(4);
+  });
+  it('a jump from #/online straight to the offline game\'s entry ends on the live game\'s entry with the current address, the offline entry untouched', async () => {
+    // Oracle: as above; the offline entries stay for Back (game spec, "Interplay", rule 2), so the guard must not write the live address into one.
+    // Contribution: the false arm of "this is the game's entry" (an older entry is bounced, not rewritten).
+    const nav = await open('#/play');
+    const offlineHash = nav.hashes.at(-1)!;
+    await viaLobby(nav);
+    await onlineGameStarts();
+    const { controller } = theHost();
+    await act(async () => controller.play(controller.state.legal[0]!));
+    await act(async () => nav.userNavigates('#/online'));
+    await act(async () => controller.play(controller.state.legal[0]!, { remote: 1 }));
+    const gameEntry = nav.index - 1;
+    await act(async () => nav.go(-2));
+    await settle();
+    expect(nav.hashes).toContain(offlineHash);
+    expect(nav.index).toBe(gameEntry);
+    expect(nav.hash).toBe(`#g=v1.${encodeMoves([...controller.state.history])}`);
+    expect(q('.ml-play')).not.toBeNull();
+  });
   it('on the play screen the co-player\'s move still replaces the game\'s entry (no new entry)', async () => {
     const nav = await open('#/play');
     await viaLobby(nav);

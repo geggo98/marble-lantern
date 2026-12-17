@@ -134,6 +134,11 @@ export class GameUrlSync {
     return how;
   }
 
+  /** The address of the game's entry as this sync last wrote or adopted it; `null` before the first one. Moves that come while another screen shows are not written, so this is also the address that entry still holds. */
+  get fragment(): string | null {
+    return this.written === null ? null : formatGameFragment(this.written);
+  }
+
   /** The address of the game as the URL shows it now. */
   get href(): string {
     return this.nav.href;
