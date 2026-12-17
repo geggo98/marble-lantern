@@ -156,6 +156,7 @@ const G = {
       store: store as never,
       controller,
       ensureVariant: async () => true,
+      threePeople: true, // the harness tests the mesh at the protocol level, without the screens of the app; since dc4a6fd the default is false and a CHALLENGE of three people is declined `unsupported`
       checkPosition: async () => 'playable', // the suite starts new games only; a continued game would need the engine to replay its start
       // the AI seat of a game of three that this side hosts: the first legal move of the position, as the unit-test rig does (web/src/online/game/testing/rig.ts);
       // `aiHold` keeps the answer back, like an engine that is still thinking
