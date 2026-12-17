@@ -46,4 +46,18 @@ describe('playwright configs: the online specs', () => {
     const orphans = all.filter((f) => ignore.test(`/e2e/${f}`) && !online.test(`/e2e/${f}`));
     expect(orphans, 'ignored by the default config and not matched by the online config').toEqual([]);
   });
+
+  // Oracle: signal/src/limits.ts, MAILBOX_MAX_LIVE_PER_PSEUDONYM = 20 ("At most this many live mailboxes were offered by one IP pseudonym; the next offer of that pseudonym fails with
+  // `mailbox_full`") and the service's rule that a request without `CF-Connecting-IP` has the one pseudonym "unknown": every browser of an e2e run reaches the service as 127.0.0.1,
+  // so all offers of all tests of a run on one service share one budget of 20. A pairing writes one offer; online-ui-contacts.spec.ts alone pairs more than 20 times (measured on 2026-12-17:
+  // from the 21st invite on, the screens show "Der Server ist ausgelastet"). So a spec gets its own service per test (or per file where tests share state), started by e2e/online-service.ts.
+  // Contribution: closes no branch; it pins that no online spec runs on the service of an earlier spec, which would fail only from the 21st invite of a full run.
+  it('every online spec that talks to the service starts its own service (freshService), or says here why not', () => {
+    const noService: Record<string, string> = {
+      'online-contacts.spec.ts': 'offline checks of the consent probe and the join page; no request to the service',
+    };
+    const missing = specs.filter((f) => !(f in noService) && !/^freshService\('(test|file)'\);/m.test(readFileSync(new URL(f, e2eDir), 'utf8')));
+    expect(missing, 'online specs without freshService(\'test\' | \'file\')').toEqual([]);
+    expect(Object.keys(noService).filter((f) => !specs.includes(f)), 'entries of noService that name no spec').toEqual([]);
+  });
 });

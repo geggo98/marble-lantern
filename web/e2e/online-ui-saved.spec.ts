@@ -12,6 +12,9 @@ import { TWO_PLAYER_WIN } from './fixtures.ts';
 import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
+import { freshService } from './online-service.ts';
+
+freshService('test'); // one service per test: the service caps the live offers of one IP pseudonym, and every browser of a run is 127.0.0.1 (online-service.ts)
 
 const APP = '/app/';
 const DB = 'marble-lantern-online';

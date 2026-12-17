@@ -11,6 +11,9 @@ import type { Browser, BrowserContext, Page, WebSocketRoute } from '@playwright/
 import { expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { line, scan } from './a11y-scan.ts';
 import { instrument } from './online-instrument.ts';
+import { freshService } from './online-service.ts';
+
+freshService('test'); // one service per test: the service caps the live offers of one IP pseudonym, and every browser of a run is 127.0.0.1 (online-service.ts)
 
 const APP = '/app/';
 type Theme = 'light' | 'dark';

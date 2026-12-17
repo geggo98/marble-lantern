@@ -15,6 +15,9 @@ import { PROXY_URL, SIGNAL_URL } from './online-ports.ts';
 import { expectNoRegisteredViolations, guard } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
+import { freshService } from './online-service.ts';
+
+freshService('file'); // serial tests that share their browsers: one service for the file
 
 const HARNESS = '/e2e/harness/online.html';
 
