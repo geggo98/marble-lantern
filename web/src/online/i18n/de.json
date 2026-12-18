@@ -527,5 +527,20 @@
   "online.strip.wait.detail": "Bitte warte noch {n} Sekunden. Der Server verteilt neue Verbindungen und lässt länger warten, wenn viele Spieler gleichzeitig verbinden.",
   "online.strip.wait.detail.one": "Bitte warte noch {n} Sekunde. Der Server verteilt neue Verbindungen und lässt länger warten, wenn viele Spieler gleichzeitig verbinden.",
   "online.strip.wait.detail.other": "Bitte warte noch {n} Sekunden. Der Server verteilt neue Verbindungen und lässt länger warten, wenn viele Spieler gleichzeitig verbinden.",
-  "online.strip.wait.title": "Verbindung wird aufgebaut"
+  "online.strip.wait.title": "Verbindung wird aufgebaut",
+  "online.three.ai_moves_next": "[[TEXT NEEDED: the AI player moves next (de)]]",
+  "online.three.begins_ai": "[[TEXT NEEDED: the AI player begins (de)]]",
+  "online.three.blocked_hidden": "Du verbirgst deine Anwesenheit vor {name}, deshalb kann dieses Spiel keine Verbindung aufbauen. Um anzunehmen, schalte das auf der Kontaktseite von {name} aus.",
+  "online.three.blocked_not_contact": "Du hast den anderen Spieler nicht als Kontakt, deshalb kann dieses Spiel keine Verbindung aufbauen.",
+  "online.three.incoming_ai.one": "{name} fordert dich zu einem Spiel zu dritt mit dem KI-Spieler ({strength}) heraus. {whoBegins} Die Herausforderung endet in {n} Sekunde.",
+  "online.three.incoming_ai.other": "{name} fordert dich zu einem Spiel zu dritt mit dem KI-Spieler ({strength}) heraus. {whoBegins} Die Herausforderung endet in {n} Sekunden.",
+  "online.three.incoming_continued.one": "[[TEXT NEEDED: sentence of an incoming challenge to CONTINUE a game of three from ply {k} with {co}, shown above, not a new game; {whoMovesNext}; the challenge ends in {n} second; challenger {name} (de)]]",
+  "online.three.incoming_continued.other": "[[TEXT NEEDED: sentence of an incoming challenge to CONTINUE a game of three from ply {k} with {co}, shown above, not a new game; {whoMovesNext}; the challenge ends in {n} seconds; challenger {name} (de)]]",
+  "online.three.incoming_continued_ai.one": "[[TEXT NEEDED: sentence of an incoming challenge to CONTINUE a game of three from ply {k} with the AI player ({strength}), shown above, not a new game; {whoMovesNext}; the challenge ends in {n} second; challenger {name} (de)]]",
+  "online.three.incoming_continued_ai.other": "[[TEXT NEEDED: sentence of an incoming challenge to CONTINUE a game of three from ply {k} with the AI player ({strength}), shown above, not a new game; {whoMovesNext}; the challenge ends in {n} seconds; challenger {name} (de)]]",
+  "online.three.incoming_new.one": "{name} fordert dich zu einem Spiel zu dritt mit {co} heraus. {whoBegins} Die Herausforderung endet in {n} Sekunde.",
+  "online.three.incoming_new.other": "{name} fordert dich zu einem Spiel zu dritt mit {co} heraus. {whoBegins} Die Herausforderung endet in {n} Sekunden.",
+  "online.three.ip_line": "{name} hat auch {co} zu diesem Spiel eingeladen. Deine App verbindet sich mit beiden. Darunter siehst du für beide einzeln, ob sie deine IP-Adresse bekommen, und kannst das ändern.",
+  "online.three.ip_line_global": "{name} hat auch {co} zu diesem Spiel eingeladen. Deine App verbindet sich mit beiden. Deine IP-Adresse bleibt vor beiden verborgen, weil du sie in allen Spielen verbirgst.",
+  "online.three.unknown_player": "[[TEXT NEEDED: how a challenge names a co-guest who is no contact of this player, a name for the person; used in a sentence (de)]]"
 }

@@ -20,6 +20,7 @@ import { ChallengeWaiting, NotStartedCard, RelayBusyDialog, StartingSteps, Suspe
 import type { NotStartedDetail } from './GameStates';
 import { dismissCard, isDismissed } from './dismissed-cards';
 import { IncomingChallengeDialog, RanOutDialog } from './IncomingChallenge';
+import type { ThirdPlayer } from './IncomingChallenge';
 import { SheetReturnFocus } from './OnlineDialog';
 
 export interface HostContact {
@@ -56,7 +57,7 @@ export interface ChallengeHostProps {
   timeZone?: string;
 }
 
-type Pending = { kind: 'challenge'; contactId: string; choice: ChallengeChoice } | { kind: 'accept'; contactId: string; hide: boolean };
+type Pending = { kind: 'challenge'; contactId: string; choice: ChallengeChoice } | { kind: 'accept'; contactId: string; hide: boolean; coContactId?: string; coHide?: boolean };
 
 function useGames(games: OnlineGames): OnlineGamesView {
   const [view, setView] = useState(() => games.view());
@@ -165,23 +166,25 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     }
     void doChallenge(contactId, choice);
   };
-  const doAccept = async (contactId: string, hide: boolean): Promise<void> => {
-    const mode = ipModeOf(props.contacts.find((c) => c.id === contactId), props.globalHideIp);
-    const ip = toStorageChoice(mode, hide);
-    try {
-      if (ip) await store.setContactSettings(contactId, { ipChoice: ip }); // accepting stores the choice (ADR 0007, row S7)
-    } catch {
-      // as above
+  const doAccept = async (contactId: string, hide: boolean, co?: { contactId: string; hide: boolean }): Promise<void> => {
+    // accepting stores the choice for each contact that gets the address: the challenger and, in a game of three, the co-guest (ADR 0007, row S7; help spec, "The IP address in a game of three people")
+    for (const [id, h] of [[contactId, hide], ...(co ? [[co.contactId, co.hide] as const] : [])] as const) {
+      const ip = toStorageChoice(ipModeOf(props.contacts.find((c) => c.id === id), props.globalHideIp), h);
+      try {
+        if (ip) await store.setContactSettings(id, { ipChoice: ip });
+      } catch {
+        // as above
+      }
     }
     await games.answer(contactId, true);
   };
-  const accept = (contactId: string, gameId: string, hide: boolean): void => {
+  const accept = (contactId: string, gameId: string, hide: boolean, co?: { contactId: string; hide: boolean }): void => {
     answered.current.add(gameId);
     if (startContext.length > 0) {
-      setConfirm({ kind: 'accept', contactId, hide });
+      setConfirm({ kind: 'accept', contactId, hide, ...(co ? { coContactId: co.contactId, coHide: co.hide } : {}) });
       return;
     }
-    void doAccept(contactId, hide);
+    void doAccept(contactId, hide, co);
   };
   const confirmEnd = async (p: Pending): Promise<void> => {
     setConfirm(null);
@@ -196,7 +199,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
       sendingRef.current = true;
       setSending(true);
       await doChallenge(p.contactId, p.choice);
-    } else await doAccept(p.contactId, p.hide);
+    } else await doAccept(p.contactId, p.hide, p.coContactId !== undefined ? { contactId: p.coContactId, hide: p.coHide ?? false } : undefined);
   };
 
   // ---- which screen
@@ -279,6 +282,13 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   }
   if (incoming && props.showIncoming) {
     const c = props.contacts.find((x) => x.id === incoming.contactId);
+    // a game of three: the co-guest by the contact that this side has under the fingerprint, else by the name that the view carries (`null`: no contact)
+    const t3 = incoming.third;
+    const co = t3.kind === 'person' ? props.contacts.find((x) => x.id === t3.contactId) : undefined;
+    const third: ThirdPlayer =
+      t3.kind === 'person'
+        ? { kind: 'person', name: co?.name ?? t3.name, ipMode: ipModeOf(co, props.globalHideIp), onChangeIp: () => props.onChangeIp(t3.contactId, ipModeOf(co, props.globalHideIp)) }
+        : t3;
     return (
       <IncomingChallengeDialog
         key={incoming.gameId}
@@ -288,11 +298,14 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
         start={incoming.start}
         variant={incoming.variant}
         seat={incoming.seat}
+        hostSeat={incoming.hostSeat}
+        third={third}
+        blocked={incoming.blocked}
         answerBy={incoming.answerBy}
         {...(props.clock ? { clock: props.clock } : {})}
         ipMode={ipModeOf(c, props.globalHideIp)}
         crossed={overCard?.detail === 'crossed'}
-        onAccept={({ hide }) => accept(incoming.contactId, incoming.gameId, hide)}
+        onAccept={({ hide, coHide }) => accept(incoming.contactId, incoming.gameId, hide, t3.kind === 'person' ? { contactId: t3.contactId, hide: coHide ?? false } : undefined)}
         onDecline={() => {
           answered.current.add(incoming.gameId);
           void games.answer(incoming.contactId, false);

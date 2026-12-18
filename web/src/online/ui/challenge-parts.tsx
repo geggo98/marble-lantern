@@ -6,9 +6,9 @@
  * the game is new or continued, and a continued game shows its position); owner decision R3 and design rule 3 of the gallery (a remaining time is plain text, never a live region).
  * Limits: the preview replays the moves of the start position and judges none: the engine has checked them before a challenge goes out or comes in (game spec, rules 4 and 13).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Side } from '../../game/board-state';
-import { replay } from '../../game/board-state';
+import { goalCells, replay } from '../../game/board-state';
 import { withCamps, withRows } from '../../game/variant';
 import type { Variant } from '../../game/variant';
 import { Board } from '../../ui/Board';
@@ -17,7 +17,7 @@ import { useOnlineT } from '../i18n/index';
 import type { OnlineVariant } from '../game/types.ts';
 import { Ico } from './icons';
 
-export const variantOf = (v: OnlineVariant): Variant => withCamps(withRows({ jump: v.jump, players: 2 }, v.rows), v.camps);
+export const variantOf = (v: OnlineVariant, players: 2 | 3 = 2): Variant => withCamps(withRows({ jump: v.jump, players }, v.rows), v.camps);
 
 /** The first line of every challenge (owner decision R5): an outlined label with a plus for a new game, a solid label with a fork and the ply for a continued one. */
 export function KindMarker({ kind, ply }: { kind: 'new' | 'continued'; ply: number }): React.JSX.Element {
@@ -64,11 +64,14 @@ export function GameFacts({ variant, begins }: { variant: OnlineVariant; begins?
 const noMove = (): void => undefined;
 
 /** The board of the start position, small and inert, with a text alternative and its ply in the corner. `localSeat` is the seat that this player takes: its marbles are amber, as in a game. */
-export function BoardPreview({ variant, start, localSeat }: { variant: OnlineVariant; start: readonly number[]; localSeat: 0 | 1 }): React.JSX.Element {
+export function BoardPreview({ variant, start, localSeat, players = 2 }: { variant: OnlineVariant; start: readonly number[]; localSeat: 0 | 1 | 2; players?: 2 | 3 }): React.JSX.Element {
   const { t } = useOnlineT();
   const { t: tx } = useT();
-  const v = variantOf(variant);
+  const v = variantOf(variant, players);
   const aSide = localSeat as Side;
+  // three players: the board is never turned, and each seat keeps its own marble (the local seat amber, the others blue and the third colour in seat order)
+  const three = players === 3;
+  const style = (seat: number): 'a' | 'b' | 'c' => (seat === localSeat ? 'a' : seat === (localSeat + 1) % 3 ? 'b' : 'c');
   return (
     <figure className="ml-ol-preview" role="img" aria-label={t('online.challenge.preview_label', { k: start.length })}>
       <div className="ml-ol-preview__board" inert>
@@ -79,7 +82,8 @@ export function BoardPreview({ variant, start, localSeat }: { variant: OnlineVar
           inert
           over
           aSide={aSide}
-          rotated={aSide === 0}
+          rotated={!three && aSide === 0}
+          {...(three ? { seatStyle: style, goals: goalCells(v).map((cells, seat) => ({ cells, style: style(seat) })) } : {})}
           plies={start.length}
           last={null}
           halo={[]}
@@ -99,8 +103,8 @@ export type IpMode = 'first' | 'direct' | 'hidden' | 'global';
 /** W-IP before the first game with a contact (with the box), or the one line of the stored choice (rows S7 and S8 of ADR 0007); the global setting shows no notice. */
 export function IpBlock(props: { mode: IpMode; name: string; hide: boolean; onHide: (hide: boolean) => void; onChange: () => void }): React.JSX.Element {
   const { t } = useOnlineT();
+  const id = useId(); // two notices on one screen (a game of three) need two boxes with two labels
   if (props.mode === 'first') {
-    const id = 'ml-ol-ip-box';
     return (
       <div className="ml-ol-ip">
         <h3 className="ml-ol-ip__title">{t('online.ip.title', { name: props.name })}</h3>
