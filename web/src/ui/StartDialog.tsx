@@ -202,6 +202,7 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
     ) : (
       <>
         {engineButtons}
+        {parts?.challenge && <div className="ml-start__group-choices">{parts.challenge}</div>}
         {newAndKeep}
       </>
     );

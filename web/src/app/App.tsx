@@ -585,11 +585,11 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     },
   };
 
-  // the online parts of the dialog of a two-player link without `h` (a signal-URL build only; the constant makes the call dead code in every other build, so the hook order never changes)
+  // the online parts of the dialog of a link without `h`, for two or three players (a signal-URL build only; the constant makes the call dead code in every other build, so the hook order never changes)
   const linkFlow = flow.kind === 'link' ? flow.link : null;
   const continueParts = __ML_SIGNAL__
     ? // eslint-disable-next-line react-hooks/rules-of-hooks -- behind a build-time constant
-      useContinueParts(linkFlow !== null && variantOfLink(linkFlow).players === 2 && linkFlow.humanSide === undefined, {
+      useContinueParts(linkFlow !== null && linkFlow.humanSide === undefined, {
         moves: linkFlow?.moves ?? [],
         variant: linkFlow ? variantOfLink(linkFlow) : DEFAULT_VARIANT,
         address: (flow.kind === 'link' ? flow.address : undefined) ?? nav.hash,
@@ -625,9 +625,10 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         ? {
             steps: { moves: link.moves },
             onTwoPlayers: (ply: number) => startSetup(hotSeat(variantOfLink(link)), link.moves.slice(0, ply)),
-            ...(continueParts ? { online: continueParts } : {}),
           }
         : {}),
+      // the online parts serve every link without `h`; a link of three players has no step control, so its parts stand at the length of the link (slice 7: its challenge keeps three seats)
+      ...(continueParts && link.humanSide === undefined ? { online: continueParts } : {}),
       onNew: () => {
         // the linked game stays reachable with Back: its entry becomes an entry of this page
         const landing = snapshotOfLink(link, { humanSide: lastHuman.current, level: levelRef.current });

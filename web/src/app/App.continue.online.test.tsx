@@ -127,11 +127,24 @@ describe('a signal-URL build', () => {
     await vi.waitFor(() => expect(q('[data-testid="part-challenge"]')).not.toBeNull());
     expect(entry.calls).toBe(1);
   });
-  it('does not ask for it for a link of three players either', async () => {
+  // UI spec, slice 7: "Slice 5 built no dialog for a link of three players; slice 7 owns it". The requirement changed with the screens of a game of three people (the challenge keeps three seats), so this
+  // test, which said that a link of three players gets no online part, now says that it gets the parts, with the players of the position.
+  it('asks for it for a link of three players too, and the challenge part gets the position with its three players', async () => {
     entry.calls = 0;
-    await open('#g=v1.&p=3');
-    expect(q('[data-testid="part-challenge"]')).toBeNull();
-    expect(entry.calls).toBe(0);
+    const random = seeded(4);
+    const v = { jump: 'adjacent', players: 3 } as const;
+    const owner = initialOwners(v);
+    const moves: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const legal = tinyLegalMoves(owner, i % 3, v);
+      const move = legal[Math.floor(random() * legal.length)]!;
+      applyMove(owner, move);
+      moves.push(move);
+    }
+    await open(formatOnlineFragment({ moves, variant: v }));
+    await vi.waitFor(() => expect(q('[data-testid="part-challenge"]')).not.toBeNull());
+    expect(entry.calls).toBe(1);
+    expect(entry.seen.find((s) => s.part === 'challenge')).toMatchObject({ moves: 6, players: 3 });
   });
 });
 
