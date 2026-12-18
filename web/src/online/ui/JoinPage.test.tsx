@@ -15,12 +15,14 @@ import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
 import { optIn, probeConsent } from '../contacts/store.ts';
 import type { OnlineState } from '../gate.ts';
 import type { PairingView } from '../contacts/pairing-runner.ts';
+import { translateIn } from '../i18n/index';
 import { JoinPage } from './JoinPage';
 import type { JoinState } from '../../join-main';
 import { resetIosWarningForTests } from './ios';
 
 const net = vi.hoisted(() => ({
   created: 0,
+  createError: null as unknown,
   views: [] as unknown[],
   listeners: new Set<(v: unknown[]) => void>(),
   answer: null as unknown as ReturnType<typeof vi.fn>,
@@ -37,6 +39,7 @@ vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
   createOnline: vi.fn(async () => {
     net.created++;
+    if (net.createError) throw net.createError;
     // the state follows `net.connection`; `dropConnection` tells the subscribers, as the transport does
     net.stateOf = () => ({ connection: net.connection, contacts: net.presence, sessions: [] }) as unknown as OnlineState;
     return {
@@ -113,6 +116,7 @@ beforeEach(() => {
   i18n.setLanguage('en');
   resetIosWarningForTests();
   net.created = 0;
+  net.createError = null;
   net.views = [];
   net.watches = 0;
   net.listeners.clear();
@@ -242,6 +246,25 @@ describe('with consent (state 5.8): the page starts offline like every page', ()
     await until(() => net.answer.mock.calls.length === 1, 'the answer');
     expect(net.answer).toHaveBeenCalledWith(INVITE, 'Grandma');
     expect(net.created).toBe(1);
+  });
+  // Owner's answer to open question 22 (2026-12-18); UI spec, "Loading the tiers", item 2: "Both call sites show the result in the strip with its reason, and with 'Try again'"; criterion 89.
+  // The texts wait for a writer, so the test compares with the catalog entries. Contribution: the strip of the invite page shows the failure of the gate and "Try again" answers the invite once the activation works.
+  it('a failed "Go online" shows the failure and "Try again" in the strip; the invite is not answered; "Try again" with the name typed before answers it', async () => {
+    net.createError = new Error('socket layer broke');
+    await page();
+    await until(() => button('Go online', m.host) !== null, 'the strip');
+    await type('Grandma');
+    await click(button('Go online', m.host));
+    const retry = translateIn('en', 'online.strip.activation_failed.retry');
+    await until(() => button(retry, m.host) !== null, 'the failure');
+    expect(text(m.host)).toContain(translateIn('en', 'online.strip.activation_failed.network_tier'));
+    expect(net.answer).not.toHaveBeenCalled();
+    expect(activation().kind).toBe('offline-default');
+    net.createError = null;
+    await click(button(retry, m.host));
+    await until(() => net.answer.mock.calls.length === 1, 'the answer');
+    expect(net.answer).toHaveBeenCalledWith(INVITE, 'Grandma');
+    expect(net.created).toBe(2);
   });
   it('"Go online" with an empty name connects nothing and puts the focus on the name field', async () => {
     await page();

@@ -86,7 +86,7 @@ describe('goOnline (criterion 85)', () => {
     expect(calls.entryLoaded).toBe(0);
     await p;
   });
-  it.each([{ kind: 'consent-required' }, { kind: 'not-configured' }, { kind: 'cancelled' }] as OpenOnlineResult[])('a result "%s" loads no chunk of the network tier and comes back unchanged', async (r) => {
+  it.each([{ kind: 'consent-required' }, { kind: 'not-configured' }, { kind: 'cancelled' }, { kind: 'failed', reason: 'store' }, { kind: 'failed', reason: 'shared-origin' }] as OpenOnlineResult[])('a result "%s" loads no chunk of the network tier and comes back unchanged', async (r) => {
     openResult = Promise.resolve(r);
     const { goOnline, session } = await fresh();
     await expect(goOnline()).resolves.toEqual(r);
@@ -363,5 +363,95 @@ describe('a page restored from the back/forward cache is offline again (owner de
   it('before the first click nothing listens: the module registers no listener at import', async () => {
     await fresh();
     expect(added).toEqual([]);
+  });
+});
+
+// The failure of an activation click (owner's answer to open question 22, 2026-12-18; criterion 89).
+// Oracle: UI spec, "Loading the tiers", item 2, "Typed failure": "`goOnline()` returns the same `failed` result when its own `import()` of `network-entry.ts` fails. Both call sites show the result in the strip with
+// its reason, and with 'Try again'"; the row "a failed Go online": "the line stays until the next activation click or page load"; criterion 89: "the tab is `offline-default`; 'Try again' calls `goOnline()` once from the click;
+// no chunk of the network tier loads before a later `ready`".
+// Contribution: covers `activationFailure()`, `onActivationFailure()`, the clearing at the next click, and the `network-tier` result of a network-entry that does not load.
+describe('a failed activation click', () => {
+  const failedStore: OpenOnlineResult = { kind: 'failed', reason: 'store' };
+  it('is remembered with its reason until the next activation click; no failure before the first click', async () => {
+    openResult = Promise.resolve(failedStore);
+    const { goOnline, activationFailure } = await fresh();
+    expect(activationFailure()).toBeNull();
+    await goOnline();
+    expect(activationFailure()).toBe('store');
+  });
+  it('the next activation click clears it at once, before its own result, and a later `ready` leaves none', async () => {
+    openResult = Promise.resolve(failedStore);
+    const { goOnline, activationFailure } = await fresh();
+    await goOnline();
+    openResult = Promise.resolve(ready);
+    const second = goOnline();
+    expect(activationFailure(), 'cleared synchronously, in the task of the click').toBeNull();
+    await second;
+    expect(activationFailure()).toBeNull();
+  });
+  it('a click that fails again with another reason shows the new reason', async () => {
+    openResult = Promise.resolve(failedStore);
+    const { goOnline, activationFailure } = await fresh();
+    await goOnline();
+    openResult = Promise.resolve({ kind: 'failed', reason: 'consent-probe' });
+    await goOnline();
+    expect(activationFailure()).toBe('consent-probe');
+  });
+  it('a result that is not a failure sets none: consent-required, not-configured and cancelled', async () => {
+    const { goOnline, activationFailure } = await fresh();
+    for (const r of [{ kind: 'consent-required' }, { kind: 'not-configured' }, { kind: 'cancelled' }] as OpenOnlineResult[]) {
+      openResult = Promise.resolve(r);
+      await goOnline();
+      expect(activationFailure(), r.kind).toBeNull();
+    }
+  });
+  it('tells the listeners of onActivationFailure once when it is set and once when the next click clears it', async () => {
+    openResult = Promise.resolve(failedStore);
+    const { goOnline, onActivationFailure, activationFailure } = await fresh();
+    const seen: unknown[] = [];
+    const stop = onActivationFailure(() => seen.push(activationFailure()));
+    await goOnline();
+    expect(seen).toEqual(['store']);
+    openResult = Promise.resolve(ready);
+    await goOnline();
+    expect(seen).toEqual(['store', null]);
+    stop();
+    openResult = Promise.resolve(failedStore);
+    await goOnline();
+    expect(seen, 'a listener that stopped hears nothing').toEqual(['store', null]);
+  });
+  it('a click with no failure to clear tells nobody', async () => {
+    const { goOnline, onActivationFailure } = await fresh();
+    const seen: unknown[] = [];
+    onActivationFailure(() => seen.push('called'));
+    await goOnline();
+    expect(seen).toEqual([]);
+  });
+  it('a network-entry that does not load: `network-tier`, no session, the tab leaves, the failure is remembered, and a later click with a loadable entry is `ready`', async () => {
+    const { goOnline, session, activationFailure } = await fresh();
+    vi.doMock('./network-entry.ts', () => {
+      throw new Error('Failed to fetch dynamically imported module: network-entry');
+    });
+    const r = await goOnline();
+    expect(r).toEqual({ kind: 'failed', reason: 'network-tier' });
+    expect(session()).toBeNull();
+    expect(calls.order, 'the tab goes offline again, so that "Try again" starts a new activation').toContain('leaveOnline');
+    expect(activationFailure()).toBe('network-tier');
+    mockEntry();
+    const retry = await goOnline();
+    expect(retry.kind).toBe('ready');
+    expect(activationFailure()).toBeNull();
+    expect(session()).not.toBeNull();
+  });
+  it('a second click that waits for the same failing network-entry gets the same failure', async () => {
+    const { goOnline, session } = await fresh();
+    vi.doMock('./network-entry.ts', () => {
+      throw new Error('Failed to fetch dynamically imported module: network-entry');
+    });
+    const [a, b] = await Promise.all([goOnline(), goOnline()]);
+    expect(a).toEqual({ kind: 'failed', reason: 'network-tier' });
+    expect(b, 'the second click is not left hanging or rejected: it fails the same way').toEqual({ kind: 'failed', reason: 'network-tier' });
+    expect(session()).toBeNull();
   });
 });

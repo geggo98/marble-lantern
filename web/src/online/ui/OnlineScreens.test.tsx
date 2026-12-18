@@ -6,6 +6,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
+import { translateIn } from '../i18n/index';
 import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { currentChipKind, setChipKind } from '../../online-shell/chip-state';
@@ -31,11 +32,13 @@ const net = vi.hoisted(() => ({
   pairingsCreated: 0,
   needs: [] as string[],
   heldNeeds: 0,
+  createError: null as unknown,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
   createOnline: vi.fn(async (d: { signalUrl: string }) => {
     net.created.push({ signalUrl: d.signalUrl });
+    if (net.createError) throw net.createError;
     let state = { connection: net.connection as unknown as Conn, contacts: net.presence, sessions: [] } as unknown as OnlineState;
     const listeners = new Set<(s: OnlineState) => void>();
     const online = {
@@ -121,6 +124,7 @@ beforeEach(() => {
   net.pairingsCreated = 0;
   net.needs = [];
   net.heldNeeds = 0;
+  net.createError = null;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
   window.location.hash = '';
 });
@@ -255,6 +259,30 @@ describe('a visit with consent (owner decision D8, ADR 0007 "What the app never 
     expect(net.pairingCloses).toBe(1);
     expect(currentChipKind()).toBe('offline');
     expect(networkSession()).toBeNull();
+  });
+  // Owner's answer to open question 22 (2026-12-18); UI spec, criterion 89: "the strip ... show the title, the line of that reason and 'Try again'; the tab is `offline-default`; 'Try again' calls `goOnline()`
+  // once from the click; no chunk of the network tier loads before a later `ready`". The texts wait for a writer, so the test compares with the catalog entries.
+  // Contribution: the strip of the Online page shows the failure of the gate and "Try again" is an activation click.
+  it('a failed "Go online" shows the title, the line of the reason and "Try again"; the network tier does not load; "Try again" makes one new activation that goes online', async () => {
+    net.createError = new Error('socket layer broke');
+    await open('lobby');
+    await until(() => button('Go online', m.host) !== null, 'the button');
+    await click(button('Go online', m.host));
+    const retry = translateIn('en', 'online.strip.activation_failed.retry');
+    await until(() => button(retry, m.host) !== null, 'the failure');
+    expect(text(m.host)).toContain(translateIn('en', 'online.strip.activation_failed.title'));
+    expect(text(m.host)).toContain(translateIn('en', 'online.strip.activation_failed.network_tier'));
+    expect(button('Go online', m.host), '"Try again" stands in place of "Go online"').toBeNull();
+    expect(activation().kind).toBe('offline-default');
+    expect(networkSession()).toBeNull();
+    expect(net.created).toHaveLength(1);
+    expect(net.pairingsCreated, 'no chunk of the network tier loaded').toBe(0);
+    net.createError = null;
+    await click(button(retry, m.host));
+    await until(() => text(m.host).includes('You are online'), 'online');
+    expect(net.created, 'one click, one more activation').toHaveLength(2);
+    expect(text(m.host)).not.toContain(translateIn('en', 'online.strip.activation_failed.title'));
+    expect(net.pairingsCreated).toBe(1);
   });
   it('in a second tab that is online through the first one the lobby is a follower: "Play online in this tab" takes the connection over (criterion 9)', async () => {
     net.connection = { kind: 'follower' };

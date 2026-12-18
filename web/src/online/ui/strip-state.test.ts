@@ -95,3 +95,47 @@ describe('titles, details and the sentence of the announcer', () => {
     expect(view(ON, { kind: 'ended', cause: 'relay-limit' }).detailKey).toBe('online.strip.ended.relay_limit.detail');
   });
 });
+
+// The states of a failed activation click (owner's answers of 2026-12-18 to open questions 22 and 23).
+// Oracle: UI spec docs/plans/2026-12-15-online-ui.spec.md, "States the gallery does not draw", rows "a failed Go online" and "a shared origin": the strip shows the failure "in place of the offline line"; "Try again" is an
+// activation click, and it shows "for every reason except `shared-origin`"; the shared origin shows "without Go online and without Try again"; the keys are `strip.activation_failed.title`, `.network_tier`, `.consent_probe`,
+// `.store`, `.retry` and `strip.shared_origin.title`, `.detail`. "The line stays until the next activation click or page load": a tab that is `activating` or `online` shows its own state, never the failure.
+// Contribution: the new branches of `stripViewOf` for `failure` (criteria 89 and 90).
+describe('a failed activation (criteria 89 and 90)', () => {
+  const failed = (failure: Parameters<typeof stripViewOf>[0]['failure'], activation: Activation = OFF, connection: ConnectionState | null = null) => stripViewOf({ activation, connection, lobbyOnly: false, failure });
+  it.each([
+    ['network-tier', 'online.strip.activation_failed.network_tier'],
+    ['consent-probe', 'online.strip.activation_failed.consent_probe'],
+    ['store', 'online.strip.activation_failed.store'],
+  ] as const)('%s: the title, the line of that reason and "Try again" in place of "Go online"', (reason, detailKey) => {
+    const v = failed(reason);
+    expect(v.id).toBe('activation-failed');
+    expect(v.titleKey).toBe('online.strip.activation_failed.title');
+    expect(v.detailKey).toBe(detailKey);
+    expect(v.actions).toEqual(['try-again']);
+    expect(v.primary).toBe('try-again');
+    expect(v.announce).toEqual({ compose: ['online.strip.activation_failed.title', detailKey] });
+  });
+  it('shared-origin: the title and the detail of the shared origin, no button at all', () => {
+    const v = failed('shared-origin');
+    expect(v.id).toBe('shared-origin');
+    expect(v.titleKey).toBe('online.strip.shared_origin.title');
+    expect(v.detailKey).toBe('online.strip.shared_origin.detail');
+    expect(v.actions).toEqual([]);
+    expect(v.primary).toBeNull();
+    expect(v.announce).toEqual({ compose: ['online.strip.shared_origin.title', 'online.strip.shared_origin.detail'] });
+  });
+  it('the failure replaces the line of a tab that is offline, also one whose leader is gone', () => {
+    expect(failed('store', GONE).id).toBe('activation-failed');
+    expect(failed('store', { kind: 'leaving' }).id).toBe('activation-failed');
+  });
+  it('no failure (null or absent) leaves every state as before', () => {
+    expect(failed(null).id).toBe('offline');
+    expect(failed(undefined).id).toBe('offline');
+    expect(failed(null, GONE).id).toBe('leader-gone');
+  });
+  it('a tab that is activating or online shows its own state, not the failure of an earlier click', () => {
+    expect(failed('store', { kind: 'activating' }).id).toBe('connecting');
+    expect(failed('store', ON, { kind: 'online' }).id).toBe('online');
+  });
+});

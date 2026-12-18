@@ -21,6 +21,8 @@ import { HelpMark } from './HelpLines';
 import { Ico } from './icons';
 import { goOnline } from './load-network';
 import { openedGame } from './opened-game';
+import { useActivationFailure } from './use-activation-failure';
+import { stripViewOf } from './strip-state';
 
 /** Whether the stored consent is current: `false` until the probe has answered, and where it fails. */
 function useModeOn(): boolean {
@@ -58,31 +60,46 @@ const reloadedByDefault = (): boolean => {
   return type === 'reload' || type === 'back_forward';
 };
 
-/** "Was this an online game? Go online to resume it." with the button "Go online": a reloaded page, the online mode on, this tab not online. */
+/**
+ * "Was this an online game? Go online to resume it." with the button "Go online": a reloaded page, the online mode on, this tab not online. When the last activation click failed, the failure
+ * stands in place of that line, with "Try again" (an activation click like "Go online"), or, for a shared origin, without a button (UI spec, "States the gallery does not draw").
+ */
 export function ContinueNotice({ reloaded, fromPageLoad = true }: { reloaded?: boolean; fromPageLoad?: boolean }): React.JSX.Element | null {
   const { t } = useOnlineT();
   const on = useModeOn();
+  const failure = useActivationFailure();
   const wasReloaded = reloaded ?? reloadedByDefault();
   // the reload is of the page load: a dialog that a later navigation opened ('Open' of the list, Back, a pasted link) is not what the reload brought back
   if (!on || !wasReloaded || !fromPageLoad || activation().kind === 'online') return null;
+  // the line that the strip would show for this failure: its title and detail, and its button, if any
+  const failed = failure === null ? null : stripViewOf({ activation: activation(), connection: null, lobbyOnly: false, failure });
   return (
     <div className="ml-ol-msg" role="note">
       <Ico name="info" />
       <div className="ml-ol-msg__body">
-        <p>{t('online.continue.reload_line')}</p>
-        <div>
-          <button
-            type="button"
-            className="ml-btn"
-            onClick={() => {
-              void goOnline(); // the activation click of this page load (owner decision D8): `goOnline()` calls `openOnline()` before its first await
-              window.location.hash = hrefOf('lobby');
-            }}
-          >
-            <Ico name="play" />
-            <span>{t('online.strip.go_online')}</span>
-          </button>
-        </div>
+        {failed ? (
+          <>
+            <p>{t(failed.titleKey)}</p>
+            {failed.detailKey && <p>{t(failed.detailKey)}</p>}
+          </>
+        ) : (
+          <p>{t('online.continue.reload_line')}</p>
+        )}
+        {(failed === null || failed.actions.length > 0) && (
+          <div>
+            <button
+              type="button"
+              className="ml-btn"
+              onClick={() => {
+                void goOnline(); // the activation click of this page load (owner decision D8): `goOnline()` calls `openOnline()` before its first await
+                window.location.hash = hrefOf('lobby');
+              }}
+            >
+              <Ico name="play" />
+              <span>{t(failed ? 'online.strip.activation_failed.retry' : 'online.strip.go_online')}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

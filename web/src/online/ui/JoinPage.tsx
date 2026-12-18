@@ -27,6 +27,7 @@ import { IosStorageWarning } from './IosStorageWarning';
 import { iosWarningDue, markIosWarningShown } from './ios';
 import { JoinPageView } from './JoinPageView';
 import { goOffline, goOnline, onSession, session } from './load-network';
+import { useActivationFailure } from './use-activation-failure';
 import { MAX_ACTIVE_PAIRINGS_AND_CONTACTS } from '../contract.ts';
 import type { PresenceKind } from './PresenceTag';
 import './online.css';
@@ -39,6 +40,7 @@ const appAddress = (hash = ''): string => `${import.meta.env.BASE_URL}${hash}`;
 export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
   const { language } = useOnlineT();
   const act = useSyncExternalStore(onActivation, activation);
+  const failure = useActivationFailure();
   const sess = useSyncExternalStore(onSession, session);
   const [status, setStatus] = useState<ConsentStatus | null>(null);
   const [name, setName] = useState('');
@@ -151,6 +153,7 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
     <ConnectionStrip
       activation={act}
       connection={connection}
+      failure={failure}
       compact={compact}
       onAnnounce={setAnnounce}
       onGoOnline={() => {

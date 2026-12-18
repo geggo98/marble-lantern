@@ -7,7 +7,7 @@
  * Limits: the games instance needs the controller and the engine hooks of the app (`GameHost`); until the game screen of slice 3 or 4 registers one, `session().games` is `null`.
  */
 import { activation, leaveOnline, onActivation, openOnline } from '../gate.ts';
-import type { OpenOnlineResult } from '../gate.ts';
+import type { ActivationFailure, OpenOnlineResult } from '../gate.ts';
 import { announceNotice } from '../../online-shell/incoming-store';
 import { clearDismissed } from './dismissed-cards.ts';
 import type { OnlineGames, OnlineGamesDeps, Pairing } from './network-entry.ts';
@@ -27,9 +27,12 @@ export interface NetworkSession {
 }
 export type GoOnlineResult = Exclude<OpenOnlineResult, { kind: 'ready' }> | { kind: 'ready'; session: NetworkSession };
 
+/** What `create()` returns when `network-entry.ts` does not load: the activation is over and `goOnline()` reports `network-tier`. */
+const NOT_LOADED = Symbol('network-entry did not load');
+
 let current: NetworkSession | null = null;
 /** The session being created for one `ready` instance: a second click while it loads gets the same one. */
-let creating: { online: OnlineCore; promise: Promise<NetworkSession | null> } | null = null;
+let creating: { online: OnlineCore; promise: Promise<NetworkSession | null | typeof NOT_LOADED> } | null = null;
 let host: GameHost | null = null;
 /** Stops the notice of an incoming challenge of this activation (state 7.10). */
 let stopNotice: (() => void) | null = null;
@@ -37,6 +40,24 @@ let stopNotice: (() => void) | null = null;
 let stopGameBridge: (() => void) | null = null;
 let watching = false;
 const listeners = new Set<(s: NetworkSession | null) => void>();
+/** The reason of the last activation click that failed; the next activation click clears it (UI spec, "States the gallery does not draw", row "a failed Go online"). */
+let failure: ActivationFailure | null = null;
+const failureListeners = new Set<() => void>();
+
+function setFailure(f: ActivationFailure | null): void {
+  if (failure === f) return;
+  failure = f;
+  for (const l of [...failureListeners]) l();
+}
+
+/** The reason that the last activation click failed, or `null`: the strips show it in place of the offline line, with "Try again". */
+export function activationFailure(): ActivationFailure | null {
+  return failure;
+}
+export function onActivationFailure(listener: () => void): () => void {
+  failureListeners.add(listener);
+  return () => void failureListeners.delete(listener);
+}
 
 const notify = (): void => {
   for (const l of [...listeners]) l(current);
@@ -86,8 +107,16 @@ function watch(): void {
   });
 }
 
-async function create(online: OnlineCore, store: ContactsStore): Promise<NetworkSession | null> {
-  const net = await import('./network-entry.ts');
+async function create(online: OnlineCore, store: ContactsStore): Promise<NetworkSession | null | typeof NOT_LOADED> {
+  let net: typeof import('./network-entry.ts');
+  try {
+    net = await import('./network-entry.ts');
+  } catch {
+    // no pairing, no games: the tab is offline again, so that "Try again" starts a new activation (as for the failures of the gate)
+    if (creating?.online === online) creating = null;
+    if (activation().kind === 'online') leaveOnline();
+    return NOT_LOADED;
+  }
   if (activation().kind !== 'online') return null; // the tab went offline while the tier loaded: nothing is created
   const pairing = net.createPairing({ store, mailbox: online.mailbox });
   // The runner picks up the pairings of earlier page loads (an invite that is still open, a comparison that waits) and writes their stored blobs again once the tab is connected. A failure leaves
@@ -112,13 +141,19 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
 /** "Go online" and every other activation click: the only call of `openOnline()`. */
 export function goOnline(): Promise<GoOnlineResult> {
   const opened = openOnline(); // in the task of the click, before the first await
+  setFailure(null); // the line of an earlier failure ends with the next activation click
   watch();
   return (async (): Promise<GoOnlineResult> => {
     const r = await opened;
+    if (r.kind === 'failed') setFailure(r.reason);
     if (r.kind !== 'ready') return r;
     if (current?.online === r.online) return { kind: 'ready', session: current };
-    if (creating?.online !== r.online) creating = { online: r.online, promise: create(r.online, r.store) };
-    const s = await creating.promise;
+    const mine = creating?.online === r.online ? creating : (creating = { online: r.online, promise: create(r.online, r.store) });
+    const s = await mine.promise;
+    if (s === NOT_LOADED) {
+      setFailure('network-tier');
+      return { kind: 'failed', reason: 'network-tier' };
+    }
     return s ? { kind: 'ready', session: s } : { kind: 'cancelled' };
   })();
 }

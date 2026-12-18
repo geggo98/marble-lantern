@@ -11,6 +11,7 @@ import { click, mount, tick, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { ConnectionStrip } from './ConnectionStrip';
 import type { ConnectionStripProps } from './ConnectionStrip';
+import { translateIn } from '../i18n/index';
 import { formatLocalTime, nextUtcMidnight } from './time';
 
 const OFF: Activation = { kind: 'offline-default', leaderGone: false };
@@ -207,5 +208,51 @@ describe('time helpers', () => {
     expect(formatLocalTime(t, 'en', 'Europe/Berlin')).toBe('01:00');
     expect(formatLocalTime(t, 'de', 'Europe/Berlin')).toBe('01:00');
     expect(formatLocalTime(t, 'en', 'America/New_York')).toBe('19:00');
+  });
+});
+
+// The failed activation (owner's answers of 2026-12-18 to open questions 22 and 23; criteria 89 and 90).
+// Oracle: UI spec, "States the gallery does not draw", rows "a failed Go online" ("Try again" is an activation click and calls `goOnline()`) and "a shared origin" ("without Go online and without Try again");
+// the texts are still to be written (keys with `[[TEXT NEEDED]]`), so the tests compare with the catalog entry of the key, not with a literal.
+// Contribution: the rendering of `failure`, the button "Try again" and its callback.
+describe('a failed activation', () => {
+  const t = (key: Parameters<typeof translateIn>[1]): string => translateIn('en', key);
+  it.each([
+    ['network-tier', 'online.strip.activation_failed.network_tier'],
+    ['consent-probe', 'online.strip.activation_failed.consent_probe'],
+    ['store', 'online.strip.activation_failed.store'],
+  ] as const)('%s: the title, the line of that reason and one button "Try again", which calls onGoOnline once', async (reason, detailKey) => {
+    await strip(OFF, null, { failure: reason });
+    expect(titleOf()).toBe(t('online.strip.activation_failed.title'));
+    expect(text(m.host.querySelector('.ml-ol-conn__detail'))).toBe(t(detailKey));
+    expect(buttons()).toEqual([t('online.strip.activation_failed.retry')]);
+    await click(m.host.querySelector('.ml-ol-conn__act button')!);
+    expect(handlers.onGoOnline).toHaveBeenCalledTimes(1);
+    expect(handlers.onGoOffline).not.toHaveBeenCalled();
+  });
+  it('the three reasons show three different lines', async () => {
+    const lines = new Set<string>();
+    for (const reason of ['network-tier', 'consent-probe', 'store'] as const) {
+      await strip(OFF, null, { failure: reason });
+      lines.add(text(m.host.querySelector('.ml-ol-conn__detail')));
+    }
+    expect(lines.size).toBe(3);
+  });
+  it('the shared origin: its title and detail and no button', async () => {
+    await strip(OFF, null, { failure: 'shared-origin' });
+    expect(titleOf()).toBe(t('online.strip.shared_origin.title'));
+    expect(text(m.host.querySelector('.ml-ol-conn__detail'))).toBe(t('online.strip.shared_origin.detail'));
+    expect(buttons()).toEqual([]);
+  });
+  it('the announcer gets the title and the line once', async () => {
+    const onAnnounce = vi.fn();
+    await strip(OFF, null, { failure: 'store', onAnnounce });
+    expect(onAnnounce).toHaveBeenCalledTimes(1);
+    expect(onAnnounce).toHaveBeenLastCalledWith(`${t('online.strip.activation_failed.title')}. ${t('online.strip.activation_failed.store')}`);
+  });
+  it('without a failure the strip is the offline strip (the control of the tests above)', async () => {
+    await strip(OFF, null, { failure: null });
+    expect(titleOf()).toBe('You are offline');
+    expect(buttons()).toEqual(['Go online']);
   });
 });

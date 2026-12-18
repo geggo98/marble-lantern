@@ -8,7 +8,7 @@
  * Limits: a local-tier shell: it takes the network part as props (`connection`, callbacks) and imports `ConnectionState` as a type only.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import type { Activation } from '../gate.ts';
+import type { Activation, ActivationFailure } from '../gate.ts';
 import type { ConnectionState } from '../gate.ts';
 import { useOnlineT } from '../i18n/index';
 import { Ico, Lantern, Ring } from './icons';
@@ -21,6 +21,8 @@ export interface ConnectionStripProps {
   /** `null` until `goOnline()` returned a session. */
   connection: ConnectionState | null;
   lobbyOnly?: boolean;
+  /** The failure of the last activation click (`activationFailure()` of `load-network.ts`); a tab that is offline shows it in place of the offline line. */
+  failure?: ActivationFailure | null;
   /** The compact form under the title of the invite, comparison and challenge screens. */
   compact?: boolean;
   /** The clock of the countdown (default: `Date.now`). */
@@ -50,8 +52,9 @@ function useNow(clock: () => number, running: boolean): number {
   return now;
 }
 
-const LABEL: Record<StripAction, 'online.strip.go_online' | 'online.strip.go_offline' | 'online.strip.reconnect' | 'online.strip.play_here' | 'online.strip.connect_this_tab'> = {
+const LABEL: Record<StripAction, 'online.strip.go_online' | 'online.strip.activation_failed.retry' | 'online.strip.go_offline' | 'online.strip.reconnect' | 'online.strip.play_here' | 'online.strip.connect_this_tab'> = {
   'go-online': 'online.strip.go_online',
+  'try-again': 'online.strip.activation_failed.retry',
   'go-offline': 'online.strip.go_offline',
   reconnect: 'online.strip.reconnect',
   'play-here': 'online.strip.play_here',
@@ -74,11 +77,11 @@ const ICON_STATE: Partial<Record<StripId, 'off' | 'on' | 'out'>> = {
 };
 
 export function ConnectionStrip(props: ConnectionStripProps): React.JSX.Element {
-  const { activation, connection, lobbyOnly = false, compact = false, onAnnounce } = props;
+  const { activation, connection, lobbyOnly = false, failure = null, compact = false, onAnnounce } = props;
   const { t, language } = useOnlineT();
   const titleId = useId();
   const clock = useRef(props.clock ?? Date.now).current;
-  const view = stripViewOf({ activation, connection, lobbyOnly });
+  const view = stripViewOf({ activation, connection, lobbyOnly, failure });
   const counting = view.countdownTo !== null;
   const now = useNow(clock, counting);
   const seconds = view.countdownTo === null ? 0 : Math.max(0, Math.ceil((view.countdownTo - now) / 1000));
@@ -109,6 +112,7 @@ export function ConnectionStrip(props: ConnectionStripProps): React.JSX.Element 
   const detail = view.detailKey ? fill(view.detailKey, seconds) : '';
   const handler: Record<StripAction, () => void> = {
     'go-online': props.onGoOnline,
+    'try-again': props.onGoOnline, // "Try again" is an activation click like "Go online"
     'go-offline': props.onGoOffline,
     reconnect: props.onReconnect,
     'play-here': props.onPlayHere,

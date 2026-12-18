@@ -44,6 +44,7 @@ import { SheetReturnFocus } from './OnlineDialog';
 import { IosStorageWarning } from './IosStorageWarning';
 import { iosWarningDue, markIosWarningShown } from './ios';
 import { goOffline, goOnline, onSession, session } from './load-network';
+import { useActivationFailure } from './use-activation-failure';
 import { Lobby } from './Lobby';
 import type { AddingRow } from './Lobby';
 import { OnlineOffPage } from './OnlineOffPage';
@@ -87,6 +88,7 @@ export function OnlineScreens({ route }: { route: OnlineRoute }): React.JSX.Elem
 function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
   const { t, language } = useOnlineT();
   const act = useSyncExternalStore(onActivation, activation);
+  const failure = useActivationFailure();
   const sess = useSyncExternalStore(onSession, session);
   const [meta, setMeta] = useState<Meta | undefined>(undefined); // undefined: not read yet
   const [problem, setProblem] = useState<Problem>(null);
@@ -543,6 +545,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
       activation={act}
       connection={connection}
       lobbyOnly={lobbyOnly}
+      failure={failure}
       compact={compact}
       {...(announceIt ? { onAnnounce: setAnnounce } : {})}
       onGoOnline={onGoOnline}

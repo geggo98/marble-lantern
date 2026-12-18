@@ -8,6 +8,7 @@
  * Contribution: `ContinueSource`, `ContinueNotice`, `ContinueChallenge` and `continue-request.ts`.
  */
 import 'fake-indexeddb/auto';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
 import { byText, click, flush, mount, text } from '../../online-shell/testing/dom';
@@ -15,12 +16,19 @@ import type { Mounted } from '../../online-shell/testing/dom';
 import { CONSENT_VERSION } from '../consent.ts';
 import { optIn, optOut } from '../contacts/store.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
+import { translateIn } from '../i18n/index';
 import { ContinueChallenge, ContinueNotice, ContinueSource } from './ContinueOnline';
 import { clearContinue, peekContinue } from './continue-request';
 import { forgetOpenedGame, rememberOpenedGame } from './opened-game';
 
 const goOnline = vi.hoisted(() => vi.fn(async () => ({ kind: 'ready' })));
-vi.mock('./load-network', () => ({ goOnline }));
+// the failure of the last activation click, as `load-network.ts` keeps it; a test sets it and tells the listeners
+const failure = vi.hoisted(() => ({ value: null as string | null, listeners: new Set<() => void>() }));
+vi.mock('./load-network', () => ({
+  goOnline,
+  activationFailure: () => failure.value,
+  onActivationFailure: (l: () => void) => (failure.listeners.add(l), () => void failure.listeners.delete(l)),
+}));
 // the activation state of the tab: the real gate stays offline here; one test puts it online
 const gate = vi.hoisted(() => ({ kind: 'offline-default' as 'offline-default' | 'online' }));
 vi.mock('../gate.ts', async (orig) => ({ ...(await orig<typeof import('../gate.ts')>()), activation: () => ({ kind: gate.kind }) as never }));
@@ -33,6 +41,8 @@ beforeEach(() => {
   forgetOpenedGame();
   clearContinue();
   goOnline.mockClear();
+  failure.value = null;
+  failure.listeners.clear();
   gate.kind = 'offline-default';
   window.location.hash = '#g=v1.AgvAAA';
 });
@@ -149,6 +159,73 @@ describe('the source line and the AI mark (12.8, 11.1; criterion 49)', () => {
     await m.render(<ContinueSource address={ADDRESS} ply={1} />);
     expect(text(m.host)).toContain('Aus deinem Spiel mit Kletterclub');
     expect(text(m.host.querySelector('[data-move-mark]'))).toBe('KI');
+  });
+});
+
+// The failed activation (owner's answers of 2026-12-18 to open questions 22 and 23; UI spec, "States the gallery does not draw", rows "a failed Go online" and "a shared origin"; criteria 89 and 90).
+// Oracle: the row says `ContinueOnline` shows the failure "in place of the offline line", "Try again" is an activation click and calls `goOnline()`, and the shared origin shows "without Go online and without Try again";
+// the texts wait for a writer, so the tests compare with the catalog entries of the keys.
+// Contribution: the failure branch of `ContinueNotice`.
+describe('the line after a reload when the last activation click failed (criteria 89 and 90)', () => {
+  const t = (key: Parameters<typeof translateIn>[1]): string => translateIn('en', key);
+  it.each([
+    ['network-tier', 'online.strip.activation_failed.network_tier'],
+    ['consent-probe', 'online.strip.activation_failed.consent_probe'],
+    ['store', 'online.strip.activation_failed.store'],
+  ] as const)('%s: the title, the line of that reason and "Try again" stand in place of "Was this an online game?"; "Try again" calls goOnline() once and opens the lobby', async (reason, detailKey) => {
+    await optIn('en');
+    failure.value = reason;
+    await m.render(<ContinueNotice reloaded />);
+    await settle();
+    const note = text(m.host.querySelector('[role="note"]'));
+    expect(note).toContain(t('online.strip.activation_failed.title'));
+    expect(note).toContain(t(detailKey));
+    expect(note).not.toContain('Was this an online game?');
+    expect(byText(m.host, 'button', 'Go online')).toBeNull();
+    expect(goOnline).not.toHaveBeenCalled();
+    await click(byText(m.host, 'button', t('online.strip.activation_failed.retry')));
+    expect(goOnline).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe('#/online');
+  });
+  it('the shared origin: its title and detail and no button', async () => {
+    await optIn('en');
+    failure.value = 'shared-origin';
+    await m.render(<ContinueNotice reloaded />);
+    await settle();
+    const note = text(m.host.querySelector('[role="note"]'));
+    expect(note).toContain(t('online.strip.shared_origin.title'));
+    expect(note).toContain(t('online.strip.shared_origin.detail'));
+    expect(m.host.querySelectorAll('button')).toHaveLength(0);
+  });
+  it('a failure that arrives while the notice shows replaces the line, and one that is cleared brings the line back', async () => {
+    await optIn('en');
+    await m.render(<ContinueNotice reloaded />);
+    await settle();
+    expect(text(m.host)).toContain('Was this an online game?');
+    await act(async () => {
+      failure.value = 'store';
+      for (const l of [...failure.listeners]) l();
+    });
+    expect(text(m.host)).toContain(t('online.strip.activation_failed.title'));
+    await act(async () => {
+      failure.value = null;
+      for (const l of [...failure.listeners]) l();
+    });
+    expect(text(m.host)).toContain('Was this an online game?');
+  });
+  it('the failure does not make the notice show where it does not show: mode off, page not reloaded, this tab online', async () => {
+    failure.value = 'store';
+    await m.render(<ContinueNotice key="none" reloaded />);
+    await settle();
+    expect(m.host.textContent).toBe(''); // no consent
+    await optIn('en');
+    await m.render(<ContinueNotice key="not-reloaded" reloaded={false} />);
+    await settle();
+    expect(m.host.textContent).toBe('');
+    gate.kind = 'online';
+    await m.render(<ContinueNotice key="online" reloaded />);
+    await settle();
+    expect(m.host.textContent).toBe('');
   });
 });
 

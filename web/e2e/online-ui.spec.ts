@@ -592,6 +592,35 @@ test('state 1.6: when the other tab that kept the app online is closed, this tab
   await ctx.close();
 });
 
+// Owner's answer to open question 22 (2026-12-18). Oracle: UI spec, criterion 89: "A failed 'Go online' ... the strip ... show the title, the line of that reason and 'Try again'; the tab is `offline-default`; 'Try again' calls
+// `goOnline()` once from the click; no chunk of the network tier loads before a later `ready`". The chunk of the transport is the one that fails to load (what a service-worker update can do to a lazy chunk). The texts
+// wait for a writer (`[[TEXT NEEDED]]`), so the test looks at the state of the strip and at its one button, not at words.
+// Contribution: the click path of the gate failure `network-tier` through the real app, the strip with "Try again" and the retry.
+test('criterion 89: a transport chunk that does not load fails "Go online" with a visible reason and "Try again"; nothing connects; once the chunk loads, "Try again" goes online', async ({ browser }) => {
+  const { ctx, net } = await newContext(browser);
+  const TRANSPORT = /\/assets\/transport-[A-Za-z0-9_-]+\.js$/;
+  await ctx.route(TRANSPORT, (r) => r.abort());
+  const p = await ctx.newPage();
+  await openOnlineTab(p);
+  await expect(dialog(p)).toBeVisible();
+  await dialog(p).getByRole('button', { name: 'Turn on online mode' }).click();
+  const failed = p.locator('.ml-ol-conn[data-state="activation-failed"]');
+  await expect(failed).toBeVisible({ timeout: 30_000 });
+  await expect(failed.locator('.ml-ol-conn__title')).not.toHaveText('');
+  await expect(failed.locator('.ml-ol-conn__detail')).not.toHaveText('');
+  await expect(failed.getByRole('button')).toHaveCount(1);
+  await expect(chip(p)).toHaveText('Offline');
+  expect(await counts(p)).toEqual({ ws: 0, pc: 0 });
+  expect(net.service, 'nothing reached the service').toEqual([]);
+  expect(net.chunks.filter((c) => /network-entry/.test(c)), 'the network entry did not load').toEqual([]);
+  await ctx.unroute(TRANSPORT);
+  await failed.getByRole('button').click();
+  await expect(p.locator('.ml-ol-conn__title')).toHaveText('You are online', { timeout: 30_000 });
+  await expect(p.locator('.ml-ol-conn[data-state="activation-failed"]')).toHaveCount(0);
+  expect(net.chunks.some((c) => /network-entry/.test(c)), 'the network entry loaded after the retry').toBe(true);
+  await ctx.close();
+});
+
 test('negative control (CSP): the guard of this suite fires on a violation of the app page', async ({ browser }) => {
   const ctx = await browser.newContext();
   const g = new CspGuard(ctx);

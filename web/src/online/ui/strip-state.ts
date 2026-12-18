@@ -7,12 +7,12 @@
  * Rationale: D8 makes every page load offline, so `offline-default` is the first state of every tab; a connection value that arrives without an activated tab never shows as online.
  * Limits: the seconds of a countdown are not here: the view gives the time to count to, and the component reads the clock.
  */
-import type { Activation } from '../gate.ts';
+import type { Activation, ActivationFailure } from '../gate.ts';
 import type { OnlineKey } from '../i18n/index';
 import type { ConnectionState } from '../gate.ts';
 
-export type StripId = 'offline' | 'leader-gone' | 'connecting' | 'wait' | 'online' | 'online-lobby' | 'follower' | 'lost' | 'unreachable' | 'idle' | 'traffic' | 'delay' | 'relay-limit' | 'replaced';
-export type StripAction = 'go-online' | 'go-offline' | 'reconnect' | 'play-here' | 'connect-this-tab';
+export type StripId = 'offline' | 'leader-gone' | 'activation-failed' | 'shared-origin' | 'connecting' | 'wait' | 'online' | 'online-lobby' | 'follower' | 'lost' | 'unreachable' | 'idle' | 'traffic' | 'delay' | 'relay-limit' | 'replaced';
+export type StripAction = 'go-online' | 'try-again' | 'go-offline' | 'reconnect' | 'play-here' | 'connect-this-tab';
 
 export interface StripView {
   id: StripId;
@@ -40,8 +40,26 @@ const OFFLINE = view({
   primary: 'go-online',
 });
 
-export function stripViewOf(input: { activation: Activation; connection: ConnectionState | null; lobbyOnly: boolean }): StripView {
-  const { activation, connection, lobbyOnly } = input;
+const FAILURE_DETAIL = {
+  'network-tier': 'online.strip.activation_failed.network_tier',
+  'consent-probe': 'online.strip.activation_failed.consent_probe',
+  store: 'online.strip.activation_failed.store',
+} as const satisfies Record<Exclude<ActivationFailure, 'shared-origin'>, OnlineKey>;
+
+/**
+ * `failure` is the result of the last activation click that failed (`load-network.ts`, `activationFailure()`): a tab that is offline shows it in place of the offline line, with "Try again"
+ * (not for `shared-origin`, which offers no button). A tab that is `activating` or `online` shows its own state (UI spec, "States the gallery does not draw", rows "a failed Go online" and "a shared origin").
+ */
+export function stripViewOf(input: { activation: Activation; connection: ConnectionState | null; lobbyOnly: boolean; failure?: ActivationFailure | null }): StripView {
+  const { activation, connection, lobbyOnly, failure = null } = input;
+  if (failure !== null && (activation.kind === 'offline-default' || activation.kind === 'leaving')) {
+    if (failure === 'shared-origin') {
+      const compose: [OnlineKey, OnlineKey] = ['online.strip.shared_origin.title', 'online.strip.shared_origin.detail'];
+      return view({ id: 'shared-origin', titleKey: compose[0], detailKey: compose[1], announce: { compose }, actions: [], needsUser: true });
+    }
+    const compose: [OnlineKey, OnlineKey] = ['online.strip.activation_failed.title', FAILURE_DETAIL[failure]];
+    return view({ id: 'activation-failed', titleKey: compose[0], detailKey: compose[1], announce: { compose }, actions: ['try-again'], primary: 'try-again', needsUser: true });
+  }
   if (activation.kind === 'offline-default' && activation.leaderGone) {
     return view({
       id: 'leader-gone',
