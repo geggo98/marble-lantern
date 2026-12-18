@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Activation, OpenOnlineResult } from '../gate.ts';
 
-const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], gameBridges: [] as Record<string, unknown>[], order: [] as string[] }));
+const calls = vi.hoisted(() => ({ opened: 0, entryLoaded: 0, pairings: [] as unknown[], games: [] as unknown[], gameDeps: [] as Record<string, unknown>[], bridges: [] as { games: unknown; contacts: () => Promise<unknown> }[], gameBridges: [] as Record<string, unknown>[], order: [] as string[] }));
 let activationNow: Activation = { kind: 'offline-default', leaderGone: false };
 let activationListener: ((a: Activation) => void) | null = null;
 let openResult: Promise<OpenOnlineResult>;
@@ -34,6 +34,7 @@ const mockEntry = (): void => void vi.doMock('./network-entry.ts', () => {
       return p;
     }),
     createOnlineGames: vi.fn(async (d: { online: unknown }) => {
+      calls.gameDeps.push(d);
       const g = { id: calls.games.length, online: d.online, shutdown: vi.fn(() => calls.order.push('games.shutdown')), leave: vi.fn(async () => undefined) };
       calls.games.push(g);
       return g;
@@ -69,6 +70,7 @@ beforeEach(() => {
   calls.entryLoaded = 0;
   calls.pairings = [];
   calls.games = [];
+  calls.gameDeps = [];
   calls.bridges = [];
   calls.gameBridges = [];
   calls.order = [];
@@ -126,6 +128,14 @@ describe('goOnline (criterion 85)', () => {
     }));
     expect((await b.goOnline()).kind).toBe('ready');
     expect(b.session()).not.toBeNull();
+  });
+  // UI spec, slice 7; help spec, "Invitation with two guests": until the screens of a game of three exist the runner declines such a challenge as `unsupported`; with them the app turns the capability on.
+  it('creates the games instance with `threePeople: true`, because the screens of a challenge of three people exist (slice 7)', async () => {
+    const a = await fresh();
+    a.setGameHost(host);
+    await a.goOnline();
+    expect(calls.gameDeps).toHaveLength(1);
+    expect(calls.gameDeps[0]!.threePeople).toBe(true);
   });
   it('creates one games instance when the app has registered its game host, and none without (the games need the controller of the app)', async () => {
     const a = await fresh();

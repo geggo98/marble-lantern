@@ -166,11 +166,16 @@ describe('the seats of a game of three', () => {
     await pick(seatSelects()[2]!, 'ai'); // the tapped contact missing and two AI players
     expect(byText(dialog(), 'p', why)).not.toBeNull();
   });
-  it('the order of two AI seats is refused even when the tapped contact is present', async () => {
+  it('seats without "You" (AI, Grandma, AI) and seats without the tapped contact (You, Office, AI) are refused', async () => {
     const onSend = vi.fn();
     await three({ onSend, others: [{ id: 'o', name: 'Office', ipMode: 'first' }] });
     await pick(seatSelects()[0]!, 'ai');
     await pick(seatSelects()[2]!, 'ai'); // seats: AI, Grandma, AI: no "You"
+    await click(button('Send challenge'));
+    expect(onSend).not.toHaveBeenCalled();
+    await pick(seatSelects()[0]!, 'me');
+    await pick(seatSelects()[1]!, 'c:o'); // seats: You, Office, AI: the contact that was tapped is not among them
+    expect(button('Send challenge').getAttribute('aria-disabled')).toBe('true');
     await click(button('Send challenge'));
     expect(onSend).not.toHaveBeenCalled();
   });

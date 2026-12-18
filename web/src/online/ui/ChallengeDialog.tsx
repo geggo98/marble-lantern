@@ -108,7 +108,8 @@ export function ChallengeDialog(props: ChallengeDialogProps): React.JSX.Element 
   const isThree = continued ? (props.startPlayers ?? 2) === 3 : canThree && count === 3; // a continued game keeps the players of its position
   const tapped = `c:${props.contactId ?? ''}`;
   const contactSeats = seats.filter((v) => v.startsWith('c:'));
-  const seatsOk = seats.filter((v) => v === 'me').length === 1 && seats.filter((v) => v === 'ai').length <= 1 && contactSeats.includes(tapped) && new Set(contactSeats).size === contactSeats.length && seats.every((v) => v === 'me' || v === 'ai' || contactSeats.includes(v));
+  // three seats with one "You" and the tapped contact once leave one seat, which is another contact or the AI: so at most one AI follows, and no separate rule for it is needed
+  const seatsOk = seats.filter((v) => v === 'me').length === 1 && contactSeats.includes(tapped) && new Set(contactSeats).size === contactSeats.length;
   const hostSeat3 = Math.max(0, seats.indexOf('me')) as 0 | 1 | 2;
   const all = [{ id: props.contactId ?? '', name: props.name, ipMode: props.ipMode }, ...others];
   const chosen = all.filter((c) => contactSeats.includes(`c:${c.id}`));
@@ -215,7 +216,7 @@ export function ChallengeDialog(props: ChallengeDialogProps): React.JSX.Element 
               </select>
             </div>
           )}
-          {contactSeats.length === 2 && chosen.length === 2 && <p className="ml-ol-small">{t('online.three.must_be_contacts', { name: chosen[0]!.name, co: chosen[1]!.name })}</p>}
+          {chosen.length === 2 && <p className="ml-ol-small">{t('online.three.must_be_contacts', { name: chosen[0]!.name, co: chosen[1]!.name })}</p>}
           {!seatsOk && <p className="ml-ol-msg ml-ol-msg--bad">{t('online.three.seats_incomplete')}</p>}
         </div>
       )}
