@@ -92,6 +92,7 @@ describe('a challenge to a game of three with a person as the third player (draf
       'Grandma also invited Office to this game. Your app connects to both of them. Your IP address stays hidden from both, because you hide it in all games.',
     );
     expect(dialog().querySelector('input[type="checkbox"]')).toBeNull();
+    expect(dialog().querySelector('.ml-ol-line')).toBeNull(); // the one line above replaces the line of each contact
   });
   it('the stored choice of each contact shows as its own line, with "Change" calling the handler of that contact', async () => {
     const onChangeIp = vi.fn();
