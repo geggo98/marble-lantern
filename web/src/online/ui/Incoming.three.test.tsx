@@ -4,7 +4,7 @@
 // draft table "Three players").
 // Oracle: the draft texts of that table, typed here from it; the seat that begins is seat 0 (game spec: seat 0 moves first); the three seats of a challenge are the host's, the receiver's and the third,
 // whose number is 0 + 1 + 2 minus the other two (help spec, "The CHALLENGE": "third seat: the seat that is neither the host's nor the receiver's").
-// Contribution: new tests for the branches `third` person, `third` AI, `blocked` of `IncomingChallengeDialog`; the sentence of a continued game of three has no draft text yet (`[[TEXT NEEDED]]`).
+// Contribution: new tests for the branches `third` person, `third` AI, `blocked` of `IncomingChallengeDialog`.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text, tick } from '../../online-shell/testing/dom';

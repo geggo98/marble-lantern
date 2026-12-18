@@ -6,7 +6,7 @@
  * Rationale: the card says the result in words, then what the help was (so a result never hides how it was reached), then what the player can do: a new challenge, continue from this position, copy the link, go back.
  * "Copy link" shows what it did in words: copied, not possible here (the link stands as selectable text and the button goes for this page load), or failed (the button stays).
  * After a take-back (R15; help spec, Part G, "The over card after a take-back"; UI spec, criterion 87) the same card shows the warning: its own heading and line, and the two restart buttons "Continue from the position
- * after the take-back" (the default, with the focus) and "Continue from the original position". The texts of the take-back wait for a writer.
+ * after the take-back" (the default, with the focus) and "Continue from the original position".
  * Limits: the card is no live region (the page has one announcer, which the bridge feeds once per end). After a desync it also shows the cause, when it is known, and the two buttons that open "Continue this game?" at the common
  * position (the default, with the focus) or at the side's own position (UI slice 5, state 8.12, criterion 50; the help spec, "Restarting a desynced game"); "Continue from here" gives way to them, because "Continue from my position" does its job.
  */

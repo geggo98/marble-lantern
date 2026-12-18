@@ -213,7 +213,7 @@ describe('time helpers', () => {
 
 // The failed activation (owner's answers of 2026-12-18 to open questions 22 and 23; criteria 89 and 90).
 // Oracle: UI spec, "States the gallery does not draw", rows "a failed Go online" ("Try again" is an activation click and calls `goOnline()`) and "a shared origin" ("without Go online and without Try again");
-// the texts are still to be written (keys with `[[TEXT NEEDED]]`), so the tests compare with the catalog entry of the key, not with a literal.
+// the tests compare with the catalog entry of the key, not with a literal, so a change of wording does not touch them.
 // Contribution: the rendering of `failure`, the button "Try again" and its callback.
 describe('a failed activation', () => {
   const t = (key: Parameters<typeof translateIn>[1]): string => translateIn('en', key);

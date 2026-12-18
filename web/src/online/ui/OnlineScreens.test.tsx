@@ -261,7 +261,7 @@ describe('a visit with consent (owner decision D8, ADR 0007 "What the app never 
     expect(networkSession()).toBeNull();
   });
   // Owner's answer to open question 22 (2026-12-18); UI spec, criterion 89: "the strip ... show the title, the line of that reason and 'Try again'; the tab is `offline-default`; 'Try again' calls `goOnline()`
-  // once from the click; no chunk of the network tier loads before a later `ready`". The texts wait for a writer, so the test compares with the catalog entries.
+  // once from the click; no chunk of the network tier loads before a later `ready`". The test compares with the catalog entries, not with literals.
   // Contribution: the strip of the Online page shows the failure of the gate and "Try again" is an activation click.
   it('a failed "Go online" shows the title, the line of the reason and "Try again"; the network tier does not load; "Try again" makes one new activation that goes online', async () => {
     net.createError = new Error('socket layer broke');

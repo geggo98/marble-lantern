@@ -593,8 +593,8 @@ test('state 1.6: when the other tab that kept the app online is closed, this tab
 });
 
 // Owner's answer to open question 22 (2026-12-18). Oracle: UI spec, criterion 89: "A failed 'Go online' ... the strip ... show the title, the line of that reason and 'Try again'; the tab is `offline-default`; 'Try again' calls
-// `goOnline()` once from the click; no chunk of the network tier loads before a later `ready`". The chunk of the transport is the one that fails to load (what a service-worker update can do to a lazy chunk). The texts
-// wait for a writer (`[[TEXT NEEDED]]`), so the test looks at the state of the strip and at its one button, not at words.
+// `goOnline()` once from the click; no chunk of the network tier loads before a later `ready`". The chunk of the transport is the one that fails to load (what a service-worker update can do to a lazy chunk). The test
+// looks at the state of the strip and at its one button, not at words.
 // Contribution: the click path of the gate failure `network-tier` through the real app, the strip with "Try again" and the retry.
 test('criterion 89: a transport chunk that does not load fails "Go online" with a visible reason and "Try again"; nothing connects; once the chunk loads, "Try again" goes online', async ({ browser }) => {
   const { ctx, net } = await newContext(browser);

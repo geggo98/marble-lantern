@@ -196,7 +196,7 @@ describe('OnlineActionBar (criterion 41; R15 and criterion 86: Undo in an online
     onResign: vi.fn(), onUndo: vi.fn(), onEnd: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(),
   });
   const labels = (): string[] => [...m.host.querySelectorAll('button')].map((b) => text(b));
-  // the texts of the take-back wait for a writer (`[[TEXT NEEDED ...]]`): the test reads them from the catalog under the keys that the spec names
+  // the test reads the texts of the take-back from the catalog under the keys that the spec names
   const T = (key: Parameters<typeof translateIn>[1], values?: Record<string, string>): string => translateIn('en', key, values);
   it('has Undo, Resign and End game: its own Undo stands in place of the app\'s (R15)', async () => {
     await m.render(<OnlineActionBar {...props()} />);

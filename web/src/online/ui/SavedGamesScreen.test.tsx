@@ -130,7 +130,7 @@ describe('the list (states 12.1 and 12.6; criteria 44 and 45)', () => {
     await show();
     expect(res()).toEqual(['Du hast aufgegeben', 'Ben hat das Spiel verlassen', 'Die Apps waren sich über die Züge nicht mehr einig', 'Ein Fehler in dieser App hat das Spiel beendet']);
   });
-  // R15 (UI spec, "Draft texts of 2026-12-18", keys `online.saved.row.undone` and `.opponent_undid`; the texts wait for a writer, so the expected lines are read from the catalog): the result line of a game that a take-back ended
+  // R15 (UI spec, "Draft texts of 2026-12-18", keys `online.saved.row.undone` and `.opponent_undid`; the expected lines are read from the catalog): the result line of a game that a take-back ended
   it('says how a game that a take-back ended went: the line of its own key', async () => {
     await seed([
       savedRecord(15, at(16, 10, 4), { end: { reason: 'undone', at: at(16, 10, 4), undoPly: 1 } }, 'Eve', 15),

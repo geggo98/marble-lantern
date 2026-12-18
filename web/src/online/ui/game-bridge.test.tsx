@@ -704,7 +704,7 @@ describe('the relay that does not work during a game (state 8.18)', () => {
 
 // R15 (owner decision of 2026-12-18), UI spec criteria 86 and 87. Oracle: help spec, Part G: "Undo ... is enabled in the phases `playing` and `waiting-for-opponent` while this side's history holds a move of the local seat at or
 // after the start ply. It is disabled in `starting`, `syncing` and `over`, and in a continued game before the player's first own move"; "A dialog asks before anything is sent and starts on 'Cancel'"; "Both sides show a warning
-// card with two buttons ... `restartOffer('common')` ... `restartOffer('mine')`"; the move at ply i belongs to seat i mod players. The texts wait for a writer: the expected strings are read from the catalog under the spec's keys.
+// card with two buttons ... `restartOffer('common')` ... `restartOffer('mine')`"; the move at ply i belongs to seat i mod players. The expected strings are read from the catalog under the spec's keys.
 describe('Undo in an online game (R15; criteria 86 and 87)', () => {
   const T = (key: Parameters<typeof translateIn>[1], values?: Record<string, string | number>): string => translateIn('en', key, values);
   const undoButton = (): HTMLButtonElement => [...m.host.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === T('online.game.undo'))!;

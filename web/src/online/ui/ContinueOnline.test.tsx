@@ -197,7 +197,7 @@ describe('the source line and the AI mark (12.8, 11.1; criterion 49)', () => {
 
 // The failed activation (owner's answers of 2026-12-18 to open questions 22 and 23; UI spec, "States the gallery does not draw", rows "a failed Go online" and "a shared origin"; criteria 89 and 90).
 // Oracle: the row says `ContinueOnline` shows the failure "in place of the offline line", "Try again" is an activation click and calls `goOnline()`, and the shared origin shows "without Go online and without Try again";
-// the texts wait for a writer, so the tests compare with the catalog entries of the keys.
+// the tests compare with the catalog entries of the keys, not with literals.
 // Contribution: the failure branch of `ContinueNotice`.
 describe('the line after a reload when the last activation click failed (criteria 89 and 90)', () => {
   const t = (key: Parameters<typeof translateIn>[1]): string => translateIn('en', key);

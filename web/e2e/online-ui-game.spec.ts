@@ -127,6 +127,7 @@ interface Words {
   line: RegExp;
   resign: string;
   endGame: string;
+  undo: string;
   rebuild: string;
   resigned: (name: string) => string;
   newChallenge: string;
@@ -162,6 +163,7 @@ const EN: Words = {
   line: /^In an online game, the advantage bar and “Explain this position” count as AI help\./,
   resign: 'Resign',
   endGame: 'End game',
+  undo: 'Undo',
   rebuild: 'Rebuild connection',
   resigned: (n) => `${n} resigned. You win.`,
   newChallenge: 'New challenge',
@@ -197,6 +199,7 @@ const DE: Words = {
   line: /^In einem Online-Spiel zählen der Vorteilsbalken und „Diese Stellung erklären“ als KI-Hilfe\./,
   resign: 'Aufgeben',
   endGame: 'Spiel beenden',
+  undo: 'Rückgängig',
   rebuild: 'Verbindung neu aufbauen',
   resigned: (n) => `${n} hat aufgegeben. Du gewinnst.`,
   newChallenge: 'Neue Herausforderung',
@@ -324,7 +327,9 @@ for (const run of RUNS) {
     // criterion 41 and, since R15, criterion 86: the online action bar has its own Undo (the app's is gone), disabled before the first own move, and "Resign" and "End game"; criterion 38: "Rebuild connection" in the strip
     if (!run.phone) {
       await expect(a.p.locator('.ml-actionbar [data-undo], .ml-play__side [data-undo]')).toBeDisabled();
-      await expect(a.p.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0); // the app's own Undo; the online one carries the text of the key `online.game.undo`
+      // the app's own Undo is gone: the one button with the label of `online.game.undo` (UI spec, "Draft texts of 2026-12-18": "Undo", „Rückgängig“) is the online one; in English it has the app's label
+      await expect(a.p.getByRole('button', { name: w.undo, exact: true })).toHaveCount(1);
+      await expect(a.p.getByRole('button', { name: w.undo, exact: true })).toHaveAttribute('data-undo', '');
       await expect(a.p.getByRole('button', { name: w.resign, exact: true })).toBeVisible();
       await expect(a.p.getByRole('button', { name: w.endGame, exact: true })).toBeVisible();
     }

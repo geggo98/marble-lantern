@@ -233,7 +233,7 @@ describe('"End game" asks with the words for three', () => {
     await draw(rig.slots());
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(text(dialog)).toContain('This ends the game for all three players. Grandma and Office see that you left.');
-    expect(text(document.getElementById(dialog.getAttribute('aria-labelledby')!))).toBe(translateIn('en', 'online.three.confirm_end.title', { name: 'Grandma', co: 'Office' })); // the text of the title waits for a writer
+    expect(text(document.getElementById(dialog.getAttribute('aria-labelledby')!))).toBe(translateIn('en', 'online.three.confirm_end.title', { name: 'Grandma', co: 'Office' }));
   });
 });
 

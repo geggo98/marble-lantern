@@ -5,7 +5,7 @@
  * R3; a continued game shows its start position and says that it is not new, R5); ADR 0007, rows S7, S8 and S19, W-CHALLENGE; the gallery (`incoming()`, `incoming_expired()`, `incoming_on_play()`).
  * Rationale: the dialog has no Escape handler, because Escape would decline for the player; the seconds are plain text and the announcer gets one sentence with the starting value (design rule 3).
  * Limits: a game of three people shows the co-guest, one IP notice per co-player and, when `blocked`, "Accept" with `aria-disabled` and the line that says why (help spec, "Invitation with two guests", rules 3 and 4);
- * the guest sends DECLINE only when its player declines or the window ends, so a blocked prompt sends nothing by itself. The sentences of a continued game of three wait for a writer (`[[TEXT NEEDED]]`).
+ * the guest sends DECLINE only when its player declines or the window ends, so a blocked prompt sends nothing by itself.
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import type { OnlineVariant } from '../game/types.ts';

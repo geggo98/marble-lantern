@@ -189,7 +189,7 @@ describe('sending a challenge of three people (slice 7)', () => {
     await settle();
     expect(store.setContactSettings).not.toHaveBeenCalled();
   });
-  it('"not-contacts" keeps the dialog open and says that both co-players must be contacts', async () => {
+  it('"not-contacts" keeps the dialog open and says that both other players must be contacts', async () => {
     fake.challenge.mockImplementation(async () => 'not-contacts');
     const closed = vi.fn();
     await host({ challengeTo: 'g', onChallengeClosed: closed });
@@ -197,7 +197,7 @@ describe('sending a challenge of three people (slice 7)', () => {
     await click(button('Send challenge'));
     await settle();
     expect(closed).not.toHaveBeenCalled();
-    expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('Both co-players must be your contacts.');
+    expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('Both other players must be your contacts.'); // final text of the writer review of 2026-12-18 (UI spec, "Final texts of slice 7")
   });
   it('"offline" of a game of three closes the dialog and names both guests, because the result does not say which one is gone', async () => {
     fake.challenge.mockImplementation(async () => 'offline');
@@ -246,7 +246,7 @@ describe('a challenge of three that was sent (slice 7: states 7.5 and 7.6 to 7.8
     await click(button('Withdraw challenge'));
     expect(fake.cancelChallenge).toHaveBeenCalledTimes(1);
   });
-  it('a continued game of three says so with its ply, in the words that wait for a writer', async () => {
+  it('a continued game of three says so with its ply, in the words of the catalog', async () => {
     await host();
     await fake.set({ game: game3({ phase: 'challenging', answerBy: NOW + 119_000, kind: 'continued', startPly: 6 }) });
     const want = onlineCatalogs.en['online.three.challenging_continued.other'].replace('{name}', 'Grandma').replace('{co}', 'Office').replace('{k}', '6').replace('{n}', '119');

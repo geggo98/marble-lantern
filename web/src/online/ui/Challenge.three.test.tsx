@@ -263,12 +263,12 @@ describe('the seats of a restart (help spec, "Restarting a desynced game": the A
 });
 
 describe('in German', () => {
-  it('the labels are the draft texts', async () => {
+  it('the labels are the draft texts, with the final wording of the writer review of 2026-12-18 (UI spec, "Final texts of slice 7")', async () => {
     i18n.setLanguage('de');
     await three();
     expect(text(dialog().querySelector('fieldset legend'))).toBe('Spieler');
     expect(seatSelects().map((s) => text(dialog().querySelector(`label[for="${s.id}"]`)))).toEqual(['Platz 1', 'Platz 2', 'Platz 3']);
     expect(optionTexts(seatSelects()[0]!)).toEqual(['Du', 'Grandma', 'Office', 'KI-Spieler']);
-    expect(byText(dialog(), 'p', 'Grandma und Office müssen gegenseitig Kontakte sein.')).not.toBeNull();
+    expect(byText(dialog(), 'p', 'Grandma und Office müssen untereinander Kontakte sein.')).not.toBeNull();
   });
 });

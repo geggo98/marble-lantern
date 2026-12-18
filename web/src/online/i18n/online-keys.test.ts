@@ -64,48 +64,8 @@ describe('plural forms (criterion 74, rule 5)', () => {
 
 // The keys whose text a writer has still to fill (`[[TEXT NEEDED: ...]]` in both languages). This list is the hand-over: a key that is filled leaves the list, a key that waits stays on it,
 // and a placeholder that is not on it fails the test, so no marker slips into a release unseen.
-const WAITING_FOR_A_WRITER: string[] = [
-  // Open questions 22 and 23 (owner's answers of 2026-12-18): the strip line of a failed "Go online" and of a shared origin.
-  'online.strip.activation_failed.consent_probe',
-  'online.strip.activation_failed.network_tier',
-  'online.strip.activation_failed.retry',
-  'online.strip.activation_failed.store',
-  'online.strip.activation_failed.title',
-  'online.strip.shared_origin.detail',
-  'online.strip.shared_origin.title',
-  // R16 (owner decision of 2026-12-18): the screen of an invite that the inviter ended because it is older than 24 hours.
-  'online.invite.expired.new',
-  'online.invite.expired.text',
-  'online.invite.expired.title',
-  // R15 (owner decision of 2026-12-18): the take-back in an online game: the question, the two cards and the two restart buttons, and the rows of the finished games.
-  'online.game.confirm_undo.confirm',
-  'online.game.confirm_undo.text',
-  'online.game.confirm_undo.title',
-  'online.game.over.opponent_undid',
-  'online.game.over.undone',
-  'online.game.undo',
-  'online.restart.after_undo',
-  'online.restart.opponent_undid_line',
-  'online.restart.original',
-  'online.restart.undone_line',
-  'online.saved.row.opponent_undid',
-  'online.saved.row.undone',
-  // Slice 7 (games of three people): the draft table "Three players" of the help spec has no text for these.
-  'online.three.ai_moves_next',
-  'online.three.ai_strength',
-  'online.three.begins_ai',
-  'online.three.confirm_end.title',
-  'online.three.challenging_continued.one',
-  'online.three.challenging_continued.other',
-  'online.three.incoming_continued.one',
-  'online.three.incoming_continued.other',
-  'online.three.incoming_continued_ai.one',
-  'online.three.incoming_continued_ai.other',
-  'online.three.offline',
-  'online.three.seats_incomplete',
-  'online.three.title',
-  'online.three.unknown_player',
-];
+// Empty since the writer review of 2026-12-18 filled the texts of R15, R16, open questions 22 and 23 and slice 7.
+const WAITING_FOR_A_WRITER: string[] = [];
 describe('the texts that wait for a writer', () => {
   it('a placeholder text is the same marker in both languages, and only the keys on the hand-over list carry one', () => {
     const open = keys.filter((k) => (en as Record<string, string>)[k]!.includes('[[TEXT NEEDED'));

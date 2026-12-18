@@ -90,7 +90,7 @@ describe('PairingScreen: one screen per phase (criterion 83)', () => {
     expect(onAnnounce).toHaveBeenLastCalledWith('This invite was already used. Ask for a new invite.');
   });
   // R16 (owner decision of 2026-12-18; P6 spec, "States the gallery does not draw", row "an expired invite", and criterion 91): an invite that the inviter ended because it is older than
-  // 24 hours shows the keys online.invite.expired.title, .text and .new, and "New invite" calls onNewInvite. The wording of the three texts is open ([[TEXT NEEDED]] in both catalogs),
+  // 24 hours shows the keys online.invite.expired.title, .text and .new, and "New invite" calls onNewInvite. The test does not repeat the wording of the three texts,
   // so the test compares with the catalog entries, not with literal sentences; it fails if the screen shows the generic "Pairing failed." instead.
   // Contribution: the new branch of `PairingScreen` for `text === 'invite-expired'`.
   it('ended with "invite-expired" shows the keys of the expired invite, not "Pairing failed.", and its button opens a new invite', async () => {

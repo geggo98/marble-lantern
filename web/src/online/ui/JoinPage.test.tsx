@@ -248,7 +248,7 @@ describe('with consent (state 5.8): the page starts offline like every page', ()
     expect(net.created).toBe(1);
   });
   // Owner's answer to open question 22 (2026-12-18); UI spec, "Loading the tiers", item 2: "Both call sites show the result in the strip with its reason, and with 'Try again'"; criterion 89.
-  // The texts wait for a writer, so the test compares with the catalog entries. Contribution: the strip of the invite page shows the failure of the gate and "Try again" answers the invite once the activation works.
+  // The test compares with the catalog entries, not with literals. Contribution: the strip of the invite page shows the failure of the gate and "Try again" answers the invite once the activation works.
   it('a failed "Go online" shows the failure and "Try again" in the strip; the invite is not answered; "Try again" with the name typed before answers it', async () => {
     net.createError = new Error('socket layer broke');
     await page();
