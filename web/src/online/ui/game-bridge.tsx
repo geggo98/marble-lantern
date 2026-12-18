@@ -252,7 +252,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     const common = restartable ? deps.games.restartOffer('common') : null;
     const mine = restartable ? deps.games.restartOffer('mine') : null;
     const restartAt = (offer: { address: string; ply: number; seats?: readonly SeatChoice[] }): void => {
-      rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name, ...(g.players === 3 && offer.seats && offer.seats.length === 3 ? { seats: offer.seats } : {}) });
+      rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name, ...(offer.seats ? { seats: offer.seats } : {}) });
       playCommands().continueAt?.(offer.address);
     };
 

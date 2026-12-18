@@ -256,7 +256,8 @@ describe('the seats of a restart (help spec, "Restarting a desynced game": the A
   it('seats of a game of two are not used for a position of three, and seats that name a contact that is gone are not used', async () => {
     await challenge({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }] });
     expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'Office']);
-    await challenge({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'contact', contactId: 'gone' }] });
+    // a fresh dialog: the same element at the same place would keep the state of the one before
+    await m.render(<ChallengeDialog key="gone" {...props({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'contact', contactId: 'gone' }] })} />);
     expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'Office']);
   });
 });
