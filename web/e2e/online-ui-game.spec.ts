@@ -321,9 +321,10 @@ for (const run of RUNS) {
     expect(theirs[1]!.trim()).toBe(mine[0]!.trim()); // B reads what A uses: the row of the co-player on B's screen is A, whose own badge is the same text
     // criterion 35: the line stands where the advantage strip stands (the default guide level shows no AI help)
     if (mine[0]!.trim() !== w.badges[2]) await expect(a.p.locator('.ml-play__adv[data-adv-state="line"]')).toHaveText(w.line);
-    // criterion 41: no Undo, "Resign" and "End game" stand in its place; criterion 38: "Rebuild connection" in the strip
+    // criterion 41 and, since R15, criterion 86: the online action bar has its own Undo (the app's is gone), disabled before the first own move, and "Resign" and "End game"; criterion 38: "Rebuild connection" in the strip
     if (!run.phone) {
-      await expect(a.p.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+      await expect(a.p.locator('.ml-actionbar [data-undo], .ml-play__side [data-undo]')).toBeDisabled();
+      await expect(a.p.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0); // the app's own Undo; the online one carries the text of the key `online.game.undo`
       await expect(a.p.getByRole('button', { name: w.resign, exact: true })).toBeVisible();
       await expect(a.p.getByRole('button', { name: w.endGame, exact: true })).toBeVisible();
     }
@@ -476,6 +477,63 @@ test('criteria 37, 60 and 65 (en-US, keyboard alone): move, rebuild, "Continue f
   expect(await liveRegions(a.p), 'one element with role="status" after the end too').toHaveLength(1);
   await a.p.keyboard.press('Tab');
   expect(await focusOn(a.p)).toBe(`button ${w.newChallenge}`); // the card's buttons follow in reading order
+  await a.ctx.close();
+  await b.ctx.close();
+});
+
+test('R15, criteria 86 and 87 (en-US): A takes back a move after a question; B reads the warning; both cards offer the position after the take-back and the original position; a button opens "Continue this game?"', async ({ browser }) => {
+  test.setTimeout(540_000);
+  const w = EN;
+  const a = await newContext(browser, 'reduce', w.locale, 'light');
+  const b = await newContext(browser, 'no-preference', w.locale, 'light');
+  await pairAndGoOnline(a, b, w);
+  await a.p.getByRole('button', { name: w.challengeTo('Anna') }).click({ timeout: 90_000 });
+  await dialog(a.p).getByRole('button', { name: w.send }).click();
+  await dialog(b.p).getByRole('button', { name: w.accept }).click({ timeout: 90_000 });
+  for (const person of [a, b]) await expect(person.p.locator('.ml-play')).toBeVisible({ timeout: 120_000 });
+  await expect(a.p.locator('.ml-status__who span')).toHaveText(w.yourMove, { timeout: 60_000 });
+  const undo = (p: Page) => p.locator('[data-undo]');
+
+  // A moves at ply 0, B at ply 1, A at ply 2: Undo of A is enabled from A's first move on and B's from B's first move on (help spec, criterion 52)
+  await expect(undo(a.p)).toBeDisabled();
+  await move(a.p);
+  await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(1);
+  await expect(undo(a.p)).toBeEnabled();
+  await expect(undo(b.p)).toBeDisabled();
+  await move(b.p);
+  await expect.poll(() => plies(a.p), { timeout: 60_000 }).toBe(2);
+  await move(a.p);
+  await expect.poll(() => plies(b.p), { timeout: 60_000 }).toBe(3);
+
+  // ---- the question starts on "Cancel"; "Cancel" changes nothing and sends nothing
+  await undo(a.p).click();
+  await expect(dialog(a.p)).toBeVisible();
+  expect(await focusOn(a.p)).toBe('button Cancel');
+  await dialog(a.p).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog(a.p)).toBeHidden();
+  expect(await plies(a.p)).toBe(3);
+  await expect(a.p.locator('.ml-alert, .ml-result')).toHaveCount(0);
+  await expect(b.p.locator('.ml-alert, .ml-result')).toHaveCount(0);
+
+  // ---- the confirmation: A's last own move (ply 2) and everything after it is taken back; both cards stand, each with two restart buttons
+  await undo(a.p).click();
+  await dialog(a.p).locator('button:not([data-autofocus])').click(); // the confirming button; "Cancel" carries the focus mark
+  const cardA = a.p.locator('.ml-alert');
+  const cardB = b.p.locator('.ml-alert');
+  await expect(cardA.locator('[data-restart] button')).toHaveCount(2, { timeout: 60_000 });
+  await expect(cardB.locator('[data-restart] button')).toHaveCount(2, { timeout: 60_000 });
+  await expect(cardA.locator('[data-restart] button').first()).toBeFocused(); // the position after the take-back is the default (R15, Part G)
+  await expect(cardB.locator('[data-restart] button').first()).toBeFocused();
+  expect(await plies(a.p)).toBe(2); // the board of the side that took back shows the position after the take-back
+  expect(await plies(b.p)).toBe(3); // the co-player's board keeps what it had; its second button is that original position
+  expect(await liveRegions(a.p), 'one element with role="status" after the take-back').toHaveLength(1);
+  expect(await liveRegions(b.p)).toHaveLength(1);
+  // A and B read different headings: the own card and the warning
+  expect(await cardA.locator('.ml-alert__title').textContent()).not.toBe(await cardB.locator('.ml-alert__title').textContent());
+
+  // ---- B continues from the original position: the dialog "Continue this game?" opens at ply 3 (the existing flow of states 11.x)
+  await cardB.locator('[data-restart] button').nth(1).click();
+  await expect(dialog(b.p)).toContainText(w.continueTitle);
   await a.ctx.close();
   await b.ctx.close();
 });
