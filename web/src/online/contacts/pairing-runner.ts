@@ -770,11 +770,12 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     async answerInvite(invite, name) {
       if (typeof name !== 'string' || name.length === 0) throw new RangeError('name must be a non-empty string');
       await requireConsent();
-      if (!(await checkSlots())) return 'contact-limit';
       const mbx = await deriveMailboxId(invite.inviteSecret);
       const id = b64url(mbx);
+      // a pairing of this invite that already runs counts in the used slots itself: it is no new slot, so it comes before the limit
       const known = entries.get(id);
       if (known && !known.ended) return viewOf(known);
+      if (!(await checkSlots())) return 'contact-limit';
       const e: Entry = {
         id, side: 'invitee', name, mailboxId: mbx, stage: 'reading-offer', invite, offer: false, answer: false, confirm: false, ownOk: false, ended: false, added: false, needsReplace: false, serverFull: false,
         deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve(),

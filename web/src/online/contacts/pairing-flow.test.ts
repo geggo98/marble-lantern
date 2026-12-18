@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParsedInvite } from '../crypto/index.ts';
 import { Device, FakeServer, idOf, installRouter, until } from './pairing-testkit.ts';
 import { createPairing } from './pairing-runner.ts';
+import { MAX_ACTIVE_PAIRINGS_AND_CONTACTS } from '../contract.ts';
 import { ConsentRequiredError } from '../consent.ts';
 import { optOut } from './store.ts';
 import { contactOf } from './testing.ts';
@@ -60,6 +61,27 @@ async function toComparison() {
   await pump(() => viewOf(A, idA)?.phase === 'comparing' && viewOf(B, idA)?.phase === 'comparing' && viewOf(A, idA)?.acceptsEntries === true, 'both sides comparing');
   return { id: idA, invite };
 }
+
+// Review nit: `answerInvite` checked the slot limit before it looked for a running pairing of the same invite, and the running pairing counts itself in `usedSlots`. Oracle: ADR 0006 / the P2 spec cap
+// "active pairings plus contacts" at `MAX_ACTIVE_PAIRINGS_AND_CONTACTS`; a pairing that already runs is no new slot, so the second tap of the same link shows it (the view), not the limit.
+describe('answerInvite of an invite that is already running at the limit of slots', () => {
+  it('returns the view of the running pairing, and "contact-limit" for an invite that would be new', async () => {
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('limit');
+    const invite = parsePastedInvite(viewA.link!) as ParsedInvite;
+    const first = await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    if (first === 'contact-limit') throw new Error('limit');
+    const atLimit = vi.spyOn(B.store, 'usedSlots').mockResolvedValue(MAX_ACTIVE_PAIRINGS_AND_CONTACTS);
+    const again = await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    expect(again).not.toBe('contact-limit');
+    expect((again as PairingView).id).toBe(first.id);
+    // the control: with no running pairing of that invite the same limit refuses
+    const other = await A.call(() => A.pairing.createInvite('Cleo'));
+    if (other === 'contact-limit') throw new Error('limit');
+    expect(await B.call(() => B.pairing.answerInvite(parsePastedInvite(other.link!) as ParsedInvite, 'Cleo'))).toBe('contact-limit');
+    atLimit.mockRestore();
+  });
+});
 
 describe('criterion 22 and 23: a full pairing', () => {
   it('ends with one contact on each side; the order of ADR 0006 holds; no pairing record remains; the mailbox is not deleted', async () => {

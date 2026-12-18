@@ -250,6 +250,45 @@ describe("the IP pseudonym of the opener ends with the room", () => {
   });
 });
 
+describe("a room is not opened for a pair that is gone when the rate limiter answers", () => {
+  // Review nit: `roomOpen` checked the holders before `await checkLimit(...)` and never again. Oracle: spec, "Open a room", check 3: a room needs another holder of the token with another IP pseudonym; `turn()`
+  // checks again after its own await (`hasTwoPseudonyms`) and answers `no_peer`. A room record that no peer can use would count against the opener's cap of 3 open rooms.
+  it("the peer leaves while the limiter answers: the opener gets no_peer and no room record is made", async () => {
+    await setClock(T0);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    await patchEnv({ RELAY_MODE: "both", RL_TURN: { limit: async () => { await gate; return { success: true }; } } });
+    const { A, B, T } = await pair();
+    A.send({ t: "room.open", id: 77, token: T });
+    await settle(50);
+    B.close();
+    await A.waitFor((f) => f.t === "presence" && f.off.includes(T));
+    release();
+    expect(await A.waitFor((f) => f.id === 77)).toEqual({ t: "error", id: 77, code: "no_peer" });
+    expect(await record(T), "no room for a pair that is gone").toBeUndefined();
+  });
+  it("the opener unsubscribes while the limiter answers: not_subscribed, and no room record", async () => {
+    await setClock(T0);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    await patchEnv({ RELAY_MODE: "both", RL_TURN: { limit: async () => { await gate; return { success: true }; } } });
+    const { A, T } = await pair();
+    A.send({ t: "room.open", id: 78, token: T });
+    await settle(50);
+    expect((await A.request({ t: "unsubscribe", tokens: [T] })).t).toBe("ok");
+    release();
+    expect(await A.waitFor((f) => f.id === 78)).toEqual({ t: "error", id: 78, code: "not_subscribed" });
+    expect(await record(T)).toBeUndefined();
+  });
+  it("the control: with the peer still there the same call opens the room", async () => {
+    await setClock(T0);
+    await patchEnv({ RELAY_MODE: "both", RL_TURN: { limit: async () => ({ success: true }) } });
+    const { A, T } = await pair();
+    expect((await A.request({ t: "room.open", token: T })).t).toBe("room");
+    expect(await record(T)).toBeDefined();
+  });
+});
+
 describe("a TURN credential is forgotten at its expiry", () => {
   // Oracle: spec, "TURN credentials", Revoke: "It forgets every credential at its expiry." and "Privacy constraints": a user name lives "until the credential expires or is revoked";
   // ADR 0007 D17: "until the credential expires, at most 600 s, or is revoked". Expiry = issue time + 600,000 ms; a credential past its expiry is no credential (`r.e > now` keeps it).
@@ -269,6 +308,23 @@ describe("a TURN credential is forgotten at its expiry", () => {
     expect(await runDurableObjectAlarm(stub())).toBe(true);
     expect(await credsOf(A), "ON point: the expiry").toEqual({ attached: undefined, owners: 0 });
     expect(await alarm(), "nothing left to retain").toBeNull();
+  });
+
+  // Review nit: a connection with credentials on two tokens that expire in the same run left its owner entry on the second token. Oracle: as above ("It forgets every credential at its expiry"); the index
+  // `credOwners` names a connection only while it holds a credential of that token (its comment), so no entry may stay once no credential is left.
+  it("a connection with a credential on each of two tokens: both expire in one run, and no owner entry stays", async () => {
+    await setClock(T0);
+    const [A, B] = [await connect(), await connect()] as [Client, Client];
+    const [T1, T2] = [freshB16(), freshB16()];
+    for (const T of [T1, T2]) {
+      await A.request({ t: "subscribe", tokens: [T] });
+      await B.request({ t: "subscribe", tokens: [T] });
+      expect((await A.request({ t: "turn", token: T })).t).toBe("turn");
+    }
+    expect((await credsOf(A)).owners, "issued on two tokens").toBe(2);
+    await setClock(T0 + CRED_TTL);
+    expect(await runDurableObjectAlarm(stub())).toBe(true);
+    expect(await credsOf(A), "both credentials gone in one run").toEqual({ attached: undefined, owners: 0 });
   });
 
   it("the alarm follows the credentials one by one: a second credential issued 1,000 ms later is forgotten 1,000 ms later", async () => {

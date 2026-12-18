@@ -634,10 +634,11 @@ export class Rendezvous extends DurableObject<Env> {
         for (const ws of [...owners]) {
           const c = this.conn(ws);
           const live = c.creds.filter((r) => r.e > now);
-          if (live.length === c.creds.length) continue;
-          c.creds = live;
+          const changed = live.length !== c.creds.length;
+          // the list of this connection may already be cut by the pair of an earlier token of the same run: the owner entry of this token still has to go when no credential of it is left
+          if (changed) c.creds = live;
           if (!live.some((r) => r.t === token)) this.removeCredOwner(token, ws);
-          if (!c.dropped && !c.ended) this.trySaveAttachment(ws, c);
+          if (changed && !c.dropped && !c.ended) this.trySaveAttachment(ws, c);
         }
       }
       const today = this.dayNumber(now);
@@ -749,9 +750,12 @@ export class Rendezvous extends DurableObject<Env> {
     if (this.relayMode() === "turn") return this.error(ws, m.id, "room_unavailable");
     const me = this.conn(ws);
     if (!me.held.has(m.token)) return this.error(ws, m.id, "not_subscribed");
-    const peers = [...(this.holders.get(m.token) ?? [])].filter((p) => p !== ws && this.conn(p).pseudonym !== me.pseudonym);
-    if (peers.length === 0) return this.error(ws, m.id, "no_peer");
+    const hasPeer = (): boolean => [...(this.holders.get(m.token) ?? [])].some((p) => p !== ws && this.conn(p).pseudonym !== me.pseudonym);
+    if (!hasPeer()) return this.error(ws, m.id, "no_peer");
     if (!(await checkLimit(this.env.RL_TURN, me.pseudonym))) return this.error(ws, m.id, "rate_limited", RATE_LIMIT_PERIOD_SECONDS);
+    // the limiter does not hold the input gate: this connection or its peer may have gone while it answered, as `turn()` checks after its own await
+    if (me.dropped || me.ended || !me.held.has(m.token)) return this.error(ws, m.id, "not_subscribed");
+    if (!hasPeer()) return this.error(ws, m.id, "no_peer");
     const now = this.now();
     let rec = this.records.get(m.token);
     if (this.dayUsed(rec, now) >= DAY_BYTES_PER_TOKEN) return this.error(ws, m.id, "room_unavailable");
