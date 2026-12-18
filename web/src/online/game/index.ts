@@ -38,6 +38,11 @@ export interface OnlineGames {
   playLocal(move: number): Promise<void>;
   /** Rejects outside `syncing`, `playing` and `waiting-for-opponent`. */
   resign(): Promise<void>;
+  /**
+   * The take-back of an online game (R15; help spec, Part G): takes back this side's last move and every move after it, ends the game on every side with END `undone` and shows
+   * the position after the take-back. `not-allowed` outside `playing` and `waiting-for-opponent`, or before this side's first own move at or after the start ply. Resolves like `leave()`.
+   */
+  undo(): Promise<'ended' | 'not-allowed'>;
   /** The loaded game, or a suspended one; resolves within 1,000 ms. During `challenging` or `starting`: CANCEL `withdrawn`. */
   leave(gameId?: string): Promise<void>;
   /** "Reconnect"; only from a click handler. In a game of three people `contactId` names the link; without it every link without a session. */
@@ -150,6 +155,7 @@ export async function createOnlineGames(deps: OnlineGamesDeps): Promise<OnlineGa
     answer: (c, a) => runner.answer(c, a),
     playLocal: (m) => runner.playLocal(m),
     resign: () => runner.resign(),
+    undo: () => runner.undo(),
     leave: (g) => runner.leave(g),
     reconnect: (c) => runner.reconnect(c),
     rebuild: (c) => runner.rebuild(c),
