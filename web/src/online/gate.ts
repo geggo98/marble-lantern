@@ -32,13 +32,23 @@ export type Activation =
   | { kind: 'leaving' };
 
 /**
+ * Why an activation click failed (UI spec, "Loading the tiers", item 2, "Typed failure"; owner's answers of 2026-12-18 to open questions 22 and 23):
+ * `network-tier`: an `import()` of the activation did not load, or `createOnline()` rejected; `consent-probe`: `probeConsent()` rejected; `store`: `openStore()` rejected;
+ * `shared-origin`: the page runs on a host that other sites share (rule 3b).
+ */
+export type ActivationFailure = 'network-tier' | 'consent-probe' | 'store' | 'shared-origin';
+
+/**
  * `cancelled`: `leaveOnline()` ran while this call was `activating`; nothing stays open. (The spec lists three results; the fourth says what the
- * pending call reports in that case and is the one deviation from the spec's type.)
+ * pending call reports in that case and is a deviation from the spec's type.) A click that `leaveOnline()` withdrew reports `cancelled` also when its
+ * work failed afterwards: the player asked to go offline, so no failure is shown.
+ * `failed`: the gate returns it instead of rejecting; the tab is `offline-default` again.
  */
 export type OpenOnlineResult =
   | { kind: 'not-configured' }
   | { kind: 'consent-required' }
   | { kind: 'ready'; online: OnlineCore; store: ContactsStore }
+  | { kind: 'failed'; reason: ActivationFailure }
   | { kind: 'cancelled' };
 
 const OFFLINE: Activation = { kind: 'offline-default', leaderGone: false };
@@ -70,10 +80,21 @@ export function onActivation(listener: (a: Activation) => void): () => void {
 }
 
 /**
+ * Whether the page runs on a host that other sites share (UI spec, "Code splitting, network and build", rule 3b; ADR 0006, "Key storage", Limits):
+ * `github.io` itself and every `<name>.github.io`. `github.io.example` and `xgithub.io` are other hosts. No `location` (a test in node): not shared.
+ */
+function onSharedOrigin(): boolean {
+  if (typeof location === 'undefined') return false;
+  const host = location.hostname;
+  return host === 'github.io' || host.endsWith('.github.io');
+}
+
+/**
  * The activation: only the handler of the user's click calls it. A second call while `activating` returns the result of the first; a call
- * while `online` returns the running instance.
+ * while `online` returns the running instance. On a shared origin it refuses first, before any state change, `import()`, store access or request.
  */
 export function openOnline(): Promise<OpenOnlineResult> {
+  if (onSharedOrigin()) return Promise.resolve({ kind: 'failed', reason: 'shared-origin' });
   if (current.kind === 'activating' && pending) return pending;
   if (current.kind === 'online' && active) return Promise.resolve(active.result);
   const mine = ++generation;
@@ -103,16 +124,15 @@ export function leaveOnline(): void {
 }
 
 /**
- * Runs one click. Whatever rejects before the instance exists (an `import()` that fails to load, `probeConsent()`), the tab leaves `activating`:
- * a click that is still current sets it offline, a click that `leaveOnline()` withdrew leaves the state to whoever changed it. A `ConsentRequiredError` keeps
- * its meaning (`consent-required`); any other error reaches the caller.
+ * Runs one click. Whatever rejects before the instance exists (an `import()` that fails to load, `probeConsent()`, `openStore()`, `createOnline()`), `run()` maps to a typed
+ * `failed` result and the tab leaves `activating`: a click that is still current sets it offline, a click that `leaveOnline()` withdrew leaves the state to whoever changed it
+ * and reports `cancelled`. A `ConsentRequiredError` keeps its meaning (`consent-required`). An error that no step maps (a bug) still leaves `activating` and then reaches the caller.
  */
 async function start(mine: number): Promise<OpenOnlineResult> {
   try {
     return await run(mine);
   } catch (e) {
     if (generation === mine && current.kind === 'activating') set(OFFLINE);
-    if (e instanceof ConsentRequiredError) return { kind: 'consent-required' };
     throw e;
   }
 }
@@ -123,11 +143,23 @@ async function run(mine: number): Promise<OpenOnlineResult> {
     if (!cancelled()) set(OFFLINE);
     return r;
   };
+  const fail = (reason: ActivationFailure): OpenOnlineResult => (cancelled() ? { kind: 'cancelled' } : back({ kind: 'failed', reason }));
   const url: unknown = import.meta.env.VITE_ML_SIGNAL_URL;
   if (!isValidSignalUrl(url)) return back({ kind: 'not-configured' });
-  const storeModule = await import('./contacts/store.ts');
+  let storeModule: typeof import('./contacts/store.ts');
+  try {
+    storeModule = await import('./contacts/store.ts');
+  } catch {
+    return fail('network-tier');
+  }
   if (cancelled()) return { kind: 'cancelled' };
-  const meta = await storeModule.probeConsent();
+  let meta: Awaited<ReturnType<typeof storeModule.probeConsent>>;
+  try {
+    meta = await storeModule.probeConsent();
+  } catch (e) {
+    if (e instanceof ConsentRequiredError) return back({ kind: 'consent-required' });
+    return fail('consent-probe');
+  }
   if (cancelled()) return { kind: 'cancelled' };
   if (meta === null || !isCurrentConsent(meta.record, meta.settings)) return back({ kind: 'consent-required' });
   let store: ContactsStore;
@@ -135,19 +167,22 @@ async function run(mine: number): Promise<OpenOnlineResult> {
     store = await storeModule.openStore();
   } catch (e) {
     if (e instanceof ConsentRequiredError) return back({ kind: 'consent-required' });
-    back({ kind: 'consent-required' }); // an unexpected error: the tab is offline again, the caller sees the error
-    throw e;
+    return fail('store');
   }
   if (cancelled()) return { kind: 'cancelled' };
-  const { createOnline } = await import('./transport/index.ts');
+  let createOnline: typeof import('./transport/index.ts').createOnline;
+  try {
+    ({ createOnline } = await import('./transport/index.ts'));
+  } catch {
+    return fail('network-tier');
+  }
   if (cancelled()) return { kind: 'cancelled' };
   let online: OnlineCore;
   try {
     online = await createOnline({ store, signalUrl: url });
   } catch (e) {
     if (e instanceof ConsentRequiredError) return back({ kind: 'consent-required' }); // the consent ended between the probe and here
-    back({ kind: 'consent-required' });
-    throw e;
+    return fail('network-tier');
   }
   if (cancelled()) {
     online.shutdown(); // `leaveOnline()` ran while the instance was created: nothing stays open
