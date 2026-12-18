@@ -92,11 +92,14 @@ const WAITING_FOR_A_WRITER: string[] = [
   'online.saved.row.undone',
   // Slice 7 (games of three people): the draft table "Three players" of the help spec has no text for these.
   'online.three.ai_moves_next',
+  'online.three.ai_strength',
   'online.three.begins_ai',
   'online.three.incoming_continued.one',
   'online.three.incoming_continued.other',
   'online.three.incoming_continued_ai.one',
   'online.three.incoming_continued_ai.other',
+  'online.three.offline',
+  'online.three.seats_incomplete',
   'online.three.unknown_player',
 ];
 describe('the texts that wait for a writer', () => {

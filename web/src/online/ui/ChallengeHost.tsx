@@ -42,6 +42,8 @@ export interface ChallengeHostProps {
   onChallengeFor: (contactId: string) => void;
   /** The start position of a challenge of a continued game (slice 5): empty for a new game. */
   start?: readonly number[];
+  /** The number of players of that position (default 2): a continued game of three keeps its three seats. */
+  startPlayers?: 2 | 3;
   /** The rules of a new game; default: the stored choice of the start dialog. */
   initialVariant?: OnlineVariant;
   strip: React.ReactNode;
@@ -80,7 +82,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [error, setError] = useState<ChallengeError | null>(null);
-  const [offlineFor, setOfflineFor] = useState<string | null>(null);
+  const [offlineFor, setOfflineFor] = useState<{ contactId: string; coName?: string } | null>(null);
   const [, redraw] = useState(0); // the closed cards live in `dismissed-cards.ts`, which outlives this component
   const [confirm, setConfirm] = useState<Pending | null>(null);
   const [ranOut, setRanOut] = useState<string | null>(null);
@@ -127,14 +129,17 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
 
   const doChallenge = async (contactId: string, choice: ChallengeChoice): Promise<void> => {
     const mine = attempt.current;
-    const mode = ipModeOf(props.contacts.find((c) => c.id === contactId), props.globalHideIp);
-    const ip = toStorageChoice(mode, choice.hide);
-    try {
-      if (ip) await store.setContactSettings(contactId, { ipChoice: ip }); // sending stores the choice (ADR 0007, row S7)
-    } catch {
-      // a refused write (consent gone): the challenge still goes out or fails on its own
+    // sending stores the choice for each guest that gets the address (ADR 0007, row S7; help spec, "The host sends its address only to the two guests whom it chose")
+    const guests = choice.three ? choice.three.seats.flatMap((x) => (x.kind === 'contact' ? [x.contactId] : [])) : [contactId];
+    for (const id of guests) {
+      const ip = toStorageChoice(ipModeOf(props.contacts.find((c) => c.id === id), props.globalHideIp), choice.three ? (choice.three.hide[id] ?? false) : choice.hide);
+      try {
+        if (ip) await store.setContactSettings(id, { ipChoice: ip });
+      } catch {
+        // a refused write (consent gone): the challenge still goes out or fails on its own
+      }
     }
-    const seats = choice.hostSeat === 0 ? ([{ kind: 'me' }, { kind: 'contact', contactId }] as const) : ([{ kind: 'contact', contactId }, { kind: 'me' }] as const);
+    const seats = choice.three ? choice.three.seats : choice.hostSeat === 0 ? ([{ kind: 'me' }, { kind: 'contact', contactId }] as const) : ([{ kind: 'contact', contactId }, { kind: 'me' }] as const);
     let r: Awaited<ReturnType<OnlineGames['challenge']>>;
     try {
       r = await games.challenge({ variant: choice.variant, seats, start: props.start ?? [] });
@@ -150,8 +155,9 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     }
     else if (r === 'offline') {
       props.onChallengeClosed();
-      setOfflineFor(contactId);
-    } else if (r !== 'not-contacts') setError(r);
+      const second = guests[1];
+      setOfflineFor({ contactId, ...(second !== undefined ? { coName: name(second) } : {}) });
+    } else setError(r);
   };
   const send = (contactId: string, choice: ChallengeChoice): void => {
     if (sendingRef.current) return;
@@ -267,6 +273,10 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
         <ChallengeDialog
           name={c.name}
           strip={props.strip}
+          contactId={c.id}
+          others={props.contacts.filter((x) => x.id !== c.id).map((x) => ({ id: x.id, name: x.name, ipMode: ipModeOf(x, props.globalHideIp) }))}
+          {...(props.startPlayers ? { startPlayers: props.startPlayers } : {})}
+          onChangeIpFor={(id) => props.onChangeIp(id, ipModeOf(props.contacts.find((x) => x.id === id), props.globalHideIp))}
           start={props.start ?? []}
           initialVariant={initialVariant}
           ipMode={ipModeOf(c, props.globalHideIp)}
@@ -332,7 +342,19 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
     );
   }
   if (offlineFor !== null) {
-    return own(<NotStartedCard name={name(offlineFor)} strip={props.strip} kind="new" startPly={0} variant={initialVariant} detail="offline" onClose={() => setOfflineFor(null)} onAnnounce={props.onAnnounce} />);
+    return own(
+      <NotStartedCard
+        name={name(offlineFor.contactId)}
+        {...(offlineFor.coName !== undefined ? { coName: offlineFor.coName } : {})}
+        strip={props.strip}
+        kind="new"
+        startPly={0}
+        variant={initialVariant}
+        detail={offlineFor.coName !== undefined ? 'offline-three' : 'offline'}
+        onClose={() => setOfflineFor(null)}
+        onAnnounce={props.onAnnounce}
+      />,
+    );
   }
   return null;
 }

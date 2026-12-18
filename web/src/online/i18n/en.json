@@ -529,6 +529,7 @@
   "online.strip.wait.detail.other": "Please wait {n} seconds. The server spaces out new connections and waits longer when many players connect at the same time.",
   "online.strip.wait.title": "Connecting",
   "online.three.ai_moves_next": "[[TEXT NEEDED: the AI player moves next (en)]]",
+  "online.three.ai_strength": "[[TEXT NEEDED: label of the strength list of the AI player on a seat (en)]]",
   "online.three.begins_ai": "[[TEXT NEEDED: the AI player begins (en)]]",
   "online.three.blocked_hidden": "You hide your presence from {name}, so this game cannot connect. To accept, turn this off on the contact page of {name}.",
   "online.three.blocked_not_contact": "You do not have the other player as a contact, so this game cannot connect.",
@@ -542,5 +543,13 @@
   "online.three.incoming_new.other": "{name} challenges you to a game of three with {co}. {whoBegins} The challenge ends in {n} seconds.",
   "online.three.ip_line": "{name} also invited {co} to this game. Your app connects to both of them. Below, you see for each of them whether they get your IP address, and you can change it.",
   "online.three.ip_line_global": "{name} also invited {co} to this game. Your app connects to both of them. Your IP address stays hidden from both, because you hide it in all games.",
+  "online.three.must_be_contacts": "{name} and {co} must be contacts of each other.",
+  "online.three.not_contacts": "Both co-players must be your contacts.",
+  "online.three.offline": "[[TEXT NEEDED: card after the challenge of three could not be sent because one of the two guests is not online; the result does not say which: {name} and {co} (en)]]",
+  "online.three.players.legend": "Players",
+  "online.three.seat.ai": "AI player",
+  "online.three.seat.legend": "Seat {n}",
+  "online.three.seat.me": "You",
+  "online.three.seats_incomplete": "[[TEXT NEEDED: line that says why Send challenge does not work yet in a game of three: the three seats need exactly one You, the contact once and at most one AI player (en)]]",
   "online.three.unknown_player": "[[TEXT NEEDED: how a challenge names a co-guest who is no contact of this player, a name for the person; used in a sentence (en)]]"
 }

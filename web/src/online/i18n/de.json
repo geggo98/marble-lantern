@@ -529,6 +529,7 @@
   "online.strip.wait.detail.other": "Bitte warte noch {n} Sekunden. Der Server verteilt neue Verbindungen und lässt länger warten, wenn viele Spieler gleichzeitig verbinden.",
   "online.strip.wait.title": "Verbindung wird aufgebaut",
   "online.three.ai_moves_next": "[[TEXT NEEDED: the AI player moves next (de)]]",
+  "online.three.ai_strength": "[[TEXT NEEDED: label of the strength list of the AI player on a seat (de)]]",
   "online.three.begins_ai": "[[TEXT NEEDED: the AI player begins (de)]]",
   "online.three.blocked_hidden": "Du verbirgst deine Anwesenheit vor {name}, deshalb kann dieses Spiel keine Verbindung aufbauen. Um anzunehmen, schalte das auf der Kontaktseite von {name} aus.",
   "online.three.blocked_not_contact": "Du hast den anderen Spieler nicht als Kontakt, deshalb kann dieses Spiel keine Verbindung aufbauen.",
@@ -542,5 +543,13 @@
   "online.three.incoming_new.other": "{name} fordert dich zu einem Spiel zu dritt mit {co} heraus. {whoBegins} Die Herausforderung endet in {n} Sekunden.",
   "online.three.ip_line": "{name} hat auch {co} zu diesem Spiel eingeladen. Deine App verbindet sich mit beiden. Darunter siehst du für beide einzeln, ob sie deine IP-Adresse bekommen, und kannst das ändern.",
   "online.three.ip_line_global": "{name} hat auch {co} zu diesem Spiel eingeladen. Deine App verbindet sich mit beiden. Deine IP-Adresse bleibt vor beiden verborgen, weil du sie in allen Spielen verbirgst.",
+  "online.three.must_be_contacts": "{name} und {co} müssen gegenseitig Kontakte sein.",
+  "online.three.not_contacts": "Beide Mitspielenden müssen deine Kontakte sein.",
+  "online.three.offline": "[[TEXT NEEDED: card after the challenge of three could not be sent because one of the two guests is not online; the result does not say which: {name} and {co} (de)]]",
+  "online.three.players.legend": "Spieler",
+  "online.three.seat.ai": "KI-Spieler",
+  "online.three.seat.legend": "Platz {n}",
+  "online.three.seat.me": "Du",
+  "online.three.seats_incomplete": "[[TEXT NEEDED: line that says why Send challenge does not work yet in a game of three: the three seats need exactly one You, the contact once and at most one AI player (de)]]",
   "online.three.unknown_player": "[[TEXT NEEDED: how a challenge names a co-guest who is no contact of this player, a name for the person; used in a sentence (de)]]"
 }

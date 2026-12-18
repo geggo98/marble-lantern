@@ -4,11 +4,11 @@ import { makeMove } from '../../../engines/engine';
 import { applyMove, initialOwners } from '../../../game/board-state';
 import type { OnlineVariant } from '../../game/types.ts';
 
-export function startMoves(n: number, variant: OnlineVariant = { jump: 'adjacent', rows: 4, camps: 'closed' }): number[] {
-  const owner = initialOwners({ jump: variant.jump, players: 2, rows: variant.rows, camps: variant.camps });
+export function startMoves(n: number, variant: OnlineVariant = { jump: 'adjacent', rows: 4, camps: 'closed' }, players: 2 | 3 = 2): number[] {
+  const owner = initialOwners({ jump: variant.jump, players, rows: variant.rows, camps: variant.camps });
   const out: number[] = [];
   for (let i = 0; i < n; i++) {
-    out.push(makeMove(owner.findIndex((o) => o === i % 2), owner.findIndex((o) => o === -1)));
+    out.push(makeMove(owner.findIndex((o) => o === i % players), owner.findIndex((o) => o === -1)));
     applyMove(owner, out[i]!);
   }
   return out;

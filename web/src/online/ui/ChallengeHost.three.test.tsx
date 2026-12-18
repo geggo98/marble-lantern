@@ -12,6 +12,8 @@ import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import type { OnlineGames } from '../game/index.ts';
 import type { OnlineGamesView, OnlineVariant } from '../game/types.ts';
+import { onlineCatalogs } from '../i18n/index';
+import { startMoves } from './testing/start-moves';
 import { clearDismissed } from './dismissed-cards';
 import { ChallengeHost } from './ChallengeHost';
 import type { ChallengeHostProps } from './ChallengeHost';
@@ -26,6 +28,7 @@ class FakeGames {
   v: OnlineGamesView = { active: true, connection: { kind: 'online' }, incoming: [], game: null, suspended: [] };
   listeners = new Set<(v: OnlineGamesView) => void>();
   answer = vi.fn<OnlineGames['answer']>(async () => undefined);
+  challenge = vi.fn<OnlineGames['challenge']>(async () => 'sent');
   view = (): OnlineGamesView => this.v;
   subscribe = (l: (v: OnlineGamesView) => void): (() => void) => {
     this.listeners.add(l);
@@ -80,6 +83,12 @@ const host = (extra: Partial<ChallengeHostProps> = {}) =>
       {...extra}
     />,
   );
+const pick = (el: HTMLSelectElement, value: string): Promise<void> =>
+  act(async () => {
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+const seatSelects = (): HTMLSelectElement[] => [...dialog()!.querySelectorAll<HTMLSelectElement>('select[data-seat]')];
 const settle = (): Promise<void> => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
 describe('an incoming challenge of three people (slice 7: the co-guest is named before Accept)', () => {
@@ -141,5 +150,72 @@ describe('an incoming challenge of three people (slice 7: the co-guest is named 
     await host();
     await fake.set({ incoming: [entry({ seat: 2, hostSeat: 1 })] });
     expect(text(byText(dialog()!, 'p', /^Grandma challenges you to a game of three/))).toBe('Grandma challenges you to a game of three with Office. Office begins. The challenge ends in 120 seconds.');
+  });
+});
+
+describe('sending a challenge of three people (slice 7)', () => {
+  const players3 = (): HTMLInputElement => [...dialog()!.querySelectorAll<HTMLInputElement>('input[name="players"]')].find((r) => r.value === '3')!;
+  it('stores the choice of each guest, then challenges with the seats in the order of the lists', async () => {
+    const order: string[] = [];
+    store.setContactSettings.mockImplementation(async (id, p) => void order.push(`store ${id} ${p.ipChoice}`));
+    fake.challenge.mockImplementation(async () => (order.push('challenge'), 'sent'));
+    await host({ challengeTo: 'g' });
+    await click(players3());
+    const boxes = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    await click(boxes[0]!); // hide from Grandma
+    await click(button('Send challenge'));
+    await settle();
+    expect(order).toEqual(['store g hidden', 'store o direct', 'challenge']);
+    expect(fake.challenge).toHaveBeenLastCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'contact', contactId: 'o' }], start: [] });
+  });
+  it('a contact with a stored choice is not written again; the AI seat writes nothing for itself', async () => {
+    await host({ challengeTo: 'g', contacts: [GRANDMA, CLUB] });
+    await click(players3());
+    await pick(seatSelects()[2]!, 'ai');
+    await click(button('Send challenge'));
+    await settle();
+    expect(store.setContactSettings.mock.calls).toEqual([['g', { ipChoice: 'direct' }]]);
+    expect(fake.challenge).toHaveBeenLastCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] });
+  });
+  it('the global setting shows no notice for either guest and writes nothing', async () => {
+    await host({ challengeTo: 'g', globalHideIp: true });
+    await click(players3());
+    expect(dialog()!.querySelector('input[type="checkbox"]')).toBeNull();
+    await click(button('Send challenge'));
+    await settle();
+    expect(store.setContactSettings).not.toHaveBeenCalled();
+  });
+  it('"not-contacts" keeps the dialog open and says that both co-players must be contacts', async () => {
+    fake.challenge.mockImplementation(async () => 'not-contacts');
+    const closed = vi.fn();
+    await host({ challengeTo: 'g', onChallengeClosed: closed });
+    await click(players3());
+    await click(button('Send challenge'));
+    await settle();
+    expect(closed).not.toHaveBeenCalled();
+    expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('Both co-players must be your contacts.');
+  });
+  it('"offline" of a game of three closes the dialog and names both guests, because the result does not say which one is gone', async () => {
+    fake.challenge.mockImplementation(async () => 'offline');
+    await host({ challengeTo: 'g' });
+    await click(players3());
+    await click(button('Send challenge'));
+    await settle();
+    await host({ challengeTo: null }); // the page closed the dialog, as `onChallengeClosed` asks
+    expect(text(dialog()!)).toContain(onlineCatalogs.en['online.three.offline'].replace('{name}', 'Grandma').replace('{co}', 'Office'));
+  });
+  it('a continued position of three players goes out with its start position, and the dialog keeps three', async () => {
+    const start = startMoves(6, V5, 3);
+    await host({ challengeTo: 'g', start, startPlayers: 3 });
+    expect(seatSelects()).toHaveLength(3);
+    await click(button('Send challenge'));
+    await settle();
+    expect(fake.challenge).toHaveBeenLastCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'contact', contactId: 'o' }], start });
+  });
+  it('a game of two goes out as before with the same dialog open', async () => {
+    await host({ challengeTo: 'g' });
+    await click(button('Send challenge'));
+    await settle();
+    expect(fake.challenge).toHaveBeenLastCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }], start: [] });
   });
 });

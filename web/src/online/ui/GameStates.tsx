@@ -59,11 +59,12 @@ export function ChallengeWaiting(props: ChallengeWaitingProps): React.JSX.Elemen
   );
 }
 
-export type NotStartedDetail = 'declined' | 'no-answer' | 'offline' | 'busy' | 'unsupported' | 'cancelled' | 'opponent-cancelled' | 'start-failed' | 'crossed';
+export type NotStartedDetail = 'declined' | 'no-answer' | 'offline' | 'offline-three' | 'busy' | 'unsupported' | 'cancelled' | 'opponent-cancelled' | 'start-failed' | 'crossed';
 const OVER_KEY = {
   declined: 'online.game.over.declined',
   'no-answer': 'online.game.over.no_answer',
   offline: 'online.challenge.offline',
+  'offline-three': 'online.three.offline', // a game of three: the result does not say which guest is gone, so the card names both
   busy: 'online.game.over.busy',
   unsupported: 'online.game.over.unsupported',
   cancelled: 'online.game.over.cancelled',
@@ -73,6 +74,8 @@ const OVER_KEY = {
 } as const;
 export interface NotStartedCardProps {
   name: string;
+  /** The second guest of a game of three (`{co}` of its texts). */
+  coName?: string;
   strip: React.ReactNode;
   kind: 'new' | 'continued';
   startPly: number;
@@ -83,7 +86,7 @@ export interface NotStartedCardProps {
 }
 export function NotStartedCard(props: NotStartedCardProps): React.JSX.Element {
   const { t } = useOnlineT();
-  const line = t(OVER_KEY[props.detail], { name: props.name });
+  const line = t(OVER_KEY[props.detail], { name: props.name, co: props.coName ?? '' });
   useAnnounceOnce(line, props.onAnnounce);
   return (
     <OnlineDialog
