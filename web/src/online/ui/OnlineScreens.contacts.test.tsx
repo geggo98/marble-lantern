@@ -863,6 +863,24 @@ describe('"Challenge a contact" from the dialog "Continue this game?": the lobby
     await until(() => peekContinue() === null, 'the banner goes after "sent"');
     expect(m.host.querySelector('.ml-ol-banner')).toBeNull();
   });
+  // UI spec, slice 7 ("Slice 5 built no dialog for a link of three players; slice 7 owns it"): a position of three players stays a game of three: three seats, no choice of the number of players
+  it('a position of three players opens the challenge with three seats, and "Send challenge" offers the position with three seats', async () => {
+    net.presence = { a: 'online' };
+    net.contacts = [GRANDMA, OFFICE];
+    setGameHost({} as never);
+    const start = startMoves(6, { jump: 'adjacent', rows: 4, camps: 'closed' }, 3);
+    requestContinue({ moves: start, variant: { jump: 'adjacent', players: 3 } });
+    await lobby();
+    await until(() => challengeButtons().length >= 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    expect(dialog()!.querySelector('input[name="players"]')).toBeNull();
+    expect(dialog()!.querySelectorAll('select[data-seat]')).toHaveLength(3);
+    await click(button('Send challenge', dialog()!));
+    await until(() => net.gamesApi.challenge.mock.calls.length === 1, 'the call');
+    const offer = net.gamesApi.challenge.mock.calls[0]![0] as { start: number[]; seats: unknown[] };
+    expect(offer.start).toEqual(start);
+    expect(offer.seats).toHaveLength(3);
+  });
   it('leaving the online screens drops the position: a later visit to the lobby shows no banner and challenges a new game', async () => {
     requestContinue({ moves: startMoves(2), variant: V4 });
     await lobby(false);
