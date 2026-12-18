@@ -94,6 +94,7 @@ const WAITING_FOR_A_WRITER: string[] = [
   'online.three.ai_moves_next',
   'online.three.ai_strength',
   'online.three.begins_ai',
+  'online.three.confirm_end.title',
   'online.three.challenging_continued.one',
   'online.three.challenging_continued.other',
   'online.three.incoming_continued.one',

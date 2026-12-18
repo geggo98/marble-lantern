@@ -77,10 +77,10 @@ type Ui = {
 const freshUi = (): Ui => ({ confirm: null, continueAsk: false, copy: null, rebuilding: false, focusResult: false });
 
 /** The outcome of the controller as the result card words it. */
-function boardEndOf(outcome: unknown, localSeat: number): BoardEnd | null {
+function boardEndOf(outcome: unknown, localSeat: number, seatName?: (seat: number) => string): BoardEnd | null {
   const o = outcome as { kind?: string; winner?: number } | null;
   if (!o || !o.kind) return null;
-  if (o.kind === 'win') return { winner: o.winner === localSeat ? 'local' : 'contact' };
+  if (o.kind === 'win') return o.winner === localSeat ? { winner: 'local' } : { winner: 'contact', ...(seatName && o.winner !== undefined ? { name: seatName(o.winner) } : {}) };
   return { winner: null, why: o.kind === 'move-limit' ? 'limit' : 'no-moves' };
 }
 
@@ -180,12 +180,19 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     if (g.phase === 'playing' && (g.path === 'relay' || g.path === 'ws') && !settings.relayNoticeShown) relayPending = g.gameId;
 
     const strip = gameStripViewOf(g, connection);
-    const note = gameNoteOf(g, { connection, hideIp, relayNoticeShown: settings.relayNoticeShown, lastPath, rebuilding: ui.rebuilding });
+    const turnSeat = deps.controller.state.sideToMove;
+    const note = gameNoteOf(g, { connection, hideIp, relayNoticeShown: settings.relayNoticeShown, lastPath, rebuilding: ui.rebuilding, turnSeat });
+    // a game of three: a seat is named by its own contact, never by the first one
+    const seatName = (seat: number): string => {
+      const s = g.seats[seat];
+      return s?.who === 'local' ? t('online.game.seat.you') : s?.who === 'contact' ? nameOf(s.contactId ?? g.contactId) : name;
+    };
+    const coName = g.players === 3 && g.links && g.links.length === 2 ? nameOf(g.links[1]!.contactId) : undefined;
 
     // ---- the announcer: one sentence per change of state, and one for a co-player's change of level
     const sentenceOf = (): string => {
       if (!live) {
-        const words = overWords(g, name, boardEndOf(deps.controller.state.outcome, iAm), translators);
+        const words = overWords(g, name, boardEndOf(deps.controller.state.outcome, iAm, seatName), translators, seatName);
         if (words) return words.headline;
         if (g.reason === 'undone') return t('online.game.over.undone');
         if (g.reason === 'opponent-undid') return t('online.game.over.opponent_undid', { name });
@@ -253,7 +260,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
       game: { live },
       announcement,
       boardInert: g.phase !== 'playing' && g.phase !== 'waiting-for-opponent',
-      statusText: !live ? eager('status_over') : g.phase === 'syncing' ? t('online.game.syncing') : turnLocal ? undefined : t('online.game.status.waiting_for', { name }),
+      statusText: !live ? eager('status_over') : g.phase === 'syncing' ? t('online.game.syncing') : turnLocal ? undefined : t('online.game.status.waiting_for', { name: g.players === 3 && g.seats[turnSeat]?.who === 'contact' ? seatName(turnSeat) : name }),
       ...(strip ? { strip: <GameStrip view={strip} nameOf={nameOf} {...(deps.clock ? { clock: deps.clock } : {})} onReconnect={onReconnect} onRebuild={onRebuild} onContactPage={deps.openContactPage} /> } : {}),
       ...(note ? { note: <GameNote note={note} nameOf={nameOf} {...(deps.clock ? { clock: deps.clock } : {})} {...(deps.timeZone ? { timeZone: deps.timeZone } : {})} /> } : {}),
       seatBadge: (seat) => {
@@ -271,6 +278,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
         <>
           <OnlineActionBar
             name={name}
+            {...(coName !== undefined ? { coName } : {})}
             live={live}
             canResign={canResign}
             canUndo={canUndo}
@@ -323,7 +331,8 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
               <OnlineResultCard
                 game={g as Extract<GameView, { phase: 'over' }>}
                 name={name}
-                board={boardEndOf(deps.controller.state.outcome, iAm)}
+                seatName={seatName}
+                board={boardEndOf(deps.controller.state.outcome, iAm, seatName)}
                 copy={ui.copy}
                 focusHeading={ui.focusResult}
                 link={deps.href()}

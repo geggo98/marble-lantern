@@ -14,6 +14,8 @@ import { Ico } from './icons';
 
 export interface OnlineActionBarProps {
   name: string;
+  /** The second co-player of a game of three: "End game" then says that the game ends for all three. */
+  coName?: string;
   /** The game has not ended: both buttons work (after the end they stand disabled, as the gallery draws them). */
   live: boolean;
   /** `resign()` accepts the phase (`syncing`, `playing`, `waiting-for-opponent`). */
@@ -59,8 +61,14 @@ export function OnlineActionBar(props: OnlineActionBarProps): React.JSX.Element 
       )}
       {(props.confirm === 'end' || props.confirm === 'new') && (
         <ConfirmDialog
-          title={t('online.game.confirm_end.title', { name: props.name })}
-          text={props.cancelsStart ? t('online.game.confirm_cancel.text', { name: props.name }) : t('online.game.confirm_end.text', { name: props.name })}
+          title={props.coName !== undefined && !props.cancelsStart ? t('online.three.confirm_end.title', { name: props.name, co: props.coName }) : t('online.game.confirm_end.title', { name: props.name })}
+          text={
+            props.cancelsStart
+              ? t('online.game.confirm_cancel.text', { name: props.name })
+              : props.coName !== undefined
+                ? t('online.three.confirm_end.text', { name: props.name, co: props.coName })
+                : t('online.game.confirm_end.text', { name: props.name })
+          }
           confirm={t('online.game.end')}
           cancel={t('online.common.cancel')}
           onConfirm={props.onConfirm}

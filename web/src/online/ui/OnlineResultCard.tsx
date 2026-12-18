@@ -36,6 +36,8 @@ const CAUSE_KEY: Record<NonNullable<Extract<GameView, { phase: 'over' }>['cause'
 export interface OnlineResultCardProps {
   game: Extract<GameView, { phase: 'over' }>;
   name: string;
+  /** A game of three: the name of a seat (the headline names the seat that resigned or left). */
+  seatName?: (seat: number) => string;
   /** For `board`: the outcome on the controller. */
   board: BoardEnd | null;
   /** The result of the last "Copy link", or `null` before one. */
@@ -66,7 +68,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
     else if (props.focusHeading) heading.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card appears
   }, []);
-  const words = overWords(game, name, props.board, { t, tn: (base, n) => tn(base, n), eager });
+  const words = overWords(game, name, props.board, { t, tn: (base, n) => tn(base, n), eager }, props.seatName);
   const ended = words === null;
   const youName = t('online.game.seat.you');
   const summary = helpSummary(game.levels, game.players).flatMap((s) => {
@@ -132,7 +134,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
     const cause = game.reason === 'desync' ? game.cause : null;
     const causeKey = cause === null ? null : CAUSE_KEY[cause];
     const title = game.reason === 'undone' ? t('online.game.over.undone') : game.reason === 'opponent-undid' ? t('online.game.over.opponent_undid', { name }) : t('online.game.over.ended_title');
-    const why = takeBack ? null : game.reason === 'desync' ? t('online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
+    const why = takeBack ? null : game.reason === 'desync' ? t(game.players === 3 ? 'online.three.over.desync' : 'online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
     return (
       <section className="ml-alert">
         <Ico name="alert" />
