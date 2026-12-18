@@ -85,7 +85,7 @@ export function onActivation(listener: (a: Activation) => void): () => void {
  */
 function onSharedOrigin(): boolean {
   if (typeof location === 'undefined') return false;
-  const host = location.hostname;
+  const host = location.hostname.replace(/\.+$/, ''); // a fully qualified host name keeps its trailing dot (`name.github.io.`) and reaches the same site
   return host === 'github.io' || host.endsWith('.github.io');
 }
 

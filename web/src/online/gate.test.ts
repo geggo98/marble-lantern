@@ -289,7 +289,7 @@ describe('the shared-origin guard (rule 3b, criterion 90)', () => {
   });
   afterEach(() => void vi.unstubAllGlobals());
 
-  it.each(['github.io', 'name.github.io', 'a.b.github.io'])('%s: refused with `shared-origin`, nothing imported, no store access, no request, the tab stays offline', async (hostname) => {
+  it.each(['github.io', 'name.github.io', 'a.b.github.io', 'github.io.', 'name.github.io.', 'a.b.github.io.'])('%s: refused with `shared-origin`, nothing imported, no store access, no request, the tab stays offline', async (hostname) => {
     vi.stubEnv('VITE_ML_SIGNAL_URL', URL);
     vi.stubGlobal('location', { hostname });
     const { openOnline, activation, onActivation } = await gate();
@@ -303,7 +303,7 @@ describe('the shared-origin guard (rule 3b, criterion 90)', () => {
     expect(net).not.toHaveBeenCalled();
   });
 
-  it.each(['github.io.example', 'xgithub.io', 'localhost', 'game.example.test', 'githubxio', ''])('%j: not a shared origin, the activation goes on as usual', async (hostname) => {
+  it.each(['github.io.example', 'xgithub.io', 'xgithub.io.', 'github.io.example.', 'localhost', 'game.example.test', 'githubxio', ''])('%j: not a shared origin, the activation goes on as usual', async (hostname) => {
     vi.stubEnv('VITE_ML_SIGNAL_URL', URL);
     vi.stubGlobal('location', { hostname });
     const { openOnline } = await gate();
