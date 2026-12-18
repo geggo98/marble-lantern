@@ -276,6 +276,8 @@ describe('a challenge of three that was sent (slice 7: states 7.5 and 7.6 to 7.8
     fake.aiOffer.mockImplementation(() => ({ ...offer, seats: [...offer.seats] }));
     await host();
     await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: 2, commonPly: null, cause: null, undoPly: null }) });
+    expect(button('Play with the AI instead of Office').className).toContain('ml-btn--primary'); // the way on is the primary action; "Back to the lobby" is the other
+    expect(button('Back to the lobby').className).not.toContain('primary');
     await click(button('Play with the AI instead of Office'));
     await settle();
     expect(fake.challenge).toHaveBeenCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] });
@@ -305,10 +307,11 @@ describe('a challenge of three that was sent (slice 7: states 7.5 and 7.6 to 7.8
     await settle();
     expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('You already have a game or a challenge open. End it first.');
   });
-  it('without an offer (the game did not end through a missing guest) there is no such button, and "Close" closes the card', async () => {
+  it('without an offer (the game did not end through a missing guest) there is no such button, and the card has one way on', async () => {
     await host();
     await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'cancelled', saved: false, by: null, commonPly: null, cause: null, undoPly: null }) });
     expect(byText(dialog()!, 'button', /Play with the AI/)).toBeNull();
+    expect(button('Back to the lobby').className).toContain('ml-btn--primary'); // the only way on is the primary action
     expect(text(dialog()!.querySelector('.ml-ol-msg__body'))).toBe('The game was cancelled before it started.');
   });
 });

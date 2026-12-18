@@ -243,8 +243,8 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   if (g && g.phase === 'challenging') {
     return own(
       <ChallengeWaiting
-        name={name(g.links?.[0]?.contactId ?? g.contactId)}
-        {...(g.players === 3 && g.links && g.links.length === 2 ? { coName: name(g.links[1]!.contactId) } : {})}
+        name={name(g.contactId)}
+        {...(g.links && g.links.length === 2 ? { coName: name(g.links[1]!.contactId) } : {})}
         strip={props.strip}
         kind={g.kind}
         startPly={g.startPly}
