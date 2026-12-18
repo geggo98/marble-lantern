@@ -18,8 +18,8 @@ import { optIn, optOut } from '../contacts/store.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
 import { translateIn } from '../i18n/index';
 import { ContinueChallenge, ContinueNotice, ContinueSource } from './ContinueOnline';
-import { clearContinue, peekContinue } from './continue-request';
 import { forgetOpenedGame, rememberOpenedGame } from './opened-game';
+import { clearContinue, peekContinue } from './continue-request';
 
 const goOnline = vi.hoisted(() => vi.fn(async () => ({ kind: 'ready' })));
 // the failure of the last activation click, as `load-network.ts` keeps it; a test sets it and tells the listeners
@@ -55,6 +55,39 @@ const settle = async (): Promise<void> => {
 };
 const MOVES = [1, 2, 3, 4];
 const VARIANT = { jump: 'adjacent', players: 2 } as const;
+
+describe('"Challenge a contact" after a restart: the seats of the game that it comes from (slice 7)', () => {
+  const ADDR = '#g=v1.AAAA&p=3';
+  const SEATS = [{ kind: 'me' }, { kind: 'contact', contactId: 'a' }, { kind: 'ai', strength: 2 }] as const;
+  it('hands the remembered seats of that address to the lobby with the position', async () => {
+    forgetOpenedGame();
+    clearContinue();
+    rememberOpenedGame({ address: ADDR, levels: [0, 0, 0], sourceName: 'Climbing club', seats: [...SEATS] });
+    await optIn('en');
+    await m.render(<ContinueChallenge moves={MOVES} variant={{ jump: 'adjacent', players: 3 }} ply={4} address={ADDR} />);
+    await settle();
+    await click(byText(m.host, 'button', 'Challenge a contact'));
+    expect(peekContinue()?.seats).toEqual([...SEATS]);
+    clearContinue();
+  });
+  it('hands over none for another address, or for a game that remembered no seats', async () => {
+    forgetOpenedGame();
+    clearContinue();
+    rememberOpenedGame({ address: ADDR, levels: [0, 0, 0], sourceName: 'Climbing club', seats: [...SEATS] });
+    await optIn('en');
+    await m.render(<ContinueChallenge moves={MOVES} variant={{ jump: 'adjacent', players: 3 }} ply={4} address="#g=v1.BBBB&p=3" />);
+    await settle();
+    await click(byText(m.host, 'button', 'Challenge a contact'));
+    expect(peekContinue()?.seats).toBeUndefined();
+    clearContinue();
+    rememberOpenedGame({ address: ADDR, levels: [0, 0, 0], sourceName: 'Climbing club' });
+    await m.render(<ContinueChallenge key="again" moves={MOVES} variant={{ jump: 'adjacent', players: 3 }} ply={4} address={ADDR} />);
+    await settle();
+    await click(byText(m.host, 'button', 'Challenge a contact'));
+    expect(peekContinue()?.seats).toBeUndefined();
+    clearContinue();
+  });
+});
 
 describe('"Challenge a contact" (11.5, 11.6, 11.9; criterion 51)', () => {
   it('shows only while the online mode is on with the current consent', async () => {

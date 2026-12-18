@@ -239,6 +239,28 @@ describe('a continued game of two players keeps two (the position decides the co
   });
 });
 
+describe('the seats of a restart (help spec, "Restarting a desynced game": the AI takes the seat of the link on which the violation was found)', () => {
+  const others2 = [{ id: 'o', name: 'Office', ipMode: 'first' as const }, { id: 'c', name: 'Club', ipMode: 'first' as const }];
+  it('a restart that names the seats starts the lists on them, with the strength of the AI', async () => {
+    const onSend = vi.fn();
+    await challenge({ onSend, others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'contact', contactId: 'g' }, { kind: 'me' }, { kind: 'ai', strength: 3 }] });
+    expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['Grandma', 'You', 'AI player']);
+    expect(dialog().querySelector<HTMLSelectElement>('select[data-strength]')!.value).toBe('3');
+    await click(button('Send challenge'));
+    expect(onSend.mock.calls[0]![0]).toMatchObject({ hostSeat: 1, three: { seats: [{ kind: 'contact', contactId: 'g' }, { kind: 'me' }, { kind: 'ai', strength: 3 }] } });
+  });
+  it('seats that do not include the contact that was tapped are not used: the lists start as for any challenge', async () => {
+    await challenge({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'o' }, { kind: 'contact', contactId: 'c' }] });
+    expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'Office']);
+  });
+  it('seats of a game of two are not used for a position of three, and seats that name a contact that is gone are not used', async () => {
+    await challenge({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }] });
+    expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'Office']);
+    await challenge({ others: others2, start: startMoves(6, V4, 3), startPlayers: 3, initialSeats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'contact', contactId: 'gone' }] });
+    expect(seatSelects().map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'Office']);
+  });
+});
+
 describe('in German', () => {
   it('the labels are the draft texts', async () => {
     i18n.setLanguage('de');

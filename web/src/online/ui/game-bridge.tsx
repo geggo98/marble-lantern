@@ -18,7 +18,7 @@ import { playCommands, setPlaySlots } from '../../online-shell/play-slots';
 import type { PlaySlots } from '../../online-shell/play-slots';
 import type { OnlineCore } from '../gate.ts';
 import type { OnlineGames } from '../game/index.ts';
-import type { GameView } from '../game/types.ts';
+import type { GameView, SeatChoice } from '../game/types.ts';
 import type { OnlineSettings } from '../contract.ts';
 import { translateIn, translatePlural } from '../i18n/index';
 import type { OnlineKey, PluralBase } from '../i18n/index';
@@ -251,8 +251,8 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     const restartable = g.phase === 'over' && (g.reason === 'desync' || g.reason === 'undone' || g.reason === 'opponent-undid');
     const common = restartable ? deps.games.restartOffer('common') : null;
     const mine = restartable ? deps.games.restartOffer('mine') : null;
-    const restartAt = (offer: { address: string; ply: number }): void => {
-      rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name });
+    const restartAt = (offer: { address: string; ply: number; seats?: readonly SeatChoice[] }): void => {
+      rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name, ...(g.players === 3 && offer.seats && offer.seats.length === 3 ? { seats: offer.seats } : {}) });
       playCommands().continueAt?.(offer.address);
     };
 

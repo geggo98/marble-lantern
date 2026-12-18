@@ -868,7 +868,7 @@ function OnlineApp({ route }: { route: OnlineRoute }): React.JSX.Element {
           challengeTo={challengeTo}
           onChallengeClosed={() => setChallengeTo(null)}
           onSent={() => clearContinue()}
-          {...(continuing ? { start: continuing.moves, startPlayers: continuing.variant.players, initialVariant: { jump: continuing.variant.jump, rows: rowsOf(continuing.variant), camps: campsOf(continuing.variant) } } : {})}
+          {...(continuing ? { start: continuing.moves, startPlayers: continuing.variant.players, ...(continuing.seats ? { initialSeats: continuing.seats } : {}), initialVariant: { jump: continuing.variant.jump, rows: rowsOf(continuing.variant), camps: campsOf(continuing.variant) } } : {})}
           onChallengeFor={openChallenge}
           returnFocus={challengeBack}
           returnFocusUnasked={headingBack}

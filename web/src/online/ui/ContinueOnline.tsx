@@ -106,7 +106,7 @@ export function ContinueNotice({ reloaded, fromPageLoad = true }: { reloaded?: b
 }
 
 /** "Challenge a contact": only while the online mode is on. It stores the position and goes to the lobby; it connects nothing and sends nothing. */
-export function ContinueChallenge({ moves, variant, ply }: { moves: readonly number[]; variant: Variant; ply: number }): React.JSX.Element | null {
+export function ContinueChallenge({ moves, variant, ply, address }: { moves: readonly number[]; variant: Variant; ply: number; address?: string }): React.JSX.Element | null {
   const { t } = useOnlineT();
   const on = useModeOn();
   if (!on) return null;
@@ -116,7 +116,8 @@ export function ContinueChallenge({ moves, variant, ply }: { moves: readonly num
       className="ml-btn"
       data-choice="link-challenge"
       onClick={() => {
-        requestContinue({ moves: moves.slice(0, ply), variant });
+        const seats = address === undefined ? undefined : openedGame(address)?.seats; // the seats of the game that this position was cut from, if the card remembered them
+        requestContinue({ moves: moves.slice(0, ply), variant, ...(seats ? { seats } : {}) });
         window.location.hash = hrefOf('lobby');
       }}
     >

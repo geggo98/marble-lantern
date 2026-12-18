@@ -7,18 +7,21 @@
  * Limits: memory only; a reload drops it, and the lobby then shows no banner.
  */
 import type { Variant } from '../../game/variant';
+import type { SeatChoice } from '../game/types.ts';
 
 export interface ContinueRequest {
   /** The first k moves of the position, k = the ply that the step control showed. */
   moves: readonly number[];
   variant: Variant;
+  /** The seats that the challenge starts on (a restart of a game of three); the dialog checks that they fit. */
+  seats?: readonly SeatChoice[];
 }
 
 let pending: ContinueRequest | null = null;
 const listeners = new Set<() => void>();
 
 export function requestContinue(request: ContinueRequest): void {
-  pending = { moves: [...request.moves], variant: request.variant };
+  pending = { moves: [...request.moves], variant: request.variant, ...(request.seats ? { seats: [...request.seats] } : {}) };
   for (const l of [...listeners]) l();
 }
 /** The request that waits, or `null`; it stays until `clearContinue()`. The same object between two changes (for `useSyncExternalStore`). */

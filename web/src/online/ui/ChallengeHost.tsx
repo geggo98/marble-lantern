@@ -14,7 +14,7 @@ import { loadChoice } from '../../app/start-choice';
 import { useOnlineT } from '../i18n/index';
 import type { OnlineKey } from '../i18n/index';
 import type { OnlineGames } from '../game/index.ts';
-import type { GameView, OnlineGamesView, OnlineVariant } from '../game/types.ts';
+import type { GameView, OnlineGamesView, OnlineVariant, SeatChoice } from '../game/types.ts';
 import { ChallengeDialog } from './ChallengeDialog';
 import { ERROR_KEY } from './ChallengeDialog';
 import type { ChallengeChoice, ChallengeError } from './ChallengeDialog';
@@ -47,6 +47,8 @@ export interface ChallengeHostProps {
   start?: readonly number[];
   /** The number of players of that position (default 2): a continued game of three keeps its three seats. */
   startPlayers?: 2 | 3;
+  /** The seats that the dialog starts on (a restart of a game of three). */
+  initialSeats?: readonly SeatChoice[];
   /** The rules of a new game; default: the stored choice of the start dialog. */
   initialVariant?: OnlineVariant;
   strip: React.ReactNode;
@@ -315,6 +317,7 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
           contactId={c.id}
           others={props.contacts.filter((x) => x.id !== c.id).map((x) => ({ id: x.id, name: x.name, ipMode: ipModeOf(x, props.globalHideIp) }))}
           {...(props.startPlayers ? { startPlayers: props.startPlayers } : {})}
+          {...(props.initialSeats ? { initialSeats: props.initialSeats } : {})}
           onChangeIpFor={(id) => props.onChangeIp(id, ipModeOf(props.contacts.find((x) => x.id === id), props.globalHideIp))}
           start={props.start ?? []}
           initialVariant={initialVariant}

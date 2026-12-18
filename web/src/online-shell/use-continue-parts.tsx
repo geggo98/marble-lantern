@@ -24,6 +24,6 @@ export function useContinueParts(enabled: boolean, ctx: { moves: readonly number
   return (ply) => ({
     source: <entry.ContinueSource address={ctx.address} ply={ply} />,
     notice: <entry.ContinueNotice fromPageLoad={ctx.fromPageLoad} />,
-    challenge: <entry.ContinueChallenge moves={ctx.moves} variant={ctx.variant} ply={ply} />,
+    challenge: <entry.ContinueChallenge moves={ctx.moves} variant={ctx.variant} ply={ply} address={ctx.address} />,
   });
 }

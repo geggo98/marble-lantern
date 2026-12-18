@@ -881,6 +881,18 @@ describe('"Challenge a contact" from the dialog "Continue this game?": the lobby
     expect(offer.start).toEqual(start);
     expect(offer.seats).toHaveLength(3);
   });
+  it('the seats of a restart start the lists of the challenge (the AI in the place of the link that failed)', async () => {
+    net.presence = { a: 'online' };
+    net.contacts = [GRANDMA, OFFICE];
+    setGameHost({} as never);
+    requestContinue({ moves: startMoves(6, { jump: 'adjacent', rows: 4, camps: 'closed' }, 3), variant: { jump: 'adjacent', players: 3 }, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'a' }, { kind: 'ai', strength: 1 }] });
+    await lobby();
+    await until(() => challengeButtons().length >= 1, 'the challenge button');
+    await click(challengeButtons()[0]!);
+    const sels = [...dialog()!.querySelectorAll<HTMLSelectElement>('select[data-seat]')];
+    expect(sels.map((s) => text(s.selectedOptions[0]))).toEqual(['You', 'Grandma', 'AI player']);
+    expect(dialog()!.querySelector<HTMLSelectElement>('select[data-strength]')!.value).toBe('1');
+  });
   it('leaving the online screens drops the position: a later visit to the lobby shows no banner and challenges a new game', async () => {
     requestContinue({ moves: startMoves(2), variant: V4 });
     await lobby(false);

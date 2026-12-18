@@ -12,6 +12,7 @@ import { click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { currentPlaySlots, playCommands, setPlayCommands, setPlaySlots } from '../../online-shell/play-slots';
 import type { PlaySlots } from '../../online-shell/play-slots';
+import { openedGame, forgetOpenedGame } from './opened-game';
 import { startGameBridge } from './game-bridge';
 import type { GameBridgeDeps } from './game-bridge';
 import { gameView, gamesView, link, online } from './testing/game-views';
@@ -31,7 +32,7 @@ interface Rig {
   set: (g: GameView | null) => Promise<void>;
   controller: { state: { sideToMove: number; outcome: unknown; history: number[]; seats: string[] } };
   slots: () => PlaySlots;
-  games: { leave: ReturnType<typeof vi.fn>; resign: ReturnType<typeof vi.fn> };
+  games: { leave: ReturnType<typeof vi.fn>; resign: ReturnType<typeof vi.fn>; restartOffer: ReturnType<typeof vi.fn> };
   deps: GameBridgeDeps;
 }
 async function start(initial: GameView | null): Promise<Rig> {
@@ -233,6 +234,22 @@ describe('"End game" asks with the words for three', () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(text(dialog)).toContain('This ends the game for all three players. Grandma and Office see that you left.');
     expect(text(document.getElementById(dialog.getAttribute('aria-labelledby')!))).toBe(translateIn('en', 'online.three.confirm_end.title', { name: 'Grandma', co: 'Office' })); // the text of the title waits for a writer
+  });
+});
+
+describe('"Continue from the common position" after a desync of three remembers the seats of the offer (re-seating, and the AI in the place of the link that failed)', () => {
+  it('the button remembers the seats of the offer under its address, with the levels of its position, and opens the dialog there', async () => {
+    forgetOpenedGame();
+    const continueAt = vi.fn();
+    setPlayCommands({ continueAt });
+    rig = await start(null);
+    const seats = [{ kind: 'me' }, { kind: 'contact', contactId: 'contact-a' }, { kind: 'ai', strength: 2 }];
+    rig.games.restartOffer.mockImplementation((from: 'common' | 'mine') => (from === 'common' ? { ply: 3, address: '#g=v1.COMMON&p=3', seats } : { ply: 5, address: '#g=v1.MINE&p=3', seats: [] }));
+    await rig.set(three('over', { reason: 'desync', by: null, commonPly: 3, cause: null, levels: [0, 0, 0, 0, 0] }));
+    await draw(rig.slots());
+    await click([...document.querySelectorAll('button')].find((b) => /common position/.test(text(b)))!);
+    expect(continueAt).toHaveBeenCalledWith('#g=v1.COMMON&p=3');
+    expect(openedGame('#g=v1.COMMON&p=3')?.seats).toEqual(seats);
   });
 });
 

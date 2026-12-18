@@ -37,12 +37,20 @@ export interface OtherContact {
   name: string;
   ipMode: IpMode;
 }
+/** Three seats with one "You", the tapped contact once and no contact twice; the third seat is then another contact or the AI, so at most one AI follows. */
+const seatsValid = (seats: readonly string[], tapped: string): boolean => {
+  const contacts = seats.filter((v) => v.startsWith('c:'));
+  return seats.filter((v) => v === 'me').length === 1 && contacts.includes(tapped) && new Set(contacts).size === contacts.length;
+};
+
 export interface ChallengeDialogProps {
   name: string;
   /** The contact that the player tapped (needed for a game of three). */
   contactId?: string;
   /** The number of players of the position that a continued game starts from (default 2): a continued game keeps it, so the dialog offers no choice. */
   startPlayers?: 2 | 3;
+  /** The seats of a restart (a desynced game or a take-back): the lists start on them, when they fit this dialog (three seats, the tapped contact among them, only contacts that this player has). */
+  initialSeats?: readonly SeatChoice[];
   /** The other contacts; with at least one, the dialog offers a game of three. */
   others?: readonly OtherContact[];
   /** "Change" of the IP notice of another contact. */
@@ -100,16 +108,22 @@ export function ChallengeDialog(props: ChallengeDialogProps): React.JSX.Element 
   const others = props.others ?? [];
   const canThree = others.length > 0 && props.contactId !== undefined;
   const [count, setCount] = useState<2 | 3>(2);
-  const [seats, setSeats] = useState<string[]>(() => ['me', `c:${props.contactId ?? ''}`, others[0] ? `c:${others[0].id}` : 'ai']);
-  const [strength, setStrength] = useState(2);
+  const tapped = `c:${props.contactId ?? ''}`;
+  const seeded = (() => {
+    const given = props.initialSeats;
+    if (!given || given.length !== 3) return null;
+    const values = given.map((x) => (x.kind === 'me' ? 'me' : x.kind === 'ai' ? 'ai' : `c:${x.contactId}`));
+    const known = new Set(['me', 'ai', tapped, ...others.map((o) => `c:${o.id}`)]);
+    return values.every((v) => known.has(v)) && seatsValid(values, tapped) ? { values, strength: given.find((x) => x.kind === 'ai')?.strength ?? 2 } : null;
+  })();
+  const [seats, setSeats] = useState<string[]>(() => seeded?.values ?? ['me', tapped, others[0] ? `c:${others[0].id}` : 'ai']);
+  const [strength, setStrength] = useState(seeded?.strength ?? 2);
   const [coHides, setCoHides] = useState<Record<string, boolean>>({});
   const strengthId = useId();
   const seatIds = [useId(), useId(), useId()];
   const isThree = continued ? (props.startPlayers ?? 2) === 3 : canThree && count === 3; // a continued game keeps the players of its position
-  const tapped = `c:${props.contactId ?? ''}`;
   const contactSeats = seats.filter((v) => v.startsWith('c:'));
-  // three seats with one "You" and the tapped contact once leave one seat, which is another contact or the AI: so at most one AI follows, and no separate rule for it is needed
-  const seatsOk = seats.filter((v) => v === 'me').length === 1 && contactSeats.includes(tapped) && new Set(contactSeats).size === contactSeats.length;
+  const seatsOk = seatsValid(seats, tapped);
   const hostSeat3 = Math.max(0, seats.indexOf('me')) as 0 | 1 | 2;
   const all = [{ id: props.contactId ?? '', name: props.name, ipMode: props.ipMode }, ...others];
   const chosen = all.filter((c) => contactSeats.includes(`c:${c.id}`));
