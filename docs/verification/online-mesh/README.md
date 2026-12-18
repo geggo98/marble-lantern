@@ -136,6 +136,7 @@ Not modelled; each item limits the result:
 - HELP and the level in force on the co-player's screen; the checks of HELLO fields (`mismatch`); byte layouts and the codec; REJECT codes beyond "a violation was found".
 - CHALLENGE, ACCEPT, DECLINE, START, RETRY and glare; the invitation before the first HELLO.
 - Board outcomes and END `finished`; who wins.
+- The take-back of owner decision R15 (2026-12-18) and its END kind `undone` (help spec, Part G). The take-back ends the game, and the side that takes back keeps its stored history; its END carries a prefix of that history, which a receiver merges like any END. In the model an honest END carries the whole history (`MaySend` in `Mesh.dfy`), so the END `undone` lies outside the model. Two prefixes of one history are always comparable, so P1, P3 and P4 carry over: a merge keeps or extends a history, and no stored history shrinks. These facts are assumptions about the code, not proofs; ledger row A18 states them, and its check is the tests that the builder will write and name.
 - The session handshake and the cryptography (ledger rows A2, A3).
 - Liveness: nothing about "eventually" is proved (ledger row A14).
 - More than one faulty side.

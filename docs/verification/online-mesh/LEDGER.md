@@ -1,6 +1,6 @@
 # Assumption ledger of the online game model
 
-**TL;DR:** The proofs in this directory hold only if seventeen assumptions about the real system and the model's scope hold. This ledger lists each one with where the model states it, its source, the reason to believe it, and the check against the real system. The tool `dafny audit` finds no assumption inside the model's own logic. Of the seventeen rows, A1, A2, A3, A4, A12, A16 and A17 are checked by named tests, partly or for some cases; A5 and A8 are partly checked; the others have no check yet or are limits of the result. Rows A16 (time in the sync pause) and A17 (rule 9 before the start) are new on 2026-12-15. Row A12 is checked since 2026-12-16 for the decision tables of `match.ts`, within the bounds that the vector generator enumerates: two oracle tests feed vectors of the model to `match.ts`, and a freshness check fails when the model files change after the vectors were generated. The runner and the wiring of `mesh-game.ts` stay unchecked against the model. The model and its results are described in [`README.md`](README.md).
+**TL;DR:** The proofs in this directory hold only if eighteen assumptions about the real system and the model's scope hold. This ledger lists each one with where the model states it, its source, the reason to believe it, and the check against the real system. The tool `dafny audit` finds no assumption inside the model's own logic. Of the eighteen rows, A1, A2, A3, A4, A12, A16 and A17 are checked by named tests, partly or for some cases; A5 and A8 are partly checked; the others have no check yet or are limits of the result. Rows A16 (time in the sync pause) and A17 (rule 9 before the start) are new on 2026-12-15. Row A18 (the take-back, END kind `undone`) is new on 2026-12-18; its tests do not exist yet. Row A12 is checked since 2026-12-16 for the decision tables of `match.ts`, within the bounds that the vector generator enumerates: two oracle tests feed vectors of the model to `match.ts`, and a freshness check fails when the model files change after the vectors were generated. The runner and the wiring of `mesh-game.ts` stay unchecked against the model. The model and its results are described in [`README.md`](README.md).
 
 ## Scope of this ledger
 
@@ -40,6 +40,7 @@ The legality function `legal` is a function value in `Rules.Config`, not a decla
 | A15 | the tools that check the proofs | rerun after every tool upgrade |
 | A16 | time in the sync pause: a timer may fire at any time while its rule allows it | checked for the durations of criterion 50; unchecked for the delivery time of a SYNC |
 | A17 | rule 9 before the start: a side that has not started applies nothing | checked for MOVE and SYNC by named tests |
+| A18 | a take-back ends the game; END `undone` carries a prefix of the sender's stored history | unchecked; the tests are to be named by the builder |
 
 ## The rows
 
@@ -202,10 +203,20 @@ Each row names: what is assumed; where the model states it; the source; the reas
 - **Check:** `web/src/online/game/mesh-game.findings.test.ts`, the tests of the two groups whose names begin "finding 1: a MOVE that arrives before this side has started waits for the start" and "finding 1b: a SYNC that carries moves and arrives before this side has started waits for the start, like a MOVE". On 2026-12-15 the file ran with 37 of 37 tests passed. In the code a HELP or a REJECT behind a held SYNC is handled at once; the model has neither message.
 - **State:** checked for a MOVE and a SYNC on one link. Unchecked: that the start step of the model covers every real start; the link to `Start.dfy` is argued, as in row A9.
 
+### A18: the take-back ends the game
+
+- **Assumption:** the model has no take-back and no END kind `undone` (owner decision R15 of 2026-12-18; help spec, [Part G](../../plans/2026-12-14-online-help-and-three-players.spec.md#part-g-taking-back-a-move-in-an-online-game)). Its results cover a take-back only if three facts of the real system hold. First, the side that takes back keeps its stored history as it was and only shows less on its board. Second, its END `undone` carries a prefix of that stored history. Third, a receiver handles that END as every END: it merges the history, a prefix changes nothing and an extension is applied move by move, and its game is then over.
+- **Stated in:** nowhere in the model; this row states it. In the model an honest END carries the sender's whole history (`Mesh.dfy`, `MaySend`, case `MEnd(h) => h == n.hist`), so an END `undone`, which carries a prefix, lies outside the model's honest sends. The row relies on the model's merge of a received END ([`README.md`](README.md), "What is modelled and what is not", item "END with a history"), on `P1_Agreement` and on `P4_ForwardOnly` (`MeshTheorems.dfy`).
+- **Source:** help spec, Part G, sections "What the side that takes back does", "What a receiver does" and "Histories stay prefix-comparable".
+- **Reason:** the proved P1 says that the histories of honest sides are prefix-comparable. Two prefixes of one history are always comparable, so the END history, a prefix of the sender's history, is prefix-comparable with every honest history. Under the three facts a receiver's merge therefore only keeps or extends its history with moves of the canonical move list (P3), and no stored history shrinks (P4). Because the take-back ends the game, no move follows the shorter board, so the histories stay prefix-comparable. A take-back adds no rule to the merge; the model is not re-opened by the take-back (section "When a row re-opens").
+- **Check:** the tests that the builder of Part G writes for its criteria 53 to 58, to be named by the builder. They must show at least: the stored record of the side that takes back keeps its moves (criterion 53); the receiver's merge of a prefix and of an extension (criterion 54); and pairwise prefix-comparable stored histories after a take-back in a game of three people (criterion 58).
+- **State:** unchecked; the code of Part G does not exist on 2026-12-18.
+
 ## Open work
 
 These rows have no check against the real system yet, and count as open findings of the ledger:
 
+- A18, until the builder names its tests;
 - A1 across two builds; A5 for a crash inside a step; A6 for three players; A7; A9; A11; A12 for the wiring of `runner.ts` and `mesh-game.ts` and for states outside the generator's bounds; A16 for the delivery time of a SYNC.
 - A2: nobody read `web/src/online/transport/session.test.ts` during this work. A reader must confirm that it covers "once, in order, or the session ends" at session level.
 - A3: a replay of an app signal within 300 s after the receiver reloads.
