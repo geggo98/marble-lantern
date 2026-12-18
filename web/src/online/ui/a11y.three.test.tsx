@@ -3,6 +3,7 @@
 // What it covers: axe-core's rules over the dialog of each screen, in English and German, except the colour contrast rule, which needs a layout engine; the browser scan of `e2e/a11y-scan.ts` checks contrast in a real page
 // and stays the gate for it. Limits: axe-core finds only part of the problems (the manual tests MU1 to MU3 and the keyboard run of criterion 60 stay); `axe-core` is a dependency of `@axe-core/playwright`, not of this package.
 // Oracle: the rule set of axe-core; the criterion's words. A scan that sees no rule would pass an empty dialog, so each run checks that axe ran a number of rules and that the dialog was not empty.
+import { act } from 'react';
 import axe from 'axe-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { i18n } from '../../i18n/i18n';
@@ -54,6 +55,13 @@ describe('axe-core over the screens of a game of three (criterion 59)', () => {
         const three = [...document.querySelectorAll<HTMLInputElement>('input[name="players"]')].find((r) => r.value === '3')!;
         const { click } = await import('../../online-shell/testing/dom');
         await click(three);
+        // and the AI seat, with the list of its strength
+        const seat = document.querySelectorAll<HTMLSelectElement>('select[data-seat]')[2]!;
+        await act(async () => {
+          seat.value = 'ai';
+          seat.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(document.querySelector('select[data-strength]')).not.toBeNull();
       }
       await scan(`${lang} ${name}`);
     });
