@@ -55,6 +55,8 @@ const RESULT_KEY: Record<Exclude<RowResult, 'limit' | 'no_moves'>, OnlineKey> = 
   opponent_left: 'online.saved.row.opponent_left',
   desync: 'online.saved.row.desync',
   local_error: 'online.saved.row.local_error',
+  undone: 'online.saved.row.undone',
+  opponent_undid: 'online.saved.row.opponent_undid',
 };
 
 // "for the rest of the page load" is module memory: a browser that cannot copy is not asked again

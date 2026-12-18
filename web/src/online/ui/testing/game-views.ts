@@ -31,7 +31,7 @@ export function gameView<P extends Phase>(phase: P, extra: Extra<P> = {}): Extra
     syncing: {},
     playing: { turn: 'local', path: 'direct', interrupted: false, unconfirmed: false },
     'waiting-for-opponent': { cause: 'lost', since: 0, auto: true, relayBusy: null, relayRestartAt: null },
-    over: { reason: 'resigned', detail: null, saved: true, by: null, commonPly: null, cause: null },
+    over: { reason: 'resigned', detail: null, saved: true, by: null, commonPly: null, cause: null, undoPly: null },
   };
   return { ...base, phase, ...phased[phase], ...extra } as unknown as Extract<GameView, { phase: P }>;
 }

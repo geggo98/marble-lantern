@@ -29,7 +29,7 @@ export interface PlaySlots {
   guidesLine?: ReactNode;
   /** While `allowed` is false: no advantage strip and no "Explain this position"; `line` stands where the strip stands. */
   engineOutput?: { allowed: boolean; line: ReactNode };
-  /** In place of Undo and New game of the action bar (and of the controls of the side column). */
+  /** In place of the app's Undo in the action bar (and of the controls of the side column); the app's "New game" stays and asks first through `newGame`. */
   actionBar?: ReactNode;
   /** In place of the result card. */
   result?: ReactNode;

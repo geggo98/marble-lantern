@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { i18n } from '../../i18n/i18n';
+import { translateIn } from '../i18n/index';
 import type { GameView, OnlineGamesView } from '../game/types.ts';
 import { click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
@@ -23,7 +24,7 @@ interface Rig {
   set: (g: GameView | null, extra?: Partial<OnlineGamesView>) => Promise<void>;
   setConnection: (c: OnlineGamesView['connection']) => Promise<void>;
   controller: { state: { sideToMove: number; outcome: unknown; history: number[]; seats: string[] }; fire: () => void };
-  games: Record<'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'restartOffer', ReturnType<typeof vi.fn>>;
+  games: Record<'playLocal' | 'resign' | 'undo' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'restartOffer', ReturnType<typeof vi.fn>>;
   onlineCore: { retryNow: ReturnType<typeof vi.fn> };
   store: { setRelayNoticeShown: ReturnType<typeof vi.fn> };
   slots: () => PlaySlots;
@@ -39,6 +40,7 @@ async function start(initial: GameView | null, o: { relayNoticeShown?: boolean; 
   const games = {
     playLocal: vi.fn(async () => undefined),
     resign: vi.fn(async () => undefined),
+    undo: vi.fn(async () => 'ended' as const),
     leave: vi.fn(async () => undefined),
     reconnect: vi.fn(),
     rebuild: vi.fn(),
@@ -699,3 +701,93 @@ describe('the relay that does not work during a game (state 8.18)', () => {
   });
 });
 
+
+// R15 (owner decision of 2026-12-18), UI spec criteria 86 and 87. Oracle: help spec, Part G: "Undo ... is enabled in the phases `playing` and `waiting-for-opponent` while this side's history holds a move of the local seat at or
+// after the start ply. It is disabled in `starting`, `syncing` and `over`, and in a continued game before the player's first own move"; "A dialog asks before anything is sent and starts on 'Cancel'"; "Both sides show a warning
+// card with two buttons ... `restartOffer('common')` ... `restartOffer('mine')`"; the move at ply i belongs to seat i mod players. The texts wait for a writer: the expected strings are read from the catalog under the spec's keys.
+describe('Undo in an online game (R15; criteria 86 and 87)', () => {
+  const T = (key: Parameters<typeof translateIn>[1], values?: Record<string, string | number>): string => translateIn('en', key, values);
+  const undoButton = (): HTMLButtonElement => [...m.host.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === T('online.game.undo'))!;
+  beforeEach(() => forgetOpenedGame());
+
+  it.each([
+    // [view, enabled, why]
+    [gameView('playing', { levels: [0] as never }), true, 'seat 0 moved at ply 0'],
+    [gameView('playing', { levels: [] as never }), false, 'no move yet'],
+    [gameView('playing', { levels: [0] as never, localSeat: 1 }), false, 'seat 1 has not moved: ply 0 is seat 0\'s'],
+    [gameView('playing', { levels: [0, 0] as never, localSeat: 1 }), true, 'seat 1 moved at ply 1'],
+    [gameView('waiting-for-opponent', { levels: [0, 0, 0] as never }), true, 'also while waiting'],
+    [gameView('syncing', { levels: [0] as never }), false, 'not while syncing'],
+    [gameView('playing', { levels: [3, 0] as never, startPly: 1, localSeat: 1 }), true, 'a continued game: ply 1 = the start ply is the first own move'],
+    [gameView('playing', { levels: [3] as never, startPly: 1, localSeat: 0 }), false, 'a continued game: ply 0 is part of the start position'],
+    [gameView('playing', { levels: [0, 0, 0, 0, 0, 0] as never, localSeat: 2, players: 3, seats: [...seatsOf(), { seat: 2, who: 'contact', contactId: 'contact-b', strength: null, help: 'none', lastKnown: false }] as never }), true, 'three seats: seat 2 moved at plies 2 and 5'],
+    [gameView('playing', { levels: [0, 0] as never, localSeat: 2, players: 3, seats: [...seatsOf(), { seat: 2, who: 'contact', contactId: 'contact-b', strength: null, help: 'none', lastKnown: false }] as never }), false, 'three seats: seat 2 has not moved'],
+  ])('%#: enabled %s (%s)', async (view, enabled, _why) => {
+    rig = await start(view);
+    await drawAll(slotsOf(rig));
+    expect(undoButton().disabled).toBe(!enabled);
+  });
+
+  it('the question starts on Cancel; Cancel sends nothing; "Take back" calls undo() once', async () => {
+    rig = await start(gameView('playing', { levels: [0] as never }));
+    await drawAll(slotsOf(rig));
+    await click(undoButton());
+    await drawAll(slotsOf(rig));
+    expect(dialogs()).toHaveLength(1);
+    expect(text(dialogs()[0]!.querySelector('h2'))).toBe(T('online.game.confirm_undo.title', { name: 'Grandma' }));
+    expect(text(document.activeElement)).toBe('Cancel');
+    await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!);
+    await drawAll(slotsOf(rig));
+    expect(dialogs()).toHaveLength(0);
+    expect(rig.games.undo).not.toHaveBeenCalled();
+    expect(rig.games.leave).not.toHaveBeenCalled();
+    await click(undoButton());
+    await drawAll(slotsOf(rig));
+    await click([...dialogs()[0]!.querySelectorAll('button')].find((b) => text(b) === T('online.game.confirm_undo.confirm'))!);
+    expect(rig.games.undo).toHaveBeenCalledTimes(1);
+    expect(rig.games.resign).not.toHaveBeenCalled();
+    expect(rig.games.leave).not.toHaveBeenCalled();
+    await drawAll(slotsOf(rig));
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it('a co-player\'s END that arrives while the question stands takes the question away: the game is over, there is nothing to take back', async () => {
+    rig = await start(gameView('playing', { levels: [0] as never }));
+    await drawAll(slotsOf(rig));
+    await click(undoButton());
+    await rig.set(gameView('over', { reason: 'opponent-undid', by: 1, undoPly: 1, levels: [0] as never }));
+    await drawAll(slotsOf(rig));
+    expect(dialogs()).toHaveLength(0);
+    expect(rig.games.undo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['undone', 'online.game.over.undone'],
+    ['opponent-undid', 'online.game.over.opponent_undid'],
+  ] as const)('the card of %s: the offers are asked for under common and mine; each button remembers the levels of its position and opens the dialog there; the announcer says the heading once', async (reason, headingKey) => {
+    rig = await start(gameView('playing', { levels: [0, 2, 0, 2, 1] as never }));
+    await rig.set(gameView('over', { reason, by: 0, undoPly: 3, levels: [0, 2, 0, 2, 1] as never }));
+    const continueAt = vi.fn();
+    setPlayCommands({ continueAt });
+    await drawAll(slotsOf(rig));
+    expect(rig.games.restartOffer).toHaveBeenCalledWith('common');
+    expect(rig.games.restartOffer).toHaveBeenCalledWith('mine');
+    expect([...m.host.querySelectorAll('[data-restart] button')].map((b) => text(b))).toEqual([T('online.restart.after_undo', { k: 3 }), T('online.restart.original', { m: 5 })]);
+    expect(slotsOf(rig).announcement).toBe(T(headingKey, { name: 'Grandma' }));
+    const press = async (label: string): Promise<void> => click([...m.host.querySelectorAll('[data-restart] button')].find((b) => text(b) === label)!);
+    await press(T('online.restart.after_undo', { k: 3 }));
+    expect(continueAt).toHaveBeenLastCalledWith('#g=v1.COMMON');
+    expect(openedGame('#g=v1.COMMON')).toEqual({ address: '#g=v1.COMMON', levels: [0, 2, 0], sourceName: 'Grandma' });
+    await press(T('online.restart.original', { m: 5 }));
+    expect(continueAt).toHaveBeenLastCalledWith('#g=v1.MINE');
+    expect(openedGame('#g=v1.MINE')).toEqual({ address: '#g=v1.MINE', levels: [0, 2, 0, 2, 1], sourceName: 'Grandma' });
+  });
+
+  it('with no offer from the game there is no restart part', async () => {
+    rig = await start(gameView('over', { reason: 'opponent-undid', by: 1, undoPly: 1, levels: [0, 0] as never }));
+    rig.games.restartOffer.mockReturnValue(null);
+    await rig.set(gameView('over', { reason: 'opponent-undid', by: 1, undoPly: 1, levels: [0, 0] as never }));
+    await drawAll(slotsOf(rig));
+    expect(m.host.querySelector('[data-restart]')).toBeNull();
+  });
+});

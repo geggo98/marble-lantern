@@ -5,6 +5,8 @@
  * `end_actions()`); the game spec, "Draft texts for P6" (one text per reason; "a finished game that could not be stored"); the help spec, "What each side shows" (AI help in [m] of [n] moves, per person).
  * Rationale: the card says the result in words, then what the help was (so a result never hides how it was reached), then what the player can do: a new challenge, continue from this position, copy the link, go back.
  * "Copy link" shows what it did in words: copied, not possible here (the link stands as selectable text and the button goes for this page load), or failed (the button stays).
+ * After a take-back (R15; help spec, Part G, "The over card after a take-back"; UI spec, criterion 87) the same card shows the warning: its own heading and line, and the two restart buttons "Continue from the position
+ * after the take-back" (the default, with the focus) and "Continue from the original position". The texts of the take-back wait for a writer.
  * Limits: the card is no live region (the page has one announcer, which the bridge feeds once per end). After a desync it also shows the cause, when it is known, and the two buttons that open "Continue this game?" at the common
  * position (the default, with the focus) or at the side's own position (UI slice 5, state 8.12, criterion 50; the help spec, "Restarting a desynced game"); "Continue from here" gives way to them, because "Continue from my position" does its job.
  */
@@ -42,7 +44,7 @@ export interface OnlineResultCardProps {
   focusHeading?: boolean;
   /** The address of the game: shown as selectable text when the browser cannot copy. */
   link: string;
-  /** After a desync: the two restart buttons (state 8.12). `commonPly` is k, the common position; `ownPly` is m, the length of this side's history; with k = m only the first button shows. */
+  /** After a desync or a take-back: the two restart buttons (state 8.12). `commonPly` is k, the common position or the position after the take-back; `ownPly` is m, the length of this side's history; with k = m only the first button shows. */
   restart?: { commonPly: number; ownPly: number; onCommon: () => void; onMine: () => void };
   onNewChallenge: () => void;
   onContinue: () => void;
@@ -56,7 +58,8 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   const { game, name } = props;
   const heading = useRef<HTMLHeadingElement | null>(null);
   const common = useRef<HTMLButtonElement | null>(null);
-  const restart = game.reason === 'desync' ? props.restart : undefined;
+  const takeBack = game.reason === 'undone' || game.reason === 'opponent-undid';
+  const restart = game.reason === 'desync' || takeBack ? props.restart : undefined;
   useEffect(() => {
     // after a desync the first restart button has the focus (the default of owner decision R14); otherwise the headline takes it when the player ended the game by hand
     if (restart) common.current?.focus({ preventScroll: true });
@@ -128,27 +131,28 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   if (ended) {
     const cause = game.reason === 'desync' ? game.cause : null;
     const causeKey = cause === null ? null : CAUSE_KEY[cause];
-    const why = game.reason === 'desync' ? t('online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
+    const title = game.reason === 'undone' ? t('online.game.over.undone') : game.reason === 'opponent-undid' ? t('online.game.over.opponent_undid', { name }) : t('online.game.over.ended_title');
+    const why = takeBack ? null : game.reason === 'desync' ? t('online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
     return (
       <section className="ml-alert">
         <Ico name="alert" />
         <div className="ml-alert__body">
-          <h2 ref={heading} tabIndex={-1} className="ml-alert__title">{t('online.game.over.ended_title')}</h2>
-          <p>{why}</p>
+          <h2 ref={heading} tabIndex={-1} className="ml-alert__title">{title}</h2>
+          {why !== null && <p>{why}</p>}
           {causeKey && (
             <p data-cause="">{t(causeKey, { k: game.commonPly ?? restart?.commonPly ?? 0 })}</p>
           )}
           {restart && (
             <div className="ml-ol-restart" data-restart="">
-              <p>{t('online.restart.line')}</p>
+              <p>{game.reason === 'undone' ? t('online.restart.undone_line', { name }) : game.reason === 'opponent-undid' ? t('online.restart.opponent_undid_line', { name }) : t('online.restart.line')}</p>
               <div className="ml-ol-pair">
                 <button type="button" ref={common} className="ml-btn ml-btn--primary" data-autofocus="" onClick={restart.onCommon}>
                   <Ico name="branch" />
-                  <span>{t('online.restart.common', { k: restart.commonPly })}</span>
+                  <span>{takeBack ? t('online.restart.after_undo', { k: restart.commonPly }) : t('online.restart.common', { k: restart.commonPly })}</span>
                 </button>
                 {restart.commonPly !== restart.ownPly && (
                   <button type="button" className="ml-btn" onClick={restart.onMine}>
-                    <span>{t('online.restart.mine', { m: restart.ownPly })}</span>
+                    <span>{takeBack ? t('online.restart.original', { m: restart.ownPly }) : t('online.restart.mine', { m: restart.ownPly })}</span>
                   </button>
                 )}
               </div>

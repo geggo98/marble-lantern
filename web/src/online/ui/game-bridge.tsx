@@ -24,6 +24,7 @@ import { translateIn, translatePlural } from '../i18n/index';
 import type { OnlineKey, PluralBase } from '../i18n/index';
 import type { CopyOutcome } from '../contacts/share.ts';
 import { ContinueRow } from './ContinueRow';
+import { undoPoint } from '../game/undo.ts';
 import { GameNote } from './GameNote';
 import { GameStrip } from './GameStrip';
 import { HelpBadge } from './HelpBadge';
@@ -39,7 +40,7 @@ import type { BoardEnd, Translators } from './over-text';
 import { formatLocalTime, nextUtcMidnight } from './time';
 
 export interface GameBridgeDeps {
-  games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice' | 'restartOffer'>;
+  games: Pick<OnlineGames, 'view' | 'subscribe' | 'playLocal' | 'resign' | 'undo' | 'leave' | 'reconnect' | 'rebuild' | 'setHelpLevel' | 'continueFromHere' | 'relayChoice' | 'restartOffer'>;
   online: Pick<OnlineCore, 'state' | 'subscribe' | 'retryNow'>;
   store: {
     contacts(): Promise<readonly { id: string; name: string; ipChoice: 'direct' | 'hidden' | null }[]>;
@@ -65,7 +66,7 @@ export interface GameBridgeDeps {
 
 const RANK: Record<HelpLevel, number> = { none: 0, targets: 1, ai: 2 };
 type Ui = {
-  confirm: null | { kind: 'end' } | { kind: 'new'; proceed: () => void };
+  confirm: null | { kind: 'undo' } | { kind: 'end' } | { kind: 'new'; proceed: () => void };
   continueAsk: boolean;
   copy: null | CopyOutcome;
   /** The player pressed "Rebuild connection" and the view has not changed since. */
@@ -186,6 +187,8 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
       if (!live) {
         const words = overWords(g, name, boardEndOf(deps.controller.state.outcome, iAm), translators);
         if (words) return words.headline;
+        if (g.reason === 'undone') return t('online.game.over.undone');
+        if (g.reason === 'opponent-undid') return t('online.game.over.opponent_undid', { name });
         return g.reason === 'desync' ? t('online.game.over.desync', { name }) : g.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.ended_title');
       }
       const titles = (strip?.lines ?? []).map((l) => {
@@ -232,11 +235,15 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
     };
     const relayBusy = g.phase === 'waiting-for-opponent' ? g.relayBusy : null;
     const canResign = g.phase === 'syncing' || g.phase === 'playing' || g.phase === 'waiting-for-opponent';
+    // R15: Undo where the game would allow `undo()` (help spec, criterion 52): `playing` or `waiting-for-opponent`, with an own move at or after the start ply; `levels` holds one entry per move
+    const canUndo = (g.phase === 'playing' || g.phase === 'waiting-for-opponent') && undoPoint({ players: g.players, localSeat: g.localSeat, startPly: g.startPly, length: g.levels.length }) !== null;
+    const asking = ui.confirm?.kind === 'undo' && !canUndo ? null : (ui.confirm?.kind ?? null); // a question about a take-back that is no longer possible is gone
     const turnLocal = deps.controller.state.sideToMove === iAm;
 
-    // after a desync: the two offers of a new game (the common position and this side's own); each button remembers the levels of its position under its address and opens "Continue this game?" there
-    const common = g.phase === 'over' && g.reason === 'desync' ? deps.games.restartOffer('common') : null;
-    const mine = g.phase === 'over' && g.reason === 'desync' ? deps.games.restartOffer('mine') : null;
+    // after a desync or a take-back: the two offers of a new game (the common position or the position after the take-back, and this side's own); each button remembers the levels of its position under its address and opens "Continue this game?" there
+    const restartable = g.phase === 'over' && (g.reason === 'desync' || g.reason === 'undone' || g.reason === 'opponent-undid');
+    const common = restartable ? deps.games.restartOffer('common') : null;
+    const mine = restartable ? deps.games.restartOffer('mine') : null;
     const restartAt = (offer: { address: string; ply: number }): void => {
       rememberOpenedGame({ address: offer.address, levels: g.levels.slice(0, offer.ply), sourceName: name });
       playCommands().continueAt?.(offer.address);
@@ -266,15 +273,18 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
             name={name}
             live={live}
             canResign={canResign}
-            confirm={ui.confirm?.kind ?? null}
+            canUndo={canUndo}
+            confirm={asking}
             cancelsStart={false}
+            onUndo={() => patch({ confirm: { kind: 'undo' } })}
             onResign={() => void deps.games.resign().catch(() => undefined)}
             onEnd={() => patch({ confirm: { kind: 'end' } })}
             onCancel={() => patch({ confirm: null })}
             onConfirm={() => {
               const c = ui.confirm;
-              patch({ confirm: null, focusResult: c?.kind === 'end' });
-              void leave().then(() => c?.kind === 'new' && c.proceed());
+              patch({ confirm: null, focusResult: c?.kind === 'end' || c?.kind === 'undo' });
+              if (c?.kind === 'undo') void deps.games.undo().catch(() => undefined); // a take-back that is no longer allowed answers `not-allowed` and changes nothing
+              else void leave().then(() => c?.kind === 'new' && c.proceed());
             }}
           />
           {relayBusy && g.phase === 'waiting-for-opponent' && (

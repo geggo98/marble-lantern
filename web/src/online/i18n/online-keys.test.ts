@@ -77,6 +77,19 @@ const WAITING_FOR_A_WRITER: string[] = [
   'online.invite.expired.new',
   'online.invite.expired.text',
   'online.invite.expired.title',
+  // R15 (owner decision of 2026-12-18): the take-back in an online game: the question, the two cards and the two restart buttons, and the rows of the finished games.
+  'online.game.confirm_undo.confirm',
+  'online.game.confirm_undo.text',
+  'online.game.confirm_undo.title',
+  'online.game.over.opponent_undid',
+  'online.game.over.undone',
+  'online.game.undo',
+  'online.restart.after_undo',
+  'online.restart.opponent_undid_line',
+  'online.restart.original',
+  'online.restart.undone_line',
+  'online.saved.row.opponent_undid',
+  'online.saved.row.undone',
 ];
 describe('the texts that wait for a writer', () => {
   it('a placeholder text is the same marker in both languages, and only the keys on the hand-over list carry one', () => {

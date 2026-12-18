@@ -15,7 +15,7 @@ import type { OnlineGameRecord } from '../game/types.ts';
 import { variantOf } from './challenge-parts';
 import { dayNumber } from './time';
 
-export type RowResult = 'won_you' | 'won_contact' | 'opponent_resigned' | 'you_resigned' | 'left' | 'opponent_left' | 'desync' | 'local_error' | 'limit' | 'no_moves';
+export type RowResult = 'won_you' | 'won_contact' | 'opponent_resigned' | 'you_resigned' | 'left' | 'opponent_left' | 'desync' | 'local_error' | 'undone' | 'opponent_undid' | 'limit' | 'no_moves';
 
 /** The moves of the record (the store keeps only records whose moves decode). */
 const movesOf = (rec: OnlineGameRecord): number[] => decodeStoredMoves(rec.moves, gameMoveLimit(rec.variant, rec.players));
@@ -35,6 +35,10 @@ export function resultOf(rec: OnlineGameRecord): RowResult {
       return 'desync';
     case 'local-error':
       return 'local_error';
+    case 'undone':
+      return 'undone';
+    case 'opponent-undid':
+      return 'opponent_undid';
     default: {
       // `board`: who filled its goal, or the move limit, or (the engine knows it, the store does not) nobody could move
       const moves = movesOf(rec);

@@ -36,6 +36,9 @@ describe('the result line of a row (state 12.1)', () => {
     ['opponent-left', 'opponent_left'],
     ['desync', 'desync'],
     ['local-error', 'local_error'],
+    // R15 (help spec, Part G, "Reasons, view and storage"): the stored reasons of a game that a take-back ended
+    ['undone', 'undone'],
+    ['opponent-undid', 'opponent_undid'],
   ] as const)('the end %s reads %s', (reason, expected) => {
     expect(resultOf(ended(reason))).toBe(expected);
   });

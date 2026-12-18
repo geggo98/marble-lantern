@@ -6,6 +6,7 @@
 // set", "End game and New game ask first, starting on Cancel", "the result card shows AI help in [m] of [n] moves per person". Contribution: kills a wrong title, control, state attribute, text or focus.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
+import { translateIn } from '../i18n/index';
 import { click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { ContinueRow } from './ContinueRow';
@@ -189,27 +190,54 @@ describe('the lines of the help disclosure', () => {
   });
 });
 
-describe('OnlineActionBar (criterion 41)', () => {
-  const props = () => ({ name: 'Grandma', live: true, canResign: true, confirm: null as 'end' | 'new' | null, cancelsStart: false, onResign: vi.fn(), onEnd: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn() });
-  const labels = (): string[] => [...m.host.querySelectorAll('button')].map((b) => text(b));
-  it('has Resign and End game and no Undo', async () => {
-    await m.render(<OnlineActionBar {...props()} />);
-    expect(labels()).toEqual(['Resign', 'End game']);
+describe('OnlineActionBar (criterion 41; R15 and criterion 86: Undo in an online game)', () => {
+  const props = () => ({
+    name: 'Grandma', live: true, canResign: true, canUndo: true, confirm: null as 'end' | 'new' | 'undo' | null, cancelsStart: false,
+    onResign: vi.fn(), onUndo: vi.fn(), onEnd: vi.fn(), onConfirm: vi.fn(), onCancel: vi.fn(),
   });
-  it('Resign and End game call their handlers; after the game they are disabled (gallery 8.10)', async () => {
+  const labels = (): string[] => [...m.host.querySelectorAll('button')].map((b) => text(b));
+  // the texts of the take-back wait for a writer (`[[TEXT NEEDED ...]]`): the test reads them from the catalog under the keys that the spec names
+  const T = (key: Parameters<typeof translateIn>[1], values?: Record<string, string>): string => translateIn('en', key, values);
+  it('has Undo, Resign and End game: its own Undo stands in place of the app\'s (R15)', async () => {
+    await m.render(<OnlineActionBar {...props()} />);
+    expect(labels()).toEqual([T('online.game.undo'), 'Resign', 'End game']);
+  });
+  it('Undo, Resign and End game call their handlers; after the game they are disabled (gallery 8.10)', async () => {
     const p = props();
     await m.render(<OnlineActionBar {...p} />);
     await click(m.host.querySelectorAll('button')[0]!);
     await click(m.host.querySelectorAll('button')[1]!);
+    await click(m.host.querySelectorAll('button')[2]!);
+    expect(p.onUndo).toHaveBeenCalledTimes(1);
     expect(p.onResign).toHaveBeenCalledTimes(1);
     expect(p.onEnd).toHaveBeenCalledTimes(1);
     await m.render(<OnlineActionBar {...p} live={false} />);
     expect([...m.host.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
   });
-  it('Resign is disabled where P5 rejects it (outside syncing, playing and waiting-for-opponent)', async () => {
-    await m.render(<OnlineActionBar {...props()} canResign={false} />);
+  it('Undo is disabled where the game says that there is nothing to take back (help spec, criterion 52), and only Undo', async () => {
+    await m.render(<OnlineActionBar {...props()} canUndo={false} />);
     expect(m.host.querySelectorAll<HTMLButtonElement>('button')[0]!.disabled).toBe(true);
     expect(m.host.querySelectorAll<HTMLButtonElement>('button')[1]!.disabled).toBe(false);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[2]!.disabled).toBe(false);
+  });
+  it('the question before the take-back stands on Cancel, names the contact, and its two buttons call their handlers (criterion 86)', async () => {
+    const p = props();
+    await m.render(<OnlineActionBar {...p} confirm="undo" />);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(text(dialog.querySelector('h2'))).toBe(T('online.game.confirm_undo.title', { name: 'Grandma' }));
+    expect(text(dialog)).toContain(T('online.game.confirm_undo.text', { name: 'Grandma' }));
+    expect(text(document.activeElement)).toBe('Cancel');
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === T('online.game.confirm_undo.confirm'))!);
+    expect(p.onConfirm).toHaveBeenCalledTimes(1);
+    await click([...dialog.querySelectorAll('button')].find((b) => text(b) === 'Cancel')!);
+    expect(p.onCancel).toHaveBeenCalledTimes(1);
+    expect(p.onUndo).not.toHaveBeenCalled();
+  });
+  it('Resign is disabled where P5 rejects it (outside syncing, playing and waiting-for-opponent)', async () => {
+    await m.render(<OnlineActionBar {...props()} canResign={false} />);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[1]!.disabled).toBe(true);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[0]!.disabled).toBe(false);
+    expect(m.host.querySelectorAll<HTMLButtonElement>('button')[2]!.disabled).toBe(false);
   });
   it('the question stands on Cancel, names the contact and says that the contact sees it (8.20)', async () => {
     const p = props();
@@ -430,5 +458,52 @@ describe('OnlineResultCard after a desync (state 8.12; criterion 50)', () => {
     await draw(desync({ cause: 'conflict' }), restart());
     expect(buttons().map((b) => text(b))).toEqual(['Ab der gemeinsamen Stellung weiterspielen (Halbzug 3)', 'Ab meiner Stellung weiterspielen (Halbzug 5)']);
     expect(text(m.host.querySelector('[data-cause]'))).toBe('Die Zuglisten unterscheiden sich nach Halbzug 3.');
+  });
+});
+
+// ---- R15: the card of a game that a take-back ended, own and warning (help spec, Part G, "The over card after a take-back"; UI spec, criterion 87)
+// Oracle: Part G: "Both sides show a warning card with two buttons, in this order: 1. 'Continue from the position after the take-back', the default with the focus: `restartOffer('common')`. 2. 'Continue from the original
+// position': `restartOffer('mine')`", and "When `undoPly` equals the length of this side's stored history ... only the first button shows"; the keys are those of the UI spec, "Draft texts of 2026-12-18" (the texts wait for a
+// writer, so the expected strings are read from the catalog under those keys). The card keeps the end actions of the desync card ("Continue from here" gives way to the buttons).
+describe('OnlineResultCard after a take-back (R15; criterion 87)', () => {
+  const baseProps = () => ({ name: 'Grandma', onNewChallenge: vi.fn(), onContinue: vi.fn(), onCopy: vi.fn(), onBack: vi.fn(), copy: null as null | 'copied' | 'unsupported' | 'failed', link: 'https://game.example/#g=v1.', board: null });
+  const undone = (reason: 'undone' | 'opponent-undid', extra: object = {}) => gameView('over', { reason, levels: [0, 0, 0, 0, 0] as never, by: 0, undoPly: 3, commonPly: null, cause: null, ...extra } as never);
+  const restart = (extra: object = {}) => ({ commonPly: 3, ownPly: 5, onCommon: vi.fn(), onMine: vi.fn(), ...extra });
+  const T = (key: Parameters<typeof translateIn>[1], values?: Record<string, string | number>): string => translateIn('en', key, values);
+  const draw = async (g: ReturnType<typeof undone>, r: ReturnType<typeof restart> | undefined) => {
+    const p = baseProps();
+    await m.render(<OnlineResultCard game={g as never} {...p} {...(r ? { restart: r } : {})} />);
+    return p;
+  };
+  const buttons = (): HTMLButtonElement[] => [...m.host.querySelectorAll<HTMLButtonElement>('[data-restart] button')];
+  it.each([
+    ['undone', 'online.game.over.undone', 'online.restart.undone_line'],
+    ['opponent-undid', 'online.game.over.opponent_undid', 'online.restart.opponent_undid_line'],
+  ] as const)('%s: its own heading and its own line above the two buttons', async (reason, headingKey, lineKey) => {
+    await draw(undone(reason), restart());
+    expect(text(m.host.querySelector('h2'))).toBe(T(headingKey, { name: 'Grandma' }));
+    expect(text(m.host.querySelector('[data-restart] p'))).toBe(T(lineKey, { name: 'Grandma' }));
+    expect(m.host.querySelector('[data-cause]')).toBeNull();
+  });
+  it.each(['undone', 'opponent-undid'] as const)('%s: "after the take-back (ply 3)" has the focus, "original position (ply 5)" follows, and each calls its handler', async (reason) => {
+    const r = restart();
+    await draw(undone(reason), r);
+    expect(buttons().map((b) => text(b))).toEqual([T('online.restart.after_undo', { k: 3 }), T('online.restart.original', { m: 5 })]);
+    expect(document.activeElement).toBe(buttons()[0]);
+    await click(buttons()[1]!);
+    expect(r.onMine).toHaveBeenCalledTimes(1);
+    expect(r.onCommon).not.toHaveBeenCalled();
+    await click(buttons()[0]!);
+    expect(r.onCommon).toHaveBeenCalledTimes(1);
+  });
+  it('shows only the first button when undoPly is the length of this side\'s history (both sides of the boundary)', async () => {
+    await draw(undone('opponent-undid', { undoPly: 5 }), restart({ commonPly: 5, ownPly: 5 }));
+    expect(buttons().map((b) => text(b))).toEqual([T('online.restart.after_undo', { k: 5 })]);
+    await draw(undone('opponent-undid', { undoPly: 4 }), restart({ commonPly: 4, ownPly: 5 }));
+    expect(buttons()).toHaveLength(2);
+  });
+  it('the other end actions stay and "Continue from here" gives way, as after a desync', async () => {
+    await draw(undone('undone'), restart());
+    expect([...m.host.querySelectorAll('.ml-ol-endacts button')].map((b) => text(b))).toEqual(['New challenge', 'Copy link', 'Back to the lobby']);
   });
 });
