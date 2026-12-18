@@ -62,7 +62,7 @@ export interface ChallengeDialogProps {
   onAnnounce?: (sentence: string) => void;
 }
 
-const ERROR_KEY = {
+export const ERROR_KEY = {
   busy: 'online.challenge.result.busy',
   unsupported: 'online.challenge.result.unsupported',
   hidden: 'online.challenge.result.hidden',

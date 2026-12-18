@@ -5,7 +5,8 @@
  * Origin: UI spec, flow 7; the game spec, "Draft texts for P6" (one text per reason) and rules 5, 6 and 10; ADR 0007, rows S10 and S19 and W-RELAY-BUSY; the gallery (`challenge_wait()`, `starting()`,
  * `start_retrying()`, `relay_busy()`, `suspended_first()`); gap G6 (a first try that failed ends with `leave()`).
  * Rationale: the seconds of the wait are plain text outside every live region (criterion 29); the two answers of W-RELAY-BUSY weigh the same and neither is the default (design rule 7).
- * Limits: the start of a game of three people (one step per co-player) belongs to slice 7.
+ * Limits: a game of three people names both guests (`coName`) on the wait and the end, and the end with one guest missing offers the AI instead of that guest (help spec, "Invitation with two guests", rule 6).
+ * The start of a game of three people (one step per co-player) still shows the one line of the first link: the view of `starting` does not say which of the links passed.
  */
 import type { OnlineVariant, RelayLine, SessionState } from '../game/types.ts';
 import { useOnlineT } from '../i18n/index';
@@ -16,6 +17,8 @@ import { formatLocalTime, nextUtcMidnight } from './time';
 
 export interface ChallengeWaitingProps {
   name: string;
+  /** The second guest of a game of three: the screen then waits for both answers. */
+  coName?: string;
   strip: React.ReactNode;
   kind: 'new' | 'continued';
   startPly: number;
@@ -28,12 +31,19 @@ export interface ChallengeWaitingProps {
 export function ChallengeWaiting(props: ChallengeWaitingProps): React.JSX.Element {
   const { t, tn } = useOnlineT();
   const seconds = useSecondsLeft(props.answerBy, props.clock);
+  const co = props.coName;
   const sentence = (n: number): string =>
-    props.kind === 'new' ? tn('online.game.challenging_new', n, { name: props.name }) : tn('online.game.challenging_continued', n, { name: props.name, k: props.startPly });
+    co !== undefined
+      ? props.kind === 'new'
+        ? tn('online.three.challenging', n, { name: props.name, co })
+        : tn('online.three.challenging_continued', n, { name: props.name, co, k: props.startPly })
+      : props.kind === 'new'
+        ? tn('online.game.challenging_new', n, { name: props.name })
+        : tn('online.game.challenging_continued', n, { name: props.name, k: props.startPly });
   useAnnounceOnce(sentence(seconds), props.onAnnounce);
   return (
     <OnlineDialog
-      title={t('online.challenge.title', { name: props.name })}
+      title={co !== undefined ? t('online.three.title', { name: props.name, co }) : t('online.challenge.title', { name: props.name })}
       focus="none"
       foot={
         <div className="ml-ol-stack">
@@ -74,8 +84,12 @@ const OVER_KEY = {
 } as const;
 export interface NotStartedCardProps {
   name: string;
+  /** "Play with the AI instead of {name}" after a guest of a game of three declined, did not answer or was busy: the guest that is missing, and what the button does. */
+  aiInstead?: { name: string; onPlay: () => void; error: string | null };
   /** The second guest of a game of three (`{co}` of its texts). */
   coName?: string;
+  /** The names of both guests of a game of three, for the title. */
+  both?: readonly [string, string];
   strip: React.ReactNode;
   kind: 'new' | 'continued';
   startPly: number;
@@ -90,13 +104,24 @@ export function NotStartedCard(props: NotStartedCardProps): React.JSX.Element {
   useAnnounceOnce(line, props.onAnnounce);
   return (
     <OnlineDialog
-      title={t('online.challenge.title', { name: props.name })}
+      title={props.both ? t('online.three.title', { name: props.both[0], co: props.both[1] }) : t('online.challenge.title', { name: props.name })}
       onEscape={props.onClose}
       foot={
         <div className="ml-ol-stack">
-          <button type="button" className="ml-btn ml-btn--primary" data-autofocus="" onClick={props.onClose}>
+          {props.aiInstead && (
+            <button type="button" className="ml-btn ml-btn--primary" onClick={props.aiInstead.onPlay}>
+              <span>{t('online.three.ai_instead', { name: props.aiInstead.name })}</span>
+            </button>
+          )}
+          <button type="button" className={`ml-btn${props.aiInstead ? '' : ' ml-btn--primary'}`} data-autofocus="" onClick={props.onClose}>
             <span>{t('online.pair.back')}</span>
           </button>
+          {props.aiInstead?.error && (
+            <p className="ml-ol-msg ml-ol-msg--bad" role="alert">
+              <Ico name="alert" />
+              <span className="ml-ol-msg__body">{props.aiInstead.error}</span>
+            </p>
+          )}
         </div>
       }
     >

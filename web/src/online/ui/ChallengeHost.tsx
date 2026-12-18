@@ -11,9 +11,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { loadChoice } from '../../app/start-choice';
+import { useOnlineT } from '../i18n/index';
+import type { OnlineKey } from '../i18n/index';
 import type { OnlineGames } from '../game/index.ts';
 import type { GameView, OnlineGamesView, OnlineVariant } from '../game/types.ts';
 import { ChallengeDialog } from './ChallengeDialog';
+import { ERROR_KEY } from './ChallengeDialog';
 import type { ChallengeChoice, ChallengeError } from './ChallengeDialog';
 import type { IpMode } from './challenge-parts';
 import { ChallengeWaiting, NotStartedCard, RelayBusyDialog, StartingSteps, SuspendedConfirm } from './GameStates';
@@ -82,6 +85,8 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [error, setError] = useState<ChallengeError | null>(null);
+  const { t } = useOnlineT();
+  const [aiError, setAiError] = useState<{ key: OnlineKey; name: string } | null>(null);
   const [offlineFor, setOfflineFor] = useState<{ contactId: string; coName?: string } | null>(null);
   const [, redraw] = useState(0); // the closed cards live in `dismissed-cards.ts`, which outlives this component
   const [confirm, setConfirm] = useState<Pending | null>(null);
@@ -159,6 +164,25 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
       setOfflineFor({ contactId, ...(second !== undefined ? { coName: name(second) } : {}) });
     } else setError(r);
   };
+  /** "Play with the AI instead of [name]": the guest that accepted must accept again, so this is a new challenge with the seats of the offer. */
+  const playWithAi = async (gameId: string, offer: NonNullable<ReturnType<OnlineGames['aiOffer']>>): Promise<void> => {
+    setAiError(null);
+    let r: Awaited<ReturnType<OnlineGames['challenge']>>;
+    try {
+      r = await games.challenge(offer);
+    } catch {
+      r = 'not-connected';
+    }
+    if (!live.current) return;
+    if (r === 'sent') {
+      dismissCard(gameId);
+      redraw((n) => n + 1);
+    } else {
+      // the guest that accepted is the contact of the offer: only an `offline` result names it
+      const guest = offer.seats.find((x) => x.kind === 'contact');
+      setAiError(r === 'offline' ? { key: 'online.challenge.offline', name: guest?.kind === 'contact' ? name(guest.contactId) : '' } : { key: ERROR_KEY[r], name: '' });
+    }
+  };
   const send = (contactId: string, choice: ChallengeChoice): void => {
     if (sendingRef.current) return;
     sendingRef.current = true;
@@ -219,7 +243,8 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   if (g && g.phase === 'challenging') {
     return own(
       <ChallengeWaiting
-        name={name(g.contactId)}
+        name={name(g.links?.[0]?.contactId ?? g.contactId)}
+        {...(g.players === 3 && g.links && g.links.length === 2 ? { coName: name(g.links[1]!.contactId) } : {})}
         strip={props.strip}
         kind={g.kind}
         startPly={g.startPly}
@@ -250,9 +275,23 @@ export function ChallengeHost(props: ChallengeHostProps): React.JSX.Element | nu
   const overCard = g && g.phase === 'over' && g.reason === 'not-started' && !isDismissed(g.gameId) ? g : null;
   // a challenge that arrives while a card stands is shown first: the card waits (7.28 is the case in which the card is the crossed challenge itself)
   if (overCard && !(incoming && (props.showIncoming || overCard.detail === 'crossed'))) {
+    // a game of three: the card names the guest that is missing (`by` is its seat) and offers the AI in its place; the title names both guests
+    const missing = overCard.players === 3 && overCard.by !== null ? (overCard.seats[overCard.by]?.contactId ?? undefined) : undefined;
+    const aiOffer = missing !== undefined ? games.aiOffer() : null;
+    const guests = overCard.players === 3 ? (overCard.links ?? []).map((l) => name(l.contactId)) : [];
     return own(
       <NotStartedCard
-        name={name(overCard.contactId)}
+        name={name(missing ?? overCard.contactId)}
+        {...(guests.length === 2 ? { both: [guests[0]!, guests[1]!] as const } : {})}
+        {...(aiOffer && missing !== undefined
+          ? {
+              aiInstead: {
+                name: name(missing),
+                error: aiError ? t(aiError.key, { name: aiError.name }) : null,
+                onPlay: () => void playWithAi(overCard.gameId, aiOffer),
+              },
+            }
+          : {})}
         strip={props.strip}
         kind={overCard.kind}
         startPly={overCard.startPly}

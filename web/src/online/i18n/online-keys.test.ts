@@ -94,12 +94,15 @@ const WAITING_FOR_A_WRITER: string[] = [
   'online.three.ai_moves_next',
   'online.three.ai_strength',
   'online.three.begins_ai',
+  'online.three.challenging_continued.one',
+  'online.three.challenging_continued.other',
   'online.three.incoming_continued.one',
   'online.three.incoming_continued.other',
   'online.three.incoming_continued_ai.one',
   'online.three.incoming_continued_ai.other',
   'online.three.offline',
   'online.three.seats_incomplete',
+  'online.three.title',
   'online.three.unknown_player',
 ];
 describe('the texts that wait for a writer', () => {

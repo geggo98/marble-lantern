@@ -11,7 +11,7 @@ import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import type { OnlineGames } from '../game/index.ts';
-import type { OnlineGamesView, OnlineVariant } from '../game/types.ts';
+import type { GameView, OnlineGamesView, OnlineVariant } from '../game/types.ts';
 import { onlineCatalogs } from '../i18n/index';
 import { startMoves } from './testing/start-moves';
 import { clearDismissed } from './dismissed-cards';
@@ -29,6 +29,8 @@ class FakeGames {
   listeners = new Set<(v: OnlineGamesView) => void>();
   answer = vi.fn<OnlineGames['answer']>(async () => undefined);
   challenge = vi.fn<OnlineGames['challenge']>(async () => 'sent');
+  cancelChallenge = vi.fn<OnlineGames['cancelChallenge']>();
+  aiOffer = vi.fn<OnlineGames['aiOffer']>(() => null);
   view = (): OnlineGamesView => this.v;
   subscribe = (l: (v: OnlineGamesView) => void): (() => void) => {
     this.listeners.add(l);
@@ -48,6 +50,7 @@ let m: Mounted;
 let fake: FakeGames;
 let store: { setContactSettings: ReturnType<typeof vi.fn<(id: string, patch: { ipChoice: 'direct' | 'hidden' }) => Promise<void>>> };
 let changed: [string, string][];
+let announced: string[];
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
   vi.setSystemTime(new Date(NOW));
@@ -56,6 +59,7 @@ beforeEach(() => {
   fake = new FakeGames();
   store = { setContactSettings: vi.fn(async () => undefined) };
   changed = [];
+  announced = [];
 });
 afterEach(async () => {
   clearDismissed();
@@ -77,7 +81,7 @@ const host = (extra: Partial<ChallengeHostProps> = {}) =>
       onChallengeFor={() => undefined}
       strip={<div />}
       showIncoming
-      onAnnounce={() => undefined}
+      onAnnounce={(x) => announced.push(x)}
       onChangeIp={(id, mode) => void changed.push([id, mode])}
       initialVariant={V5}
       {...extra}
@@ -217,5 +221,94 @@ describe('sending a challenge of three people (slice 7)', () => {
     await click(button('Send challenge'));
     await settle();
     expect(fake.challenge).toHaveBeenLastCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }], start: [] });
+  });
+});
+
+// ---- the screens that follow a challenge of three: the wait for both answers, and the end with one guest missing
+const base3 = { contactId: 'g', gameId: 'game-3', role: 'host', variant: V5, players: 3, localSeat: 0, hostSeat: 0, kind: 'new', startPly: 0, levels: [], rebuildAt: null } as const;
+const seats3 = [
+  { seat: 0, who: 'local', contactId: null, strength: null, help: 'none', lastKnown: false },
+  { seat: 1, who: 'contact', contactId: 'g', strength: null, help: null, lastKnown: false },
+  { seat: 2, who: 'contact', contactId: 'o', strength: null, help: null, lastKnown: false },
+];
+const links3 = [
+  { seat: 1, contactId: 'g', phase: 'down' },
+  { seat: 2, contactId: 'o', phase: 'down' },
+];
+const game3 = (extra: Record<string, unknown>): GameView => ({ ...base3, seats: seats3, links: links3, ...extra }) as unknown as GameView;
+
+describe('a challenge of three that was sent (slice 7: states 7.5 and 7.6 to 7.8 for two guests)', () => {
+  it('the waiting screen names both guests, says that it waits for both answers, counts the seconds and withdraws with cancelChallenge()', async () => {
+    await host();
+    await fake.set({ game: game3({ phase: 'challenging', answerBy: NOW + 120_000 }) });
+    expect(text(dialog()!.querySelector('.ml-ol-who'))).toBe('You challenged Grandma and Office to a game of three. Waiting for both answers. The challenge ends in 120 seconds.');
+    expect(text(document.getElementById(dialog()!.getAttribute('aria-labelledby')!))).toBe(onlineCatalogs.en['online.three.title'].replace('{name}', 'Grandma').replace('{co}', 'Office'));
+    await click(button('Withdraw challenge'));
+    expect(fake.cancelChallenge).toHaveBeenCalledTimes(1);
+  });
+  it('a continued game of three says so with its ply, in the words that wait for a writer', async () => {
+    await host();
+    await fake.set({ game: game3({ phase: 'challenging', answerBy: NOW + 119_000, kind: 'continued', startPly: 6 }) });
+    const want = onlineCatalogs.en['online.three.challenging_continued.other'].replace('{name}', 'Grandma').replace('{co}', 'Office').replace('{k}', '6').replace('{n}', '119');
+    expect(text(dialog()!.querySelector('.ml-ol-who'))).toBe(want);
+  });
+  it('the announcer says the sentence once', async () => {
+    await host();
+    await fake.set({ game: game3({ phase: 'challenging', answerBy: NOW + 120_000 }) });
+    expect(announced).toEqual(['You challenged Grandma and Office to a game of three. Waiting for both answers. The challenge ends in 120 seconds.']);
+  });
+  it.each([
+    ['declined', 'Office declined.'],
+    ['no-answer', 'Office did not answer in time.'],
+    ['busy', 'Office is playing another game.'],
+  ] as const)('the end %s names the guest that is missing (seat 2), not the first contact', async (detail, line) => {
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail, saved: false, by: 2, commonPly: null, cause: null, undoPly: null }) });
+    expect(text(dialog()!.querySelector('.ml-ol-msg__body'))).toBe(line);
+  });
+  it('the guest that declined can be seat 1: the card names Grandma', async () => {
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: 1, commonPly: null, cause: null, undoPly: null }) });
+    expect(text(dialog()!.querySelector('.ml-ol-msg__body'))).toBe('Grandma declined.');
+  });
+  it('"Play with the AI instead of Office" sends the offer of aiOffer() as a new challenge and closes the card', async () => {
+    const offer = { variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }] as const, start: [] };
+    fake.aiOffer.mockImplementation(() => ({ ...offer, seats: [...offer.seats] }));
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: 2, commonPly: null, cause: null, undoPly: null }) });
+    await click(button('Play with the AI instead of Office'));
+    await settle();
+    expect(fake.challenge).toHaveBeenCalledWith({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] });
+    expect(dialog()).toBeNull(); // sent: the card is closed, the waiting screen of the new game takes its place when the view shows it
+  });
+  it('a result of "offline" names the guest that accepted, because that guest has to accept again', async () => {
+    fake.aiOffer.mockImplementation(() => ({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] }));
+    fake.challenge.mockImplementation(async () => 'offline');
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: 2, commonPly: null, cause: null, undoPly: null }) });
+    await click(button('Play with the AI instead of Office'));
+    await settle();
+    expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('Grandma is not online any more.');
+  });
+  it('a game of two never shows the button, even when aiOffer() would answer', async () => {
+    fake.aiOffer.mockImplementation(() => ({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] }));
+    await host();
+    await fake.set({ game: { ...base3, players: 2, seats: [], phase: 'over', reason: 'not-started', detail: 'declined', saved: false, by: null, commonPly: null, cause: null, undoPly: null } as unknown as GameView });
+    expect(byText(dialog()!, 'button', /Play with the AI/)).toBeNull();
+  });
+  it('the result of that challenge shows below the buttons when it is not "sent"', async () => {
+    fake.aiOffer.mockImplementation(() => ({ variant: V5, seats: [{ kind: 'me' }, { kind: 'contact', contactId: 'g' }, { kind: 'ai', strength: 2 }], start: [] }));
+    fake.challenge.mockImplementation(async () => 'busy');
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'no-answer', saved: false, by: 2, commonPly: null, cause: null, undoPly: null }) });
+    await click(button('Play with the AI instead of Office'));
+    await settle();
+    expect(text(dialog()!.querySelector('[role="alert"]'))).toBe('You already have a game or a challenge open. End it first.');
+  });
+  it('without an offer (the game did not end through a missing guest) there is no such button, and "Close" closes the card', async () => {
+    await host();
+    await fake.set({ game: game3({ phase: 'over', reason: 'not-started', detail: 'cancelled', saved: false, by: null, commonPly: null, cause: null, undoPly: null }) });
+    expect(byText(dialog()!, 'button', /Play with the AI/)).toBeNull();
+    expect(text(dialog()!.querySelector('.ml-ol-msg__body'))).toBe('The game was cancelled before it started.');
   });
 });

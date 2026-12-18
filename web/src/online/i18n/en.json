@@ -528,11 +528,16 @@
   "online.strip.wait.detail.one": "Please wait {n} second. The server spaces out new connections and waits longer when many players connect at the same time.",
   "online.strip.wait.detail.other": "Please wait {n} seconds. The server spaces out new connections and waits longer when many players connect at the same time.",
   "online.strip.wait.title": "Connecting",
+  "online.three.ai_instead": "Play with the AI instead of {name}",
   "online.three.ai_moves_next": "[[TEXT NEEDED: the AI player moves next (en)]]",
   "online.three.ai_strength": "[[TEXT NEEDED: label of the strength list of the AI player on a seat (en)]]",
   "online.three.begins_ai": "[[TEXT NEEDED: the AI player begins (en)]]",
   "online.three.blocked_hidden": "You hide your presence from {name}, so this game cannot connect. To accept, turn this off on the contact page of {name}.",
   "online.three.blocked_not_contact": "You do not have the other player as a contact, so this game cannot connect.",
+  "online.three.challenging.one": "You challenged {name} and {co} to a game of three. Waiting for both answers. The challenge ends in {n} second.",
+  "online.three.challenging.other": "You challenged {name} and {co} to a game of three. Waiting for both answers. The challenge ends in {n} seconds.",
+  "online.three.challenging_continued.one": "[[TEXT NEEDED: waiting screen of a challenge of two people to CONTINUE a game of three from ply {k}: {name} and {co}; waiting for both answers; ends in {n} second (en)]]",
+  "online.three.challenging_continued.other": "[[TEXT NEEDED: waiting screen of a challenge of two people to CONTINUE a game of three from ply {k}: {name} and {co}; waiting for both answers; ends in {n} seconds (en)]]",
   "online.three.incoming_ai.one": "{name} challenges you to a game of three with the AI player ({strength}). {whoBegins} The challenge ends in {n} second.",
   "online.three.incoming_ai.other": "{name} challenges you to a game of three with the AI player ({strength}). {whoBegins} The challenge ends in {n} seconds.",
   "online.three.incoming_continued.one": "[[TEXT NEEDED: sentence of an incoming challenge to CONTINUE a game of three from ply {k} with {co}, shown above, not a new game; {whoMovesNext}; the challenge ends in {n} second; challenger {name} (en)]]",
@@ -551,5 +556,6 @@
   "online.three.seat.legend": "Seat {n}",
   "online.three.seat.me": "You",
   "online.three.seats_incomplete": "[[TEXT NEEDED: line that says why Send challenge does not work yet in a game of three: the three seats need exactly one You, the contact once and at most one AI player (en)]]",
+  "online.three.title": "[[TEXT NEEDED: title of the screens of a challenge to two people: Challenge {name} and {co} (en)]]",
   "online.three.unknown_player": "[[TEXT NEEDED: how a challenge names a co-guest who is no contact of this player, a name for the person; used in a sentence (en)]]"
 }
