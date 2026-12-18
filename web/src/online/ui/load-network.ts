@@ -122,7 +122,8 @@ async function create(online: OnlineCore, store: ContactsStore): Promise<Network
   // The runner picks up the pairings of earlier page loads (an invite that is still open, a comparison that waits) and writes their stored blobs again once the tab is connected. A failure leaves
   // the runner without them, not the session without a runner: the screens of a new invite work without the start.
   await pairing.start().catch(() => undefined);
-  const games = host ? await net.createOnlineGames({ ...host, online, store }) : null;
+  // the screens of a game of three people exist (UI spec, slice 7: the incoming prompt with the co-guest, the seats of the challenge, the waiting and the ends, the play screen), so this build no longer declines such a challenge as `unsupported`
+  const games = host ? await net.createOnlineGames({ ...host, online, store, threePeople: true }) : null;
   if (activation().kind !== 'online') {
     pairing.close();
     games?.shutdown();

@@ -160,6 +160,13 @@ describe('the AI seat in a game of three (draft table: "The AI player is thinkin
     await draw(rig.slots());
     expect(document.querySelector('[role="note"]')).toBeNull();
   });
+  it('a link that is down for another cause keeps its own note even while the AI is on turn (the sentence "cannot move" is for a lost connection)', async () => {
+    rig = await start(null);
+    rig.controller.state.sideToMove = 2;
+    await rig.set(aiGame({ phase: 'waiting-for-opponent', turn: undefined, cause: 'hidden', since: 1, auto: false, relayBusy: null, relayRestartAt: null }));
+    await draw(rig.slots());
+    expect(text(document.querySelector('[role="note"]'))).not.toContain('AI player');
+  });
   it('the host link is lost while the AI is on turn: the AI cannot move', async () => {
     rig = await start(null);
     rig.controller.state.sideToMove = 2;
@@ -225,6 +232,7 @@ describe('"End game" asks with the words for three', () => {
     await draw(rig.slots());
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(text(dialog)).toContain('This ends the game for all three players. Grandma and Office see that you left.');
+    expect(text(document.getElementById(dialog.getAttribute('aria-labelledby')!))).toBe(translateIn('en', 'online.three.confirm_end.title', { name: 'Grandma', co: 'Office' })); // the text of the title waits for a writer
   });
 });
 
