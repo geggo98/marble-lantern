@@ -31,7 +31,7 @@ const JUMPS: readonly JumpRule[] = ['adjacent', 'long'];
 const CAMPS: readonly ForeignCamps[] = ['closed', 'pass-through', 'open'];
 const DECLINES: readonly DeclineReason[] = ['declined', 'busy', 'unsupported'];
 const CANCELS: readonly CancelReason[] = ['withdrawn', 'no-answer', 'start-failed'];
-const ENDS: readonly EndKind[] = ['resigned', 'left', 'desync', 'finished'];
+const ENDS: readonly EndKind[] = ['resigned', 'left', 'desync', 'finished', 'undone'];
 const REJECTS: readonly RejectCode[] = ['wrong-ply', 'not-your-turn', 'illegal-move', 'conflict', 'mismatch', 'protocol'];
 const FINISHED = ENDS.indexOf('finished');
 

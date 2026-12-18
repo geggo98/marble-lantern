@@ -92,7 +92,7 @@ export type SeatChoice = { kind: 'me' } | { kind: 'contact'; contactId: string }
 
 export type DeclineReason = 'declined' | 'busy' | 'unsupported';
 export type CancelReason = 'withdrawn' | 'no-answer' | 'start-failed';
-export type EndKind = 'resigned' | 'left' | 'desync' | 'finished';
+export type EndKind = 'resigned' | 'left' | 'desync' | 'finished' | 'undone';
 export type RejectCode = 'wrong-ply' | 'not-your-turn' | 'illegal-move' | 'conflict' | 'mismatch' | 'protocol';
 
 /** The seat that is neither the host's nor the receiver's: none (two players), a person (the co-guest's fingerprint) or the AI. */
@@ -106,7 +106,7 @@ export type AppSignal =
   | { type: 'cancel'; gameId: Bytes; reason: CancelReason }
   | { type: 'start'; gameId: Bytes; sessionId: Bytes }
   | { type: 'retry'; gameId: Bytes }
-  /** `by`: the seat that resigned, left or found the desync; `NO_SEAT` for `finished`. `levels`: one per move. */
+  /** `by`: the seat that resigned, left, found the desync or took back a move; `NO_SEAT` for `finished`. `levels`: one per move; for `undone` the history after the take-back (help spec, Part G). */
   | { type: 'end'; gameId: Bytes; kind: EndKind; by: number; moves: number[]; levels: StoredLevel[] };
 
 export type GameMessage =
@@ -129,7 +129,7 @@ export type { GameStorePort } from '../contacts/store.ts';
 
 // ---- the view for P6 ----
 
-export type OverReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error' | 'not-started';
+export type OverReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error' | 'not-started' | 'undone' | 'opponent-undid';
 export type OverDetail =
   | 'conflict' | 'illegal-move' | 'wrong-ply' | 'not-your-turn' | 'mismatch' | 'protocol' | 'rules' | 'peer-reported'
   | 'declined' | 'busy' | 'unsupported' | 'no-answer' | 'cancelled' | 'opponent-cancelled' | 'start-failed' | 'crossed';
@@ -207,12 +207,14 @@ export type GameView = GameBase &
     | { phase: 'waiting-for-opponent'; cause: 'lost' | 'relay-limit' | 'traffic' | 'hidden'; since: number; auto: boolean; relayBusy: RelayLine | null; /** Line F only: when the relay limits restart (epoch ms), or `null`. */ relayRestartAt: number | null }
     | {
         phase: 'over'; reason: OverReason; detail: OverDetail | null; saved: boolean;
-        /** The seat that resigned, left or reported the desync; for a received END its byte `by`; `null` for a board end and a game that did not start. */
+        /** The seat that resigned, left, reported the desync or took back a move; for a received END its byte `by`; `null` for a board end and a game that did not start. */
         by: number | null;
         /** After a desync: the common ply c, the length of the common position (spec, "Confirmed ply and common position"); `null` for every other reason. */
         commonPly: number | null;
         /** After a desync: what the apps disagree on, when known; `null` after an END. */
         cause: DesyncCause | null;
+        /** After a take-back (`undone`, `opponent-undid`): the length of the history after it (help spec, Part G); `null` for every other reason. */
+        undoPly: number | null;
       }
   );
 

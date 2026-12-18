@@ -111,6 +111,19 @@ describe('app signals: the other vectors', () => {
     expect(parseSignal(0x16, expected)).toEqual({ kind: 'ok', signal: sig });
   });
 
+  // Help spec, "END kind `undone`", Example (computed by hand on 2026-12-18 outside the code under test): game ID 00..0F, seat 1 took back, the history after the
+  // take-back is [1->2] without help: 01 00 01 .. 0F 04 01 00 01 02 08 00, 24 bytes. Criterion 51.
+  it('END undone of the spec example is its 24 bytes and parses back; 0x05 is malformed and so is each length one byte off (criterion 51)', () => {
+    const bytes = unhex('01 000102030405060708090a0b0c0d0e0f 04 01 0001 0208 00');
+    const sig: AppSignal = { type: 'end', gameId: gid, kind: 'undone', by: 1, moves: [makeMove(1, 2)], levels: [0] };
+    expect(bytes).toHaveLength(24);
+    expect(encodeSignal(sig)).toEqual({ type: 0x16, payload: b64(bytes) });
+    expect(parseSignal(0x16, b64(bytes))).toEqual({ kind: 'ok', signal: sig });
+    expect(parseSignal(0x16, b64(Uint8Array.from([...bytes.subarray(0, 17), 5, ...bytes.subarray(18)])))).toEqual(drop);
+    expect(parseSignal(0x16, b64(bytes.subarray(0, 23)))).toEqual(drop);
+    expect(parseSignal(0x16, b64(Uint8Array.from([...bytes, 0])))).toEqual(drop);
+  });
+
   it('END desync of no move is 21 bytes (Python)', () => {
     const expected = 'AQABAgMEBQYHCAkKCwwNDg8CAAAA';
     expect(encodeSignal({ type: 'end', gameId: gid, kind: 'desync', by: 0, moves: [], levels: [] })).toEqual({ type: 0x16, payload: expected });
@@ -269,8 +282,10 @@ describe('app signals: what a receiver drops (criteria 6, 10 and 16)', () => {
   const end = (kind: number, by: number, n: number, moveBytes: number, levelBytes: number): string =>
     b64(Uint8Array.from([1, ...gid, kind, by, n >> 8, n & 255, ...new Array(moveBytes + levelBytes).fill(0)]));
 
-  it('END: the end kind one above its range (4) is dropped, and finished (3) is the ON point', () => {
-    expect(parseSignal(0x16, end(4, 0xff, 0, 0, 0))).toEqual(drop);
+  // Requirement changed on 2026-12-18 (help spec, "END kind `undone`": "A kind above `0x04` is malformed"): the kinds end at 0x04 `undone`, so 0x05 is the first malformed one.
+  it('END: the end kind one above its range (5) is dropped, and undone (4) is the ON point', () => {
+    expect(parseSignal(0x16, end(5, 1, 0, 0, 0))).toEqual(drop);
+    expect(parseSignal(0x16, end(4, 1, 0, 0, 0))).toMatchObject({ kind: 'ok', signal: { kind: 'undone', by: 1 } });
     expect(parseSignal(0x16, end(3, 0xff, 0, 0, 0))).toMatchObject({ kind: 'ok' });
   });
 
@@ -282,6 +297,7 @@ describe('app signals: what a receiver drops (criteria 6, 10 and 16)', () => {
     expect(parseSignal(0x16, end(1, 0xff, 0, 0, 0))).toEqual(drop); // with left
     expect(parseSignal(0x16, end(2, 0xff, 0, 0, 0))).toEqual(drop); // with desync
     expect(parseSignal(0x16, end(3, 0xff, 0, 0, 0))).toMatchObject({ kind: 'ok', signal: { by: 0xff } });
+    expect(parseSignal(0x16, end(4, 0xff, 0, 0, 0))).toEqual(drop); // 0xFF with undone (help spec, Part G, receiver rule 1)
   });
 
   it('END of 375 moves with by and levels has 772 bytes and 1,030 characters and is accepted (criterion 10)', () => {

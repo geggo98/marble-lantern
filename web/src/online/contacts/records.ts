@@ -86,7 +86,7 @@ export function readableCapA(value: unknown): Uint8Array | null {
 
 // ------------------------------------------------------------------------------------------------ online games (P5 spec, "Storage"; step 3: "Storage for three players")
 
-export type StoredEndReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error';
+export type StoredEndReason = 'board' | 'resigned' | 'opponent-resigned' | 'left' | 'opponent-left' | 'desync' | 'local-error' | 'undone' | 'opponent-undid';
 
 /** One seat of a stored game: this side, a contact (the ID is `null` after "Keep the games" or a reset of the identity; the label stays), or the AI seat of the host. */
 export type StoredSeat = { kind: 'local' } | { kind: 'contact'; contactId: string | null; label: string } | { kind: 'ai'; strength: number };
@@ -115,16 +115,17 @@ export interface OnlineGameRecord {
   pendingHelp: 0 | 1 | 2;
   status: 'running' | 'over';
   /**
-   * How the game ended. `by`: the seat that resigned or left, kept for `opponent-resigned` and `opponent-left` of a game of three people, because a side that answers a START or RETRY
-   * with END gives that seat (spec, "Ending a three-player game", item "END as a reply in a game of three people"). A record of an earlier build has none.
+   * How the game ended. `by`: the seat that resigned, left or took back a move, kept for `opponent-resigned`, `opponent-left` and `opponent-undid` of a game of three people, because a side that
+   * answers a START or RETRY with END gives that seat (spec, "Ending a three-player game", item "END as a reply in a game of three people"). A record of an earlier build has none.
+   * `undoPly`: for `undone` and `opponent-undid` only, the length of the history after the take-back (help spec, Part G, "Reasons, view and storage"); `moves` keeps the whole history.
    */
-  end: { reason: StoredEndReason; at: number; by?: 0 | 1 | 2 } | null;
+  end: { reason: StoredEndReason; at: number; by?: 0 | 1 | 2; undoPly?: number } | null;
   createdAt: number;
   updatedAt: number;
 }
 
 const GAME_KEYS: readonly string[] = ['id', 'role', 'players', 'hostSeat', 'seats', 'contactIds', 'variant', 'kind', 'startPly', 'moves', 'help', 'pendingHelp', 'status', 'end', 'createdAt', 'updatedAt'];
-const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error'];
+const END_REASONS: readonly string[] = ['board', 'resigned', 'opponent-resigned', 'left', 'opponent-left', 'desync', 'local-error', 'undone', 'opponent-undid'];
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const isContactId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
 
@@ -226,14 +227,22 @@ export function validGame(value: unknown): OnlineGameRecord | null {
     if (v.status === 'over') {
       const e = v.end as Record<string, unknown> | null;
       if (typeof e !== 'object' || e === null || !END_REASONS.includes(e.reason as string) || !isTime(e.at)) return null;
-      if (Object.keys(e).length !== (e.by === undefined ? 2 : 3)) return null; // reason and at, and by when it is there
-      if (e.by === undefined) {
-        end = { reason: e.reason as StoredEndReason, at: e.at };
-      } else {
-        // the seat that ended the game: only `opponent-resigned` and `opponent-left` of a game of three people keep one, and it is a seat of that game (`typeof` narrows the type for the comparisons below)
-        if ((e.reason !== 'opponent-resigned' && e.reason !== 'opponent-left') || players !== 3 || typeof e.by !== 'number' || !Number.isInteger(e.by) || e.by < 0 || e.by >= players) return null;
-        end = { reason: e.reason, at: e.at, by: e.by as 0 | 1 | 2 };
+      if (Object.keys(e).length !== 2 + (e.by === undefined ? 0 : 1) + (e.undoPly === undefined ? 0 : 1)) return null; // reason and at, and by and undoPly when they are there
+      let by: 0 | 1 | 2 | undefined;
+      if (e.by !== undefined) {
+        // the seat that ended the game: only `opponent-resigned`, `opponent-left` and `opponent-undid` of a game of three people keep one, and it is a seat of that game (`typeof` narrows the type for the comparisons below)
+        if ((e.reason !== 'opponent-resigned' && e.reason !== 'opponent-left' && e.reason !== 'opponent-undid') || players !== 3 || typeof e.by !== 'number' || !Number.isInteger(e.by) || e.by < 0 || e.by >= players) return null;
+        by = e.by as 0 | 1 | 2;
       }
+      // the take-back (help spec, Part G): `undoPly` belongs to `undone` and `opponent-undid` only, between the start position and the whole history; this side's own take-back leaves a shorter history
+      const undoReason = e.reason === 'undone' || e.reason === 'opponent-undid';
+      if (undoReason !== (e.undoPly !== undefined)) return null;
+      let undoPly: number | undefined;
+      if (e.undoPly !== undefined) {
+        if (typeof e.undoPly !== 'number' || !Number.isInteger(e.undoPly) || e.undoPly < v.startPly || e.undoPly > count || (e.reason === 'undone' && e.undoPly === count)) return null;
+        undoPly = e.undoPly;
+      }
+      end = { reason: e.reason as StoredEndReason, at: e.at, ...(by === undefined ? {} : { by }), ...(undoPly === undefined ? {} : { undoPly }) };
     } else if (v.end !== null) {
       return null;
     }
