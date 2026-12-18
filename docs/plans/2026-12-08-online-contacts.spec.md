@@ -4,7 +4,7 @@
 
 ## Status
 
-Status on 2026-12-08, after commit `50c5316`: `web/src/online/contacts/` holds the store, invites, the join page, the QR encoder, sharing, the pairing machine and its runner, with their tests; the crypto module exports the three restore functions of [Restoring stored pairing state](#restoring-stored-pairing-state); `web/src/online/contract.ts` and `web/src/online/consent.ts` exist. Owner decision D8 of 2026-12-08 (P4 spec, "Terms") adds criterion 39; the code of `50c5316` was built before it, and criterion 39 has no test yet.
+Status on 2026-12-08, after commit `50c5316`: `web/src/online/contacts/` holds the store, invites, the join page, the QR encoder, sharing, the pairing machine and its runner, with their tests; the crypto module exports the three restore functions of [Restoring stored pairing state](#restoring-stored-pairing-state); `web/src/online/contract.ts` and `web/src/online/consent.ts` exist. Owner decision D8 of 2026-12-08 (P4 spec, "Terms") adds criterion 39; the code of `50c5316` was built before it, and criterion 39 has no test yet. Owner decision R16 of 2026-12-18 (the inviter refuses an invite older than 24 hours) changed the row "the invite is older than 24 hours" of [Transitions](#transitions), [Abort](#abort), the type of `text` and criterion 25; commit `dfba753` built it.
 
 ## Terms
 
@@ -329,7 +329,8 @@ Each row runs under the pairing's Web Lock when it stores or changes a record. "
 | A, Preparing or InviteOpen | write `final` | — | Abort; text C11 | Ended |
 | A, InviteOpen | a read shows an answer | — | `confirmAnswer(identity, invite, answer, now)`; replace the record by `comparing`; write `confirm` with `capA` | ComparingA |
 | A, InviteOpen | `confirmAnswer` throws | — | Abort with the `capA` of the invite; text C11 | Ended |
-| A, Preparing or InviteOpen | the invite ends unanswered: a read shows no answer and `now > expiresAt + 300,000`, or `now ≥ deadline` at a load, at a read or when the deadline timer fires | — | Abort; no text, because the message table of ADR 0006, "Errors", starts on A's side only at step 3 | Ended |
+| A, Preparing or InviteOpen | the invite is older than 24 hours: `now > expiresAt` at a load, at a read or when the timer fires, also when an answer waits, which A does not process (owner decision R16 of 2026-12-18) | — | Abort with the text `invite-expired` | Ended |
+| A, Preparing or InviteOpen | `now ≥ deadline` at a load, at a read or when the deadline timer fires | — | Abort; no text, because the message table of ADR 0006, "Errors", starts on A's side only at step 3 | Ended |
 | A, ComparingA | write of `confirm` `accepted` | — | `acceptsEntries = true` in memory | ComparingA |
 | A, ComparingA | a read shows `sasOkB` and `peerOkVerified` is false | — | `openSasOk`; store | ComparingA |
 | A, ComparingA | `sasMatched` and `peerOkVerified`, and no contact with `fpPeer` exists or `replaceAgreed` | — | `sealSasOk`; store; write `sasOkA` with `capA` | ComparingA |
@@ -346,7 +347,7 @@ Each row runs under the pairing's Web Lock when it stores or changes a record. "
 | B, Waiting | a read shows `sasOkA` | — | `openSasOk`; `activateContact`; activation transaction; no delete | AddedB (text C10) |
 | A or B, Comparing or Waiting | P6 calls `enterCode(id, typed)` | A: `acceptsEntries`; B: always | `confirmSas`; store; result as [Pairing API](#pairing-api-for-p6) maps it; `mismatch`: Abort, text C8; `collision` and `expired`: Abort, text C11 | — |
 | A or B, Comparing | the own code check has passed and a contact with `fpPeer` exists and `replaceAgreed` is false | — | ask P6 for the decision (`needsReplaceDecision`); "yes" stores `replaceAgreed = true`; "no": Abort, text C11 | — |
-| A or B, any stored state | a read `gone`, a `final` refusal, a failed check of `openSasOk`, P6 calls `cancel`, or the deadline. This row applies only where no row above matches the same state and event. The rows above therefore decide the deadline of A's `invite` record (in Preparing and InviteOpen, the row "the invite ends unanswered" decides) and each `final` refusal and read `gone` of B's `answered` record (the rows of B, Answered decide) | — | Abort; text C11 | Ended |
+| A or B, any stored state | a read `gone`, a `final` refusal, a failed check of `openSasOk`, P6 calls `cancel`, or the deadline. This row applies only where no row above matches the same state and event. The rows above therefore decide the deadline of A's `invite` record (in Preparing and InviteOpen, the row "`now ≥ deadline`" decides) and each `final` refusal and read `gone` of B's `answered` record (the rows of B, Answered decide) | — | Abort; text C11 | Ended |
 
 The runner reads `sasOkA` on B's side only after `sasOkB` was accepted (ADR 0006, step 8) and reads `sasOkB` on A's side at any time after step 3 (step 7). A typed entry goes only to the pairing whose SAS screen is open (ADR 0006, step 5).
 
@@ -355,7 +356,7 @@ The runner reads `sasOkA` on B's side only after `sasOkB` was accepted (ADR 0006
 1. On A's side, one `MailboxPort.deleteOnce(mailboxId, capA)`. If no connection is available, the runner keeps the call in memory and sends it at the next `onAvailable`, once; a reload drops it. B sends no delete.
 2. Delete the pairing record in one transaction. An existing contact with the peer's fingerprint stays unchanged.
 3. Send nothing else: no reason and no message to the peer.
-4. Report the text: C8 after the third wrong entry; "invite already used" and "invalid or expired invite" in the cases of [Transitions](#transitions); no text when A's invite ends unanswered at its expiry or its deadline; C11 in every other case, a cancel included.
+4. Report the text: C8 after the third wrong entry; "invite already used" and "invalid or expired invite" in the cases of [Transitions](#transitions); `invite-expired` when A's invite is older than 24 hours; no text when A's invite ends at its deadline; C11 in every other case, a cancel included.
 
 Origin: ADR 0006, "Abort", "Errors" (message table), "Pairing states", steps 1 to 8, "Deadline and lifetimes"; owner's decision of 2026-12-08, D2 (only `capA` deletes). The deferred delete at the next connection is this spec.
 Rationale: no path reaches a contact without a passed code check and a verified SAS confirmation of the peer (ADR 0006, "Abort").
@@ -456,7 +457,7 @@ export interface PairingView {
   triesLeft?: 1 | 2 | 3;
   needsReplaceDecision: boolean;
   deadline: number;
-  text?: 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11' | 'invalid-invite' | 'invite-used';
+  text?: 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11' | 'invalid-invite' | 'invite-used' | 'invite-expired';
 }
 export type EntryOutcome = 'match' | 'own' | 'wrong' | 'format' | 'mismatch' | 'ended';
 ```
@@ -570,7 +571,7 @@ Criterion 39 came with owner decision D8 on 2026-12-08. It takes the number afte
 | 22 | A full pairing of two runners on two stores, with a fake `MailboxPort` written from the P3 spec's mailbox table and rule K2, ends with one contact on each side: equal `pairSecret`, swapped fingerprints, the pairing names as names; no pairing record remains; the mailbox is not deleted | ADR 0006, steps 1 to 8; P1 criterion 52 |
 | 23 | P1 57 (P2 part): before activation, `contacts()` of each side is empty after steps 2, 3, 4, 5 and 6; B writes `sasOkB` only after `match`; A writes `sasOkA` only after `match` and a verified `sasOkB`; A stores the contact only after `sasOkA` was accepted; mismatch path: three wrong entries on each side give text C8 on both, A calls `deleteOnce` once, B never, neither stores a contact | ADR 0006, D15, "Abort"; P1 criterion 57 |
 | 24 | One-sided abort: when A cancels, B's next read gets `gone` and B ends with C11; when B cancels, B sends nothing and A keeps its record until its own cancel, its third wrong entry or the deadline | ADR 0006, "Abort"; P1 criterion 57 |
-| 25 | Deadline: a record loaded at `deadline − 1` stays and one loaded at `deadline` is deleted with an abort; A's open invite read at `expiresAt + 300,000` without an answer stays and at `expiresAt + 300,001` ends with one `deleteOnce` | ADR 0006, "Deadline and lifetimes"; P1 criterion 57 |
+| 25 | Deadline: a record loaded at `deadline − 1` stays and one loaded at `deadline` is deleted with an abort; A's open invite checked at `expiresAt` stays and processes a waiting answer, and at `expiresAt + 1` ends with the text `invite-expired` and one `deleteOnce`, also when an answer waits (owner decision R16 of 2026-12-18; before it, `expiresAt + 300,000` and `+ 300,001` without an answer) | ADR 0006, "Deadline and lifetimes"; P1 criterion 57 |
 | 26 | P1 59: at each of the five writes, a new runner on the same store, started between the store of the blob and its acknowledgement, writes byte-identical bytes; the fake mailbox answers `slot_taken`, the read shows the same bytes, the write counts as accepted, and the pairing completes on both sides. A `retry` with `notBefore` is resent with the same bytes no earlier than `notBefore` | ADR 0006, "Writes and retries"; P1 criterion 59 |
 | 27 | P1 28 (P2 part): a `confirm` write refused as `final taken` ends A's pairing with C11; B's answer write refused as `final taken` gives "invite already used" and deletes B's record; an existing contact with the peer's fingerprint stays byte-identical after a failed `finishPairing` and after each abort, and after a "no" to the replacement | ADR 0006, "Negative tests", "Pairing"; P1 criterion 28 |
 | 28 | P1 61, two tabs: two runners in one process share one store and Node's `navigator.locks`; both load a comparison with 0 wrong entries; two wrong entries in each tab end the pairing at the third entry overall; a stale copy cannot store a lower `wrongEntries`, clear `sasMatched`, `peerOkVerified` or `replaceAgreed`, change a stored blob, or store an ended comparison; a typed entry changes only the pairing given to `enterCode` | ADR 0006, "Stored state across tabs"; P1 criterion 61 |

@@ -369,7 +369,7 @@ Code: `web/src/ui/seat-view.ts` (marble and name of each seat, pure functions), 
 | two players | unchanged: the person amber, the engine blue; in the demo seat 1 is amber |
 | three players, one person | the person amber; the engines blue and pearl, in seat order |
 | hot-seat, and the three-player demo ("Engine vs. engine" pressed in a three-player game, so all three seats are engines) | seat 0 amber, seat 1 blue, seat 2 pearl |
-| online game of three players, with three people or with an AI seat (planned, phase P6) | the local person amber; the two co-players, the AI seat included, blue and pearl, in seat order |
+| online game of three players, with three people or with an AI seat (P6 slice 7, 2026-12-18) | the local person amber; the two co-players, the AI seat included, blue and pearl, in seat order |
 
 Rationale: the one person always finds their own pieces in amber, as in the two-player game. In hot-seat the marble follows the seat, so each of the two people keeps one marble through the game.
 
@@ -1339,7 +1339,7 @@ Open <http://localhost:4173/marble-lantern/>. The build uses the base path `/mar
 - `BASE_PATH` is not exactly `/`. The default base path `/marble-lantern/` is the path of the Pages project on a shared origin, so a signal-URL build through `web:ci` or `pages.yml` fails until `BASE_PATH=/` is set.
 - The signal URL does not start with `wss:`. A build against a local service on `ws://localhost` runs Vite directly, as the global setup of the online browser tests does.
 
-A build without a signal URL is not checked. The check sees the build's inputs, not the host that serves the result: `BASE_PATH=/` on the root of a shared `github.io` origin passes. Tests: `web/tooling/online-build-guard.test.ts`.
+A build without a signal URL is not checked. The check sees the build's inputs, not the host that serves the result: `BASE_PATH=/` on the root of a shared `github.io` origin passes. Tests: `web/tooling/online-build-guard.test.ts`. Since commit `90d4150` of 2026-12-18 the consent gate also checks the host when the page runs (the owner's answer of 2026-12-18 to open question 23 of the [UI spec](plans/2026-12-15-online-ui.spec.md); criterion 90). On `github.io` or a host that ends in `.github.io`, "Go online" fails with the reason `shared-origin` before anything loads. The strip then says "Online play is not available here" and shows no button.
 
 ### Online mode
 

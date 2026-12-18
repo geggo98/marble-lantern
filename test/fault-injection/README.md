@@ -21,7 +21,7 @@ Three layers cause faults:
 - **toxiproxy** sits between a player and the signalling service and changes the connection, which is a Transmission Control Protocol (TCP) stream. It can reset the stream, silence one direction, hold back a close that the player never sees, or take the link down and up.
 - **page** faults act on the harness page: today only "send every game message twice".
 
-The suite does not drive the screens of phase P6; slices 1 to 6 of them exist since 2026-12-16, but the suite was written before them and tests the message protocol below them. The production build of the app is served and checked. The players load a harness page (`test/fault-injection/harness/game.ts`). It does what the P6 app shell will do: it creates the real online transport, and `createOnlineGames` on top of it. Only the engine is a stand-in (the fake engine of the unit tests), because the suite tests the message protocol, not the strength of play.
+The suite does not drive the screens of phase P6; slices 1 to 7 of them exist since 2026-12-18, but the suite was written before them and tests the message protocol below them. The take-back scenario of 2026-12-18 also calls the games instance through the harness page, not the Undo button. The production build of the app is served and checked. The players load a harness page (`test/fault-injection/harness/game.ts`). It does what the P6 app shell will do: it creates the real online transport, and `createOnlineGames` on top of it. Only the engine is a stand-in (the fake engine of the unit tests), because the suite tests the message protocol, not the strength of play.
 
 ## Run it
 
@@ -42,6 +42,7 @@ Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to us
 | `smoke` | Runs the smoke scenarios (3.0 minutes of tests on 2026-12-15); starts the stack if it is not up. |
 | `all` | Runs every scenario: the game of two, the game of three with the AI seat and the game of three people (about 22 minutes for the game of three people, 3 minutes for smoke; the game of two and the AI set were not rerun in the last full pass). |
 | `ai [NAME...]` | Runs the game of three with the AI seat: every AI scenario, or the named ones (`lossy-5`, `blackhole-10s+rebuild`, `duplicate-20`, `forged-ai-move`); 3.1 minutes on 2026-12-15. |
+| `undo` | Runs the take-back of a game of two (`undo-restart.spec.ts`, scenario `undo-then-restart`); starts the stack if it is not up. It takes no name. |
 | `three [NAME...]` | Runs the game of three people (three browsers): every scenario of `controller/lib/mesh.ts` (`MESH_SCENARIO_NAMES`), or the named ones. 22.4 minutes of tests on 2026-12-15 (run 20261215T110551Z): 56 passed, no expected failure. |
 | `scenario NAME...` | Runs the named faults only. |
 | `netem a\|b\|c apply PROFILE`, `clear`, `show`, `profiles` | Sets a netem profile by hand on one player, for example `run.zsh netem a apply lossy-5`. |
@@ -130,6 +131,12 @@ Tests per scenario: `no silent divergence`, `recovers and plays on`, and `no dou
 The runner waits up to 20 s after the drivers stop until both sides are `over`, or calm with equal histories for 2 s (note `settled after`), because the AI moves on its own and a message sent just before the fault ended can sit in a TCP retransmit timer. The first version took the snapshot 1 s after the last move and reported `A 36 plies, B 35 plies, both calm` for `lossy-5`; with the wait the same scenario ends with 37 and 37 plies. A scenario that throws writes `<name>.error.json` (timeline and what both pages show) next to the result files.
 
 **Check that the AI tests can fail.** On 2026-12-15 two lines in `web/src/online/game/match.ts` were changed temporarily and the image rebuilt: the answer to a copy of a MOVE (the `copy` row of `moveVerdict`) became REJECT `wrong-ply`, and the line `if (c.owner[seat] !== c.peer) return reject('not-your-turn')` was deleted. `AI seat, duplicate-20: recovers and plays on` then failed with `A over(desync/peer-reported), 7 plies; B over(desync/wrong-ply), 7 plies; histories equal`, the `no double processing` test with `the game was not cut short`, and `forged-ai-move` with `player a names the cause`. Both changes were reverted.
+
+### Take-back in a game of two
+
+The file `undo-restart.spec.ts` plays the scenario `undo-then-restart` (owner decision R15 of 2026-12-18; Part G of `docs/plans/2026-12-14-online-help-and-three-players.spec.md`). It runs no network fault. Player a hosts a game of two on seat 0 and plays plies 0 and 2, and player b plays ply 1. Then a takes back its last move: a's game ends with END `undone`, and b shows the warning `opponent-undid`. b challenges from the original position, all 3 plies, and a accepts. Both play on until their histories are equal. The test also checks that the old records stay `over` with their reasons and that each side stores one more record, of kind `continued` with start ply 3. `run.zsh undo` and `run.zsh all` run it; `smoke` does not.
+
+It passed on 2026-12-18 (run `20261218T190133Z`). It has not been seen failing against a broken build; the rules of the take-back are checked by the unit tests and their manual mutations.
 
 ### Game of three people
 
