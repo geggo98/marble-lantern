@@ -4,9 +4,9 @@ import { defineConfig } from '@playwright/test';
 
 const runId = process.env.FI_RUN_ID ?? 'local';
 // FI_SCOPE picks the files: `smoke` and a named fault run the game of two (scenarios.spec.ts); `ai` runs the game of three with the AI seat only (ai-seat.spec.ts); `three` runs the game of
-// three people only (three-player.spec.ts); `all` runs every file.
+// three people only (three-player.spec.ts); `undo` runs the take-back of a game of two only (undo-restart.spec.ts); `all` runs every file.
 const scope = process.env.FI_SCOPE ?? 'smoke';
-const testMatch = scope === 'ai' ? /ai-seat\.spec\.ts$/ : scope === 'three' ? /three-player\.spec\.ts$/ : scope === 'all' ? /.*\.spec\.ts$/ : /scenarios\.spec\.ts$/;
+const testMatch = scope === 'ai' ? /ai-seat\.spec\.ts$/ : scope === 'undo' ? /undo-restart\.spec\.ts$/ : scope === 'three' ? /three-player\.spec\.ts$/ : scope === 'all' ? /.*\.spec\.ts$/ : /scenarios\.spec\.ts$/;
 
 export default defineConfig({
   testDir: '.',

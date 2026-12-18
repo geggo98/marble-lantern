@@ -369,6 +369,8 @@ const G = {
   offers: () => ({ common: games.restartOffer('common'), mine: games.restartOffer('mine') }),
   leave: (gameId?: string) => games.leave(gameId),
   resign: () => games.resign(),
+  /** The take-back of an online game (R15): the games instance answers `ended`, or `not-allowed` where the rules forbid it. */
+  undo: () => games.undo(),
   /** The saved games of this installation: id, status and end reason. */
   async listGames(): Promise<{ id: string; status: string; end: string | null }[]> {
     return (await games.listGames()).map((r) => ({ id: r.id, status: r.status, end: r.end === null ? null : r.end.reason }));

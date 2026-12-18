@@ -11,6 +11,7 @@
 #                                   (lossy-5, blackhole-10s+rebuild, duplicate-20, forged-ai-move)
 #   run.zsh three [NAME...]         run the game of three people (three browsers a, b and c, a mesh of three sessions): every scenario, or the named ones
 #                                   (names: see controller/lib/mesh.ts, `MESH_SCENARIO_NAMES`); starts player c if it is not up
+#   run.zsh undo                    run the take-back of a game of two (scenario undo-then-restart: a takes back a move, b is warned, both play on from the original position)
 #   run.zsh netem a|b|c apply PROFILE | clear | show | profiles    change the interface of one player by hand
 #   run.zsh status                  show the containers
 #
@@ -134,6 +135,7 @@ case $cmd in
             (( ${#known_three} )) || die "could not read the scenario names from controller/lib/mesh.ts" 2
             for n in "$@"; do (( ${known_three[(Ie)$n]} )) || die "unknown scenario of three people '$n' (known: ${(j:, :)known_three})" 2; done
             run_controller three "${(j:,:)@}" ;;
+  undo)     [[ $# -eq 0 ]] || { usage; die "undo takes no argument" 2; }; run_controller undo "" ;;
   netem)    cmd_netem "$@" ;;
   status)   need_docker; dc --profile three ps ;;
   -h|--help|help) usage ;;
