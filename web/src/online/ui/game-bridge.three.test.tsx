@@ -259,3 +259,61 @@ it('the translators of the three-player texts exist in both languages (no key fa
   }
   expect(playCommands).toBeDefined();
 });
+
+// R15 in a game of three (help spec, Part G, "Draft texts": "[name] and [name] see a warning"; UI spec, gap G12, criterion 87).
+// Oracle: the final text of `online.game.over.opponent_undid`, "{name} took back a move. This online game is over.", typed here with the name of the seat that took back; a view's `by` is that seat.
+// The question before Undo and the line of the own card name both co-players (G12: keys with `{name}` and `{co}`, whose texts the writer sets; the placeholder keeps both names, so the test reads the names).
+// Contribution: the branches of `OnlineResultCard`, `OnlineActionBar` and the announcer of `game-bridge.tsx` for `players === 3` after a take-back.
+describe('a take-back in a game of three names the seat that took it back (gap G12)', () => {
+  // the guest's view: seat 1 is this side, seat 0 the host (Grandma, the view's `contactId`), seat 2 the co-guest (Office)
+  const guestSeats: SeatView[] = [
+    { seat: 0, who: 'contact', contactId: 'contact-a', strength: null, help: 'none', lastKnown: false },
+    { seat: 1, who: 'local', contactId: null, strength: null, help: 'none', lastKnown: false },
+    { seat: 2, who: 'contact', contactId: 'contact-b', strength: null, help: 'none', lastKnown: false },
+  ];
+  const guestView = (reason: string, by: number | null): GameView =>
+    three('over', { reason, by, role: 'guest', localSeat: 1, hostSeat: 0, seats: guestSeats, contactId: 'contact-a', links: [link({ seat: 0, contactId: 'contact-a' }), link({ seat: 2, contactId: 'contact-b' })], undoPly: 2, levels: [0, 0, 0, 0] });
+  const hostView = (reason: string, by: number | null): GameView => three('over', { reason, by, undoPly: 2, levels: [0, 0, 0, 0] });
+  const heading = async (g: GameView): Promise<string> => {
+    rig = await start(null);
+    await rig.set(g);
+    await draw(rig.slots());
+    return text(document.querySelector('.ml-alert__title'));
+  };
+  it('a guest: the co-guest took back, the heading names the co-guest and not the host', async () => {
+    expect(await heading(guestView('opponent-undid', 2))).toBe('Office took back a move. This online game is over.');
+  });
+  it('a guest: the host took back, the heading names the host', async () => {
+    expect(await heading(guestView('opponent-undid', 0))).toBe('Grandma took back a move. This online game is over.');
+  });
+  it('the host: the second guest took back, the heading names the second guest and not the first', async () => {
+    expect(await heading(hostView('opponent-undid', 2))).toBe('Office took back a move. This online game is over.');
+  });
+  it('the host: the first guest took back', async () => {
+    expect(await heading(hostView('opponent-undid', 1))).toBe('Grandma took back a move. This online game is over.');
+  });
+  it('the announcer says the same words as the heading', async () => {
+    rig = await start(null);
+    await rig.set(guestView('opponent-undid', 2));
+    expect(rig.slots().announcement).toBe('Office took back a move. This online game is over.');
+  });
+  it('the own card after a take-back names both co-players in its line', async () => {
+    rig = await start(null);
+    rig.games.restartOffer.mockImplementation((from: 'common' | 'mine') => ({ ply: from === 'common' ? 2 : 4, address: '#g=v1.X', seats: [] }));
+    await rig.set(hostView('undone', 0));
+    await draw(rig.slots());
+    const line = text(document.querySelector('[data-restart] p'));
+    expect(line).toContain('Grandma');
+    expect(line).toContain('Office');
+  });
+  it('the question before Undo names both co-players', async () => {
+    rig = await start(null);
+    await rig.set(three('playing', { levels: [0, 0, 0, 0] }));
+    await draw(rig.slots());
+    await click([...document.querySelectorAll('button')].find((b) => text(b) === 'Undo')!);
+    await draw(rig.slots());
+    const dialog = text(document.querySelector('[role="dialog"]'));
+    expect(dialog).toContain('Grandma');
+    expect(dialog).toContain('Office');
+  });
+});

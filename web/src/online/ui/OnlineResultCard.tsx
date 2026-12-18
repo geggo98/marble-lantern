@@ -38,6 +38,8 @@ export interface OnlineResultCardProps {
   name: string;
   /** A game of three: the name of a seat (the headline names the seat that resigned or left). */
   seatName?: (seat: number) => string;
+  /** A game of three: the name of the other co-player (`name` is the first), for the line of the card after this side's own take-back. */
+  coName?: string;
   /** For `board`: the outcome on the controller. */
   board: BoardEnd | null;
   /** The result of the last "Copy link", or `null` before one. */
@@ -58,6 +60,8 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   const { t, tn } = useOnlineT();
   const eager = useT().t;
   const { game, name } = props;
+  // a game of three: the seat that took back is named by its own contact, never by the game's first one (gap G12)
+  const undoerName = game.players === 3 && game.by !== null && props.seatName ? props.seatName(game.by) : name;
   const heading = useRef<HTMLHeadingElement | null>(null);
   const common = useRef<HTMLButtonElement | null>(null);
   const takeBack = game.reason === 'undone' || game.reason === 'opponent-undid';
@@ -133,7 +137,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
   if (ended) {
     const cause = game.reason === 'desync' ? game.cause : null;
     const causeKey = cause === null ? null : CAUSE_KEY[cause];
-    const title = game.reason === 'undone' ? t('online.game.over.undone') : game.reason === 'opponent-undid' ? t('online.game.over.opponent_undid', { name }) : t('online.game.over.ended_title');
+    const title = game.reason === 'undone' ? t('online.game.over.undone') : game.reason === 'opponent-undid' ? t('online.game.over.opponent_undid', { name: undoerName }) : t('online.game.over.ended_title');
     const why = takeBack ? null : game.reason === 'desync' ? t(game.players === 3 ? 'online.three.over.desync' : 'online.game.over.desync', { name }) : game.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.cancelled');
     return (
       <section className="ml-alert">
@@ -146,7 +150,7 @@ export function OnlineResultCard(props: OnlineResultCardProps): React.JSX.Elemen
           )}
           {restart && (
             <div className="ml-ol-restart" data-restart="">
-              <p>{game.reason === 'undone' ? t('online.restart.undone_line', { name }) : game.reason === 'opponent-undid' ? t('online.restart.opponent_undid_line', { name }) : t('online.restart.line')}</p>
+              <p>{game.reason === 'undone' ? (game.players === 3 && props.coName !== undefined ? t('online.three.undone_line', { name, co: props.coName }) : t('online.restart.undone_line', { name })) : game.reason === 'opponent-undid' ? t('online.restart.opponent_undid_line', { name }) : t('online.restart.line')}</p>
               <div className="ml-ol-pair">
                 <button type="button" ref={common} className="ml-btn ml-btn--primary" data-autofocus="" onClick={restart.onCommon}>
                   <Ico name="branch" />

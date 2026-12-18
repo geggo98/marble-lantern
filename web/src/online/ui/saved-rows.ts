@@ -66,5 +66,14 @@ export const keptUntil = (rec: OnlineGameRecord): number => (rec.end?.at ?? rec.
 /** Who the game was with: the labels of the contact seats, in seat order. */
 export const namesOf = (rec: OnlineGameRecord): string => rec.seats.flatMap((s) => (s.kind === 'contact' ? [s.label] : [])).join(', ');
 
+/**
+ * The name in the result line of a row. A game of three people that a co-player took back names the seat `end.by` (the record keeps it for this), not both contacts (gap G12 of the P6 spec);
+ * every other row names the contacts, as `namesOf`. A record of an earlier build has no `by`: it falls back to the contacts.
+ */
+export function resultNameOf(rec: OnlineGameRecord): string {
+  const seat = rec.end?.reason === 'opponent-undid' && rec.players === 3 && rec.end.by !== undefined ? rec.seats[rec.end.by] : undefined;
+  return seat?.kind === 'contact' ? seat.label : namesOf(rec);
+}
+
 /** A contact of the game was deleted with "Keep the games": its seat has no contact ID, only the label. */
 export const contactGone = (rec: OnlineGameRecord): boolean => rec.seats.some((s) => s.kind === 'contact' && s.contactId === null);

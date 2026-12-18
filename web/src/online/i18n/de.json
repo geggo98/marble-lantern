@@ -542,6 +542,7 @@
   "online.three.challenging_continued.other": "Du hast {name} und {co} herausgefordert, ein Spiel zu dritt ab Halbzug {k} fortzusetzen. Warte auf beide Antworten. Die Herausforderung endet in {n} Sekunden.",
   "online.three.confirm_end.text": "Damit endet das Spiel für alle drei. {name} und {co} sehen, dass du gegangen bist.",
   "online.three.confirm_end.title": "Spiel mit {name} und {co} beenden?",
+  "online.three.confirm_undo.text": "[[TEXT NEEDED: question before taking back a move in a game of three people; says the game ends for all three; names {name} and {co}]]",
   "online.three.incoming_ai.one": "{name} fordert dich zu einem Spiel zu dritt mit dem KI-Spieler ({strength}) heraus. {whoBegins} Die Herausforderung endet in {n} Sekunde.",
   "online.three.incoming_ai.other": "{name} fordert dich zu einem Spiel zu dritt mit dem KI-Spieler ({strength}) heraus. {whoBegins} Die Herausforderung endet in {n} Sekunden.",
   "online.three.incoming_continued.one": "{name} fordert dich heraus, mit {co} ein Spiel zu dritt ab Halbzug {k} fortzusetzen, wie oben gezeigt. Das ist kein neues Spiel. {whoMovesNext} Die Herausforderung endet in {n} Sekunde.",
@@ -565,5 +566,6 @@
   "online.three.seat.me": "Du",
   "online.three.seats_incomplete": "Gib jedem Platz einen anderen Spieler: dich, den gewählten Kontakt und einen weiteren Kontakt oder den KI-Spieler.",
   "online.three.title": "{name} und {co} herausfordern",
-  "online.three.unknown_player": "Unbekannt"
+  "online.three.unknown_player": "Unbekannt",
+  "online.three.undone_line": "[[TEXT NEEDED: line of the card after this side's own take-back in a game of three people; names {name} and {co}]]"
 }

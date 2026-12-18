@@ -13,7 +13,7 @@ import { i18n } from '../../i18n/i18n';
 import { byText, click, flush, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import { readSavedGames } from '../contacts/store.ts';
-import { freshIndexedDb } from '../contacts/testing.ts';
+import { contactOf, freshIndexedDb } from '../contacts/testing.ts';
 import { encodeLevels } from '../game/levels.ts';
 import en from '../i18n/en.json';
 import { forgetOpenedGame, openedGame } from './opened-game';
@@ -140,6 +140,22 @@ describe('the list (states 12.1 and 12.6; criteria 44 and 45)', () => {
     const key = (k: string, name: string): string => (en as Record<string, string>)[k]!.replace('{name}', name);
     expect(text(rowOf('Eve').querySelector('.ml-ol-game__res'))).toBe(key('online.saved.row.undone', 'Eve'));
     expect(text(rowOf('Finn').querySelector('.ml-ol-game__res'))).toBe(key('online.saved.row.opponent_undid', 'Finn'));
+  });
+  // G12 (UI spec, "API gaps"): in a game of three people the line names the seat that took back (`end.by`, stored for exactly this), not both contacts of the row.
+  // Oracle: the final text of `online.saved.row.opponent_undid`, "{name} took back a move", with the label of the seat `by`; the row itself is named by both contacts, in seat order.
+  it('a game of three that a co-player took back: the line names the seat `end.by`, the row both contacts', async () => {
+    const three = (n: number, by: 1 | 2, minute: number): ReturnType<typeof savedRecord> => {
+      const base = savedRecord(n, at(16, 10, minute), {}, 'Grandma', 1);
+      return {
+        ...base, players: 3, hostSeat: 0,
+        seats: [{ kind: 'local' }, { kind: 'contact', contactId: base.contactIds[0]!, label: 'Grandma' }, { kind: 'contact', contactId: contactOf(2).id, label: 'Office' }],
+        contactIds: [base.contactIds[0]!, contactOf(2).id], end: { reason: 'opponent-undid', at: at(16, 10, minute), by, undoPly: 1 },
+      };
+    };
+    await seed([three(20, 2, 6), three(21, 1, 7)]); // the list shows the newest first: seat 1 took back in the first row, seat 2 in the second
+    await show();
+    expect(rows().map(nameIn)).toEqual(['Grandma, Office', 'Grandma, Office']);
+    expect(rows().map((r) => text(r.querySelector('.ml-ol-game__res')))).toEqual(['Grandma took back a move', 'Office took back a move']);
   });
   it('reads German, with the date of the language ("Bleibt bis 16.03.2027")', async () => {
     i18n.setLanguage('de');

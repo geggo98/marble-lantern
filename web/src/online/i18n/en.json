@@ -542,6 +542,7 @@
   "online.three.challenging_continued.other": "You challenged {name} and {co} to continue a game of three from ply {k}. Waiting for both answers. The challenge ends in {n} seconds.",
   "online.three.confirm_end.text": "This ends the game for all three players. {name} and {co} see that you left.",
   "online.three.confirm_end.title": "End the game with {name} and {co}?",
+  "online.three.confirm_undo.text": "[[TEXT NEEDED: question before taking back a move in a game of three people; says the game ends for all three; names {name} and {co}]]",
   "online.three.incoming_ai.one": "{name} challenges you to a game of three with the AI player ({strength}). {whoBegins} The challenge ends in {n} second.",
   "online.three.incoming_ai.other": "{name} challenges you to a game of three with the AI player ({strength}). {whoBegins} The challenge ends in {n} seconds.",
   "online.three.incoming_continued.one": "{name} challenges you to continue a game of three with {co} from ply {k}, shown above. This is not a new game. {whoMovesNext} The challenge ends in {n} second.",
@@ -565,5 +566,6 @@
   "online.three.seat.me": "You",
   "online.three.seats_incomplete": "Give each seat a different player: you, the contact you chose, and another contact or the AI player.",
   "online.three.title": "Challenge {name} and {co}",
-  "online.three.unknown_player": "Unknown"
+  "online.three.unknown_player": "Unknown",
+  "online.three.undone_line": "[[TEXT NEEDED: line of the card after this side's own take-back in a game of three people; names {name} and {co}]]"
 }

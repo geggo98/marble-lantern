@@ -52,7 +52,7 @@ export function OnlineActionBar(props: OnlineActionBarProps): React.JSX.Element 
       {props.confirm === 'undo' && (
         <ConfirmDialog
           title={t('online.game.confirm_undo.title', { name: props.name })}
-          text={t('online.game.confirm_undo.text', { name: props.name })}
+          text={props.coName !== undefined ? t('online.three.confirm_undo.text', { name: props.name, co: props.coName }) : t('online.game.confirm_undo.text', { name: props.name })}
           confirm={t('online.game.confirm_undo.confirm')}
           cancel={t('online.common.cancel')}
           onConfirm={props.onConfirm}

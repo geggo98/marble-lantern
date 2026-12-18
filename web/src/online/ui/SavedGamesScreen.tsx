@@ -22,7 +22,7 @@ import type { OnlineKey } from '../i18n/index';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Ico } from './icons';
 import { rememberOpenedGame } from './opened-game';
-import { contactGone, endedDay, keptUntil, namesOf, pliesOf, resultOf } from './saved-rows';
+import { contactGone, endedDay, keptUntil, namesOf, pliesOf, resultNameOf, resultOf } from './saved-rows';
 import type { RowResult } from './saved-rows';
 import { formatDate, formatLocalTime } from './time';
 
@@ -146,7 +146,7 @@ export function SavedGamesScreen(props: SavedGamesScreenProps): React.JSX.Elemen
     const res = resultOf(r);
     if (res === 'limit') return eager('result_limit');
     if (res === 'no_moves') return eager('result_nomoves');
-    return t(RESULT_KEY[res], { name: nameOf(r) });
+    return t(RESULT_KEY[res], { name: resultNameOf(r) });
   };
 
   const onDelete = async (r: OnlineGameRecord): Promise<void> => {

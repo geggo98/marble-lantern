@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { encodeMoves } from '../../app/game-url';
 import { wonGame2 } from '../../engines/testing/won-game';
 import type { OnlineGameRecord } from '../game/types.ts';
-import { contactGone, endedDay, keptUntil, namesOf, pliesOf, resultOf } from './saved-rows';
+import { contactGone, endedDay, keptUntil, namesOf, pliesOf, resultNameOf, resultOf } from './saved-rows';
 import { startMoves } from './testing/start-moves';
 
 const DAY = 86_400_000;
@@ -86,5 +86,31 @@ describe('how long a game is kept and who it was with', () => {
   it('counts the plies of the record', () => {
     expect(pliesOf(record())).toBe(119);
     expect(pliesOf(record({ moves: '' }))).toBe(0);
+  });
+});
+
+// G12 (UI spec, "API gaps"): the name in the result line of a game of three that a co-player took back is the label of the seat `end.by`.
+// Oracle: seat order of `seats` (seat 0 is the first entry); the contacts of the row are named in seat order (`namesOf`); the other endings keep the contacts, as the P6 spec words them.
+// Contribution: both operands of the condition and the fallback of `resultNameOf`.
+describe('the name in the result line (gap G12)', () => {
+  const three = (end: OnlineGameRecord['end'], seats: Seat[] = [LOCAL, contact('Grandma', 'A'.padEnd(43, 'a')), contact('Office', 'B'.padEnd(43, 'b'))]): OnlineGameRecord =>
+    record({ players: 3, seats, end });
+  it.each([
+    [1, 'Grandma'],
+    [2, 'Office'],
+  ] as const)('a game of three that seat %s took back names that seat', (by, name) => {
+    expect(resultNameOf(three({ reason: 'opponent-undid', at: 1_000, by, undoPly: 1 }))).toBe(name);
+  });
+  it('a game of three without `by` (a record of an earlier build) names the contacts', () => {
+    expect(resultNameOf(three({ reason: 'opponent-undid', at: 1_000, undoPly: 1 }))).toBe('Grandma, Office');
+  });
+  it('another ending of a game of three names the contacts, also with a `by`', () => {
+    expect(resultNameOf(three({ reason: 'opponent-resigned', at: 1_000, by: 2 }))).toBe('Grandma, Office');
+  });
+  it('a game of two names its contact', () => {
+    expect(resultNameOf(ended('opponent-undid', { end: { reason: 'opponent-undid', at: 1_000, undoPly: 1 } }))).toBe('Grandma');
+  });
+  it('a `by` that is not a contact seat falls back to the contacts', () => {
+    expect(resultNameOf(three({ reason: 'opponent-undid', at: 1_000, by: 0, undoPly: 1 }))).toBe('Grandma, Office');
   });
 });

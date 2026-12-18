@@ -195,7 +195,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
         const words = overWords(g, name, boardEndOf(deps.controller.state.outcome, iAm, seatName), translators, seatName);
         if (words) return words.headline;
         if (g.reason === 'undone') return t('online.game.over.undone');
-        if (g.reason === 'opponent-undid') return t('online.game.over.opponent_undid', { name });
+        if (g.reason === 'opponent-undid') return t('online.game.over.opponent_undid', { name: g.players === 3 && g.by !== null ? seatName(g.by) : name });
         return g.reason === 'desync' ? t('online.game.over.desync', { name }) : g.reason === 'local-error' ? t('online.game.over.local_error') : t('online.game.over.ended_title');
       }
       const titles = (strip?.lines ?? []).map((l) => {
@@ -332,6 +332,7 @@ export function startGameBridge(deps: GameBridgeDeps): () => void {
                 game={g as Extract<GameView, { phase: 'over' }>}
                 name={name}
                 seatName={seatName}
+                {...(coName !== undefined ? { coName } : {})}
                 board={boardEndOf(deps.controller.state.outcome, iAm, seatName)}
                 copy={ui.copy}
                 focusHeading={ui.focusResult}
