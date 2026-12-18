@@ -35,6 +35,7 @@ import { allowedInPhase, commonPly, commonPrefix, entryVerdict, heldVerdict, mes
 import type { History, SeatOwners, SessionPhase } from './match.ts';
 import { canDeadline, canSendLinked, canStart, freshNode, onCancel, onEnd, onLinked, withHello, withSent } from './mesh-start.ts';
 import type { StartNode } from './mesh-start.ts';
+import { undoPoint } from './undo.ts';
 import { NO_SEAT } from './types.ts';
 import type {
   AppSignal, CancelReason, DeclineReason, DesyncCause, EndKind, GameMessage, GameStorePort, GameView, LevelCode, LinkView, OnlineLike, OnlineVariant, OverDetail, OverReason, PeerSessionLike,
@@ -164,12 +165,14 @@ interface MEndSpec {
   cause?: DesyncCause | null;
   /** A game message for the open sessions, sent before they close: to every link, or to one. */
   message?: { m: GameMessage; only?: MLink };
-  /** END to these co-players, with this kind and seat `by`. */
-  end?: { kind: EndKind; by: number; to: readonly Seat[] };
+  /** END to these co-players, with this kind and seat `by`, and the history of this side, or `history` when the END carries another (`undone`: the position after the take-back). */
+  end?: { kind: EndKind; by: number; to: readonly Seat[]; history?: History };
   /** CANCEL to these contacts, each with its reason. */
   cancel?: { reason: CancelReason; to: readonly string[] }[];
   closeReason?: 'normal' | 'player-left';
   controller?: { kind: 'resigned'; side: Seat } | { kind: 'stopped' } | null;
+  /** A take-back (`undone`, `opponent-undid`): the length of the history after it (help spec, Part G). */
+  undoPly?: number;
 }
 
 const HELP_NAMES: readonly HelpLevel[] = ['none', 'targets', 'ai'];
@@ -196,7 +199,7 @@ export class MeshGame {
   #chain: Promise<void> = Promise.resolve();
   #cancels = new Map<string, () => void>();
   #releaseNeed: (() => void) | null = null;
-  #over: { reason: OverReason; detail: OverDetail | null; by: number | null; cause: DesyncCause | null } | null = null;
+  #over: { reason: OverReason; detail: OverDetail | null; by: number | null; cause: DesyncCause | null; undoPly: number | null } | null = null;
   /** The host's challenge: when the later CHALLENGE was handed to the service (the time that the answer window counts from), and who has accepted. */
   #sentAt = 0;
   readonly #accepted = new Set<string>();
@@ -364,7 +367,7 @@ export class MeshGame {
     this.#releaseNeed?.();
     this.#releaseNeed = null;
     this.phase = 'over';
-    this.#over = { reason: 'not-started', detail: 'cancelled', by: null, cause: null };
+    this.#over = { reason: 'not-started', detail: 'cancelled', by: null, cause: null, undoPly: null };
     this.#env.emit();
   }
 
@@ -435,7 +438,7 @@ export class MeshGame {
    * Applies the effect of a CANCEL, END, LEAVE or RESIGN of co-player `l` on a game that is `starting` or `started` (the model's `OnRecv`). The other co-player gets an END
    * with the same kind and the seat `by` of whoever ended the game: `l` itself for a message of its session, the `by` of a received END for a relayed one.
    */
-  #coPlayerEnded(l: MLink, kind: 'cancel' | 'left' | 'resigned' | 'desync', by: number = l.seat): void {
+  #coPlayerEnded(l: MLink, kind: 'cancel' | 'left' | 'resigned' | 'desync' | 'undone', by: number = l.seat, undone?: History): void {
     const after = kind === 'cancel' ? onCancel(this.#node) : onEnd(this.#node);
     this.#node = after;
     if (after.phase === 'not-started') {
@@ -447,6 +450,8 @@ export class MeshGame {
     const end = { by, to: [other.seat] as readonly Seat[] };
     if (kind === 'resigned') void this.#endGame({ reason: 'opponent-resigned', by, end: { kind: 'resigned', ...end }, controller: { kind: 'resigned', side: by as Seat } });
     else if (kind === 'desync') void this.#endGame({ reason: 'desync', detail: 'peer-reported', by, cause: null, end: { kind: 'desync', ...end }, controller: { kind: 'stopped' } });
+    // the relay of a take-back keeps the END's own history: it names the position after the take-back (help spec, Part G, "What a receiver does", rule 4)
+    else if (kind === 'undone') void this.#endGame({ reason: 'opponent-undid', by, undoPly: undone!.moves.length, end: { kind: 'undone', ...end, history: undone! }, controller: { kind: 'stopped' } });
     else void this.#endGame({ reason: 'opponent-left', by, end: { kind: 'left', ...end }, controller: { kind: 'stopped' } });
   }
 
@@ -459,6 +464,9 @@ export class MeshGame {
     if (!l || this.phase === 'challenging') return;
     if (e.moves.length > moveLimit(meshVariant(this.variant)) || e.levels.some((x, i) => x === 3 && i >= this.#start.length)) return;
     if (e.by !== NO_SEAT && e.by >= 3) return; // defensive: `parseSignal` drops such an END before it gets here (a mutant of this line survives by that)
+    // help spec, Part G, "What a receiver does", rule 1: an END `undone` names a co-player that took back after a move of its own: not this side, a point at or after the start position, and
+    // the seat on turn there is `by` (`parseSignal` drops `by` 0xFF with this kind)
+    if (e.kind === 'undone' && (e.by === this.localSeat || e.moves.length < this.#start.length || e.moves.length % 3 !== e.by)) return;
     if (this.phase === 'over') {
       // spec, "Confirmed ply and common position": the END after the end only raises the sender's confirmed ply
       if (this.#over?.reason === 'desync' && this.#finalMoves !== null) {
@@ -486,7 +494,7 @@ export class MeshGame {
         if (this.#boardOver()) return this.#endGame({ reason: 'board', end: { kind: 'finished', by: e.by, to: this.#links.filter((x) => x !== l).map((x) => x.seat) }, controller: null });
         return this.#endGame({ reason: 'desync', detail: 'rules', cause: 'rules', by: null, controller: { kind: 'stopped' } });
       }
-      this.#coPlayerEnded(l, e.kind, e.by);
+      this.#coPlayerEnded(l, e.kind, e.by, { moves: e.moves, levels: e.levels });
     });
   }
 
@@ -1493,6 +1501,43 @@ export class MeshGame {
     await this.#endGame(this.#leaveSpec('left'));
   }
 
+  /**
+   * The take-back (R15; help spec, Part G): END `undone` with the first k moves goes to both co-players, no RESIGN and no LEAVE, the record is stored as `undone` with its whole history, and the
+   * board shows the position after the take-back. Resolves when the ENDs are handed over (the runner races it with 1,000 ms, as for `leave()`).
+   */
+  async undo(): Promise<'ended' | 'not-allowed'> {
+    if (this.#undoPoint() === null) return 'not-allowed';
+    return this.#serial(async () => {
+      const k = this.#undoPoint(); // the game may have changed while this call waited
+      if (k === null) return 'not-allowed' as const;
+      const h = this.#hist();
+      await this.#endGame({
+        reason: 'undone', by: this.localSeat, undoPly: k,
+        end: { kind: 'undone', by: this.localSeat, to: this.#links.map((x) => x.seat), history: { moves: h.moves.slice(0, k), levels: h.levels.slice(0, k) } }, controller: null,
+      });
+      await this.#showPosition(h.moves.slice(0, k));
+      return 'ended' as const;
+    });
+  }
+
+  /** Where Undo takes the game back to: `null` before the game has started, after it, and before the first own move at or after the start ply. */
+  #undoPoint(): number | null {
+    if (this.phase !== 'started') return null;
+    return undoPoint({ players: 3, localSeat: this.localSeat, startPly: this.#start.length, length: this.#hist().moves.length });
+  }
+
+  /** The board of a game that a take-back ended shows the position after it and takes no move; the stored record keeps the whole history. */
+  async #showPosition(moves: readonly number[]): Promise<void> {
+    const c = this.#env.controller;
+    if (!this.#holds()) return;
+    try {
+      await c.loadGame([...moves], { seats: this.#seats(), variant: meshVariant(this.variant) });
+      if (!c.state.outcome) c.end({ kind: 'stopped' });
+    } catch {
+      /* the controller keeps the position that it had; the game is over and takes no move anyway */
+    }
+  }
+
   async resign(): Promise<void> {
     if (this.phase !== 'started') throw new Error('no game to resign');
     await this.#endGame({
@@ -1517,7 +1562,7 @@ export class MeshGame {
     this.#finalMoves = [...this.#hist().moves]; // the common position of a desync is a prefix of it
     this.phase = 'over';
     this.#node = { ...this.#node, phase: this.#node.phase === 'starting' ? 'not-started' : 'over' };
-    this.#over = { reason: spec.reason, detail: spec.detail ?? null, by: spec.by ?? null, cause: spec.cause ?? null };
+    this.#over = { reason: spec.reason, detail: spec.detail ?? null, by: spec.by ?? null, cause: spec.cause ?? null, undoPly: spec.undoPly ?? null };
     this.#clearTimers();
     for (const l of this.#links) this.#detachSession(l, false);
     this.#releaseNeed?.();
@@ -1547,7 +1592,7 @@ export class MeshGame {
       );
     }
     if (spec.end) {
-      const h = this.#hist();
+      const h = spec.end.history ?? this.#hist();
       for (const seat of spec.end.to) {
         work.push(this.#env.sendSignal(this.#linkOfSeat(seat).contactId, {
           type: 'end', gameId: this.gameId, kind: spec.end.kind, by: spec.end.by, moves: [...h.moves], levels: [...h.levels],
@@ -1557,8 +1602,8 @@ export class MeshGame {
     for (const c of spec.cancel ?? []) for (const to of c.to) work.push(this.#env.sendSignal(to, { type: 'cancel', gameId: this.gameId, reason: c.reason }));
     // the record of a game that started ends with the reason of the end (a game that started never ends as `not-started`); a game that never started has none
     if (wasStored) {
-      const kept = spec.reason === 'opponent-resigned' || spec.reason === 'opponent-left'; // the seat that ended the game stays with the record: a later START or RETRY gets it in the END
-      work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now(), ...(kept ? { by: spec.by as 0 | 1 | 2 } : {}) }));
+      const kept = spec.reason === 'opponent-resigned' || spec.reason === 'opponent-left' || spec.reason === 'opponent-undid'; // the seat that ended the game stays with the record: a later START or RETRY gets it in the END
+      work.push(this.#persist('over', { reason: spec.reason as StoredEndReason, at: this.#env.clock.now(), ...(kept ? { by: spec.by as 0 | 1 | 2 } : {}), ...(spec.undoPly === undefined ? {} : { undoPly: spec.undoPly }) }));
     }
     await Promise.all(work);
     this.#env.refreshSuspended();
@@ -1570,7 +1615,7 @@ export class MeshGame {
   silence(): void {
     if (this.phase === 'over') return;
     this.phase = 'over';
-    this.#over = { reason: 'left', detail: null, by: this.localSeat, cause: null };
+    this.#over = { reason: 'left', detail: null, by: this.localSeat, cause: null, undoPly: null };
     this.#clearTimers();
     for (const l of this.#links) this.#detachSession(l, true);
     this.#releaseNeed?.();
@@ -1727,7 +1772,7 @@ export class MeshGame {
       case 'challenging':
         return { ...base, phase: 'challenging', answerBy: this.#sentAt + ANSWER_WINDOW_MS };
       case 'over':
-        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: this.#saved, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause };
+        return { ...base, phase: 'over', reason: this.#over!.reason, detail: this.#over!.detail, saved: this.#saved, by: this.#over!.by, commonPly: this.#commonPly(), cause: this.#over!.cause, undoPly: this.#over!.undoPly };
       default: {
         const phase = meshPhase(this.phase === 'started', this.#links.map((l) => this.#linkStatus(l)));
         if (phase === 'starting') return { ...base, phase: 'starting', session: null, relayBusy: this.#busyLink()?.relayBusy ?? null, relayRestartAt: null }; // the restart time of line F in a game of three is slice 7's (UI spec, G4)
@@ -1773,7 +1818,8 @@ export class MeshGame {
    * violation (spec, "Restarting a desynced game"; none preselected when it learned the desync from a REJECT or an END). The caller challenges with it.
    */
   restartOffer(from: 'common' | 'mine', strength = 2): { contactId: string; variant: OnlineVariant; hostSeat: Seat; seats: SeatChoice[]; start: number[]; ply: number } | null {
-    const c = this.#commonPly();
+    // after a desync the common ply, after a take-back the position after it (help spec, Part G, "Reasons, view and storage"); the original position is this side's whole history in both
+    const c = this.#over?.undoPly ?? this.#commonPly();
     if (this.phase !== 'over' || c === null || this.#finalMoves === null) return null;
     const ply = from === 'common' ? c : this.#finalMoves.length;
     const seats = Array.from({ length: 3 }, (_, i): SeatChoice => (
