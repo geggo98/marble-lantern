@@ -102,6 +102,8 @@ interface Entry {
   /** The last write of the offer was refused with `mailbox_full` and has not been accepted since (gap G8). */
   serverFull: boolean;
   deadline: number;
+  /** The inviter's open invite only: the invite's `expiresAt`. From the first millisecond after it the inviter ends the invite (owner decision R16). */
+  inviteExpiresAt?: number;
   link?: string;
   qr?: PairingView['qr'];
   code?: string;
@@ -172,7 +174,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       needsReplace: false, serverFull: false, deadline: 0, wrongEntries: 0, sasMatched: false, watchers: 0, retryAt: 0, attempt: 0, chain: Promise.resolve(),
     };
     if (rec.kind === 'invite') {
-      Object.assign(base, { side: 'inviter', name: rec.invite.name, mailboxId: rec.invite.mailboxId, stage: 'invite', deadline: rec.invite.expiresAt + DAY_MS });
+      Object.assign(base, { side: 'inviter', name: rec.invite.name, mailboxId: rec.invite.mailboxId, stage: 'invite', deadline: rec.invite.expiresAt + DAY_MS, inviteExpiresAt: rec.invite.expiresAt });
       if (base.link === undefined) {
         try {
           base.link = buildInviteLink(deps.appUrl ?? defaultAppUrl(), rec.invite.fpA, rec.invite.inviteSecret);
@@ -185,6 +187,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       Object.assign(base, { side: 'invitee', name: rec.pending.name, mailboxId: rec.pending.mailboxId, stage: 'answered', deadline: rec.pending.expiresAt + DAY_MS });
     } else {
       const c = rec.comparison;
+      base.inviteExpiresAt = undefined;
       Object.assign(base, {
         side: c.role, name: c.name, mailboxId: c.mailboxId, stage: 'comparing', deadline: c.deadline, code: c.sasShown, wrongEntries: c.wrongEntries, sasMatched: c.sasMatched,
       });
@@ -215,17 +218,20 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     return base;
   }
 
+  /** The first instant at which the timer must run a pass of `e`: the end of the pairing, or for the inviter's open invite the first millisecond after its `expiresAt` (R16). */
+  const dueAt = (e: Entry): number => (e.inviteExpiresAt === undefined ? e.deadline : Math.min(e.deadline, e.inviteExpiresAt + 1));
+
   function armDeadline(): void {
     cancelDeadline?.();
     cancelDeadline = undefined;
     if (closed) return;
     let min = Infinity;
     const now = clock.now();
-    for (const e of entries.values()) if (!e.ended && e.deadline > now) min = Math.min(min, e.deadline); // one that is due is being ended by its pass
+    for (const e of entries.values()) if (!e.ended && dueAt(e) > now) min = Math.min(min, dueAt(e)); // one that is due is being ended by its pass
     if (min === Infinity) return;
     cancelDeadline = clock.setTimer(min - now, () => {
       cancelDeadline = undefined;
-      const due = [...entries.values()].filter((e) => !e.ended && clock.now() >= e.deadline);
+      const due = [...entries.values()].filter((e) => !e.ended && clock.now() >= dueAt(e));
       void Promise.all(due.map((e) => drive(e, false))).then(armDeadline);
     });
   }

@@ -73,6 +73,10 @@ const WAITING_FOR_A_WRITER: string[] = [
   'online.strip.activation_failed.title',
   'online.strip.shared_origin.detail',
   'online.strip.shared_origin.title',
+  // R16 (owner decision of 2026-12-18): the screen of an invite that the inviter ended because it is older than 24 hours.
+  'online.invite.expired.new',
+  'online.invite.expired.text',
+  'online.invite.expired.title',
 ];
 describe('the texts that wait for a writer', () => {
   it('a placeholder text is the same marker in both languages, and only the keys on the hand-over list carry one', () => {

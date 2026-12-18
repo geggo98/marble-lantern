@@ -10,10 +10,8 @@
 import type { SasResult } from '../crypto/index.ts';
 import type { Slot } from '../contract.ts';
 
-export type Text = 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11' | 'invalid-invite' | 'invite-used';
+export type Text = 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11' | 'invalid-invite' | 'invite-used' | 'invite-expired';
 export type Phase = 'preparing' | 'invite-open' | 'reading-offer' | 'answered' | 'comparing' | 'waiting' | 'added' | 'ended';
-
-export const UNANSWERED_GRACE_MS = 300_000; // ADR 0006, "Deadline and lifetimes": the invite ends 5 minutes after its expiry if unanswered
 
 export interface MachineState {
   side: 'inviter' | 'invitee';
@@ -75,6 +73,9 @@ function afterCodeOrConsent(s: MachineState): Command[] {
 
 export function decide(s: MachineState, ev: Event): Command[] {
   if (ev.t === 'cancel') return abort('C11'); // row "any stored state ... P6 calls cancel"
+  // Owner decision R16 (2026-12-18): the inviter refuses an invite older than 24 hours by its own clock, at a load, at a read and when a timer fires,
+  // also when an answer waits. It replaces the earlier rule "5 minutes after the expiry, if unanswered". The invitee keeps its 300 s skew window (crypto module).
+  if ((ev.t === 'tick' || ev.t === 'read') && s.stage === 'invite' && s.inviteExpiresAt !== null && s.now > s.inviteExpiresAt) return abort('invite-expired');
   if ((ev.t === 'tick' || ev.t === 'read') && s.now >= s.deadline) {
     // rows "the invite ends unanswered" (A, no text) and "any stored state: the deadline" (C11)
     return abort(s.side === 'inviter' && s.stage === 'invite' ? null : 'C11');
@@ -159,7 +160,6 @@ function read(s: MachineState, v: ReadView): Command[] {
       return v.hasOffer ? [{ c: 'answer-offer' }] : abort('invalid-invite');
     case 'invite':
       if (v.answer !== 'none') return [{ c: 'confirm-answer' }];
-      if (s.now > (s.inviteExpiresAt ?? Infinity) + UNANSWERED_GRACE_MS) return abort(null);
       return [];
     case 'answered':
       return v.confirm && (s.answerAccepted || v.answer === 'own') ? [{ c: 'finish-pairing' }] : [];

@@ -1,12 +1,12 @@
 /**
  * The pairing machine against the transition table of the P2 spec, "Transitions" (and "Abort", item 4: which text each abort reports).
  * Expected values: each case below names the row of the table that it checks; the commands and texts are copied from the table's "Effects" column,
- * never taken from the machine's output. Boundary cases check both sides of an edge ("deadline - 1" stays, "deadline" ends; "expiresAt + 300,000"
- * stays, "+ 300,001" ends).
+ * never taken from the machine's output. Boundary cases check both sides of an edge ("deadline - 1" stays, "deadline" ends; "expiresAt"
+ * stays, "expiresAt + 1" ends: owner decision R16).
  * Coverage contribution: every branch of pairing-machine.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { UNANSWERED_GRACE_MS, decide, type Command, type Event, type MachineState } from './pairing-machine.ts';
+import { decide, type Command, type Event, type MachineState } from './pairing-machine.ts';
 
 const NOW = 1_000_000;
 const base = (o: Partial<MachineState>): MachineState => ({
@@ -34,11 +34,41 @@ describe('rows of side A', () => {
   it('confirmAnswer throws: abort with C11', () => {
     expect(decide(A(), { t: 'crypto-failed', step: 'confirm-answer' })).toEqual(abort('C11'));
   });
-  it('the invite ends unanswered: stays at expiresAt + 300,000, ends without text at + 300,001', () => {
-    const edge = (A().inviteExpiresAt as number) + UNANSWERED_GRACE_MS;
-    expect(UNANSWERED_GRACE_MS).toBe(300_000);
-    expect(decide(A({ now: edge }), { t: 'read', view: { ...noRead, hasOffer: true } })).toEqual([]);
-    expect(decide(A({ now: edge + 1 }), { t: 'read', view: { ...noRead, hasOffer: true } })).toEqual(abort(null));
+  // Requirement change of 2026-12-18 (owner decision R16, P6 spec "Owner decisions that bind the screens", row R16; help spec, "Other documents that must follow",
+  // item "ADR 0006 and the contacts spec (R16)"): the inviter refuses an invite older than 24 hours by its own clock, from `now > expiresAt` on, at a load (tick),
+  // at a read and when a timer fires, also when an answer is waiting. It replaces the earlier rule "ends 5 minutes after the expiry if unanswered" (ADR 0006).
+  // Oracle: those two texts. ON point: now == expiresAt (the invite still lives). OFF point: now == expiresAt + 1 (smallest step of the millisecond clock).
+  // Contribution: the new branch of `decide` for an open invite; the removed branch "expiry plus grace" is gone.
+  describe('R16: the inviter ends an open invite older than 24 hours', () => {
+    const exp = A().inviteExpiresAt as number;
+    const answerWaiting = { ...noRead, hasOffer: true, answer: 'other' } as const;
+    it('at now == expiresAt a tick and a read without an answer change nothing', () => {
+      expect(decide(A({ now: exp }), { t: 'tick' }), 'tick at expiresAt').toEqual([]);
+      expect(decide(A({ now: exp }), { t: 'read', view: { ...noRead, hasOffer: true } }), 'read at expiresAt').toEqual([]);
+    });
+    it('at now == expiresAt a waiting answer is still processed (the invite is exactly 24 hours old, not older)', () => {
+      expect(decide(A({ now: exp }), { t: 'read', view: answerWaiting })).toEqual([{ c: 'confirm-answer' }]);
+    });
+    it('at now == expiresAt + 1 a tick ends the invite with the text "invite-expired"', () => {
+      expect(decide(A({ now: exp + 1 }), { t: 'tick' })).toEqual(abort('invite-expired'));
+    });
+    it('at now == expiresAt + 1 a read ends it with "invite-expired" and processes no answer, whatever the read shows', () => {
+      for (const view of [{ ...noRead, hasOffer: true }, answerWaiting, 'retry', 'gone'] as const) {
+        expect(decide(A({ now: exp + 1 }), { t: 'read', view }), JSON.stringify(view)).toEqual(abort('invite-expired'));
+      }
+    });
+    it('the rule holds for the open invite only: the invitee, and the inviter after the answer was taken (stage comparing), do not end by it', () => {
+      expect(decide(B({ now: exp + 1 }), { t: 'tick' })).toEqual([]);
+      expect(decide(A({ stage: 'comparing', now: exp + 1 }), { t: 'tick' })).toEqual([]);
+      expect(decide(A({ stage: 'comparing', now: exp + 1, confirmAccepted: true }), { t: 'read', view: { ...noRead, sasOkB: true } })).toEqual([{ c: 'open-sas-ok', slot: 'sasOkB' }]);
+    });
+    it('an open invite whose expiry is not known cannot be older than 24 hours: nothing ends it by this rule', () => {
+      expect(decide(A({ inviteExpiresAt: null, now: exp + 1 }), { t: 'tick' })).toEqual([]);
+      expect(decide(A({ inviteExpiresAt: null, now: exp + 1 }), { t: 'read', view: answerWaiting })).toEqual([{ c: 'confirm-answer' }]);
+    });
+    it('a cancel by the player keeps its own text C11, also after the expiry', () => {
+      expect(decide(A({ now: exp + 1 }), { t: 'cancel' })).toEqual(abort('C11'));
+    });
   });
   it('the deadline: an open invite ends without text, any other record with C11; at deadline - 1 it stays', () => {
     expect(decide(A({ deadline: NOW + 1 }), { t: 'tick' })).toEqual([]);

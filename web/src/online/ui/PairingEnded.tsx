@@ -7,7 +7,7 @@
 import { useOnlineT } from '../i18n/index';
 import { Ico } from './icons';
 
-export function PairingEnded(props: { name: string; reason: 'C8' | 'C11'; strip: React.ReactNode; onNewInvite: () => void; onBack: () => void }): React.JSX.Element {
+export function PairingEnded(props: { name: string; reason: 'C8' | 'C11' | 'invite-expired'; strip: React.ReactNode; onNewInvite: () => void; onBack: () => void }): React.JSX.Element {
   const { t } = useOnlineT();
   return (
     <main className="ml-ol-page">
@@ -17,12 +17,20 @@ export function PairingEnded(props: { name: string; reason: 'C8' | 'C11'; strip:
         <div className="ml-ol-col">
           <div className="ml-ol-msg ml-ol-msg--bad" {...(props.reason === 'C8' ? { role: 'alert' } : {})}>
             <Ico name="alert" />
-            <div className="ml-ol-msg__body">{t(props.reason === 'C8' ? 'online.pair.c8' : 'online.pair.c11')}</div>
+            <div className="ml-ol-msg__body">
+              {props.reason === 'invite-expired' ? (
+                <>
+                  <strong>{t('online.invite.expired.title')}</strong> {t('online.invite.expired.text', { name: props.name })}
+                </>
+              ) : (
+                t(props.reason === 'C8' ? 'online.pair.c8' : 'online.pair.c11')
+              )}
+            </div>
           </div>
           <div className="ml-ol-stack">
             <button type="button" className="ml-btn ml-btn--primary" onClick={props.onNewInvite}>
               <Ico name="qr" />
-              <span>{t('online.pair.new_invite')}</span>
+              <span>{t(props.reason === 'invite-expired' ? 'online.invite.expired.new' : 'online.pair.new_invite')}</span>
             </button>
             <button type="button" className="ml-btn" onClick={props.onBack}>
               <span>{t('online.pair.back')}</span>

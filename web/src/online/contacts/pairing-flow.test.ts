@@ -219,25 +219,104 @@ describe('criterion 25: deadlines', () => {
 
 });
 
-describe('criterion 25 (exact edge of the unanswered invite)', () => {
-  it('stays at expiresAt + 300,000 and ends at + 300,001', async () => {
+// Requirement change of 2026-12-18: owner decision R16 replaces "the unanswered invite ends at expiresAt + 300,001" by "the inviter ends an open invite from now > expiresAt on, at a
+// load, at a read and when a timer fires, also when an answer waits, and deletes the mailbox with capA" (P6 spec, row R16 and criterion 91; help spec, "Other documents that must
+// follow", item "ADR 0006 and the contacts spec (R16)"). Oracle for the whole block: those two texts. ON point: the clock at expiresAt (24 h after the invite). OFF point: expiresAt + 1.
+// Contribution: the runner side of the R16 branch of `decide`: the tick of a pass (load), the read, the deadline timer and the delete of the mailbox.
+describe('criterion 25 and R16: the inviter ends an open invite older than 24 hours', () => {
+  const expiresAt = T0 + 86_400_000;
+  async function openInvite() {
     const view = await A.call(() => A.pairing.createInvite('Bea'));
     if (view === 'contact-limit') throw new Error('limit');
-    const expiresAt = T0 + 86_400_000;
-    const read = async (at: number) => {
-      A.clock.set(at);
-      await A.reload();
-      await until(() => A.pairing.list().length === 1, 'reloaded');
-      A.run(() => A.pairing.watch(view.id)); // reads at once
-      await new Promise((r) => setTimeout(r, 150));
-    };
-    await read(expiresAt + 300_000);
+    return view;
+  }
+  /** A reopened page whose clock stands at `at` and that watches the invite, so that the pass reads the mailbox at once. */
+  async function reopenAt(id: string, at: number) {
+    A.clock.set(at);
+    await A.reload();
+    await until(() => A.pairing.list().length === 1, 'reloaded');
+    A.run(() => A.pairing.watch(id));
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  it('without an answer: still open at expiresAt, ended at expiresAt + 1 with the text "invite-expired" and one delete of the mailbox', async () => {
+    const view = await openInvite();
+    await reopenAt(view.id, expiresAt);
     expect(viewOf(A, view.id)!.phase).toBe('invite-open');
     expect(deletesOf(A).length).toBe(0);
-    await read(expiresAt + 300_001);
+    await reopenAt(view.id, expiresAt + 1);
     expect(viewOf(A, view.id)!.phase).toBe('ended');
-    expect(viewOf(A, view.id)!.text).toBeUndefined();
+    expect(viewOf(A, view.id)!.text).toBe('invite-expired');
     expect(deletesOf(A).length).toBe(1);
+    expect(await A.call(() => A.store.pairings())).toEqual([]);
+  }, 60_000);
+
+  it('with an answer waiting at expiresAt: the answer is processed and the pairing goes on to the code comparison', async () => {
+    const view = await openInvite();
+    const invite = parsePastedInvite(view.link!) as ParsedInvite;
+    await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    expect(server.box(mailboxOfSync(view.id))!.slots.answer, 'setup: the answer is on the server').not.toBeNull();
+    await reopenAt(view.id, expiresAt);
+    await until(() => viewOf(A, view.id)?.phase === 'comparing', 'A took the answer at expiresAt');
+    expect(viewOf(A, view.id)!.text).not.toBe('invite-expired');
+    expect(deletesOf(A).length).toBe(0);
+  }, 60_000);
+
+  it('with an answer waiting at expiresAt + 1: the answer is not processed, the invite ends with "invite-expired", the mailbox is deleted with capA, and no contact comes of it', async () => {
+    const view = await openInvite();
+    const invite = parsePastedInvite(view.link!) as ParsedInvite;
+    await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    expect(server.box(mailboxOfSync(view.id))!.slots.answer, 'setup: the answer is on the server').not.toBeNull();
+    await reopenAt(view.id, expiresAt + 1);
+    expect(viewOf(A, view.id)!.phase).toBe('ended');
+    expect(viewOf(A, view.id)!.text).toBe('invite-expired');
+    expect(deletesOf(A).length).toBe(1);
+    expect(server.box(mailboxOfSync(view.id)), 'the delete with capA removed the mailbox').toBeUndefined();
+    expect(writesOf(A, 'confirm'), 'no confirm was written').toEqual([]);
+    expect(await A.call(() => A.store.pairings())).toEqual([]);
+    expect(await A.call(() => A.store.contacts())).toEqual([]);
+  }, 60_000);
+
+  it('the timer of an open page ends the invite at expiresAt + 1, not at expiresAt (the page needs no read and no reload)', async () => {
+    const view = await openInvite();
+    A.run(() => A.clock.advance(expiresAt - A.clock.t));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(viewOf(A, view.id)!.phase, 'at expiresAt').toBe('invite-open');
+    A.run(() => A.clock.advance(1));
+    await until(() => viewOf(A, view.id)?.phase === 'ended', 'ended by the timer at expiresAt + 1');
+    expect(viewOf(A, view.id)!.text).toBe('invite-expired');
+    expect(deletesOf(A).length).toBe(1);
+  }, 60_000);
+
+  // Regression pin of the R16 change to `armDeadline` (the per-entry due time now looks at the invite's expiry): an entry that was an open invite and became a comparison in the same runner
+  // must still get its timer for the pairing deadline, expiresAt + 24 h (ADR 0006, "Deadline and lifetimes"; test above: "the deadline timer ends a pairing while the page is open"), also with no watcher
+  // whose poll would end it. Oracle: ADR 0006 as quoted there. Contribution: the reset of `inviteExpiresAt` in `fromRecord` for a stored comparison (a survivor of the manual mutation).
+  it('an invite that became a comparison without any watcher still ends at its pairing deadline by the timer', async () => {
+    const view = await openInvite();
+    const invite = parsePastedInvite(view.link!) as ParsedInvite;
+    await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    A.port.setConnected(false);
+    A.port.setConnected(true); // a new connection: the runner reads every open invite once, with no watcher
+    await until(() => viewOf(A, view.id)?.phase === 'comparing', 'A took the answer without a watcher');
+    const deadline = viewOf(A, view.id)!.deadline;
+    expect(deadline).toBe(T0 + 2 * 86_400_000);
+    A.run(() => A.clock.advance(deadline - 1 - A.clock.t));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(viewOf(A, view.id)!.phase, 'one millisecond before the deadline').toBe('comparing');
+    A.run(() => A.clock.advance(1));
+    await until(() => viewOf(A, view.id)?.phase === 'ended', 'ended by the timer at the deadline');
+    expect(viewOf(A, view.id)!.text).toBe('C11');
+  }, 60_000);
+
+  it('a tab without a connection ends the invite, and the delete of the mailbox is sent at the next connection', async () => {
+    const view = await openInvite();
+    A.port.setConnected(false);
+    A.run(() => A.clock.advance(expiresAt + 1 - A.clock.t));
+    await until(() => viewOf(A, view.id)?.phase === 'ended', 'ended without a connection');
+    expect(viewOf(A, view.id)!.text).toBe('invite-expired');
+    expect(server.box(mailboxOfSync(view.id)), 'offline: the mailbox is still on the server').toBeDefined();
+    A.port.setConnected(true);
+    await until(() => server.box(mailboxOfSync(view.id)) === undefined, 'the stored delete ran at the next connection');
   }, 60_000);
 });
 

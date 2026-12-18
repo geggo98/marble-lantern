@@ -9,6 +9,8 @@ import { i18n } from '../../i18n/i18n';
 import { byText, click, mount, text } from '../../online-shell/testing/dom';
 import type { Mounted } from '../../online-shell/testing/dom';
 import type { PairingView } from '../contacts/pairing-runner.ts';
+import enCatalog from '../i18n/en.json';
+import deCatalog from '../i18n/de.json';
 import { JoinPageView } from './JoinPageView';
 import { PairingScreen } from './PairingScreen';
 import type { PairingScreenProps } from './PairingScreen';
@@ -86,6 +88,25 @@ describe('PairingScreen: one screen per phase (criterion 83)', () => {
     expect(m.host.querySelector('[role="alert"]')).toBeNull();
     expect(text(m.host.querySelector('.ml-ol-msg--bad'))).toBe('This invite was already used. Ask for a new invite.');
     expect(onAnnounce).toHaveBeenLastCalledWith('This invite was already used. Ask for a new invite.');
+  });
+  // R16 (owner decision of 2026-12-18; P6 spec, "States the gallery does not draw", row "an expired invite", and criterion 91): an invite that the inviter ended because it is older than
+  // 24 hours shows the keys online.invite.expired.title, .text and .new, and "New invite" calls onNewInvite. The wording of the three texts is open ([[TEXT NEEDED]] in both catalogs),
+  // so the test compares with the catalog entries, not with literal sentences; it fails if the screen shows the generic "Pairing failed." instead.
+  // Contribution: the new branch of `PairingScreen` for `text === 'invite-expired'`.
+  it('ended with "invite-expired" shows the keys of the expired invite, not "Pairing failed.", and its button opens a new invite', async () => {
+    const onNewInvite = vi.fn();
+    const onAnnounce = vi.fn();
+    await screen({ view: view({ side: 'inviter', phase: 'ended', text: 'invite-expired' }), onNewInvite, onAnnounce });
+    const body = text(m.host.querySelector('.ml-ol-msg--bad'));
+    expect(body).toContain(enCatalog['online.invite.expired.title']);
+    expect(body).toContain(enCatalog['online.invite.expired.text']!.replace('{name}', 'Grandma'));
+    expect(body).not.toContain('Pairing failed.');
+    expect(m.host.querySelector('[role="alert"]')).toBeNull();
+    expect(onAnnounce).toHaveBeenCalledExactlyOnceWith(enCatalog['online.invite.expired.title']);
+    await click(byText(m.host, 'button', enCatalog['online.invite.expired.new']!));
+    expect(onNewInvite).toHaveBeenCalledTimes(1);
+    await screen({ view: view({ side: 'inviter', phase: 'ended', text: 'invite-expired', name: 'Grandma' }) });
+    expect(deCatalog['online.invite.expired.title'], 'the German catalog has the key, too').toBeDefined();
   });
   it('a pairing that needs the replace decision shows the question over the comparison; the answers call back with true and false', async () => {
     const onDecideReplace = vi.fn();

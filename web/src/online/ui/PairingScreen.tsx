@@ -44,7 +44,7 @@ export function PairingScreen(props: PairingScreenProps): React.JSX.Element {
   const { view } = props;
   const { t } = useOnlineT();
   // The ends that are no alert (criterion 67: 5.10, 5.11 and 6.13) are plain text in the page; the announcer of the page speaks them once.
-  const endText = view.phase !== 'ended' ? null : view.text === 'invalid-invite' ? t('online.join.invalid') : view.text === 'invite-used' ? t('online.join.used') : view.text === 'C8' ? null : t('online.pair.c11');
+  const endText = view.phase !== 'ended' ? null : view.text === 'invalid-invite' ? t('online.join.invalid') : view.text === 'invite-used' ? t('online.join.used') : view.text === 'invite-expired' ? t('online.invite.expired.title') : view.text === 'C8' ? null : t('online.pair.c11');
   useEffect(() => {
     if (endText !== null) props.onAnnounce(endText);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per change of the text
@@ -102,6 +102,6 @@ export function PairingScreen(props: PairingScreenProps): React.JSX.Element {
       if (view.text === 'invalid-invite' || view.text === 'invite-used') {
         return <JoinPageView stage={view.text === 'invite-used' ? 'used' : 'invalid'} name="" onName={() => undefined} onContinue={() => undefined} strip={null} originCheck={false} onOpenGame={props.onOpenGame} />;
       }
-      return <PairingEnded name={view.name} reason={view.text === 'C8' ? 'C8' : 'C11'} strip={props.strip} onNewInvite={props.onNewInvite} onBack={props.onBack} />;
+      return <PairingEnded name={view.name} reason={view.text === 'C8' ? 'C8' : view.text === 'invite-expired' ? 'invite-expired' : 'C11'} strip={props.strip} onNewInvite={props.onNewInvite} onBack={props.onBack} />;
   }
 }
