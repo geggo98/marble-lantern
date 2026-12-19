@@ -35,9 +35,11 @@ beforeEach(async () => {
   stop = startNoticeBridge({ games, contacts: async () => [{ id: 'g', name: 'Grandma' }] });
 });
 afterEach(async () => {
-  stop();
-  setIncomingNotice(null);
-  setLobbyShowing(false);
+  await act(async () => {
+    stop(); // the bridge clears the notice and the lobby flag, which the mounted host follows
+    setIncomingNotice(null);
+    setLobbyShowing(false);
+  });
   await m.unmount();
   vi.useRealTimers();
 });
@@ -101,12 +103,14 @@ describe('the notice of an incoming challenge outside the lobby (criterion 30)',
 describe('the announcement of the notice', () => {
   const heard: string[] = [];
   let stopAnnouncing: () => void;
-  beforeEach(() => {
+  beforeEach(async () => {
     heard.length = 0;
-    stop();
-    stopAnnouncing = startNoticeBridge({ games, contacts: async () => [{ id: 'g', name: 'Grandma' }], onAnnounce: (s) => heard.push(s) });
+    await act(async () => {
+      stop();
+      stopAnnouncing = startNoticeBridge({ games, contacts: async () => [{ id: 'g', name: 'Grandma' }], onAnnounce: (s) => heard.push(s) });
+    });
   });
-  afterEach(() => stopAnnouncing());
+  afterEach(async () => act(async () => stopAnnouncing())); // stopping clears the notice, which the mounted host shows
   it('says the sentence of the notice once, with the starting seconds', async () => {
     await set({ incoming: [entry()] });
     await flush();

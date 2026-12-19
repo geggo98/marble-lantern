@@ -55,8 +55,10 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
-  setPlaySlots(null);
-  await act(async () => root.unmount());
+  await act(async () => {
+    setPlaySlots(null); // the mounted screen subscribes to the slots, so the reset belongs in act
+    root.unmount();
+  });
   host.remove();
   vi.unstubAllGlobals();
 });

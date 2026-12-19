@@ -13,7 +13,7 @@ import { currentChipKind, setChipKind } from '../../online-shell/chip-state';
 import { activation, leaveOnline } from '../gate.ts';
 import { CONSENT_VERSION } from '../consent.ts';
 import { freshIndexedDb, rawGet, rawPut } from '../contacts/testing.ts';
-import { optIn, optOut, probeConsent } from '../contacts/store.ts';
+import { optIn, optOut, probeConsent as probeStore } from '../contacts/store.ts';
 import type { OnlineState } from '../gate.ts';
 import { resetIosWarningForTests } from './ios';
 import { OnlineScreens } from './local-entry';
@@ -96,6 +96,14 @@ const SIGNAL = 'ws://127.0.0.1:8787/v2/ws';
 const dialog = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="dialog"]');
 const dialogTitle = (): string => text(document.getElementById(dialog()?.getAttribute('aria-labelledby') ?? 'none'));
 const button = (label: string, root: ParentNode = document): HTMLElement | null => byText(root, 'button', label);
+/** Reads the consent meta of the device inside act: the mounted page reads the same store at the same time, and its updates land while this read waits. */
+async function probeConsent(): Promise<Awaited<ReturnType<typeof probeStore>>> {
+  let meta: Awaited<ReturnType<typeof probeStore>>;
+  await act(async () => {
+    meta = await probeStore();
+  });
+  return meta!;
+}
 async function until(cond: () => boolean, what: string, ms = 3000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
@@ -129,8 +137,9 @@ beforeEach(() => {
   window.location.hash = '';
 });
 afterEach(async () => {
-  leaveOnline();
-  await act(async () => undefined);
+  await act(async () => {
+    leaveOnline(); // the mounted screens subscribe to the gate, so the teardown update belongs in act
+  });
   await m.unmount();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -173,8 +182,7 @@ describe('"Turn on online mode" (criterion 4; owner decision D8: the tap is the 
     await open('lobby');
     await until(() => dialog() !== null, 'layer 1');
     expect(net.created).toEqual([]);
-    i18n.setLanguage('de');
-    await act(async () => undefined);
+    await act(async () => i18n.setLanguage('de')); // the mounted page follows the language: the update belongs in act
     await click(button('Online-Modus einschalten'));
     await until(() => activation().kind === 'online', 'the activation');
     const meta = await probeConsent();
@@ -387,7 +395,7 @@ describe('what the page learns while it is open', () => {
   it('a "Go online" after the consent was withdrawn in another tab asks again instead of connecting', async () => {
     await open('lobby');
     await until(() => button('Go online', m.host) !== null, 'the button');
-    await optOut(); // another tab turned the online mode off
+    await act(async () => optOut()); // another tab turned the online mode off; the mounted page reads the same store meanwhile
     await click(button('Go online', m.host));
     await until(() => dialog() !== null, 'layer 1');
     expect(dialogTitle()).toBe('Play online with your contacts');

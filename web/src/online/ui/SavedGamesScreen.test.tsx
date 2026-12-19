@@ -64,10 +64,17 @@ const stored = async (): Promise<string[]> => ((await readSavedGames()) ?? []).m
 async function idle(): Promise<void> {
   for (let i = 0; i < 6; i++) await flush();
 }
-/** Waits until the database holds exactly these games. */
+/** Waits until the database holds exactly these games. Every read runs inside act: the page that started the writes updates itself while the read waits. */
 async function untilStored(ids: string[]): Promise<void> {
   const want = [...ids].sort().join();
-  for (let i = 0; i < 300 && (await stored()).join() !== want; i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
+  for (let i = 0; i < 300; i++) {
+    let have = '';
+    await act(async () => {
+      have = (await stored()).join();
+    });
+    if (have === want) return;
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+  }
 }
 
 describe('the list (states 12.1 and 12.6; criteria 44 and 45)', () => {
@@ -326,6 +333,7 @@ describe('"Delete all finished games" (state 12.4, criterion 47)', () => {
     expect(text(document.querySelector('dialog, [role="dialog"]'))).toContain('the finished game on this device'); // one game is left in the list
     await click(byText(document, 'button', 'Delete all'));
     await untilStored([]);
+    await idle(); // the page reads the list again after the deletion and updates itself; let that finish inside act
     expect(await stored()).toEqual([]);
   });
 });

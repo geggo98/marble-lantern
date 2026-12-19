@@ -213,7 +213,7 @@ describe('the results of challenge() and the pending state (criteria 64 and 81)'
     expect(text(dialog().querySelector('.ml-ol-kind'))).toBe('New game'); // the dialog is still the challenge
     expect(dialog().querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(text(alert)).not.toContain('declined'); // `busy` here is this tab, never the co-player's DECLINE busy (state 7.20)
-    i18n.setLanguage('de');
+    await act(async () => i18n.setLanguage('de')); // the dialog is mounted and follows the language
     await challenge({ error });
     expect(text(dialog().querySelector('[role="alert"]'))).toBe(de);
   });
@@ -288,7 +288,7 @@ describe('the ends of a challenge that did not start (states 7.6 to 7.8, 7.20 to
     expect(dialog().querySelector('[role="alert"]')).toBeNull(); // criterion 67: no alert here, also for a start that failed
     await click(button('Back to the lobby'));
     expect(onClose).toHaveBeenCalledTimes(1);
-    i18n.setLanguage('de');
+    await act(async () => i18n.setLanguage('de')); // the dialog is mounted and follows the language
     await card(detail, { onClose });
     expect(text(dialog().querySelector('.ml-ol-msg'))).toBe(de);
   });

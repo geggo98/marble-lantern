@@ -130,8 +130,9 @@ beforeEach(() => {
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
 });
 afterEach(async () => {
-  leaveOnline();
-  await act(async () => undefined);
+  await act(async () => {
+    leaveOnline(); // the mounted screens subscribe to the gate, so the teardown update belongs in act
+  });
   await m.unmount();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();

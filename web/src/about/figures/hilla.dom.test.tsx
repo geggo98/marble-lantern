@@ -227,7 +227,7 @@ describe('J6 motion', () => {
 describe('J6 texts', () => {
   it('takes every label from the catalog: no key name shows in either language', async () => {
     for (const lang of ['en', 'de'] as const) {
-      i18n.setLanguage(lang);
+      await act(async () => i18n.setLanguage(lang)); // the previous round's figure is still mounted and follows the language
       await render();
       await goto(8);
       const shown = text(fig());
@@ -240,7 +240,7 @@ describe('J6 texts', () => {
 
   it('keeps the roles within 18 characters and the tags within their maximum in both languages', async () => {
     for (const lang of ['en', 'de'] as const) {
-      i18n.setLanguage(lang);
+      await act(async () => i18n.setLanguage(lang)); // the previous round's figure is still mounted and follows the language
       await render();
       for (const r of all('.ml-fig-lanes__role')) expect(text(r).length, `${lang} ${text(r)}`).toBeLessThanOrEqual(18);
       for (const r of all('.ml-fig-wire__tags .ml-fig-wire__ghost [class*="tag"]')) expect(text(r).length, `${lang} ${text(r)}`).toBeLessThanOrEqual(16);

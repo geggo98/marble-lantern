@@ -169,8 +169,9 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   setGameHost(null);
-  leaveOnline();
-  await act(async () => undefined);
+  await act(async () => {
+    leaveOnline(); // the mounted screens subscribe to the gate, so the teardown update belongs in act
+  });
   await m.unmount();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -812,7 +813,7 @@ describe('what the game screen asks of the online screens (UI slice 4: state 8.1
 const V4 = { jump: 'adjacent', players: 2 } as const;
 describe('"Challenge a contact" from the dialog "Continue this game?": the lobby with a banner (states 11.7 to 11.9; criterion 51)', () => {
   beforeEach(() => clearContinue());
-  afterEach(() => clearContinue());
+  afterEach(async () => act(async () => clearContinue())); // the lobby of the test is still mounted and reads the request
   it('offline (11.7): the banner names the ply and keeps the purpose in view, the strip offers "Go online", and nobody can be challenged yet', async () => {
     requestContinue({ moves: startMoves(2), variant: V4 });
     await lobby(false);

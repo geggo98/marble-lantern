@@ -4,6 +4,7 @@
 // Oracle: the gallery (flows_b.py flow 8, `GAME_STRIP`, `game_conn`, `end_actions`, `result_card`), the game spec and help spec draft texts, and the spec's rules: "the seconds of the connect delay are plain text, never a
 // live region", "a link that is not playing adds last known", "the AI seat shows its strength", "Sync paused with the pause icon and no number", "Rebuild connection keeps its slot with aria-disabled while rebuildAt is
 // set", "End game and New game ask first, starting on Cancel", "the result card shows AI help in [m] of [n] moves per person". Contribution: kills a wrong title, control, state attribute, text or focus.
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../i18n/i18n';
 import { translateIn } from '../i18n/index';
@@ -49,7 +50,7 @@ describe('GameStrip', () => {
   it('names the titles of the other states, in English and German', async () => {
     await strip(['waiting-for-opponent', { cause: 'lost' }]);
     expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Connection to Grandma lost');
-    i18n.setLanguage('de');
+    await act(async () => i18n.setLanguage('de')); // the mounted view follows the language
     await strip(['waiting-for-opponent', { cause: 'lost' }]);
     expect(text(m.host.querySelector('.ml-ol-conn__title'))).toBe('Verbindung zu Grandma abgebrochen');
   });
@@ -166,7 +167,7 @@ describe('the lines of the help disclosure', () => {
     expect(text(mark)).toBe('AI');
     expect(mark.getAttribute('role')).toBe('img');
     expect(mark.getAttribute('aria-label')).toBe('made with AI help');
-    i18n.setLanguage('de');
+    await act(async () => i18n.setLanguage('de')); // the mounted view follows the language
     await m.render(<HelpMark />);
     expect(text(m.host.querySelector('[data-move-mark]'))).toBe('KI');
     expect(m.host.querySelector('[data-move-mark]')!.getAttribute('aria-label')).toBe('mit KI-Hilfe gezogen');

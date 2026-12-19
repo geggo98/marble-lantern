@@ -170,7 +170,7 @@ describe('useNetHints: availability', () => {
     const h = setup(first);
     await h.render();
     expect(h.get().availability.available).toBe(true);
-    setNetLoss('webgpu-device-failed'); // what NetAdvisor.lose() writes
+    act(() => setNetLoss('webgpu-device-failed')); // what NetAdvisor.lose() writes; the hook of the mounted component follows it
     await h.render();
     act(() => root.unmount());
     root = createRoot(host);

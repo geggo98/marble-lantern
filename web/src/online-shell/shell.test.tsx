@@ -2,6 +2,7 @@
 // The eager shell of the online mode: header chip, tab, menu row of "Online privacy", footer link (UI spec, "Shared components" and flows 1 and 9; criteria 1 and 84).
 // Oracle: the gallery (CHIP table of core.py: "Offline", "Connecting"/"Verbindet", "Online", "Not connected"/"Nicht verbunden"; the tab "Online"; the menu row "Online privacy"
 // with "Online mode, hide your IP address, delete data" and the entry "Privacy notice"); design rule 1 of the README ("The lantern: the shape carries the state; the text always names it").
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { i18n } from '../i18n/i18n';
 import { OnlineChip } from './OnlineChip';
@@ -44,26 +45,26 @@ describe('OnlineChip (criterion 1: the chip says "Offline" after a page load)', 
     ['online', 'Online', 'Online'],
     ['not-connected', 'Not connected', 'Nicht verbunden'],
   ] as const)('the state %s reads "%s" in English and "%s" in German', async (kind, en, de) => {
-    setChipKind(kind);
+    await act(async () => setChipKind(kind));
     await m.render(<OnlineChip />);
     expect(text(m.host.querySelector('.ml-badge'))).toBe(en);
-    await import('react').then(({ act }) => act(async () => i18n.setLanguage('de')));
+    await act(async () => i18n.setLanguage('de'));
     expect(text(m.host.querySelector('.ml-badge'))).toBe(de);
   });
   it('only the state online has the filled badge; the icon is hidden from screen readers and the text names the state', async () => {
     for (const kind of ['offline', 'connecting', 'not-connected'] as const) {
-      setChipKind(kind);
+      await act(async () => setChipKind(kind)); // the chip of the previous round is still mounted
       await m.render(<OnlineChip />);
       expect(m.host.querySelector('.ml-badge--online'), kind).toBeNull();
     }
-    setChipKind('online');
+    await act(async () => setChipKind('online'));
     await m.render(<OnlineChip />);
     expect(m.host.querySelector('.ml-badge--online')).not.toBeNull();
     expect(m.host.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   });
   it('follows a later change of the state', async () => {
     await m.render(<OnlineChip />);
-    await import('react').then(({ act }) => act(async () => setChipKind('online')));
+    await act(async () => setChipKind('online'));
     expect(text(m.host.querySelector('.ml-badge'))).toBe('Online');
   });
 });
@@ -84,7 +85,7 @@ describe('OnlineTab, PrivacyMenuRow, FooterPrivacyLink', () => {
     expect(a.getAttribute('href')).toBe('#/online/privacy');
     expect(text(m.host)).toContain('Online privacy');
     expect(text(m.host)).toContain('Online mode, hide your IP address, delete data');
-    await import('react').then(({ act }) => act(async () => i18n.setLanguage('de')));
+    await act(async () => i18n.setLanguage('de'));
     expect(text(m.host)).toContain('Online-Privatsphäre');
     expect(text(m.host)).toContain('Online-Modus, IP-Adresse verbergen, Daten löschen');
   });
@@ -92,7 +93,7 @@ describe('OnlineTab, PrivacyMenuRow, FooterPrivacyLink', () => {
     await m.render(<FooterPrivacyLink />);
     expect(m.host.querySelector('a')!.getAttribute('href')).toBe('#/privacy-notice');
     expect(text(m.host)).toBe('Privacy notice');
-    await import('react').then(({ act }) => act(async () => i18n.setLanguage('de')));
+    await act(async () => i18n.setLanguage('de'));
     expect(text(m.host)).toBe('Datenschutzerklärung');
   });
 });

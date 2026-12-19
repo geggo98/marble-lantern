@@ -39,8 +39,9 @@ beforeEach(() => {
   window.location.hash = '';
 });
 afterEach(async () => {
-  leaveOnline();
-  await act(async () => undefined);
+  await act(async () => {
+    leaveOnline(); // the mounted screens subscribe to the gate, so the teardown update belongs in act
+  });
   await m.unmount();
   vi.unstubAllEnvs();
   i18n.setLanguage('en');
@@ -82,7 +83,7 @@ describe('the row in the lobby (criterion 79: each state of the lobby)', () => {
   it('says "1 game" for one and "12 Spiele" in German', async () => {
     await m.render(<Lobby {...base} finished={{ count: 1 }} />);
     expect(text(link(m.host))).toContain('1 game on this device');
-    i18n.setLanguage('de');
+    await act(async () => i18n.setLanguage('de')); // the mounted view follows the language
     await m.render(<Lobby {...base} finished={{ count: 12 }} />);
     expect(text(link(m.host))).toBe('Beendete Spiele12 Spiele auf diesem Gerät');
   });
@@ -125,7 +126,7 @@ describe('the route "Finished games" works on the device alone (criterion 44)', 
   });
   it('lists the games with the online mode off and the data kept', async () => {
     await seed([GAME]);
-    await optOut();
+    await act(async () => optOut()); // the mounted lobby reads the same store meanwhile
     await open('games');
     expect(m.host.querySelectorAll('ul.ml-ol-games > li')).toHaveLength(1);
     expect(createOnline).not.toHaveBeenCalled();
@@ -146,7 +147,7 @@ describe('the route "Finished games" works on the device alone (criterion 44)', 
     await seed([GAME, savedRecord(2, Date.now() - 7200_000, {}, 'Office', 2)]);
     await open('lobby');
     expect(text(link(m.host))).toContain('2 games on this device');
-    await optOut();
+    await act(async () => optOut()); // the mounted lobby reads the same store meanwhile
     await open('privacy');
     expect(text(link(m.host))).toBe('Finished games · 2 games on this device');
   });

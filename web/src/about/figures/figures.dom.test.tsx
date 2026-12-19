@@ -44,6 +44,8 @@ const q = <T extends Element = HTMLElement>(selector: string): T => {
   return el;
 };
 const byLabel = (label: string): HTMLElement => q(`[aria-label="${label}"]`);
+/** Focus moves state in the figure (the tab stop follows the focus), so it runs inside act like a click. */
+const focus = (el: HTMLElement): void => act(() => el.focus());
 const click = (el: Element): void => act(() => (el as HTMLElement).click());
 const key = (el: Element, k: string): void => {
   act(() => {
@@ -222,20 +224,20 @@ describe('V4 (source tree)', () => {
     expect(host.querySelectorAll('[data-entry][tabindex="0"]')).toHaveLength(1);
     expect(rowIds()).not.toContain('tables');
     const settings = row('settings');
-    settings.focus();
+    focus(settings);
     key(settings, 'ArrowDown');
     expect(document.activeElement?.getAttribute('data-entry')).toBe('engine');
     key(document.activeElement!, 'End');
     expect(document.activeElement?.getAttribute('data-entry')).toBe('tornadoSdk');
     key(document.activeElement!, 'Home');
     const tablebase = row('tablebase');
-    tablebase.focus();
+    focus(tablebase);
     expect(tablebase.getAttribute('aria-expanded')).toBe('false');
     key(tablebase, 'ArrowRight');
     expect(rowIds()).toContain('tables');
     expect(row('tablebase').getAttribute('aria-expanded')).toBe('true');
     expect(selectedIds()).toEqual([]); // opening a folder with the keyboard does not select it
-    row('tablebase').focus();
+    focus(row('tablebase'));
     key(row('tablebase'), 'ArrowRight'); // open: moves to the first child
     expect(document.activeElement?.getAttribute('data-entry')).toBe('tables');
     expect(document.activeElement?.getAttribute('aria-level')).toBe('2');
@@ -249,7 +251,7 @@ describe('V4 (source tree)', () => {
 
   it('keeps one tab stop that follows the focus', async () => {
     await render(<TreeFigure catalog={arch} number={[1, 1]} />);
-    row('settings').focus();
+    focus(row('settings'));
     key(row('settings'), 'ArrowDown');
     expect(Array.from(host.querySelectorAll('[data-entry][tabindex="0"]')).map((r) => r.getAttribute('data-entry'))).toEqual(['engine']);
   });
@@ -257,7 +259,7 @@ describe('V4 (source tree)', () => {
   it('Enter and Space select the focused row and change nothing else; a folder keeps its state', async () => {
     await render(<TreeFigure catalog={arch} number={[1, 1]} />);
     const tablebase = row('tablebase');
-    tablebase.focus();
+    focus(tablebase);
     key(tablebase, 'Enter');
     expect(selectedIds()).toEqual(['tablebase']);
     expect(row('tablebase').getAttribute('aria-expanded')).toBe('false'); // Enter does not open a folder
@@ -271,7 +273,7 @@ describe('V4 (source tree)', () => {
   it('selects a module and shows what it depends on and what uses it in the panel and the graph; Escape clears it and keeps the focus', async () => {
     await render(<TreeFigure catalog={arch} number={[1, 1]} />);
     const search = row('search');
-    search.focus();
+    focus(search);
     key(search, 'Enter');
     expect(row('search').getAttribute('aria-selected')).toBe('true');
     expect(detail()!.textContent).toContain('engine, tablebase, nn');
@@ -286,7 +288,7 @@ describe('V4 (source tree)', () => {
 
   it('Escape with nothing selected is left to the page (not handled, not prevented)', async () => {
     await render(<TreeFigure catalog={arch} number={[1, 1]} />);
-    row('settings').focus();
+    focus(row('settings'));
     const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     act(() => {
       row('settings').dispatchEvent(event);

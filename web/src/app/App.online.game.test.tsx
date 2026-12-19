@@ -91,9 +91,11 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
-  setPlaySlots(null);
-  setPlayCommands({});
-  await act(async () => root.unmount());
+  await act(async () => {
+    setPlaySlots(null); // the mounted app subscribes to the slots, so the reset belongs in act
+    setPlayCommands({});
+    root.unmount();
+  });
   host.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -384,7 +386,7 @@ describe('the skill tracker and the board of a game without its online game', ()
     await viaLobby(nav);
     const { controller } = theHost();
     await act(async () => controller.play(controller.state.legal[0]!)); // the person's move in the offline game
-    await vi.waitFor(() => expect(saved.length).toBeGreaterThan(0), { timeout: 6000 }); // measured
+    await act(async () => vi.waitFor(() => expect(saved.length).toBeGreaterThan(0), { timeout: 6000 })); // measured; the tracker updates the page on its own timer, so the wait runs inside act
     saved.length = 0;
     await onlineGameStarts();
     await act(async () => controller.play(controller.state.legal[7]!)); // the person's move in the online game (seat 0); other moves than the offline game's, whose losses the ledger holds already
