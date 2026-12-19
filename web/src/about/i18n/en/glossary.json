@@ -134,7 +134,7 @@
   "term.hex-convolution.short": "The project's convolution for the star board: gather each cell and its 6 neighbours, then multiply by one matrix.",
   "term.hex-convolution.long": "The hex convolution has two steps. Gather: for each of the 121 cells, copy the channels of the cell and of its 6 neighbours into one vector, using a precomputed `int[121][7]` table. Off-board neighbours point at a padding row of zeros, so there are no special cases. Then multiply each vector by one weight matrix and add a bias.",
   "term.hilla.name": "Hilla",
-  "term.hilla.short": "Vaadin's framework for React front ends with typed calls to Spring endpoints; it carries the online mode.",
+  "term.hilla.short": "Vaadin's framework for React front ends with typed calls to Spring endpoints; the server engines build rests on it.",
   "term.history-heuristic.name": "History heuristic",
   "term.history-heuristic.short": "An ordering hint that prefers moves which caused cut-offs often during the whole search, not only at the same height.",
   "term.hyperparameter.name": "Hyperparameter",

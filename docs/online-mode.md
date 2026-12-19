@@ -21,7 +21,7 @@
 
 ## Terms
 
-- **Online mode:** in this document, the opt-in mode for games between contacts, browser to browser. Section "The two modes" of [`docs/web-ui.md`](web-ui.md#the-two-modes) uses the same words for something else: the server build of the app (the Spring Boot jar from `app/`, `__ONLINE__`). This document never means that build.
+- **Online mode:** in this document, the opt-in mode for games between contacts, browser to browser. It is not the **server engines build**, the server build of the app (the Spring Boot jar from `app/`, `__ONLINE__`), which section "The two modes" of [`docs/web-ui.md`](web-ui.md#the-two-modes) describes. The badge of that build still says "online". This document never means that build.
 - **Contact:** a player with whom this player has finished pairing. The app plays online games only with contacts.
 - **Signalling service:** the Cloudflare Worker in `signal/` with one Durable Object (a Cloudflare object with its own state). It sets up games, shows which contacts are online, holds the mailbox of a pairing and relays encrypted data ([`signal/README.md`](../signal/README.md)).
 - **Host, guest:** the host sends the challenge and chooses the variant and the seats; a guest accepts it. In a game of three people the **lead guest** is the guest on the lower seat; it starts the connection between the two guests.

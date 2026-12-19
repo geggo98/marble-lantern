@@ -1,6 +1,6 @@
 import java.io.File
 
-// The online mode: a Vaadin Hilla app that serves the shared React UI (web/src) and runs the server engines.
+// The server engines build: a Vaadin Hilla app that serves the shared React UI (web/src) and runs the server engines.
 // Versions come from the Hilla scout (Hilla and Vaadin 25.3.5, Spring Boot 4.1.2 as the Vaadin platform manages it).
 plugins {
     id("sternhalma.java-conventions")
@@ -38,7 +38,7 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 // The browser engines are static files that web/ builds (web/public/engines, web/public/tables). Both are generated
-// and not in Git; the online mode serves them from the boot jar so that it also offers the browser engines.
+// and not in Git; the server engines build serves them from the boot jar so that it also offers the browser engines.
 // Missing directories (a build without "devenv tasks run web:engines web:tables") give a jar without them.
 val webPublic = rootProject.layout.projectDirectory.dir("web/public")
 tasks.processResources {

@@ -1,6 +1,6 @@
 // The build define `__ML_ONLINE_APP_URL__` of vite.config.ts: what the build gives the app as the address of the online version.
 // Oracle: the owner's requirement of 2026-12-19 (see online-app-url.ts): the variable ML_ONLINE_APP_URL is read from the environment of the web build; invalid = the build fails loudly; unset = no
-// link; the link belongs to the OFFLINE build (the one without a signal URL, github.io), the online build is the destination and never links to itself.
+// link; the link belongs to the OFFLINE build (the one without a signal URL, github.io), the network build is the destination and never links to itself.
 // Contribution: covers the three outcomes of the define in vite.config.ts (unset, valid in an offline build, valid in a signal-URL build) and the throw of an invalid value.
 import { afterEach, describe, expect, it } from 'vitest';
 import config from '../vite.config.ts';
@@ -32,7 +32,7 @@ describe('__ML_ONLINE_APP_URL__ in vite.config.ts', () => {
   it('valid in an offline build: the normalised address, as a JSON string literal', () => {
     expect(defineFor({ ML_ONLINE_APP_URL: 'https://play.example.test' }).__ML_ONLINE_APP_URL__).toBe('"https://play.example.test/"');
   });
-  it('valid in a signal-URL build: the empty string (the online build is the destination and links to nothing)', () => {
+  it('valid in a signal-URL build: the empty string (the network build is the destination and links to nothing)', () => {
     expect(defineFor({ ML_ONLINE_APP_URL: 'https://play.example.test/', VITE_ML_SIGNAL_URL: 'wss://signal.example.test/v2/ws' }).__ML_ONLINE_APP_URL__).toBe('""');
   });
   it('invalid: the config throws, also in a signal-URL build (a wrong value is never silently dropped)', () => {

@@ -1,5 +1,5 @@
 // The Content Security Policy of the app page (a meta element, because GitHub Pages cannot set headers).
-// Expected values come from the owner's requirements of 2026-12-09 (this task's brief), ADR 0005 "Switching the backend" (the online build
+// Expected values come from the owner's requirements of 2026-12-09 (this task's brief), ADR 0005 "Switching the backend" (the network build
 // allows exactly the configured signalling origin) and the CSP3 grammar of https://www.w3.org/TR/CSP3/ (directive names, source keywords,
 // hash-source = 'sha256-' + base64). The SHA-256 values are computed here with node:crypto from the script text, not by the generator.
 import { createHash } from 'node:crypto';

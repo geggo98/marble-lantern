@@ -14,14 +14,14 @@ You need [devenv](https://devenv.sh) and [Git LFS](https://git-lfs.com). The gam
 |---|---|
 | Build the offline site into `web/dist/` | `devenv tasks run web:build` |
 | Serve it at <http://localhost:4173/marble-lantern/> | `cd web && BASE_PATH=/marble-lantern/ devenv shell -- npx vite preview` |
-| Run the [online mode](docs/web-ui.md#the-two-modes) (engines also on the server) at <http://localhost:8080/> | `devenv tasks run app:run` |
+| Run the [server engines build](docs/web-ui.md#the-two-modes) (engines also on the server) at <http://localhost:8080/> | `devenv tasks run app:run` |
 | Build and test the Java modules | `devenv shell -- ./gradlew --no-build-cache build` |
 
 The TornadoVM SDK setup is in [architecture, getting started](docs/architecture.md#getting-started).
 
 ## How it fits together
 
-One code base runs in three ways. The rules and the classical alpha-beta search are Java modules (`engine/`, `search/`, `tablebase/`); `cpp/` holds a C++ port of them. One React UI in `web/src/` serves both the offline site and the online mode. The compile-time constant `__ONLINE__` keeps the server client out of the offline build.
+One code base runs in three ways. The rules and the classical alpha-beta search are Java modules (`engine/`, `search/`, `tablebase/`); `cpp/` holds a C++ port of them. One React UI in `web/src/` serves both the offline site and the server engines build. The compile-time constant `__ONLINE__` keeps the server client out of the offline build.
 
 **Offline site.** The static site from `web/dist/` runs every engine in a Web Worker in the browser; no server code runs. TeaVM compiles the Java search to WebAssembly (Wasm GC) or JavaScript, and Emscripten compiles the C++ port to WebAssembly. The page sends the move history by `postMessage`, and the worker replies with the chosen move. To cancel a search, the page terminates the worker. A service worker caches the files for offline play.
 
@@ -45,7 +45,7 @@ flowchart LR
   classDef external fill:#eee,stroke:#868e96
 ```
 
-**Online mode.** The Spring Boot jar from `app/` serves the same UI and adds server engines. The browser sends the move history to `GameEndpoint` over HTTP. The server keeps no game state: it builds a new player for each call, and a fair `Semaphore` limits the number of searches that run at the same time.
+**Server engines build.** The Spring Boot jar from `app/` serves the same UI and adds server engines. The browser sends the move history to `GameEndpoint` over HTTP. The server keeps no game state: it builds a new player for each call, and a fair `Semaphore` limits the number of searches that run at the same time.
 
 ```mermaid
 flowchart LR
@@ -120,7 +120,7 @@ Paths are relative to the repository root. Rows marked *git-ignored* name direct
 | `teavm-web/` | Java facade that TeaVM compiles into the classical browser engine | `teavm-web/src/main/java/sternhalma/web/Web.java` |
 | `teavm-net/` | Java MCTS for the browser net engines, without the forward pass | `teavm-net/src/main/java/sternhalma/webnet/WebNet.java` |
 | `teavm-nn-bench/` | TeaVM benchmark of the Java network in the browser | `teavm-nn-bench/build.gradle.kts` |
-| `app/` | online mode: Spring Boot and Hilla, the HTTP endpoint and the server engines | `app/src/main/java/sternhalma/app/Engines.java`, `app/src/main/java/sternhalma/app/GameEndpoint.java` |
+| `app/` | server engines build: Spring Boot and Hilla, the HTTP endpoint and the server engines | `app/src/main/java/sternhalma/app/Engines.java`, `app/src/main/java/sternhalma/app/GameEndpoint.java` |
 | `cpp/` | C++ port of engine, search and forward pass; the WebAssembly builds for the browser | `cpp/README.md` |
 | `web/src/app/`, `web/src/game/` | React app shell, game controller, game links in the URL | `web/src/app/App.tsx`, `web/src/game/game.ts` |
 | `web/src/engines/` | engine interface, worker protocol, one adapter per engine (`java/`, `cpp/`, `net/`, `server/`) | `web/src/engines/engine.ts`, `web/src/engines/protocol.ts` |
@@ -141,7 +141,7 @@ Paths are relative to the repository root. Rows marked *git-ignored* name direct
 
 ## Documentation
 
-- [Web UI](docs/web-ui.md): offline and online mode, the browser engines, game links, move guides, the skill estimate, how to build and test them.
+- [Web UI](docs/web-ui.md): the offline build and the server engines build, the browser engines, game links, move guides, the skill estimate, how to build and test them.
 - [Web benchmark](docs/web-benchmark.md): the browser engines compared on identical work.
 - [ADR 0002](docs/adr/0002-browser-engines.md): the three browser engines (C++ and two TeaVM builds of Java) and their measurements.
 - [ADR 0003](docs/adr/0003-teavm-default-engine.md): why Java compiled by TeaVM to Wasm GC is the default browser engine, with C++ as the fallback for browsers without Wasm GC.

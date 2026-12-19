@@ -1,5 +1,5 @@
 // Browser tests of the game screen of slice 4 (UI spec docs/plans/2026-12-15-online-ui.spec.md: flow 8; criteria 32 in full, 33 to 43, 58, 59, 60, 61, 65, 67, 69 and 84).
-// The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges, B accepts.
+// The page is the real app under the policy of the network build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges, B accepts.
 // They pair through the screens first (as online-ui-challenge.spec.ts does), A challenges B to a new game, B accepts, and both land on the game screen without a click: the strip, the card "Players" with the
 // help badges, the line where the advantage strip stands, the action bar and the note. Then each makes one move (criterion 32: "challenge, accept, start, and one move each"), A rebuilds the connection, Back
 // does not change the live game (criterion 42), B resigns, and A reads the result card. Two runs: English and light on a desktop window, and German and dark on a phone window (criteria 58 and 59 in both

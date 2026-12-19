@@ -226,9 +226,9 @@ The ID is the tag on the frame in `mockup.html`.
 | E1 | Table checksum failed | Action: retry. |
 | E2 | Wasm GC not supported | Actions: use the Java JS engine, use the C++ engine. |
 | E3 | Engine crashed | Action: restart the engine. |
-| E4 | Server unreachable (online build) | Actions: retry, use the C++ engine. |
+| E4 | Server unreachable (server engines build) | Actions: retry, use the C++ engine. |
 | P1 | Engine and strength, bottom sheet | Offline build; the Java Wasm GC engine is unavailable with its reason. |
-| P2 | Engine and strength, dialog | Online build with the server engines as a second group. |
+| P2 | Engine and strength, dialog | Server engines build: the server engines as a second group. |
 | 05 | Benchmark | A run in progress above the results of an earlier run; the "copied" confirmation next to the copy button. |
 | 06 | About | Shown with the online badge, to cover both badge forms. |
 | 07 | Specimens | Every board mark at 2.7 times board scale, the button variants, a forced focus ring, badges and tags. |
@@ -238,7 +238,7 @@ Rules for the states:
 - **A notice has one place.** Loading card, result card and error share the slot directly under the board (phone) or at the top of the side column (desktop). An error replaces the loading card or the engine card; it is never a dialog.
 - **The controls never move.** New game, undo, swap sides and demo keep their place in every state. Unavailable ones are disabled, not removed. The result card therefore has no buttons of its own.
 - **Strength** is a slider with five stops: 1,000; 5,000; 20,000 (default); 100,000; 500,000 nodes per move. The readout shows the level name and the number; `aria-valuetext` carries both. The line under the slider gives the expected time per move for the chosen engine.
-- **The mode badge** shows a screen icon and an outline in the offline build, and a globe icon on a filled pill in the online build. Icon and fill differ, not only the word.
+- **The mode badge** shows a screen icon and an outline in the offline build, and a globe icon on a filled pill in the server engines build. Icon and fill differ, not only the word.
 - **The theme switch** (follow system, light, dark) sits in the footer of every screen. The language switch sits in the header of every screen.
 
 ## 10. Component list

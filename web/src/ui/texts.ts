@@ -129,12 +129,12 @@ export const uiEn = {
   about_rules:
     'The rules are those of the game known as Chinese Checkers or Sternhalma: two players move ten marbles each across a star-shaped board into the opposite corner.',
   about_engines:
-    'In the offline build everything runs in your browser. The online build adds engines that run on a server.',
+    'In the offline build everything runs in your browser. The server engines build adds engines that run on a server.',
   about_tech: 'Technology',
   tech_tornadovm: 'Runs the neural network on GPUs from Java.',
   tech_teavm: 'Compiles the Java engine to WebAssembly and JavaScript.',
   tech_emscripten: 'Compiles the C++ engine to WebAssembly.',
-  tech_hilla: 'Serves the online build; React draws the board.',
+  tech_hilla: 'Serves the server engines build; React draws the board.',
   link_repo: 'Repository',
   link_docs: 'Documentation',
   link_bench: 'Open the benchmark',

@@ -2,7 +2,7 @@
 // Expected values: the owner's requirements of that task and CSP3 (https://www.w3.org/TR/CSP3/): a script without a matching hash or nonce is not run,
 // eval and `new Function` are refused without 'unsafe-eval', and a connection that no connect-src source names is refused.
 // This file holds the negative controls: they show that the guard of e2e/csp-guard.ts, which the other specs use through `watchPageErrors`, can fail.
-// The offline build is served here, so its connect-src is 'self' only. The online build's policy is checked in src/online/contacts/join-build.test.ts and
+// The offline build is served here, so its connect-src is 'self' only. The network build's policy is checked in src/online/contacts/join-build.test.ts and
 // in the online browser suite (playwright.online.config.ts).
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';

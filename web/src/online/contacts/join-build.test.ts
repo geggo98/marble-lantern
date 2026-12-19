@@ -99,7 +99,7 @@ describe('criterion 14: the built join page', () => {
     expect(existsSync(join(offline, 'index.html'))).toBe(true);
     expect(walk(offline).some((f) => /join/.test(f.slice(offline.length)))).toBe(false);
   });
-  it('the service worker of the online build does not precache join/index.html', () => {
+  it('the service worker of the network build does not precache join/index.html', () => {
     expect(readFileSync(join(online, 'sw.js'), 'utf8')).not.toContain('join/index.html');
     expect(readFileSync(join(online, 'sw.js'), 'utf8')).toContain('index.html'); // the shell is there
   });
@@ -114,9 +114,9 @@ describe('criterion 14: the built join page', () => {
   });
 });
 
-// G-6; expected value: ADR 0005 "Switching the backend" (CSP in a <meta>, connect-src lists the signalling origin, fixed at build time); contribution: the app-page CSP of the online build.
+// G-6; expected value: ADR 0005 "Switching the backend" (CSP in a <meta>, connect-src lists the signalling origin, fixed at build time); contribution: the app-page CSP of the network build.
 describe('G-6: the app page of the build', () => {
-  it('the online build carries a Content Security Policy meta whose connect-src names the signalling origin and self, before any script', () => {
+  it('the network build carries a Content Security Policy meta whose connect-src names the signalling origin and self, before any script', () => {
     const html = readFileSync(join(online, 'index.html'), 'utf8');
     const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1];
     expect(csp).toBeDefined();
@@ -146,7 +146,7 @@ describe('G-6: the app page of the build', () => {
 });
 
 describe('criterion 38: dev dependencies stay out of the build', () => {
-  it('no source map of the online build lists fake-indexeddb or uqr', () => {
+  it('no source map of the network build lists fake-indexeddb or uqr', () => {
     const maps = walk(online).filter((f) => f.endsWith('.map'));
     expect(maps.length).toBeGreaterThan(0);
     const sources = maps.flatMap((f) => (JSON.parse(readFileSync(f, 'utf8')) as { sources: string[] }).sources);

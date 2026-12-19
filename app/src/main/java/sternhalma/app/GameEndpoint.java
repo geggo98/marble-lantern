@@ -6,7 +6,7 @@ import com.vaadin.hilla.BrowserCallable;
 import com.vaadin.hilla.exception.EndpointException;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
 
-/** The server engines for the online mode. URLs: {@code POST /connect/GameEndpoint/<method>}. */
+/** The server engines of the server engines build. URLs: {@code POST /connect/GameEndpoint/<method>}. */
 @BrowserCallable
 @AnonymousAllowed
 public class GameEndpoint {

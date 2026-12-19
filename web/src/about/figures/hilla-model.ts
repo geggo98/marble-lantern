@@ -1,4 +1,4 @@
-// The model of figure J6 (topic java-web): the data flow of one call of the server engine in the online mode, in eight steps after the idle
+// The model of figure J6 (topic java-web): the data flow of one call of the server engine in the server engines build, in eight steps after the idle
 // state. Pure data, no text: every sentence of the figure is a catalog key (`fig.hilla.*`). The lines of the wire card are data (code, JSON,
 // header lines) and have no key; hilla-model.test.ts checks each identifier of them against the file that SOURCES names.
 // Design: web/design/about/about-notes.md (kit) and the J6 spec of the java3 round (steps, hooks, sources).

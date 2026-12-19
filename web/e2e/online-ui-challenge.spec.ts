@@ -1,5 +1,5 @@
 // Browser tests of the challenge screens of slice 3 (UI spec docs/plans/2026-12-15-online-ui.spec.md: flow 7; criteria 28, 30, 32, 58, 60, 69).
-// The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges,
+// The page is the real app under the policy of the network build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: A challenges,
 // B answers. They pair through the screens first (as online-ui-contacts.spec.ts does), then A challenges B: the first challenge is declined, the second is accepted and the game starts.
 // Three runs: English and light with the mouse (the texts and the layout), German and dark with the mouse (criterion 58 in both languages and themes), English with the keyboard alone (criterion 60:
 // challenge and accept, and the focus that returns to the opener).

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "scenario": "online",
-  "title": "Online mode with server engines",
+  "title": "Server engines build",
   "boxes": [
     { "id": "page", "label": "Browser page (same React code)", "runsIn": "browser main thread", "source": { "paths": ["app/src/main/frontend/views/@index.tsx", "web/src/app/App.tsx"] } },
     { "id": "browserEngines", "label": "Browser engines (same as offline)", "runsIn": "Web Workers", "source": { "paths": ["app/build.gradle.kts"] } },
@@ -26,6 +26,6 @@
     { "from": "alphaBeta", "to": "raceTables", "kind": "data", "label": "table lookups" },
     { "from": "networkPlayer", "to": "cpuForward", "kind": "data", "label": "batch 1 with VectorNetwork" },
     { "from": "networkPlayer", "to": "gpuForward", "kind": "data", "label": "with sternhalma.app.backend=tornado" },
-    { "from": "page", "to": "browserEngines", "kind": "data", "label": "offline engines, when not online" }
+    { "from": "page", "to": "browserEngines", "kind": "data", "label": "browser engines, as offline" }
   ]
 }

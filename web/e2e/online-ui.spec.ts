@@ -1,6 +1,6 @@
 // Browser tests of the screens of the online mode, slice 1 (UI spec docs/plans/2026-12-15-online-ui.spec.md: criteria 1, 2, 4, 7, 8, 9, 12 (the network tier loads only after a click), 14, 56, 58, 60, 69 and 77, and state 1.6;
 // criterion 59, the automated accessibility scan, waits for the owner's answer to open question 8).
-// The page is the real app (`/`) under the policy of the online build, served by the dev server of e2e/harness/vite.config.ts against the real local signalling service. What reaches the
+// The page is the real app (`/`) under the policy of the network build, served by the dev server of e2e/harness/vite.config.ts against the real local signalling service. What reaches the
 // service is seen from outside (the browser context's request log and the `websocket` events), what the page constructs from inside (the init script `online-instrument.ts`).
 // Expected values: the criteria and ADR 0007 ("What the app never does", items 1 and 13; rows S1 to S5, S11, S13); nothing is computed from the code under test.
 import { expect, test } from '@playwright/test';

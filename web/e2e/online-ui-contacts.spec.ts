@@ -1,5 +1,5 @@
 // Browser tests of the screens of slice 2 (UI spec docs/plans/2026-12-15-online-ui.spec.md: criteria 22 and 25 and, for the screens of this slice, 14, 58 and 69; states 5.1 to 5.3, 5.6 to 5.11, 6.1 to 6.3, 6.11, 4.x).
-// The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: the inviter
+// The page is the real app under the policy of the network build, served against the real local signalling service (see online-ui.spec.ts). Two browser contexts play the two people: the inviter
 // in the app, the invitee on the join page. What reaches the service is seen from outside (the request log and the `websocket` events), what the page constructs from inside (the init script
 // `online-instrument.ts`). Expected values: the criteria, ADR 0006 (the texts C1 to C11; the own code is shown, the other's is typed) and ADR 0007 (D8: nothing connects before a click); nothing is
 // computed from the code under test. The two codes are read from the two screens, as two people would read them out to each other.

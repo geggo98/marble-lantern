@@ -7,7 +7,7 @@
 //   The second: an eager chunk holds bytes of any source under web/src/online/ (the shell's own modules lie in web/src/online-shell/, outside it, so the check needs no list of exceptions).
 //   It prints the sizes of the budgets (rule 5) and never fails for them: "if a budget is exceeded, the builder records the number and the owner decides".
 // --offline (UI spec, criterion 11 and "Code splitting, network and build", rule 5; review of UI slice 4): reads a plain build WITHOUT a signal URL (`vite build --sourcemap --manifest`) and exits 1 when any chunk holds a byte of a source
-//   under web/src/online/ or web/src/online-shell/, or of the app's game host (web/src/app/online-host.ts, which only an online build lends). The text markers of check 6 of scripts/web/build.zsh cannot see a source that holds no text (a frozen empty record, a function that returns a constant).
+//   under web/src/online/ or web/src/online-shell/, or of the app's game host (web/src/app/online-host.ts, which only a network build lends). The text markers of check 6 of scripts/web/build.zsh cannot see a source that holds no text (a frozen empty record, a function that returns a constant).
 // Limits: the split by source is an attribution of output columns, exact to the segment; gzip of a part is the chunk's gzip scaled by its share of mapped bytes (an estimate, marked as one).
 import { gzipSync } from 'node:zlib';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';

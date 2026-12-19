@@ -1,8 +1,8 @@
-# Web UI: offline and online mode
+# Web UI: offline build and server engines build
 
 **TL;DR:** The browser UI of Marble Lantern is one React code base in `web/src/` that is built twice.
 The **offline mode** is a static site (Vite build in `web/dist/`, published on GitHub Pages): the engine, the race table and the page all run in the browser, with the engine in a Web Worker.
-The **online mode** is a Vaadin Hilla app (Gradle module `app`) that serves the same UI and adds engines that run on the server.
+The **server engines build** is a Vaadin Hilla app (Gradle module `app`) that serves the same UI and adds engines that run on a server. Before 2026-12-19 this document called it the online mode.
 Three browser engines play the same moves: Java compiled by TeaVM to WebAssembly GC (the default), C++ compiled to WebAssembly (the fallback for browsers without Wasm GC), and Java compiled by TeaVM to JavaScript.
 All engines implement one TypeScript `Engine` interface, and the browser engines speak one worker message protocol.
 The engines are compared in [ADR 0002](adr/0002-browser-engines.md), the reasons for the default engine are in [ADR 0003](adr/0003-teavm-default-engine.md), and the speed comparison is in [web benchmark](web-benchmark.md).
@@ -11,7 +11,7 @@ The browser engines can also score moves ([analysis API](#analysis-api)). The UI
 The app also plays game variants: the long-hop jump rule, games with three players, with a human or an engine on each seat, and two board sizes, 4 or 5 rows per house ([game variants](#game-variants)). The start dialog offers the board size and the game mode, and a collapsed panel with the rules that can be adjusted ([rules panel](#rules-panel)), with 5 rows as the default for every new game ([start dialog](#start-dialog)); a game that already exists keeps its size; a game link also starts a variant ([starting a variant](#starting-a-variant)).
 Two more browser engines play with a neural network instead of alpha-beta search: `net-wasm` computes the network on the CPU, `net-webgpu` on the GPU ([net engines](#net-engines)). The networks they load are described in [models](models.md).
 The static site can be installed as an app and plays offline after one visit ([installable app and offline cache](#installable-app-and-offline-cache)).
-Playing with contacts, browser to browser, is a separate opt-in feature, which its specs and ADRs also call the online mode; [online play with contacts](online-mode.md) describes it. In this document an "online game" is such a game, and "online mode" in section [the two modes](#the-two-modes) is the server build.
+Playing with contacts, browser to browser, is a separate opt-in feature, the **online mode**; [online play with contacts](online-mode.md) describes it. It exists only in the **network build**, a build of `web/` with a signal URL, also called the network version. In this document an "online game" is a game of the online mode.
 
 ## Contents
 
@@ -66,20 +66,27 @@ The shipped network files have their own document: [models](models.md).
 
 ## The two modes
 
-| | Offline mode | Online mode |
+| | Offline build | Server engines build |
 |---|---|---|
 | Built by | `devenv tasks run web:build` (plain Vite project in `web/`) | `./gradlew -Pvaadin.productionMode=true :app:bootJar` (Hilla's Vite build of `app/src/main/frontend/`) |
 | Served by | any static web server; GitHub Pages under `/marble-lantern/` | the Spring Boot jar `app/build/libs/app.jar` |
 | Engines | the three browser engines | the three browser engines plus the server engines |
-| Badge in the UI | "offline" | "online" |
+| Badge in the UI | "offline" | "online" (the badge text keeps the old name) |
 
-Both builds compile the same `web/src/`. The Hilla entry `app/src/main/frontend/views/@index.tsx` only mounts the shared `App` component.
+Both builds compile the same `web/src/`. The Hilla entry `app/src/main/frontend/views/@index.tsx` only mounts the shared `App` component. A third build, the **network build** or **network version** (German "Netzwerk-Version"), is the offline build with a signal URL: it adds the opt-in **online mode**, not server engines ([build, run and test](#build-run-and-test)). These terms are the owner's decision of 2026-12-19, because "online" had named two different things: the Hilla build, which the About page called the "online build" ("Online-Build") and this section the online mode, and the peer-to-peer play between contacts. Since then the Hilla build is the **server engines build** (German "Server-Engines-Build"). This document, [the architecture](architecture.md), [ADR 0002](adr/0002-browser-engines.md) and the About topics of the app use the new terms. The old term remains in these places:
 
-A compile-time constant separates the modes. `__ONLINE__` is `false` in `web/vite.config.ts` and `true` in `app/vite.config.ts`. The only import of the generated Hilla client is a dynamic `import()` inside `if (__ONLINE__)` in `web/src/engines/server/load.ts`, so Vite removes it from the static build. `scripts/web/build.zsh` checks this: no JavaScript file in `web/dist/assets/` may contain the string `connect/`, the URL prefix of every Hilla endpoint call.
+- the badge of the server engines build, which says "online";
+- identifiers that are not renamed: keys such as `online.link.*` and `fig.online.*`, the file `web/src/about/data/arch-online.json`, the constant `__ONLINE__` and the variable `ML_ONLINE_APP_URL`;
+- the build log line `web:build: link to the online version ok`, in which "online version" means the network version;
+- code comments that say "online version" for the network version, for example in `web/src/app/App.tsx` and `web/src/env.d.ts`;
+- the file names `web/tooling/online-build-check.ts`, `online-build-guard.ts` and `online-build-guard.test.ts`, whose checks concern the network build;
+- the heading of this section, because other documents link to it.
+
+A compile-time constant separates the two builds. `__ONLINE__` is `false` in `web/vite.config.ts` and `true` in `app/vite.config.ts`. The only import of the generated Hilla client is a dynamic `import()` inside `if (__ONLINE__)` in `web/src/engines/server/load.ts`, so Vite removes it from the static build. `scripts/web/build.zsh` checks this: no JavaScript file in `web/dist/assets/` may contain the string `connect/`, the URL prefix of every Hilla endpoint call.
 
 `app/vite.config.ts` also sets `resolve.dedupe: ['react', 'react-dom']`. The shared code and the Hilla entry have separate `node_modules` directories, and two copies of React break React hooks.
 
-In the online mode, `app/build.gradle.kts` copies `web/public/engines/` and `web/public/tables/` into the jar, so the online page also offers the browser engines. If these directories are missing when the jar is built, the jar has no browser engines.
+In the server engines build, `app/build.gradle.kts` copies `web/public/engines/` and `web/public/tables/` into the jar, so its page also offers the browser engines. If these directories are missing when the jar is built, the jar has no browser engines.
 
 ### Directory map
 
@@ -88,7 +95,7 @@ In the online mode, `app/build.gradle.kts` copies `web/public/engines/` and `web
 | `web/src/engines/` | `engine.ts` (interface), `protocol.ts` (worker messages), `client.ts` (wraps a worker into an `Engine`), `registry.ts` (engine list and feature detection), `tables.ts` (table loading) |
 | `web/src/engines/cpp/` | adapter for the C++ WebAssembly module |
 | `web/src/engines/java/` | adapter for the TeaVM output, both targets |
-| `web/src/engines/server/` | adapter for the server engines (online mode only) |
+| `web/src/engines/server/` | adapter for the server engines (server engines build only) |
 | `web/src/board/` | board geometry `cells.generated.json` (121 cells with id and axial coordinates `q`, `r`) and `path.ts` (jump path for the move animation) |
 | `web/src/game/` | game state: move history, side to move, undo, new game; `variant.ts` (the variant and its helpers), `setup.ts` (who plays which seat) |
 | `web/src/ui/`, `web/src/app/` | screens and components |
@@ -407,9 +414,9 @@ Tests, with paths relative to `web/src/`: `game.variants.test.ts`, `setup.varian
 | `java-js` | Java, TeaVM 0.16.0, JavaScript target | `engines/java/engine-java.js` | 337,073 bytes (123,277) | any current browser |
 | `net-wasm` | Java search (TeaVM) with a C++ forward pass, Emscripten | `engines/net/engine-net.wasm`, `engine-net.wasm-runtime.js`, `engine-net.js`, and `engine-net-nn-<flavour>.js`, `.wasm` for the flavours `relaxed`, `simd` and `scalar` | 1,342,075 bytes (473,920); a typical load fetches 228,475 bytes gzip, plus the model | WebAssembly and Web Workers; see [net engines](#net-engines) |
 | `net-webgpu` | as `net-wasm`, forward pass in WebGPU | the same files as `net-wasm` | the same as `net-wasm` | WebGPU for the GPU; without it the CPU forward pass plays |
-| `server:browser` | Java on the server | none | | online mode |
-| `server:best` | Java on the server, `BEST_SPEC` | none | | online mode, and the server has `rows1.bin` |
-| `server:net` | Java on the server, network player (MCTS) | none | | online mode, and the server has a weights file |
+| `server:browser` | Java on the server | none | | server engines build |
+| `server:best` | Java on the server, `BEST_SPEC` | none | | server engines build, and the server has `rows1.bin` |
+| `server:net` | Java on the server, network player (MCTS) | none | | server engines build, and the server has a weights file |
 
 The sizes come from `web/public/engines/engines.json` of the build of 2026-11-19 (the sizes grew with the long-hop and three-player code). `scripts/web/engines-manifest.zsh` writes this file with raw size, gzip size and SHA-256 of every shipped file, and the UI and the benchmark read the sizes from it.
 
@@ -1325,12 +1332,12 @@ All commands run from the repository root, inside the devenv environment. `table
 | `web:bench` | `scripts/web/bench.zsh` | Node.js benchmark, see [web benchmark](web-benchmark.md) |
 | `web:e2e` | `scripts/web/e2e.zsh` | Playwright tests against `vite preview` |
 | `web:ci` | `scripts/web/ci.zsh` | all of the above in order, as the Pages workflow runs them |
-| `app:run` | `scripts/web/app-run.zsh` | builds and starts the online mode |
+| `app:run` | `scripts/web/app-run.zsh` | builds and starts the server engines build |
 | `app:run-tornado` | `scripts/web/app-run-tornado.zsh` | the same with the TornadoVM JVM flags |
 
 A task also runs the tasks it depends on: `web:build` first runs `wasm:build`, `teavm:build`, `web:engines`, `web:tables` and `web:install`.
 
-### Offline mode
+### Offline build
 
 ```sh
 devenv tasks run web:build
@@ -1339,16 +1346,18 @@ cd web && BASE_PATH=/marble-lantern/ devenv shell -- npx vite preview
 
 Open <http://localhost:4173/marble-lantern/>. The build uses the base path `/marble-lantern/` unless `BASE_PATH` says otherwise, and `vite preview` must get the same value.
 
-**A build with the peer-to-peer online mode** (a signal-URL build: `VITE_ML_SIGNAL_URL` is not empty) must be served from an origin of its own ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md), D12). Since commit `ba8cde9` of 2026-12-16, `scripts/web/build.zsh` runs `web/tooling/online-build-check.ts` before the type check and stops with exit 1, before Vite writes `web/dist/`, in two cases:
+**The network build**, the build with the peer-to-peer online mode (a signal-URL build: `VITE_ML_SIGNAL_URL` is not empty), must be served from an origin of its own ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md), D12). Since commit `ba8cde9` of 2026-12-16, `scripts/web/build.zsh` runs `web/tooling/online-build-check.ts` before the type check and stops with exit 1, before Vite writes `web/dist/`, in two cases:
 
 - `BASE_PATH` is not exactly `/`. The default base path `/marble-lantern/` is the path of the Pages project on a shared origin, so a signal-URL build through `web:ci` or `pages.yml` fails until `BASE_PATH=/` is set.
 - The signal URL does not start with `wss:`. A build against a local service on `ws://localhost` runs Vite directly, as the global setup of the online browser tests does.
 
 A build without a signal URL is not checked. The check sees the build's inputs, not the host that serves the result: `BASE_PATH=/` on the root of a shared `github.io` origin passes. Tests: `web/tooling/online-build-guard.test.ts`. Since commit `e644274` of 2026-12-18 the consent gate also checks the host when the page runs (the owner's answer of 2026-12-18 to open question 23 of the [UI spec](plans/2026-12-15-online-ui.spec.md); criterion 90). On `github.io` or a host that ends in `.github.io`, "Go online" fails with the reason `shared-origin` before anything loads. The strip then says "Online play is not available here" and shows no button.
 
-### Link to the online version
+### Link to the network version
 
-The offline build can name the online version with a link: the owner's wish of 2026-12-19 that the Pages site point to the online version instead of only turning the online mode off. The build variable `ML_ONLINE_APP_URL` holds the address of the online build. Without it, or with an empty value, the build holds nothing of the link. Such a build was byte-identical to a build of the commit before the link existed (compared with `diff -r` on 2026-12-19). The Pages workflow does not set it on 2026-12-19; the [deploy runbook](online-deploy-runbook.md#link-the-offline-build-to-the-online-build) sets it after the online build is live.
+Terms of this section, as in [the two modes](#the-two-modes): the **offline build** is the static site on GitHub Pages; the **network version** (network build) is the build with a signal URL, which holds the opt-in **online mode** and is served from an origin of its own, `<app origin>`. The server engines build plays no part here.
+
+The offline build links to the network version: the owner's wish of 2026-12-19 that the Pages site point to it instead of only turning the online mode off. The build variable `ML_ONLINE_APP_URL` holds the address of the network version. Without it, or with an empty value, the build holds nothing of the link. On 2026-12-19 such a build was byte-identical to a build of the commit before the link existed (one comparison with `diff -r`). The Pages workflow does not set the variable on 2026-12-19; the [deploy runbook](online-deploy-runbook.md#link-the-offline-build-to-the-network-version) sets it after the network version is live.
 
 ```sh
 ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh
@@ -1363,7 +1372,7 @@ ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh
 
 On a wide play screen the link therefore appears twice, as "Online privacy" does in a signal-URL build. The texts are the keys `online.link.notice` and `online.link.anchor` in German and English, in `web/src/online-link/texts.ts`, not in `web/src/i18n/en.json` and `de.json`. Those two catalogs are in every build whole, so the keys there would change a build without an address. The directory lies outside `web/src/online/` and `web/src/online-shell/`, so that the scans of an offline build, which refuse every source of those two directories, still hold.
 
-**No request, no referrer.** The link is a plain anchor with `rel="noopener noreferrer"` and `referrerPolicy="no-referrer"`. The page sends nothing to the online host before the click: no fetch, no prefetch, no preconnect, no precache. The click opens the address in the same tab, without the `Referer` header. The Content Security Policy of the offline build stays the same, because a navigation needs no `connect-src`.
+**No request, no referrer.** The link is a plain anchor with `rel="noopener noreferrer"` and `referrerPolicy="no-referrer"`. The page sends nothing to the host of the network version before the click: no fetch, no prefetch, no preconnect, no precache. The click opens the address in the same tab, without the `Referer` header. The Content Security Policy of the offline build stays the same, because a navigation needs no `connect-src`.
 
 **Build checks.** `web/tooling/online-app-url-dist.ts`, run from `build.zsh`:
 
@@ -1372,7 +1381,7 @@ On a wide play screen the link therefore appears twice, as "Online privacy" does
 
 **Tests.** `web/tooling/online-app-url.test.ts` (the rules), `web/tooling/online-app-url-dist.test.ts` (the scan, with real builds), `web/src/online-link/OnlineAppLink.test.tsx` and `web/src/app/App.online-link.test.tsx` (component and placement). The browser test `web/e2e/app-link.spec.ts` runs under its own config `web/playwright.link.config.ts`, which builds the site into `web/dist-link/` (git-ignored) with an invented address. It checks that no request goes to the address, that the click is the only navigation and carries no `Referer`, that the policy has no violation, and that axe finds no serious issue in light and dark. The default `web/playwright.config.ts` ignores the spec; `scripts/web/e2e.zsh` runs the link config only when it is called without arguments.
 
-### Online mode
+### Server engines build
 
 ```sh
 devenv tasks run app:run

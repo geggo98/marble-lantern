@@ -9,7 +9,7 @@ import { buildPolicy, inlineScriptHashes, insertPolicyMeta } from '../../tooling
 import { PROXY_PORT } from '../online-ports.ts';
 
 /**
- * The harness pages run under the policy that the online build of the app gets (tooling/csp.ts), so that the online transport is tested under it:
+ * The harness pages run under the policy that the network build of the app gets (tooling/csp.ts), so that the online transport is tested under it:
  * a socket to the local service, WebRTC, WebCrypto and the modules of the page must all work. The signal URL comes from the environment, as in the app.
  * The development server adds only external scripts (`/@vite/client` and the modules), which 'self' allows. The one difference to the app's policy: the page of
  * the second browser reaches the service through the forwarder of online-ip-proxy.ts (another port, another IP pseudonym), so its origin is added to connect-src.

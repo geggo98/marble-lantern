@@ -152,7 +152,7 @@
   "term.hex-convolution.short": "Die Faltung des Projekts für das Sternbrett: jedes Feld und seine 6 Nachbarn per Tabelle sammeln, dann eine Matrixmultiplikation.",
   "term.hex-convolution.long": "Die Hex-Faltung hat zwei Schritte. Sammeln: Für jedes der 121 Felder werden die Kanäle des Felds und seiner 6 Nachbarn in einen Vektor kopiert, über eine vorberechnete Tabelle `int[121][7]`. Nachbarn außerhalb des Bretts zeigen auf eine Padding-Zeile aus Nullen, also gibt es keine Sonderfälle. Dann wird jeder Vektor mit einer Gewichtsmatrix multipliziert und ein Bias addiert.",
   "term.hilla.name": "Hilla",
-  "term.hilla.short": "Das Framework von Vaadin für React-Frontends mit typisierten Aufrufen von Spring-Endpoints; darauf baut der Online-Modus.",
+  "term.hilla.short": "Das Framework von Vaadin für React-Frontends mit typisierten Aufrufen von Spring-Endpoints; darauf baut der Server-Engines-Build.",
   "term.history-heuristic.name": "History Heuristic",
   "term.history-heuristic.short": "Ein Hinweis für die Zugreihenfolge, der Züge bevorzugt, die in der ganzen Suche oft Cutoffs ausgelöst haben, nicht nur auf derselben Höhe.",
   "term.hyperparameter.name": "Hyperparameter",

@@ -92,7 +92,7 @@ async function expectOfflineFor(pages: Page[], net: NetLog, ms: number, mark: nu
 
 test.afterEach(() => expectNoRegisteredViolations());
 
-// Negative control of the guard in the online suite (task of 2026-12-09). Expected values: the policy of the online build lets connect-src name the configured service
+// Negative control of the guard in the online suite (task of 2026-12-09). Expected values: the policy of the network build lets connect-src name the configured service
 // only (ADR 0005, "Switching the backend"); CSP3: a script without a matching hash is not run. The guard is made here, not by `guard`, because it is meant to fire.
 test('negative control (CSP): the harness page carries the online policy; another service and an inline script are blocked', async ({ browser }) => {
   const ctx = await browser.newContext();

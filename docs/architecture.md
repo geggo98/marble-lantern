@@ -103,7 +103,7 @@ The alpha-beta baseline in `search` uses `engine` and, for the race module of ro
 | `tablebase` | Single-player endgame database. Exists (CPU): ranking, layered retrograde BFS generic in the region, the table file format, the rows ≥ 2 race table (`RaceTable`, Git LFS) and the optional rows ≥ 1 table (254 M states, built on demand into `tablebase/build/tables/`, never committed, checked against a checksum constant; E09) with `TableValidation`. Planned: BFS layers as a TornadoVM kernel for larger regions. | `engine`; TornadoVM later |
 | `bench` | JMH benchmarks: evaluations per second per backend and batch size. | `nn` |
 | `teavm-web` | The facade `sternhalma.web.Web` that TeaVM compiles to the browser engines `java-wasmgc` and `java-js`; `BenchReference`, the JVM reference of the [web benchmark](web-benchmark.md). | `engine`, `search`, `tablebase` |
-| `app` | The online mode of the [web UI](web-ui.md): a Vaadin Hilla app that serves the browser UI and runs the server engines (`BROWSER_SPEC`, `BEST_SPEC`, the network player). Planned: move suggestions. | `engine`, `search`, `tablebase`, `nn`, `nn-tornado` (run time only) |
+| `app` | The server engines build of the [web UI](web-ui.md): a Vaadin Hilla app that serves the browser UI and runs the server engines (`BROWSER_SPEC`, `BEST_SPEC`, the network player). Planned: move suggestions. | `engine`, `search`, `tablebase`, `nn`, `nn-tornado` (run time only) |
 
 Two parts are not Gradle modules: `cpp/` is the C++ port of the engine, search and network ([C++ comparison](cpp-comparison.md)), which also builds the browser engine `cpp-wasm`; `web/` is the React UI of the [web UI](web-ui.md).
 
@@ -313,9 +313,9 @@ The repository contains only `.env.example` with placeholders.
 
 The web UI exists; [web UI](web-ui.md) describes it. In short:
 
-- One React code base in `web/src/`, built twice: as a static offline site (GitHub Pages) and as the online mode in the Gradle module `app` (Spring Boot with Vaadin Hilla).
+- One React code base in `web/src/`, built in three ways. The offline build is a static site on GitHub Pages. The network build is the same static site with the opt-in online mode for games between contacts ([online mode](online-mode.md)). The server engines build is the Gradle module `app` (Spring Boot with Vaadin Hilla). The terms are the owner's of 2026-12-19 ([web UI, the two modes](web-ui.md#the-two-modes)).
 - Offline, the engine runs in the browser: the Java engine compiled by TeaVM to Wasm GC (default), or the C++ port compiled to WebAssembly as the fallback for browsers without Wasm GC ([ADR 0002](adr/0002-browser-engines.md), [ADR 0003](adr/0003-teavm-default-engine.md)). It plays `BROWSER_SPEC`, which needs only the small race table ([ADR 0001](adr/0001-browser-mode-without-rows1.md)).
-- Online, the server adds `BEST_SPEC` and the network player. The network player can evaluate on the GPU with TornadoVM; without it, it uses the CPU path.
+- In the server engines build, the server adds `BEST_SPEC` and the network player. The network player can evaluate on the GPU with TornadoVM; without it, it uses the CPU path.
 - The board is SVG. The player picks the engine and the strength (a node budget per move).
 - By default the strength adapts between games (`web/src/adaptive/`), and the considerate style picks, among nearly equal moves, the one that blocks the player least (`web/src/concessions/`). The search is unchanged; the only engine addition is the static hop-gain count (`HopGain` in `engine`, `hop_gain` in `cpp/`).
 
@@ -408,7 +408,7 @@ The tasks `devenv tasks run agent:build` and `devenv tasks run agent:test` do th
 | `selfplay` module: classical self-play data tool (adjudication, control games, sample files; `scripts/selfplay.sh`) | done for classical engines (round 2, E05); generation-0 training (`scripts/gen0.sh`), PUCT self-play and the CPU training loop with gating and a strength record (`scripts/loop.sh`, block 2h) done |
 | `tablebase` module: rows ≥ 2 and rows ≥ 1 race tables (Git LFS; `rows1.bin` as `rows1.bin.zst`), race play, S1 adjudication, race arithmetic as a leaf value | done (round 2, E03, E08, E09); GPU build not started |
 | C++ port and comparison | done ([C++ comparison](cpp-comparison.md)) |
-| Web UI: offline mode with three browser engines, online mode in `app`, benchmark, browser tests, CI and GitHub Pages workflows | done ([web UI](web-ui.md)) |
+| Web UI: offline build with three browser engines, server engines build in `app`, benchmark, browser tests, CI and GitHub Pages workflows | done ([web UI](web-ui.md)) |
 | `book`, `bench` | not started |
 
 On the development Mac, `tornado --devices` lists one Metal device.

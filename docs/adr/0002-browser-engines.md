@@ -16,20 +16,20 @@
 - **TeaVM:** an ahead-of-time compiler from JVM bytecode to JavaScript and WebAssembly (<https://teavm.org/>).
 - **Wasm GC:** WebAssembly with garbage collection. TeaVM 0.16.0 has no other WebAssembly backend.
 - **Nodes per second:** search speed; a node is one position the search visits.
-- **Offline mode, online mode:** the two builds of the web UI. The offline mode is a static site on GitHub Pages in which everything runs in the browser; the online mode is a server app that adds engines running on the server ([web UI, the two modes](../web-ui.md#the-two-modes)).
+- **Offline build, server engines build:** the two builds of the web UI that this decision concerns. The offline build is a static site on GitHub Pages in which everything runs in the browser; the server engines build is a server app that adds engines running on the server ([web UI, the two modes](../web-ui.md#the-two-modes)). Until the owner's decision of 2026-12-19, they were called offline mode and online mode. Since then, "online mode" means only the opt-in play between contacts in the network build. This decision does not concern that mode.
 - **Network player:** the player that searches with Monte Carlo tree search guided by a neural network, as opposed to the classical alpha-beta player ([network](../network.md)).
 - **Fingerprint:** move checksum and total nodes of a fixed benchmark game; equal fingerprints mean equal moves and equal search ([web benchmark](../web-benchmark.md#the-fingerprint)).
 
 ## Context
 
-The project's main purpose is to show Java on the GPU with TornadoVM, a framework that compiles Java methods into GPU kernels at run time ([TornadoVM](../tornado.md)), and in the browser with TeaVM. The offline mode of the web UI must play without a server, so an engine must run in the page.
+The project's main purpose is to show Java on the GPU with TornadoVM, a framework that compiles Java methods into GPU kernels at run time ([TornadoVM](../tornado.md)), and in the browser with TeaVM. The offline build of the web UI must play without a server, so an engine must run in the page.
 
 Two ports of the same engine existed:
 
 - The Java engine (Gradle modules `engine`, `search`, `tablebase`), which TeaVM compiles after three small, JVM-neutral source changes (a replacement for `SplittableRandom`, table loading from a byte array, and an evaluator registry that no longer opens files).
 - The C++ port in `cpp/` (see [C++ comparison](../cpp-comparison.md)), which Emscripten compiles after one change: loading `rows2.bin` from memory.
 
-The page loads one engine and the 2.45 MB race table. GitHub Pages, the host of the offline mode, cannot send the HTTP headers that cross-origin isolation needs, so no engine may depend on `SharedArrayBuffer` or threads.
+The page loads one engine and the 2.45 MB race table. GitHub Pages, the host of the offline build, cannot send the HTTP headers that cross-origin isolation needs, so no engine may depend on `SharedArrayBuffer` or threads.
 
 ## Measurements
 
@@ -64,14 +64,14 @@ All engines implement the TypeScript interface `Engine` and one worker protocol 
 - **Equal strength.** Because the moves are identical, a visitor who switches engines changes speed only, never strength.
 - **Two code bases.** Every change to the player must be made in Java and in C++. Fingerprint tests catch a divergence: `BrowserSpecTest` and `BestSpecFingerprintTest` in Java, and for the browser builds the Node.js tests of the C++ module and the short benchmark run of every CI build ([web UI, tests](../web-ui.md#tests)).
 - **Table check.** Both engines can check the table's SHA-256 themselves. The Java engine needs its own SHA-256 code (`teavm-web/src/main/java/sternhalma/web/Sha256.java`), because TeaVM's class library has no `MessageDigest`. When the page runs in a secure context, the browser checks the table with `crypto.subtle` and the engine skips its own check.
-- **No network player in the browser.** The C++ port has no Monte Carlo tree search, and the Java network player was never compiled and run with TeaVM. The network player runs only on the server, in the online mode.
+- **No network player in the browser.** The C++ port has no Monte Carlo tree search, and the Java network player was never compiled and run with TeaVM. The network player runs only on the server, in the server engines build.
 
 ## Alternatives
 
 1. **TeaVM Wasm GC as the default.** Rejected: half the speed of the C++ engine, 1.8 times the download, and an uncertain Safari: MDN and caniuse disagree, and nobody tested a real Safari.
 2. **TeaVM JavaScript as the default.** Rejected: 7.1 times slower than the C++ engine. A move at the strongest UI level (500,000 nodes) would take about 1.9 s instead of about 0.27 s (extrapolated from the medians, not measured).
 3. **Only the C++ engine.** Rejected: the browser would show no Java, which is a purpose of the project.
-4. **Only server engines.** Rejected: the offline mode on GitHub Pages has no server.
+4. **Only server engines.** Rejected: the offline build on GitHub Pages has no server.
 
 ## When to revisit
 

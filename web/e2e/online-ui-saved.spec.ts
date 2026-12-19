@@ -1,5 +1,5 @@
 // Browser tests of the finished games and of "Continue this game?" (UI spec docs/plans/2026-12-15-online-ui.spec.md, slice 5: flows 11 and 12; criteria 44, 45, 46, 48, 49, 51, 58, 59 and 69).
-// The page is the real app under the policy of the online build, served against the real local signalling service (see online-ui.spec.ts). A first page load gives the consent (the database of the device then exists);
+// The page is the real app under the policy of the network build, served against the real local signalling service (see online-ui.spec.ts). A first page load gives the consent (the database of the device then exists);
 // the test plants finished games into that database, as the store would have written them (every record is valid for `validGame`), and loads the app afresh: the list of finished games must show them with no click
 // on "Go online", with no request to the service and with no chunk of the network tier, also after the network is cut. The games are prefixes of the legal game `TWO_PLAYER_WIN` (a win of side 0 at ply 119), so
 // that the engine of the app accepts the address that "Open" goes to.
