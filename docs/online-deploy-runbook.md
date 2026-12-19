@@ -1,10 +1,10 @@
 # Online mode: deploy and publish runbook
 
-- **Status:** written on 2026-12-18; extended on 2026-12-19 by the [Dependabot fixes](#state-on-2026-12-19-dependabot-fixes-and-main) and the [link from the offline build](#link-the-offline-build-to-the-online-build). No step of this runbook has run: nothing was sent to Pulumi Cloud or Cloudflare, and nothing was pushed.
+- **Status:** written on 2026-12-18; extended on 2026-12-19 by the [Dependabot fixes](#state-on-2026-12-19-dependabot-fixes-and-main) and the [link from the offline build](#link-the-offline-build-to-the-network-version); revised on 2026-12-19 for two owner decisions of that day: a Cloudflare Worker with static assets serves the network build (item 1 of [Open decisions](#open-decisions)), and the [terms](#terms) "network build" and "server engines build". No step of this runbook has run: nothing was sent to Pulumi Cloud or Cloudflare, and nothing was pushed.
 - **Readers:** the project owner and the assistant, together in one session at the end of phase P7.
 - **Kind:** how-to, with reference sections for the facts that the steps need.
 
-**TL;DR:** This runbook deploys the signalling Worker of the online mode to Cloudflare with the `just` recipes of the owner's infrastructure repository, checks it on the edge, and then pushes the branch `feat/online-mode` of this repository. The assistant prepares and checks; the owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, any Cloudflare token, any DNS change ([Who does what](#who-does-what)). The order is: [pre-flight](#pre-flight-checklist), [deploy the stack](#deploy-the-stack), the [edge checks](#post-deploy-checks) P7-1 to P7-4, the [push](#push-the-service-branch), the [publication of the online build](#publish-the-online-build), the [device tests](#device-tests-p7-6-and-the-smoke-test) before anyone links to the online mode, and last the [link from the offline build](#link-the-offline-build-to-the-online-build) to the online build. Sixteen decisions are open before the session starts; [Open decisions](#open-decisions) lists them with a recommendation each. The most important are the web origin of the online build (ADR 0006, D12) and the Cloudflare token. [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service, and [Cost watch](#cost-watch) why Cloudflare's spending limits only brake the cost.
+**TL;DR:** This runbook deploys the online mode to Cloudflare with the `just` recipes of the owner's infrastructure repository: first the signalling Worker, then the network build, which a second Worker serves as static assets. It checks both on the edge and pushes the branch `feat/online-mode` of this repository. The assistant prepares and checks; the owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, any Cloudflare token, any DNS change ([Who does what](#who-does-what)). The order is: [pre-flight](#pre-flight-checklist), [deploy the stack](#deploy-the-stack), the [edge checks](#post-deploy-checks) P7-1 to P7-4, the [push](#push-the-service-branch), the [publication of the network build](#publish-the-network-build), the [device tests](#device-tests-p7-6-and-the-smoke-test) before anyone links to the network build, and last the [link from the offline build](#link-the-offline-build-to-the-network-version) to the network version. Fourteen decisions are open before the session starts; [Open decisions](#open-decisions) lists them with a recommendation each. Items 1 and 16, the host of the network build, were decided on 2026-12-19. The most important open items are the Cloudflare token, which now also uploads the app, and the [open points of the app Worker](#open-points-of-the-app-worker), one of which can break the invite page. [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service, and [Cost watch](#cost-watch) why Cloudflare's spending limits only brake the cost.
 
 ## Contents
 
@@ -12,14 +12,14 @@
 - [Who does what](#who-does-what)
 - [Pre-flight checklist](#pre-flight-checklist)
 - [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius)
-- [The online build: origin and Pages workflow](#the-online-build-origin-and-pages-workflow)
+- [The network build: origin and app Worker](#the-network-build-origin-and-app-worker)
 - [Deploy the stack](#deploy-the-stack)
 - [Post-deploy checks](#post-deploy-checks)
 - [Kill switch and rollback](#kill-switch-and-rollback)
 - [Cost watch](#cost-watch)
 - [Push the service branch](#push-the-service-branch)
-- [Publish the online build](#publish-the-online-build)
-- [Link the offline build to the online build](#link-the-offline-build-to-the-online-build)
+- [Publish the network build](#publish-the-network-build)
+- [Link the offline build to the network version](#link-the-offline-build-to-the-network-version)
 - [Open decisions](#open-decisions)
 - [Appendix: stack configuration keys](#appendix-stack-configuration-keys)
 
@@ -28,12 +28,14 @@
 - **Owner:** the project owner. The owner holds the Cloudflare login, the GitHub account, the SSH key that decrypts the secrets of the infrastructure repository, and every decision of this runbook.
 - **Assistant:** the AI coding agent that works with the owner in the session.
 - **Service repository, `<service>`:** this repository. `<service>` is the path of a clean checkout of the commit that is deployed ([Pre-flight](#pre-flight-checklist), step 1).
-- **Infrastructure repository, `<infra>`:** the owner's separate repository that provisions Cloudflare resources with Pulumi ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md), section "Terms"; its name stays out of this repository). `<infra>` is the root of its checkout that holds the provisioning program `<infra>/infra/src/halma-signal.ts` and the recipes in `justfile`. Until [Deploy the stack](#deploy-the-stack), step 10, only the infrastructure feature branch holds the program and its `halmaSignal:` keys, so `<infra>` is a checkout of that branch. The working notes `<infra>/infra/halma-signal-notes.md` hold the facts of the preparation of 2026-12-18 that this runbook uses.
+- **Infrastructure repository, `<infra>`:** the owner's separate repository that provisions Cloudflare resources with Pulumi ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md), section "Terms"; its name stays out of this repository). `<infra>` is the root of its checkout that holds the provisioning program `<infra>/infra/src/halma-signal.ts` and the recipes in `justfile`. Until [Deploy the stack](#deploy-the-stack), step 10, only the infrastructure feature branch holds the program and its `halmaSignal:` keys, so `<infra>` is a checkout of that branch. Its commit `e799d61` of 2026-12-19 adds the app Worker ([The network build](#the-network-build-origin-and-app-worker)). The working notes `<infra>/infra/halma-signal-notes.md` hold the facts of the preparation of 2026-12-18 that this runbook uses.
 - **sops:** the tool that keeps the secrets of `<infra>` encrypted in `<infra>/secrets/infra.enc.yaml`; the owner's SSH key decrypts it.
 - **Stack:** the Pulumi stack `prod` in Pulumi Cloud. The program declares the four resources of the Worker only when the configuration key `halmaSignal:enabled` is `true`.
 - **Bundle:** the built Worker, `index.js`, that `wrangler deploy --dry-run` writes. Pulumi uploads it.
 - **`<signal host>`, `<signal URL>`:** the host name `<subdomain>.<zone>` of the Worker, and `wss://<signal host>/v2/ws`, the stack output `halmaSignalWssUrl`.
-- **`<app origin>`:** the web origin that serves the app with the online mode, written `https://<host>` ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md#key-storage), decision D12).
+- **Offline build, network build, server engines build:** the builds of the web UI, as defined in [`docs/web-ui.md`](web-ui.md#the-two-modes), "The two modes" (owner's terms of 2026-12-19). The offline build is the static site on GitHub Pages, without the online mode. The network build, also called the network version, is the same site built with `VITE_ML_SIGNAL_URL`; it holds the opt-in **online mode**. The server engines build, the Hilla app, plays no part in this runbook.
+- **App Worker:** the second Worker of the stack, which serves the files of the network build as static assets on `<host>` (resources `halma-app*` of `<infra>`).
+- **`<app origin>`, `<host>`:** the web origin that serves the network build, written `https://<host>` ([ADR 0006](adr/0006-online-crypto-suite-and-threat-model.md#key-storage), decision D12). `<host>` is `<app subdomain>.<zone>`, the custom domain of the app Worker.
 - **P7-1 to P7-6:** the checks of the [signalling spec](plans/2026-12-06-signal-worker.spec.md#checks-for-phase-p7), section "Checks for phase P7". **M1 to M7:** the manual tests of the [transport spec](plans/2026-12-08-online-transport.spec.md#testing-strategy), section "Testing strategy".
 - **Test deployment, public deploy:** as in [ADR 0008](adr/0008-relay-mode-websocket-default.md), section "Terms": a deployment that no player uses, and the first deployment that serves players.
 - **Abbreviations:** architecture decision record (ADR), in `docs/adr/`; artificial intelligence (AI); Amazon Web Services (AWS); continuous integration (CI), here the GitHub workflows; Domain Name System (DNS); Internet Protocol (IP); Git Large File Storage (LFS); quick response code (QR), a two-dimensional barcode; Traversal Using Relays around NAT (TURN), where NAT is network address translation; United States dollars (USD); Coordinated Universal Time (UTC); web application firewall (WAF).
@@ -46,7 +48,7 @@
 | `just infra-secrets-check`, `just pulumi config ...`, `just pulumi preview ...`, `just pulumi stack output ...` | the owner, or the assistant after the owner says yes to that command |
 | `just pulumi-up` | the owner, after both have read the preview |
 | Create, extend or delete a Cloudflare token | the owner |
-| DNS records, Workers custom domains in the dashboard, the GitHub Pages custom domain, GitHub Actions secrets and variables, spending limits, notifications | the owner |
+| DNS records, Workers custom domains in the dashboard, GitHub repository settings, spending limits, notifications | the owner |
 | `git push`, opening a pull request, merging into `main` in either repository | the owner |
 | Commits in either repository | the assistant; the owner pushes |
 
@@ -154,13 +156,14 @@ Run these steps before the session, or at its start. Each step names its working
    git rev-parse main origin/main
    git -C <infra> status --short
    git -C <infra> log --oneline -1
+   git -C <infra> merge-base --is-ancestor e799d61 HEAD; echo $?
    ```
 
    Expected:
    - the first command prints `0` on the left: the branch is not behind `main`. On the right it prints the number of commits that the owner's final review of the branch covered; for the reviewed commit, that review number is the output of `git rev-list --count main..<commit>`. A higher number means commits that nobody reviewed: stop and show them to the owner (`git log --oneline <commit>..feat/online-mode`). A lower number means that the branch lost commits: stop;
    - `main` and `origin/main` print the same hash, `588b248…` on 2026-12-18;
    - `<infra>` has no uncommitted change;
-   - the newest commit of `<infra>` is the preparation commit "docs(infra): Add the preflight facts for the signalling Worker deploy", or a later one.
+   - the newest commit of `<infra>` is commit `e799d61`, the first commit with the app Worker program ([The network build](#the-network-build-origin-and-app-worker)), or a later one: the last command prints `0`. Any other number is a stop sign, because [Publish the network build](#publish-the-network-build) needs the program and the `app…` keys of [the appendix](#appendix-stack-configuration-keys).
 
 7. **Build the bundle.** In `<infra>`:
 
@@ -174,11 +177,11 @@ Run these steps before the session, or at its start. Each step names its working
 
    The empty config directory and the removed token variables hide any stored wrangler login, so the command cannot deploy: without `--dry-run` it stops at the login (inference; not tried). Wrangler 4.166.0 reads its login on macOS from `XDG_CONFIG_HOME` when that is set (read in its `cli.js` on 2026-12-18). Expected: the output ends with `--dry-run: exiting now.`; wrangler asks for no login; the directory holds `index.js`, `index.js.map` and `README.md` only. On 2026-12-18, wrangler 4.166.0 built commit `56caa29` into an `index.js` of 58,010 bytes with SHA-256 `f1db91b76424e6f2cb4d725f81793d2bfde21a3a2d8d2857ef50ef21c996a807`, twice with the same hash. Commit `668d56b` changes only a test file in `signal/test/`, so it should give the same hash (inference). A different hash for one of these two commits is a stop sign: find out why before the deploy. Write the hash down; step 8 of [Deploy the stack](#deploy-the-stack) records it. `infra/.halma-signal-bundle/` is in the `.gitignore` of `<infra>`.
 
-8. **Fill in the decisions.** Items 1 to 9 of [Open decisions](#open-decisions) give the values of the stack configuration. Expected: for each key of [the appendix](#appendix-stack-configuration-keys) that [Deploy the stack](#deploy-the-stack), step 3, sets, the owner has a value. The pepper is the exception: it is generated in that step.
+8. **Fill in the decisions.** Items 2 to 9 of [Open decisions](#open-decisions) give the values of the stack configuration. Expected: for each key of [the appendix](#appendix-stack-configuration-keys) that [Deploy the stack](#deploy-the-stack), step 3, sets, the owner has a value. The pepper is the exception: it is generated in that step.
 
-9. **Check the Cloudflare token.** The owner opens the token in the Cloudflare dashboard (My Profile, API Tokens). Expected: it holds the three permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius), for the one account and the one zone of `<signal host>`. A clean `preview` does not prove the token ([Deploy the stack](#deploy-the-stack), step 5).
+9. **Check the Cloudflare token.** The owner opens the token in the Cloudflare dashboard (My Profile, API Tokens). Expected: it holds the three permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius), for the one account and the one zone of `<signal host>` and `<host>`. Then the owner reads in Cloudflare's API documentation which permission the upload of Worker static assets needs, and checks that the token holds it. Expected: Workers Scripts Edit, which the token has already (assumption; not read in Cloudflare's documentation on 2026-12-19). A clean `preview` does not prove the token ([Deploy the stack](#deploy-the-stack), step 5).
 
-10. **Prepare the online build.** The owner decides the app origin and the CI build ([Open decisions](#open-decisions), items 1 and 14). The assistant then commits the change of `pages.yml` on `feat/online-mode` ([The online build](#the-online-build-origin-and-pages-workflow)). The change reads the signal URL from the repository variable `ML_SIGNAL_URL` and the values file from the Actions secret `ML_PRIVACY_VALUES_JSON`, so no host name enters the repository. While the variable is unset, the workflow builds and publishes as before. Expected: the owner knows the exact `<app origin>`, and the commit changes no file in `signal/`. The bundle of step 7 stays valid, and the scan of [Push the service branch](#push-the-service-branch), step 2, covers the commit.
+10. **Choose the two host names.** The owner decides `zone`, `subdomain` and the app subdomain ([Open decisions](#open-decisions), item 2). `<infra>` proposes defaults for both subdomains; the names stay out of this repository. Expected: the owner knows `<signal host>` and `<host>`, both one level below the zone. The network build of step 11 needs `<signal host>`, and the app Worker refuses a build for another host.
 
 11. **Write the operator values file.** The owner writes a JSON file outside every git working tree, for example `~/.config/ml-online/privacy-values.json`. It maps each placeholder of [`docs/online-privacy-page.md`](online-privacy-page.md), section "For maintainers", to an English and a German value:
 
@@ -193,14 +196,14 @@ Run these steps before the session, or at its start. Each step names its working
     }
     ```
 
-    Check it with a signal-URL build, because check 7 of `scripts/web/build.zsh` (`web/tooling/privacy-release-check.ts`) runs only in such a build. In `<service>`, after step 3:
+    Then build the network build with it. Check 7 of `scripts/web/build.zsh` (`web/tooling/privacy-release-check.ts`) checks the file, and it runs only in a signal-URL build. In `<service>`, after step 3:
 
     ```sh
     BASE_PATH=/ VITE_ML_SIGNAL_URL=wss://<signal host>/v2/ws ML_PRIVACY_VALUES_FILE="$HOME/.config/ml-online/privacy-values.json" \
       devenv tasks run --mode single web:build
     ```
 
-    Before the deploy, any `wss:` host works for this check. Expected: exit 0, and stderr holds `web:build: privacy values ok (<n> chunks scanned, no placeholder in angle brackets left)`. The check fails in four cases: the variable is unset, the path lies inside the working tree, a placeholder has no value, or a chunk still holds a placeholder. The file holds the operator's personal data; it never enters a repository.
+    Use the real `<signal host>` of step 10: `<service>/web/dist` is then the network build that [Publish the network build](#publish-the-network-build) uploads. Expected: exit 0, and stderr holds `web:build: privacy values ok (<n> chunks scanned, no placeholder in angle brackets left)`. The check fails in four cases: the variable is unset, the path lies inside the working tree, a placeholder has no value, or a chunk still holds a placeholder. The file holds the operator's personal data; it never enters a repository. Run no other web build in `<service>` until the app is deployed: it would overwrite `web/dist`.
 
 ## Cloudflare token: scopes and blast radius
 
@@ -210,8 +213,8 @@ Source: `<infra>/infra/halma-signal-notes.md`, section "Token scopes and blast r
 
 | Permission | Scope | Used by |
 |---|---|---|
-| Account, Workers Scripts, Edit | the account | the script upload and its `workers.dev` setting |
-| Zone, Workers Routes, Edit | the zone of `<signal host>` | the Workers custom domain |
+| Account, Workers Scripts, Edit | the account | the script uploads, the static assets of the app Worker (assumption, [Pre-flight](#pre-flight-checklist), step 9), and the `workers.dev` settings |
+| Zone, Workers Routes, Edit | the zone of `<signal host>` and `<host>` | the Workers custom domains of both Workers |
 | Zone, Zone WAF, Edit | the zone of `<signal host>` | the `http_ratelimit` ruleset |
 
 The labels of the token editor may differ from these names; the exact labels were not looked up.
@@ -227,34 +230,40 @@ The labels of the token editor may differ from these names; the exact labels wer
 
 **A clean preview does not prove a scope.** For the cache rule, `preview` passed and `up` then failed with 403 "Authentication error" (`<infra>/infra/README.md`, "The API token needs Cache Settings edit").
 
-## The online build: origin and Pages workflow
+## The network build: origin and app Worker
 
-**State on 2026-12-18** (read from `.github/workflows/pages.yml` and `scripts/web/ci.zsh`, and with `gh api` for the Pages settings):
+**Decision of 2026-12-19.** The owner chose option B of [Open decisions](#open-decisions), item 1: a Cloudflare Worker with static assets serves the network build at `<app origin>`, in the zone of the signalling Worker. Option A, GitHub Pages with a custom domain, is dropped: a repository has one Pages site, and a custom domain would move the offline build away from the Pages project path. The offline build stays on the Pages project path, and `pages.yml` keeps building it without `VITE_ML_SIGNAL_URL`. The only later change of `pages.yml` is the line of [Link the offline build to the network version](#link-the-offline-build-to-the-network-version), step 1.
 
-- `pages.yml` publishes on every push to `main`. It runs `devenv tasks run --mode single web:ci` with `REPO_NAME` set, so `ci.zsh` sets `BASE_PATH` to the project path `/<repository name>/`. It sets neither `VITE_ML_SIGNAL_URL` nor `ML_PRIVACY_VALUES_FILE`, so the published build holds no online code; check 6 of `scripts/web/build.zsh` asserts that.
-- The Pages site has no custom domain.
-- The browser step of `ci.zsh` (`scripts/web/e2e.zsh`) sets `BASE_PATH=/marble-lantern/` itself and tests the offline build that the earlier step left in `web/dist`.
+**The deploy path** is the program of `<infra>`, as of commit `e799d61` on its feature branch (read on 2026-12-19 in `<infra>/infra/src/halma-signal.ts` and `<infra>/infra/halma-signal-notes.md`, section "The app on a Worker with static assets"). It changes nothing while `halmaSignal:appEnabled` is unset. With `appEnabled` set to `true`:
 
-**What an online build needs** (ADR 0006, D12; `web/tooling/online-build-check.ts`; `scripts/web/build.zsh`):
+- The program declares three more resources: the app Worker `halma-app`, its `workers.dev` setting `halma-app-workers-dev` (off, so no second origin serves the same code), and its custom domain `halma-app-domain` on `<host>`.
+- The program uploads the files of the directory in `halmaSignal:appDistDir` as static assets. A relative path resolves against `<infra>/infra`. The directory must hold `index.html` and must not hold a `_headers` or `_redirects` file.
+- The program writes the response headers itself, from the build. It reads the Content Security Policy from the `<meta>` element of `appDistDir/index.html`, sends it as a header on every path, and adds `frame-ancestors 'none'`, which a `<meta>` element cannot carry. It also sends `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` that turns off camera, microphone, geolocation and nine more device features. Files under `/assets/` are cached for a year, `/`, `/index.html`, `/sw.js` and `/manifest.webmanifest` get `no-cache`.
+- The program refuses a build whose `connect-src` is not exactly `'self' wss://<signal host>`. An offline build, or a build for another signal host, therefore fails at configuration time.
+- `appEnabled` needs `halmaSignal:enabled`. The app subdomain and the app script name are configurable (`appSubdomain`, `appScriptName`); `<infra>` proposes defaults. While `appEnabled` is on, `allowedOrigins` defaults to the app origin, and a set value must contain it.
 
-- an origin root of its own, so `BASE_PATH=/` exactly; the shared `<account>.github.io` origin is ruled out, because every site of the account shares its IndexedDB, where the identity keys lie;
-- `VITE_ML_SIGNAL_URL` set to `<signal URL>`, a `wss:` URL; the build derives the Content Security Policy `connect-src` from it (`buildPolicy` in `web/tooling/csp.ts`) and writes it into a `<meta>` element, because GitHub Pages cannot set response headers;
+**What the network build needs** (ADR 0006, D12; `web/tooling/online-build-check.ts`; `scripts/web/build.zsh`):
+
+- `BASE_PATH=/` exactly, because the build is the root of an origin of its own. The shared `<account>.github.io` origin is ruled out, because every site of the account shares its IndexedDB, where the identity keys lie.
+- `VITE_ML_SIGNAL_URL` set to `<signal URL>`. The build derives `connect-src` from it (`buildPolicy` in `web/tooling/csp.ts`) and writes the policy into a `<meta>` element, which the app Worker copies into its header.
 - `ML_PRIVACY_VALUES_FILE` naming the values file of [Pre-flight](#pre-flight-checklist), step 11.
 
-`build.zsh` stops a signal-URL build without `BASE_PATH=/` or with a URL that is not `wss:`. It sees the build's inputs, not the serving host: a build with `BASE_PATH=/` on the root of the shared `github.io` origin passes. A run-time refusal on such a host is planned since 2026-12-18 ([`docs/online-mode.md`](online-mode.md#the-offline-default-and-the-extra-click)); check before the deploy whether the commit to deploy has it.
+`build.zsh` stops a signal-URL build without `BASE_PATH=/` or with a URL that is not `wss:`. Since commit `e644274` of 2026-12-18 the consent gate also refuses to go online on `github.io` hosts at run time ([`docs/web-ui.md`](web-ui.md#offline-build)).
 
-**Consequences for `pages.yml`** (inference; nothing tried):
+### Open points of the app Worker
 
-- If the Pages workflow builds the online variant, `ci.zsh` must not derive the project path: set `BASE_PATH=/` in the workflow.
-- The browser step then meets a `web/dist` built for `/` while it serves `/marble-lantern/`; it is likely to fail. Either the online variant gets a build of its own after `web:ci` has passed, or `e2e.zsh` learns the base path of the build.
-- In CI, the values file must come from outside the repository, for example from a GitHub Actions secret that the job writes to `$RUNNER_TEMP`.
-- A build without `VITE_ML_SIGNAL_URL` stays the offline app; with `BASE_PATH=/` it can serve the same origin. That is the way to turn the online mode off and keep the offline app ([Kill switch and rollback](#kill-switch-and-rollback), case D).
+None of these was tried against Cloudflare on 2026-12-19; the program was tested with mocks only (74 tests in six files in `<infra>`).
 
-The options for the origin itself, with their trade-offs, are item 1 of [Open decisions](#open-decisions).
+1. **The join page and the policy header: a stop sign.** The header policy comes from the root `index.html` and applies to every path, also to `/join/`. The join page has a policy of its own in its `<meta>` element. That policy allows the page's inline script by its SHA-256 hash, which `joinPagePlugin` of `web/vite.config.ts` writes. The root policy lists no such hash. A browser enforces the header and the `<meta>` policy both, so it would block the inline script of the join page, and invite links would not work (inference from reading `appHeaders` in `<infra>/infra/src/halma-signal.ts` and `web/vite.config.ts` on 2026-12-19; not tried). Fix this in `<infra>` before [Publish the network build](#publish-the-network-build), for example with a header rule for `/join/*` that carries the join page's policy instead of the root policy. Device test 2 (M6) shows whether the fix works.
+2. **The asset upload.** That `WorkersScript` with `content` and `assets.directory` uploads the files and accepts `assets.config.headers` in the Pulumi Cloudflare provider 6.22.1 is untested. Also untested: whether a new build in the same `appDistDir` alone starts a new upload. [Publish the network build](#publish-the-network-build), step 5, compares a served file with the local one.
+3. **The token scope.** Whether the permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius) suffice for the asset upload was not read in Cloudflare's documentation ([Pre-flight](#pre-flight-checklist), step 9).
+4. **`notFoundHandling: none`.** A path without a file gets a 404, not `index.html`. The app uses hash routes such as `#/play` and one second page, `/join/`, built from `web/join/index.html`. Invite links have the form `<app URL>join/#i=…` (`web/src/online/crypto/invite.ts`). With `htmlHandling: auto-trailing-slash`, `none` should therefore serve every address that the app writes (by reading on 2026-12-19; not tried). Step 5 of [Publish the network build](#publish-the-network-build) checks `/join/`.
+5. **Caching of `/models/`, `/engines/` and `/tables/`.** These files have names without a content hash (for example `web/public/models/small-2p-adjacent-expert.safetensors.gz`, served as `/models/small-2p-adjacent-expert.safetensors.gz`), and the program sets no `Cache-Control` for them, so Cloudflare's default applies. That default was not looked up. A long default could keep an old model or engine in browsers after an update.
+6. **Cost of the app Worker.** This runbook has not priced requests to static assets; [Cost watch](#cost-watch) covers the signalling Worker only.
 
 ## Deploy the stack
 
-Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; items 1 to 9 of [Open decisions](#open-decisions) are decided; the bundle of pre-flight step 7 is in `<infra>/infra/.halma-signal-bundle`. Every command runs in `<infra>`, the checkout of the infrastructure feature branch ([Terms](#terms)). Each `just pulumi ...` call decrypts `<infra>/secrets/infra.enc.yaml` with the owner's sops key, builds the program with `tsc`, and passes four secrets to the `pulumi` process only: `PULUMI_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` and two AWS keys. When `pulumi` or `pnpm` is not on the PATH, the recipe runs inside `nix develop`.
+Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; items 2 to 9 of [Open decisions](#open-decisions) are decided; the bundle of pre-flight step 7 is in `<infra>/infra/.halma-signal-bundle`. This section deploys the signalling Worker only; `halmaSignal:appEnabled` stays unset until [Publish the network build](#publish-the-network-build). Every command runs in `<infra>`, the checkout of the infrastructure feature branch ([Terms](#terms)). Each `just pulumi ...` call decrypts `<infra>/secrets/infra.enc.yaml` with the owner's sops key, builds the program with `tsc`, and passes four secrets to the `pulumi` process only: `PULUMI_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` and two AWS keys. When `pulumi` or `pnpm` is not on the PATH, the recipe runs inside `nix develop`.
 
 1. **Check the secrets.** `just infra-secrets-check`. Expected: exit 0; it reports that the four keys exist and prints no value.
 
@@ -276,7 +285,7 @@ Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; items 1
    just pulumi config
    ```
 
-   Expected: the last command lists every key above, including those of an ESC environment; `rlPepper` shows as `[secret]`; `relayMode`, `turnKeyId`, `turnKeyApiToken`, `compatibilityDate` and `appliedMigrationTag` are absent. Pulumi documents stdin as an input for a secret; whether the pipe passes through `just` and `secretspec run` was not tried. If `rlPepper` is missing or empty, run the line without the pipe and paste the output of `openssl rand -base64 32` at the prompt. The pepper is not written down anywhere else.
+   Expected: the last command lists every key above, including those of an ESC environment; `rlPepper` shows as `[secret]`; `relayMode`, `turnKeyId`, `turnKeyApiToken`, `compatibilityDate`, `appliedMigrationTag` and every `app…` key are absent. Pulumi documents stdin as an input for a secret; whether the pipe passes through `just` and `secretspec run` was not tried. If `rlPepper` is missing or empty, run the line without the pipe and paste the output of `openssl rand -base64 32` at the prompt. The pepper is not written down anywhere else.
 
 4. **Preview.** `just pulumi preview --diff`. Read it together. Expected:
    - exactly four creates: `WorkersScript` `halma-signal`, `WorkersScriptSubdomain` `halma-signal-workers-dev`, `WorkersCustomDomain` `halma-signal-domain`, `Ruleset` `halma-signal-waf`;
@@ -313,7 +322,7 @@ Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; items 1
 
 ## Post-deploy checks
 
-Preconditions: the stack is deployed; the online build is not yet linked or announced anywhere, so no player uses the deployment, and it counts as the test deployment of the spec. The test clients send `Origin: https://<host>`, the one entry of `allowedOrigins` ([Open decisions](#open-decisions), item 11). No test client for P7-1 to P7-3 exists in either repository on 2026-12-18; item 11 also names who writes one.
+Preconditions: the stack is deployed; the network build is not yet deployed, linked or announced anywhere, so no player uses the deployment, and it counts as the test deployment of the spec. The test clients send `Origin: https://<host>`, the one entry of `allowedOrigins` ([Open decisions](#open-decisions), item 11). No test client for P7-1 to P7-3 exists in either repository on 2026-12-18; item 11 also names who writes one.
 
 Record each result with its date in [`signal/README.md`](../signal/README.md#measured-and-not-measured), section "Measured and not measured". If a check fails, the online mode does not go live until the owner has decided.
 
@@ -363,10 +372,10 @@ P7-5 checks whether a revoke ends a running TURN allocation. It is needed only b
 
 ### Device tests (P7-6 and the smoke test)
 
-Preconditions: P7-1 to P7-4 passed; [Publish the online build](#publish-the-online-build) has published the online build at `<app origin>`, with `VITE_ML_SIGNAL_URL` set to `<signal URL>`; nobody has linked to it yet ([Open decisions](#open-decisions), item 13). Two real devices; one of them an iPhone. The owner tests iPhones on real devices, not in a simulator.
+Preconditions: P7-1 to P7-4 passed; [Publish the network build](#publish-the-network-build) has deployed the network build at `<app origin>`, built with `VITE_ML_SIGNAL_URL` set to `<signal URL>`; nobody has linked to it yet ([Open decisions](#open-decisions), item 13). Two real devices; one of them an iPhone. The owner tests iPhones on real devices, not in a simulator.
 
-1. **Build check.** The served page carries the `<meta>` Content Security Policy with the signalling host. Run `curl -s https://<host>/ | perl -ne 'print "$1\n" if /connect-src ([^;]+)/'`. Expected: `'self' wss://<signal host>`.
-2. **Pairing on the iPhone (M6).** Scan the QR code of a desktop invite with the iPhone camera. Expected: the join page opens at `<app origin>`, and both devices finish the 6-digit code comparison.
+1. **Build check.** The served page carries the Content Security Policy with the signalling host, in its `<meta>` element and in the header. Run `curl -s https://<host>/ | perl -ne 'print "$1\n" if /connect-src ([^;]+)/'` and `curl -sI https://<host>/ | perl -ne 'print "$1\n" if /^content-security-policy:.*connect-src ([^;]+)/i'`. Expected: `'self' wss://<signal host>` from each.
+2. **Pairing on the iPhone (M6).** Scan the QR code of a desktop invite with the iPhone camera. Expected: the join page opens at `<app origin>`, and both devices finish the 6-digit code comparison. This test also shows whether the header policy blocks the join page ([Open points of the app Worker](#open-points-of-the-app-worker), item 1).
 3. **M7, the condition of the public deploy** (ADR 0008, rule 3). Relay mode `ws`, "Hide my IP address" on the iPhone, a full game on mobile data. Expected:
    - the status shows the relay from the start;
    - the other device's `chrome://webrtc-internals` or `about:webrtc` shows no peer connection of this game;
@@ -397,7 +406,7 @@ The owner can act faster in the dashboard: remove the custom domain of the Worke
 
 **C. Relay mode `turn` or `both` and a TURN cost alarm.** Not part of the first deploy, which runs in mode `ws` without a TURN key. If the mode was switched: delete the TURN key in the Cloudflare dashboard, or set `relayMode` to `ws`, remove `turnKeyId` and `turnKeyApiToken` with `just pulumi config rm`, preview, up ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md#requirements-for-p7), condition 2).
 
-**D. Turn the online mode off, keep the offline app.** Build and publish the app at `<app origin>` without `VITE_ML_SIGNAL_URL` (`BASE_PATH=/` stays). The players' contacts and saved games stay in their browsers. An installed app or a cached tab can keep the old online build until it updates, so run case A as well: only the Worker refuses those copies.
+**D. Turn the online mode off.** Run case A: the signalling Worker then refuses every copy of the network build, also an installed app or a cached tab. The app at `<app origin>` stays and plays offline. An offline build cannot replace it there: the program of `<infra>` refuses a build whose `connect-src` is not the signal host ([The network build](#the-network-build-origin-and-app-worker)). To take the app off `<app origin>` as well, set `halmaSignal:appEnabled false`, preview (three deletes: `halma-app`, `halma-app-workers-dev`, `halma-app-domain`, and no change to `halma-signal`), and the owner runs `just pulumi-up`. The host then stops answering. The players' contacts and saved games stay in their browsers, but no page of that origin can reach them until the app is back. The offline build on the Pages site is not touched.
 
 **E. Roll back the Worker code.** Check out the previous service commit (pre-flight step 1), rebuild the bundle (pre-flight step 7), preview: an in-place update of `halma-signal` only. Then `just pulumi-up`. `appliedMigrationTag` stays `v1` as long as neither version adds a migration step.
 
@@ -433,12 +442,12 @@ Rules for the account:
 
 ## Push the service branch
 
-Preconditions: the edge checks P7-1 to P7-4 of [Post-deploy checks](#post-deploy-checks) passed, or the owner has decided to push before them. State on 2026-12-18: `feat/online-mode` exists only locally and is ahead of `main` by the commits of the owner's final review ([pre-flight](#pre-flight-checklist) step 6); `main` equals `origin/main`; `origin` is the public GitHub repository; `pages.yml` publishes on every push to `main`, and `ci.yml` runs on every pull request to `main`.
+Preconditions: the edge checks P7-1 to P7-4 of [Post-deploy checks](#post-deploy-checks) passed, or the owner has decided to push before them. State on 2026-12-18: `feat/online-mode` exists only locally and is ahead of `main` by the commits of the owner's final review ([pre-flight](#pre-flight-checklist) step 6); `main` equals `origin/main`; `origin` is the public GitHub repository; `pages.yml` publishes the offline build on every push to `main`, and `ci.yml` runs on every pull request to `main`.
 
 1. **Settle the working tree.** In the checkout of `feat/online-mode`: `git status --short`. Expected: nothing, or only changes that the owner decides to leave out of the push. A push carries commits, not the working tree.
 2. **Scan the final range.** Run [pre-flight](#pre-flight-checklist) step 5 again with `<commit>` set to the commit that the push carries. Expected: the same kinds of lines as there, no line for the owner's pattern.
 3. **Push.** The owner: `git push -u origin feat/online-mode`, with the branch name only: no `--tags`, no `--mirror` and no tag name (see "Never push the safety tag" below). Expected: the branch exists on GitHub, and `git ls-remote --tags origin` still prints nothing.
-4. **Open the pull request.** The owner decides title and text; for example `gh pr create --base main --head feat/online-mode`. Expected: `ci.yml` runs its two jobs, "Java build and tests" and "Web build and tests"; both pass. Do not merge yet: the merge is the last step of [Publish the online build](#publish-the-online-build).
+4. **Open the pull request.** The owner decides title and text; for example `gh pr create --base main --head feat/online-mode`. Expected: `ci.yml` runs its two jobs, "Java build and tests" and "Web build and tests"; both pass. The owner decides when to merge. The merge publishes only the offline build of the branch on the Pages site, without the online mode and, while `ML_ONLINE_APP_URL` is unset, without the link. The network build does not come from `main`: [Publish the network build](#publish-the-network-build) uploads the local build of pre-flight step 11.
 
 Scan before every push:
 
@@ -463,41 +472,79 @@ git gc --prune=now
 
 On 2026-12-19 GitHub reported 8 open Dependabot alerts on `main`, 4 of them critical. The owner asked the same day to fix them before the online mode goes live. The state at the end of that day:
 
-- The local branch `fix/dependabot-alerts` fixes 7 alerts in two commits on `main` at `d6ae7b3`: `vite` 8.3.7 in `web/` and `app/`, and the overrides for `dompurify` 3.5.0 and `ws` 6.2.7 in `app/`. [`docs/supply-chain.md`](supply-chain.md#dependabot-fixes-of-2026-12-19), section "Dependabot fixes of 2026-12-19", lists versions, release dates and the two items that stay open: the alert on `@vaadin/icon` (low) and `semver` in `app/`.
-- On 2026-12-19, `main` and `fix/dependabot-alerts` were merged into `feat/online-mode` (merge commit `79ae077`, no rebase). The push of step 3 therefore carries the fixes.
-- `pages.yml` builds `main`, so the published site keeps `vite` 8.3.5 until one of the two branches is merged into `main`. The branch `fix/dependabot-alerts` is not pushed; the owner decides whether it goes to `main` in its own pull request, ahead of the service branch.
-- The Pages build stays offline-only: it sets no `VITE_ML_SIGNAL_URL`. The link to the online build is built but inactive until `ML_ONLINE_APP_URL` is set ([Link the offline build to the online build](#link-the-offline-build-to-the-online-build)).
+- The local branch `fix/dependabot-alerts` fixes 7 alerts in two commits (`ddfe1de`, `fe0ce6a`) on top of `main` at `d6ae7b3`: `vite` 8.3.7 in `web/` and `app/`, and the overrides for `dompurify` 3.5.0 and `ws` 6.2.7 in `app/`. The 4 critical alerts are one `vite` advisory: code execution through the Vite dev server, which runs only on a developer's machine. The published files contain no dev server. [`docs/supply-chain.md`](supply-chain.md#dependabot-fixes-of-2026-12-19), section "Dependabot fixes of 2026-12-19", lists versions, release dates and the two items that stay open: the alert on `@vaadin/icon` (low) and `semver` in `app/`.
+- On 2026-12-19, `main` and `fix/dependabot-alerts` were merged into `feat/online-mode` (merge commit `79ae077`, no rebase). Step 3 of [Push the service branch](#push-the-service-branch) therefore carries the fixes, and so does a network build of any later commit of the branch.
+- `pages.yml` builds `main`, so the Pages site is built with `vite` 8.3.5 until the fixes reach `main`. They reach it in one of two ways: through a pull request of `fix/dependabot-alerts`, or through the merge of the service branch, whose merge commit `79ae077` carries them. The branch `fix/dependabot-alerts` is not pushed; the owner decides whether it goes to `main` in its own pull request, ahead of the service branch.
+- The Pages build stays the offline build: it sets no `VITE_ML_SIGNAL_URL`. The link to the network version is built but inactive until `ML_ONLINE_APP_URL` is set ([Link the offline build to the network version](#link-the-offline-build-to-the-network-version)).
 
-## Publish the online build
-
-Preconditions: [Deploy the stack](#deploy-the-stack) is done up to step 10, and P7-1 to P7-4 passed. The Dependabot fixes are on `main` ([State on 2026-12-19](#state-on-2026-12-19-dependabot-fixes-and-main)). Steps 1 to 4 of [Push the service branch](#push-the-service-branch) are done, and the pull request holds the workflow commit of pre-flight step 10. `<host>` is the host of `<app origin>`. Each step names who runs it ([Who does what](#who-does-what)).
-
-1. **DNS record for the app host.** Owner, in the Cloudflare dashboard or through `<infra>`: a `CNAME` record from `<host>` to `<account>.github.io`, not proxied. GitHub needs the unproxied record to issue the certificate (not checked against GitHub's current docs). Expected: `dig +short CNAME <host>` prints `<account>.github.io.`.
-2. **The values file as an Actions secret.** Owner, in any checkout of this repository:
-
-   ```sh
-   gh secret set ML_PRIVACY_VALUES_JSON < "$HOME/.config/ml-online/privacy-values.json"
-   ```
-
-   Expected: `gh secret list` shows `ML_PRIVACY_VALUES_JSON`.
-3. **The signal URL as an Actions variable.** In `<infra>`, `just pulumi stack output halmaSignalWssUrl` prints `<signal URL>` (the owner, or the assistant after a yes). Then the owner: `gh variable set ML_SIGNAL_URL --body '<signal URL>'`. Expected: `gh variable list` shows `ML_SIGNAL_URL` with `wss://<signal host>/v2/ws`.
-4. **The Pages custom domain.** Owner: in the repository settings, Pages, set the custom domain `<host>`; turn on "Enforce HTTPS" when GitHub offers it. Expected: `gh api 'repos/{owner}/{repo}/pages' --jq '.cname, .https_enforced'` prints `<host>` and `true`. Until step 5, `<host>` serves the offline build of the project path, which is likely to load no assets (inference), so keep this gap short. If the old project URL now redirects to `<host>`, see [Open decisions](#open-decisions), item 13.
-5. **Merge.** Owner: merge the pull request into `main`. Expected: `pages.yml` runs on `main` and passes. Then:
-
-   ```sh
-   curl -s https://<host>/ | perl -ne 'print "$1\n" if /connect-src ([^;]+)/'
-   ```
-
-   prints `'self' wss://<signal host>`. Run the [device tests](#device-tests-p7-6-and-the-smoke-test) next, before anyone links to the online build.
-
-## Link the offline build to the online build
-
-The offline build on the Pages site does not hide the online mode; it names the online build with a link. Since 2026-12-19 the offline build can show this link in the footer and in the menu of the play screen. The link appears only in a build that has the address in the build variable `ML_ONLINE_APP_URL`. Without it, the build is byte-identical to the build before the link existed ([`docs/web-ui.md`](web-ui.md#link-to-the-online-version), section "Link to the online version").
+## Publish the network build
 
 Preconditions:
 
-- The [device tests](#device-tests-p7-6-and-the-smoke-test) passed. The link is the first place that links to the online build, so the conditions of item 15 of [Open decisions](#open-decisions) apply to it.
-- The offline build and the online build are on two origins: the offline build on the Pages project path, the online build at `<app origin>` ([Open decisions](#open-decisions), item 16).
+- [Deploy the stack](#deploy-the-stack) is done up to step 10, so `<infra>` is the checkout of its main branch, and P7-1 to P7-4 passed.
+- Pre-flight step 11 built the network build in `<service>/web/dist`, from `<commit>` and with the real `<signal URL>`. `<commit>` holds the Dependabot fixes: `git merge-base --is-ancestor 79ae077 <commit>` exits 0 ([State on 2026-12-19](#state-on-2026-12-19-dependabot-fixes-and-main)).
+- Item 1 of [Open points of the app Worker](#open-points-of-the-app-worker), the policy of the join page, is fixed in `<infra>`; items 2 to 6 are read and accepted by the owner.
+
+Each step names who runs it ([Who does what](#who-does-what)).
+
+1. **Check the build.** The assistant, in `<service>`:
+
+   ```sh
+   perl -ne 'print "$1\n" if /connect-src ([^;"]+)/' web/dist/index.html
+   ls web/dist/_headers web/dist/_redirects
+   ```
+
+   Expected: the first command prints `'self' wss://<signal host>`; the second finds neither file. Any other host is a stop sign: rebuild with pre-flight step 11.
+
+2. **Set the app configuration.** In `<infra>` (the owner, or the assistant after a yes), with the values of [Open decisions](#open-decisions), items 2 and 14. Leave out `appSubdomain` and `appScriptName` when the defaults of `<infra>` are kept. `appEnabled` goes last:
+
+   ```sh
+   just pulumi config set halmaSignal:appDistDir <service>/web/dist
+   just pulumi config set halmaSignal:appSubdomain <app subdomain>
+   just pulumi config set halmaSignal:appScriptName <app script name>
+   just pulumi config set halmaSignal:appEnabled true
+   just pulumi config
+   ```
+
+   Expected: the last command lists the keys above. `allowedOrigins` still holds `https://<host>` from deploy step 3, which is the app origin.
+
+3. **Preview.** `just pulumi preview --diff`. Read it together. Expected:
+   - exactly three creates: `WorkersScript` `halma-app`, `WorkersScriptSubdomain` `halma-app-workers-dev`, `WorkersCustomDomain` `halma-app-domain`;
+   - two new outputs: `halmaAppHostname` (`<host>`) and `halmaAppUrl` (`<app origin>`);
+   - on `halma-app`: no binding, observability off, and an `assets` block with the headers of [The network build](#the-network-build-origin-and-app-worker);
+   - no change to `halma-signal` or any other existing resource.
+
+   Stop signs: any `update`, `replace` or `delete`; an error that names `connect-src` (the build is for another signal host); an error that names `appDistDir`; a conflict on a DNS record for `<host>`.
+
+4. **Deploy.** The owner runs `just pulumi-up` and confirms only when the plan equals the preview of step 3. Expected: three resources created. If it fails with 403 "Authentication error", the token lacks the scope for the asset upload: stop, fix the token (pre-flight step 9), and start again at step 3.
+
+5. **Check what the app Worker serves.** The assistant:
+
+   ```sh
+   curl -sI https://<host>/ | perl -ne 'print if /^(content-security-policy|x-content-type-options|referrer-policy|cross-origin-opener-policy|cache-control):/i'
+   curl -s https://<host>/sw.js | shasum -a 256; shasum -a 256 <service>/web/dist/sw.js
+   for p in /join/ /join /no-such-file; do curl -s -o /dev/null -w "$p %{http_code}\n" "https://<host>$p"; done
+   ```
+
+   Expected:
+   - the policy header holds `connect-src 'self' wss://<signal host>` and `frame-ancestors 'none'`; the other headers are `nosniff`, `no-referrer`, `same-origin` and `no-cache`;
+   - both hashes are equal, which shows that the upload carries this build;
+   - `/join/` answers `200`, `/join` answers a redirect to `/join/` or `200`, and `/no-such-file` answers `404`.
+
+   Then note in `<infra>/infra/halma-signal-notes.md` the date, `<commit>` and the results.
+
+6. **Commit the configuration.** In `<infra>`: commit `Pulumi.prod.yaml` and the notes. Expected: one commit; the owner pushes it.
+
+Run the [device tests](#device-tests-p7-6-and-the-smoke-test) next, before anyone links to the network build.
+
+## Link the offline build to the network version
+
+The offline build on the Pages site does not hide the online mode: it links to the network version. Since 2026-12-19 the offline build can show this link in two places: in the footer, and on the play screen in the row that the network build uses for "Online privacy", in the side column on a wide screen and in the menu on a small screen. The link appears only in a build that has the address in the build variable `ML_ONLINE_APP_URL`. On 2026-12-19 a build without the address was byte-identical to a build of the commit before the link existed (one comparison with `diff -r`; [`docs/web-ui.md`](web-ui.md#link-to-the-network-version), section "Link to the network version").
+
+Preconditions:
+
+- The [device tests](#device-tests-p7-6-and-the-smoke-test) passed. The link is the first place that links to the network build, so the conditions of item 15 of [Open decisions](#open-decisions) apply to it.
+- The offline build is on the Pages project path, and the app Worker serves the network build at `<app origin>` (items 1 and 16 of [Open decisions](#open-decisions)).
 
 1. **Set the address in the Pages workflow.** The assistant adds one line to the `env` block of the job `build` in `.github/workflows/pages.yml`, beside `REPO_NAME`, and commits; the owner pushes it in a pull request:
 
@@ -507,10 +554,21 @@ Preconditions:
          ML_ONLINE_APP_URL: https://<host>/
    ```
 
-   The value is public, because the page shows it; it needs no secret. `web/tooling/online-app-url.ts` checks it at the start of `scripts/web/build.zsh` and stops the build on a wrong value. The rules: `https` only; the origin root or a path below it; a lower-case host; no user name, password, query or fragment; at most 200 characters.
-2. **Check the build locally.** In the root of a checkout of the commit: `ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh`. Expected: exit 0, and the line `web:build: link to the online version ok (…; the address stands only as the url of the anchor, in JavaScript, and nowhere else)`. Tried on 2026-12-19 with an invented address: exit 0.
-3. **Rebuild the site.** Owner: merge the pull request into `main`, or start `pages.yml` with "Run workflow" when the line is already on `main`. Expected: the run passes, and its log of the step "Test and build the offline UI" holds the line of step 2. `pages.yml` runs `scripts/web/ci.zsh` through `devenv tasks run`; `REPO_NAME` reaches `ci.zsh` that way, so `ML_ONLINE_APP_URL` is expected to reach `build.zsh` as well (not tried in CI). If the log says `no address: the build holds nothing of the link`, the variable did not arrive. The browser tests of `ci.zsh` then run against a `web/dist` that holds the link. On 2026-12-19 no test of the default browser configuration ran against such a build.
-4. **Check the published page.** Open the Pages site, play screen and footer. Expected: the notice and the link "Open the online version" (German "Online-Version öffnen"); the link opens `<app origin>` in the same tab.
+   The value is public, because the page shows it; it needs no secret. `scripts/web/build.zsh` runs `web/tooling/online-app-url-check.ts` before any work, which applies the rules of `web/tooling/online-app-url.ts` and stops the build on a wrong value. [`docs/web-ui.md`](web-ui.md#link-to-the-network-version), "The address", lists the rules.
+
+2. **Check the build locally.** In the root of a checkout of the commit: `ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh`. Expected: exit 0, and the line `web:build: link to the online version ok (…; the address stands only as the url of the anchor, in JavaScript, and nowhere else)`. The line keeps the old term; it is the literal output of `web/tooling/online-app-url-dist-check.ts`. Tried on 2026-12-19 with an invented address: exit 0.
+
+3. **Run the browser tests against a build with the link.** On 2026-12-19 no test of the default browser configuration ran against such a build. Run them locally before the pull request is merged, in the root of the same checkout:
+
+   ```sh
+   ML_ONLINE_APP_URL=https://play.example.test/ devenv tasks run --mode single web:ci
+   ```
+
+   `scripts/web/ci.zsh`, which the task runs, builds `web/dist` with the link and then runs the browser tests against it; the browser step took 53 minutes in CI on 2026-11-23. Expected: exit 0. If a test fails, run it again on the same commit without the variable. If it passes there, the link caused the failure: do not merge. The assistant fixes the test or the page in a new commit on the pull request, and this step runs again.
+
+4. **Rebuild the site.** Owner: merge the pull request into `main`, or start `pages.yml` with "Run workflow" when the line is already on `main`. Expected: the run passes, and its log of the step "Test and build the offline UI" holds the line of step 2. `pages.yml` runs `scripts/web/ci.zsh` through `devenv tasks run`; `REPO_NAME` reaches `ci.zsh` that way, so `ML_ONLINE_APP_URL` is expected to reach `build.zsh` as well (not tried in CI). If the log says `no address: the build holds nothing of the link`, the variable did not arrive.
+
+5. **Check the published page.** Open the Pages site: the footer, and the play screen on a wide and on a small screen. Expected: the notice "The network version lets you play with friends over the internet. It loads from Cloudflare servers, also outside the EU, and its online mode stays off until you turn it on. This page sends nothing there." and the link "Open the network version" (German "Netzwerk-Version öffnen"); the link opens `<app origin>` in the same tab.
 
 To remove the link, delete the line of step 1 and rebuild. An installed offline app shows the link until its service worker updates.
 
@@ -518,26 +576,26 @@ The browser test of the link (`web/e2e/app-link.spec.ts`) builds its own site wi
 
 ## Open decisions
 
-The recommendations are proposals of this runbook of 2026-12-18; none is decided. The column "Before" names the step that needs the answer.
+The recommendations are proposals of this runbook of 2026-12-18. Items 1 and 16 were decided on 2026-12-19; the others are open. The column "Before" names the step that needs the answer.
 
 | # | Decision | Recommendation | Before |
 |---|---|---|---|
-| 1 | The app origin (ADR 0006, D12; ADR 0007, open question 2): A. GitHub Pages with a custom domain in a zone of the account; B. Cloudflare static hosting in the same account; C. the IONOS server of ADR 0005; D. a registrable domain of its own | A, with a short host name in an existing zone that is easy to spell: the code comparison asks the invitee to read the address aloud (ADR 0006, rules C3 and C4). A keeps the pipeline and needs no new token scope. Accept that the GitHub account and the Cloudflare DNS are in the trusted code path (ADR 0006, residual risk 12); B widens that to app code, DNS and Worker in one account, C brings the security burden that ADR 0005 avoids, and D asks for more than D12 does. Check first whether the old project URL redirects to the custom domain (not checked) | pre-flight step 10 |
-| 2 | `zone` and `subdomain` of the Worker | a zone on the Free plan with no `http_ratelimit` ruleset and no record for `<signal host>`: the WAF rule applies to `/v2/ws` on every host of the zone, and a zone has one ruleset per phase | deploy step 3 |
+| 1 | The app origin (ADR 0006, D12; ADR 0007, open question 2): A. GitHub Pages with a custom domain in a zone of the account; B. Cloudflare static hosting in the same account; C. the IONOS server of ADR 0005; D. a registrable domain of its own | **Decided on 2026-12-19 by the owner: B**, a Worker with static assets in the zone of the signalling Worker, with flat host names one level below the zone ([The network build](#the-network-build-origin-and-app-worker)). A is dropped, because it would move the Pages site and leave no offline build for the link (item 16). Accepted with B: app code, DNS and Worker sit in one Cloudflare account and behind one token, which widens the trusted code path of ADR 0006, residual risk 12 | — |
+| 2 | `zone`, `subdomain` of the signalling Worker and `appSubdomain` of the app Worker | a zone on the Free plan with no `http_ratelimit` ruleset and no record for `<signal host>` or `<host>`: the WAF rule applies to `/v2/ws` on every host of the zone, and a zone has one ruleset per phase. Two flat names, one level below the zone, because Universal SSL covers one level only; `<infra>` proposes defaults. A short app host name that is easy to spell: the code comparison asks the invitee to read the address aloud (ADR 0006, rules C3 and C4) | pre-flight step 10 |
 | 3 | `scriptName` | a short name such as `<short app name>-signal`; the pattern is `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`, and Cloudflare's own length limit was not checked | deploy step 3 |
 | 4 | Three rate-limit namespace IDs | three decimal numbers that no other `ratelimit` binding of the account uses, read from the dashboard; not 1001 to 1003 | deploy step 3 |
 | 5 | Yes or no: may `<infra>/infra/Pulumi.prod.yaml` hold every non-secret `halmaSignal:` value in the public infrastructure repository? "No" names the keys that go into a Pulumi ESC environment instead (deploy step 3) | yes: a host with a DNS record or a certificate is public anyway; keep `bundleDir` as `.halma-signal-bundle` | deploy step 3 |
 | 6 | The Cloudflare token | for this session, extend the existing token with the three permissions and record the wider blast radius in `<infra>/infra/halma-signal-notes.md`. Move to a separate token in a later change of `<infra>`: the assistant writes the named provider and the `secretspec.toml` entry, the owner adds the second sops key, because only the owner's key decrypts the file | pre-flight step 9 |
 | 7 | The pepper | generate it in deploy step 3; store it nowhere else | deploy step 3 |
 | 8 | Relay mode | `ws`, no TURN key and no TURN secrets (owner decision R1 of 2026-12-10, ADR 0008, rules 1 and 2); confirm | deploy step 3 |
-| 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | stay on Workers Free; set the budget alert and a usage notice or the uptime check before the online build is linked anywhere | post-deploy checks |
+| 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | stay on Workers Free; set the budget alert and a usage notice or the uptime check before the network build is linked anywhere | post-deploy checks |
 | 10 | The service commit | the commit that the push carries: `668d56b` on 2026-12-18, or the newest commit after the other open work is committed; rebuild the bundle from exactly that commit | pre-flight step 1 |
 | 11 | Who runs P7-1 to P7-4, and the test origin | the owner reads the dashboard; the assistant writes a small raw WebSocket client for P7-1 to P7-3 before the session (none exists); the test clients send `https://<host>` itself, so `allowedOrigins` holds one entry throughout and P7-4 needs no second deploy | post-deploy checks |
 | 12 | The jurisdiction `eu` of the Durable Object (ADR 0005, condition 4) | before go-live, deploy a throwaway test Worker whose stub uses `jurisdiction("eu")` and record in `signal/README.md` whether the Free plan accepts it; nothing for this test is prepared | before the public deploy |
-| 13 | Where the device tests run | at `<app origin>` itself, before anyone links to it. If setting the custom domain redirects the old project URL, visitors arrive at once; then test on a second origin, listed in `allowedOrigins` only for the tests, and read P7-4 again after it is removed | device tests |
-| 14 | How CI builds the online variant, and where the values file comes from | a build of its own after `web:ci` has passed, with `BASE_PATH=/`, `VITE_ML_SIGNAL_URL` and a values file that the job writes from a GitHub Actions secret to `$RUNNER_TEMP` | pre-flight step 10 |
+| 13 | Where the device tests run | at `<app origin>` itself, before anyone links to it. With option B no existing address redirects to `<host>`, so no visitor arrives before the link | device tests |
+| 14 | Where `appDistDir` points | the absolute path of `<service>/web/dist`, built in pre-flight step 11 from the clean checkout of `<commit>`. No CI job builds the network build, and the values file stays on the owner's Mac. The path enters `Pulumi.prod.yaml`; it names no person, but it is valid only on the owner's Mac. If item 5 is "no", put it in the ESC environment | publish step 2 |
 | 15 | The conditions of ADR 0007, "Before public launch" | announce the online mode only after layer 3 and the imprint carry real values, Cloudflare's Data Privacy Framework listing is checked, a lawyer has checked at least points L1 to L6, and a Cloudflare source confirms the 60-second counter, or the texts drop it | before the public deploy |
-| 16 | Where the offline build stays (owner's wish of 2026-12-19: the Pages version names the online version with a link instead of only turning it off) | keep the offline build on the Pages project path and serve the online build from an origin of its own. A repository has one Pages site, so option A of item 1 moves that site to `<host>` and leaves no offline build to carry the link; with the link, choose B (or C, D) for the online build. Option B in an existing Cloudflare zone is the owner's question of 2026-12-19, not yet answered | pre-flight step 10 |
+| 16 | Where the offline build stays (owner's wish of 2026-12-19: the Pages version links to the network version instead of only turning the online mode off) | **Decided on 2026-12-19 with item 1:** the offline build stays on the Pages project path, and the app Worker serves the network build at `<app origin>` | — |
 
 ## Appendix: stack configuration keys
 
@@ -559,3 +617,9 @@ Namespace `halmaSignal`. Source: `readHalmaSignalSettings` in `<infra>/infra/src
 | `compatibilityDate` | no | unset (default `2026-11-01`, as in `signal/wrangler.jsonc`) | none |
 | `appliedMigrationTag` | no | unset on the first deploy, then `v1` | a tag of the program's migration chain, which holds only `v1` on 2026-12-18 |
 | `wafRequestsPerPeriod` | no | unset (default 15) | a positive integer: requests per 10 seconds and IP address before the WAF rule blocks for 10 seconds |
+| `appEnabled` | no | unset until [Publish the network build](#publish-the-network-build), step 2, then `true` | `true` or `false`; `true` needs `enabled` |
+| `appDistDir` | with `appEnabled` | `<service>/web/dist` ([Open decisions](#open-decisions), item 14) | a directory with `index.html` and without `_headers` or `_redirects`; the policy of its `index.html` must have `connect-src 'self' wss://<signal host>` |
+| `appSubdomain` | no | a default of `<infra>`, or the value of item 2 | one DNS label, not equal to `subdomain` |
+| `appScriptName` | no | a default of `<infra>` | as `scriptName`, not equal to `scriptName` |
+
+The four `app…` keys come from commit `e799d61` of `<infra>`, read on 2026-12-19 (`readAppSettings` in `<infra>/infra/src/halma-signal.ts`). While `appEnabled` is `true`, `subdomain` and `allowedOrigins` also get defaults of `<infra>`; this runbook sets both explicitly in deploy step 3.
