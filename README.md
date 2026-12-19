@@ -99,6 +99,10 @@ Solid arrows carry data; the dashed arrow means "starts". The grey box is outsid
 
 The Info part of the live page explains each part for readers new to game AI: [architecture](https://geggo98.github.io/marble-lantern/#/about/architecture), [classical search](https://geggo98.github.io/marble-lantern/#/about/classical), [inference](https://geggo98.github.io/marble-lantern/#/about/inference), [training](https://geggo98.github.io/marble-lantern/#/about/training), [tuning](https://geggo98.github.io/marble-lantern/#/about/tuning), [high-speed Java](https://geggo98.github.io/marble-lantern/#/about/java) and [Java in the browser](https://geggo98.github.io/marble-lantern/#/about/java-web). The design documents are [architecture](docs/architecture.md), [web UI](docs/web-ui.md) and [training](docs/training.md).
 
+## Adaptive strength
+
+New players start in adaptive mode, where the browser engine gets a little stronger or weaker after each counted game. The aim is that the player wins about half of the games, or one in three against two engines. They also start in the considerate style, which avoids blocking the player's hop chains when that costs almost nothing. The classic search stays unchanged; the concessions to weak players live in `web/src/concessions/`, the learning from results in `web/src/adaptive/`. The web UI section [Adaptive strength and play style](docs/web-ui.md#adaptive-strength-and-play-style) describes the modes, the counting rules, the stored data and the calibrated game types.
+
 ## Source-code map
 
 Paths are relative to the repository root. Rows marked *git-ignored* name directories that a build or a run creates; they are not in the repository.
@@ -121,6 +125,7 @@ Paths are relative to the repository root. Rows marked *git-ignored* name direct
 | `web/src/app/`, `web/src/game/` | React app shell, game controller, game links in the URL | `web/src/app/App.tsx`, `web/src/game/game.ts` |
 | `web/src/engines/` | engine interface, worker protocol, one adapter per engine (`java/`, `cpp/`, `net/`, `server/`) | `web/src/engines/engine.ts`, `web/src/engines/protocol.ts` |
 | `web/src/ui/`, `web/design/` | React components; design tokens and notes | `web/design/design-notes.md` |
+| `web/src/concessions/`, `web/src/adaptive/`, `web/src/strength/` | adaptive strength: the play styles and other concessions to weak players, the learning from results (staircase, rung tables, game record), and the app wiring (settings, texts, `StrengthManager`) | `web/src/concessions/README.md`, `web/src/adaptive/README.md` |
 | `web/src/about/` | the Info pages, their figures and the figure data in `data/` | `web/src/about/routes.ts`, `web/src/about/topics/architecture.tsx` |
 | `web/src/pwa/`, `web/tooling/` | service worker and the Vite plugin that writes `sw.js` | `web/src/pwa/sw.ts` |
 | `web/models/` | the three shipped networks (F16 + gzip): [4-row expert](web/models/small-2p-adjacent-expert.safetensors.gz), [5-row expert](web/models/small-2p-adjacent-r5-expert.safetensors.gz), [shared](web/models/small-shared-all.safetensors.gz), listed in [`models.json`](web/models/models.json) | `docs/models.md` |

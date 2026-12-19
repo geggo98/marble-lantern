@@ -7,7 +7,7 @@ Three browser engines play the same moves: Java compiled by TeaVM to WebAssembly
 All engines implement one TypeScript `Engine` interface, and the browser engines speak one worker message protocol.
 The engines are compared in [ADR 0002](adr/0002-browser-engines.md), the reasons for the default engine are in [ADR 0003](adr/0003-teavm-default-engine.md), and the speed comparison is in [web benchmark](web-benchmark.md).
 The address of the page holds the current game, so a game can be shared as a link ([game URL](#game-url)).
-The browser engines can also score moves ([analysis API](#analysis-api)). The UI uses this for optional marks on the board ([move guides](#move-guides)) and for an estimate of the player's strength ([skill estimate](#skill-estimate)). On devices with WebGPU, a neural network can add a second opinion to these marks ([net hints](#net-hints)).
+The browser engines can also score moves ([analysis API](#analysis-api)). The UI uses this for optional marks on the board ([move guides](#move-guides)) and for an estimate of the player's strength ([skill estimate](#skill-estimate)). On devices with WebGPU, a neural network can add a second opinion to these marks ([net hints](#net-hints)). In a fresh browser the engine adapts its strength to the player's results and leaves the player's hop chains alone where that costs it little ([adaptive strength and play style](#adaptive-strength-and-play-style)).
 The app also plays game variants: the long-hop jump rule, games with three players, with a human or an engine on each seat, and two board sizes, 4 or 5 rows per house ([game variants](#game-variants)). The start dialog offers the board size and the game mode, and a collapsed panel with the rules that can be adjusted ([rules panel](#rules-panel)), with 5 rows as the default for every new game ([start dialog](#start-dialog)); a game that already exists keeps its size; a game link also starts a variant ([starting a variant](#starting-a-variant)).
 Two more browser engines play with a neural network instead of alpha-beta search: `net-wasm` computes the network on the CPU, `net-webgpu` on the GPU ([net engines](#net-engines)). The networks they load are described in [models](models.md).
 The static site can be installed as an app and plays offline after one visit ([installable app and offline cache](#installable-app-and-offline-cache)).
@@ -34,6 +34,7 @@ The static site can be installed as an app and plays offline after one visit ([i
 18. [Continuous integration](#continuous-integration)
 19. [Fading move trail](#fading-move-trail)
 20. [Known limits](#known-limits)
+21. [Adaptive strength and play style](#adaptive-strength-and-play-style)
 
 The shipped network files have their own document: [models](models.md).
 
@@ -122,7 +123,7 @@ The first line is a game of the default variant (adjacent jumps, two players). T
 
 - `g=v1.` is the version prefix.
 - `h=0` or `h=1` is the side the human plays. Side 0 moves first. The dialogs call side 0 Blue and side 1 Amber.
-- `l=<n>` is the level. A number 0 to 4 is an index into the five preset levels (1,000, 5,000, 20,000, 100,000 and 500,000 nodes). A number 10 to 5,000,000 is a custom level, the node budget itself, which the button "Match engine to my strength" sets (see [skill estimate](#skill-estimate)); `l=7300` means 7,300 nodes per move. The numbers 5 to 9 and everything else are invalid.
+- `l=<n>` is the level. A number 0 to 4 is an index into the five preset levels (1,000, 5,000, 20,000, 100,000 and 500,000 nodes). A number 10 to 5,000,000 is a custom level, the node budget itself, which the button "Match engine to my strength" sets (see [skill estimate](#skill-estimate)); `l=7300` means 7,300 nodes per move. The numbers 5 to 9 and everything else are invalid. An adaptive game writes `l=r<id>` instead, and a game in a kind play style adds `y=c` or `y=k` ([URL fields and stored data](#url-fields-and-stored-data)).
 - `j=long` selects the long-hop jump rule. A link with the adjacent rule has no `j`; the encoder never writes `j=adjacent`.
 - `p=3` selects three players. A two-player link has no `p`; the encoder never writes `p=2`.
 - `s=<seats>` says who plays each seat: one character per seat in playing order, `h` for a human and `e` for an engine. It is required with `p=3` and not allowed without it. A three-player link has one or two `h`, for example `hee` (one human against two engines) or `hhe` (hot-seat). A two-player link keeps `h=<side>`; a three-player link has no `h`, because `s` already names the human seats.
@@ -173,7 +174,7 @@ The parser is strict. It requires:
 - only the base64url alphabet, in canonical form: no padding characters and no non-zero spare bits
 - every cell between 0 and 120
 - at most as many moves as the variant allows: 200 for two players, 300 for three, and 250 and 375 with `t=5` (the player count and the board size come from `p` and `t`, which may come after the payload)
-- `h` 0 or 1, and only for two players; `l` 0 to 4 or 10 to 5,000,000, without leading zeros; the fields in any order, with `h` and `l` optional
+- `h` 0 or 1, and only for two players; `l` 0 to 4 or 10 to 5,000,000, without leading zeros, or `r<id>` with the id of a rung of the link's game type; `y` only as `y=c` or `y=k`; the fields in any order, with `h`, `l` and `y` optional
 - `j` only as `j=long`; `p` only as `p=3`; `c` only as `c=pass` or `c=open`; `t` only as `t=5`; `s` as three characters from `h` and `e` with one or two `h`, required with `p=3` and not allowed without it
 - no unknown fields and no repeated fields
 
@@ -579,7 +580,7 @@ The limits are in `web/src/guides/bands.ts`: one step (30 points) is the width o
 
 **Variants.** The guides work for two and three players. With the long hop, the analysis runs under the long-hop rule (`BROWSER_LONG_SPEC` without race play); the app passes the variant with every request, and the cache key includes the variant. The bands were fitted for the adjacent rule. The long-hop evaluator `linear-r3` is weaker, so the same point difference may mean a different move quality there. Nobody has measured this.
 
-**5 rows.** The guides and the advantage indicator work on 5 rows, with the 5-row analysis players. The bands, the advantage words and `scoreScale` were fitted on 10 pieces and are not recalibrated (`web/src/guides/analysis.ts`). The largest ordinary score measured on 5 rows was 925 points ([search and evaluation](search-and-evaluation.md#five-row-boards)), so the scores stay on the same scale; whether a band means the same move quality there is not measured.
+**5 rows.** The guides and the advantage indicator work on 5 rows, with the 5-row analysis players. The bands, the advantage words and `scoreScale` were fitted on 10 pieces and are not recalibrated (`web/src/engines/analysis.ts`). The largest ordinary score measured on 5 rows was 925 points ([search and evaluation](search-and-evaluation.md#five-row-boards)), so the scores stay on the same scale; whether a band means the same move quality there is not measured.
 
 **Three players.**
 
@@ -806,11 +807,13 @@ Two buttons on the skill card are for the case that another person takes over th
 
 **Variants.** The ledger (the stored list of measured moves, `web/src/skill/ledger.ts`) is kept per jump rule. Each entry belongs to the rule under which its move was played, and the estimate uses the entries for the rule of the running game. The `localStorage` key stays `ml.skill.v1`. The entries for the adjacent rule are the `entries` list, which was the only list before the variants; the long-hop entries are an optional second list `long`. Older stored data lack `long`, and the reader accepts that. A damaged `long` list voids the stored data like any other damage. "Delete measurements" clears every list. Three-player games are not measured: the tracker starts no analysis, `TrackerState.enabled` is false, `ledger` is empty, and the skill card shows nothing. `TrackerState` (`web/src/skill/tracker.ts`) carries `variant`, `enabled` and `calibrated`. `estimateForVariant(losses, calibration, variant)` in `web/src/skill/estimate.ts` returns the estimate with a flag `calibrated`, or `null` for three players.
 
-**5 rows.** The ledger is kept per jump rule and board size: two more optional lists, `five` (adjacent jumps on 5 rows) and `fiveLong` (long hop on 5 rows), in the same `ml.skill.v1` store (`listOf` in `web/src/skill/ledger.ts`). Data stored before the board size lack both lists, and the reader accepts that. The estimate works on 5 rows but is not calibrated: `skillCalibrated` is true only for the adjacent two-player game with closed corners on 4 rows, so the card shows the same note as for the long hop. Origin: the owner's decision of 2026-11-20 ("on but uncalibrated, own ledger per jump rule and board size"). Rationale: a loss in points means a different strength with 15 pieces, so the losses of the two sizes must not mix. Limit: with 1,000 entries per list, a list holds about eight full 5-row games (250 plies) against about ten on 4 rows.
+**5 rows.** The ledger also keeps the board sizes apart. The same `ml.skill.v1` store holds two more optional lists: `five` for adjacent jumps on 5 rows and `fiveLong` for the long hop on 5 rows (`listOf` in `web/src/skill/ledger.ts`). Data stored before the board size existed lack both lists, and the reader accepts them. Origin: the owner's decision of 2026-11-20 ("on but uncalibrated, own ledger per jump rule and board size"); the owner's decision of 2026-12-19 added the calibration of 5 rows (paragraph "5-row calibration (2026-12-19)" below). Rationale: a loss in points stands for a different strength with 15 pieces than with 10, so the losses of the two sizes stay apart. Limit: a list holds 1,000 entries, which is about eight full 5-row games (250 plies) and about ten 4-row games.
 
-**The long hop is not calibrated.** `web/src/skill/calibration.json` was fitted on two-player games with adjacent jumps, and nobody has measured which node budget matches a loss statistic under the long hop. For lack of a better one, the long-hop estimate uses the adjacent calibration and is marked `calibrated: false`. The skill card then adds the note "This estimate uses the calibration of the standard game. For long jumps it is only a rough guide." A long-hop calibration would need the script `scripts/web/calibrate-skill.zsh` to play the long-hop rule.
+**Rules without a calibration: the long hop, open and pass-through corners, three players.** Both calibration files come from two-player games with adjacent jumps and closed foreign corners. Nobody has measured which node budget matches a loss statistic under any other rule. A two-player game under the long hop, or with `pass-through` or `open` corners, therefore borrows the table of its board size and carries `calibrated: false`. The skill card then adds the note "This estimate uses the calibration of the classic game on the same board size. For the long hop, and for foreign triangles set to “Jump through” or “Open”, it is only a rough guide." (key `skill_uncalibrated`) A three-player game gets no estimate. `skillCalibrated` in `web/src/skill/estimate.ts` is true only for two players with adjacent jumps and closed corners, on 4 and on 5 rows. A calibration of the long hop needs `scripts/web/calibrate-skill.zsh` to play that rule first; it plays only the adjacent rule.
 
-**Calibration.** The mapping from the statistic to a node budget comes from measurements, not from a model. `scripts/web/calibrate-skill.zsh` (code in `scripts/web/calibrate-skill.mts`; run it inside `devenv shell`, after `devenv tasks run web:engines web:tables`) lets the C++ engine play whole games against itself at each node budget of a ladder: the 13 budgets from 50 to 500,000 nodes in the table below, one rung each. The first 4 plies are random legal moves, seeded with 1000 to 1015, the same 16 seeds for every budget. For every engine move after the opening, the script measures the loss with the same analysis as the app (`analyse` at `SKILL_NODES`, same engine code). `web/src/skill/calibration.json` holds the result with the seeds, the number of games and moves, the engine version, the date and the definition of the statistic.
+**5-row calibration (2026-12-19).** The table for 5 rows is `web/src/skill/calibration.r5.json`: the layout of `calibration.json` plus the field `"rows": 5`. `calibrationFor(rows)` in `web/src/skill/data.ts` picks the table of a board size: `calibration.json` for 4 rows (it has no `rows` field, which counts as 4) and `calibration.r5.json` for 5 rows. For a file whose content is malformed or names another size it returns `null` and never throws; the caller then falls back to the 4-row table and marks the estimate as not calibrated. A missing file cannot reach that path, because both files are imported statically and the build fails first. `estimateForVariant` also marks an estimate as not calibrated when the size of its table differs from the game's. Origin: the owner's decision of 2026-12-19 to calibrate 5 rows as well, the default board of a fresh browser. Method, measured on 2026-12-19: 13 budgets from 50 to 500,000 nodes, 16 games each with the seeds 1000 to 1015 and 4 random opening plies, move limit 250. The analysis at 20,000 nodes measured the losses. The engine was built at commit `588b248` with uncommitted changes in the tree. The finished games, the commands and the re-aggregation are in `models/runs/skill-calibration/` and its README. Result, statistic raw / smoothed: 50 nodes 20.7 / 20.7, 200 nodes 20.1 / 20.0, 1,000 nodes 14.3 / 14.3, 5,000 nodes 10.2 / 10.2, 20,000 nodes 8.0 / 8.0, 50,000 nodes 6.0 / 7.5, 500,000 nodes 9.4 / 7.5. As on 4 rows, `resolvedUpTo` is 50,000. The raw ladder rises with the budget at 4 of 12 neighbouring pairs. The largest rise, +1.58 points from 100,000 to 200,000 nodes, is 3.5 to 3.6 standard errors of the difference. The file stores the standard errors rounded to 0.01, so the ratio is known only to that range. The moves of one game are not independent, so the true figure is smaller. 500,000 nodes lose more than 200,000 nodes for the reason given under *Monotonicity* below: the analysis at 20,000 nodes cannot confirm the moves of a much deeper search. Limits: a person who plays 15 pieces may lose points in other ways than an engine (see the limits below); the table rests on one measurement with one engine build.
+
+**Calibration.** The mapping from the statistic to a node budget comes from measurements, not from a model. `scripts/web/calibrate-skill.zsh` (code in `scripts/web/calibrate-skill.mts`; run it inside `devenv shell`, after `devenv tasks run web:engines web:tables`) lets the C++ engine play whole games against itself at each node budget that `--rungs` lists. Both tables use the 13 budgets from 50 to 500,000 nodes in the table below, so `--rungs` must list all 13. Without `--rungs` the script plays only its 10 default budgets from 500 to 500,000 nodes (`DEFAULT_RUNGS` in `calibrate-skill.mts`). The first 4 plies are random legal moves, seeded with 1000 to 1015, the same 16 seeds for every budget (`--games 16`; the default is 12 games). For every engine move after the opening, the script measures the loss with the same analysis as the app (`analyse` at `SKILL_NODES`, same engine code). `web/src/skill/calibration.json` holds the result with the seeds, the number of games and moves, the engine version, the date and the definition of the statistic.
 
 Result (16 games per budget, both sides measured, committed on 2026-11-18, engine built from commit `3ac176f`):
 
@@ -844,7 +847,7 @@ The standard error treats the moves as independent, which they are not (moves of
 - Few moves mean a wide interval; 8 moves are a minimum, not a good sample. Games differ in how hard the positions are, and the statistic does not correct for that.
 - The estimate says how much your moves lose against this program's own evaluation at 20,000 nodes. It is not a rating, says nothing about other players, and is not comparable with Elo. Different engines give the same numbers, because the analysis scores are identical in all browser engines; the estimate does not depend on which engine you play against.
 - The calibration measures engines playing against themselves. A human may lose points in other ways than an engine with a small budget does, so the same statistic can mean a different strength for a human. The mapping is only an approximation of "the engine that loses as much as you do".
-- The data come from one engine build. A change to the search or the evaluation makes `calibration.json` stale; run the script again.
+- The data come from one engine build. A change to the search or the evaluation makes `calibration.json` and `calibration.r5.json` stale, and both must be measured again. For 4 rows, run `scripts/web/calibrate-skill.zsh --work DIR --games 16 --rungs 50,100,200,500,1000,2000,5000,10000,20000,50000,100000,200000,500000`, then `scripts/web/calibrate-skill.zsh --aggregate --work DIR --out src/skill/calibration.json`. The wrapper changes into `web/`, so a relative `DIR` and the `--out` path are relative to `web/`. For 5 rows, the commands are in `models/runs/skill-calibration/README.md`.
 
 **Tests.** `web/src/skill/*.test.ts` cover the statistic, the interval, the mapping, clamping, the minimum-moves rule, isotonic smoothing, the level encoding and the tracker (with a controllable fake engine). `web/src/app/App.skill.test.tsx` runs the app with the fake engine. `web/src/skill/skill.real.test.ts` plays a simulated player on the real C++ engine: the best mover gets the strongest end of the ladder, the random mover the weakest (skipped when the engine build is missing). `web/e2e/skill.spec.ts` runs the whole flow in a browser.
 
@@ -885,6 +888,8 @@ The standard error treats the moves as independent, which they are not (moves of
 - No paused flag, no browser data, no identifier of the person or the device.
 
 The skill card would show the counts before the download and say that the file holds move losses only. The texts for that dialog are not written yet.
+
+**The game record `ml.games.v1`.** Since 2026-12-19 the browser also keeps a record of each finished game ([URL fields and stored data](#url-fields-and-stored-data)). It holds what a later calibration against people needs and the ledger lacks. Each record is one game, with its date and game type. It names the engine of each seat with id, version, style, rung and budgets. It also holds the result, the number of undos, the guide level and, for the newest 50 games, the moves. The seats are generic, so the same format also describes a game of two people. Three things are missing: the person's consent, an export format for game records, and a way to send them. All three are out of scope of the adaptive mode (owner's decisions of 2026-12-19). Like the ledger, the record stays in the browser. The rule "no hashes" above has a counterpart here (inference). The random game id, the date and the move list can link two exports of the same person. A game export therefore needs the same decision for each of them.
 
 **Limits.** The export carries the limits of the ledger: no game boundaries, no dates, no foreign-corner rule, at most 1,000 moves per list. A person who plays on several devices has several ledgers. The losses depend on the analysis engine build; after a change of the search or the evaluation, files of different builds must not be pooled.
 
@@ -1354,3 +1359,220 @@ Origin: a request of the project owner. Rationale: a trail that never goes away 
 - **Node for the Hilla build.** The Vaadin Gradle plugin downloads its own Node.js (24.22.2) into `~/.vaadin` for the production front-end build. No plugin option to use the Node.js of devenv was found.
 - **TornadoVM in the online mode** was run once, on 2026-11-18 on an Apple M3 Max: the server selected the Metal device and `server:net` answered a move with a small test weights file. Its playing strength in the online mode was not measured.
 - **Installed app on real devices.** The install and the offline start were tested in Chromium only (`web/e2e/pwa.spec.ts`). Safari on iOS and Chrome on Android need the manual test in [installable app and offline cache](#installable-app-and-offline-cache).
+
+## Adaptive strength and play style
+
+In a fresh browser the engine sets its own strength and plays kindly. A new game starts in the strength mode **Adaptive** with the play style **Considerate**. After each finished game the engine gets a little stronger if the person won and a little weaker if the person lost. Over many games the person then wins about half of them. With three players (one person against two engines) the aim is one game in three. The considerate style leaves the person's hop chains alone where blocking them gains the engine little. Nothing changes during a game: the strength is fixed when the game starts.
+
+A casual player sees three things. The engine card reads, for example, "Adaptive (currently Beginner+) · Considerate". After a game that counted, the result card adds "Next game: slightly stronger" (or "Next game: slightly weaker", "Next game: same strength"). From the 10th counted game it also shows a line such as "Recent games: 11 of 20 won". The engine sheet shows the slider at the current adaptive strength ([strength sheet and result card](#strength-sheet-and-result-card)). A person who wants a fixed strength chooses **Manual** in the engine sheet or drags the slider.
+
+**Defaults.** A browser without the key `ml.strength.v1` plays Adaptive and Considerate, without guest mode (`DEFAULT_STRENGTH` in `web/src/strength/settings.ts`). The key is new, so every browser starts in this default after the update, also one that played a fixed level before. Manual mode is not the classic engine of earlier versions. It plays the level of the slider in the style chosen in the sheet, which is Considerate until the person picks another. It plays classic only when the person picks Classic, or above 20,000 nodes, where every style plays classic ([play styles](#play-styles), "Cap"). A game link plays the level or rung it names. A link without the field `y` plays the classic style, so every link written before the feature plays as before ([URL fields and stored data](#url-fields-and-stored-data)).
+
+**Where the decisions come from.** Every rule of this section that names no other origin is one of the owner's decisions of 2026-12-19. The owner took them in a plan of the feature. That plan is not stored in the repository, so the subsections cite the decisions, not the plan.
+
+Origin: the owner's decisions of 2026-12-19 ("Default für neue Nutzer: Adaptiv + Rücksichtsvoll. Alte Links bleiben klassisch.", in English: "Default for new users: Adaptive + Considerate. Old links stay classic."). The reason the owner gave: casual players found the game too hard and the engine destructive, because it kept blocking long hop chains, which people do only by chance.
+Rationale: a person who never opens the engine sheet still gets an opponent that follows their results. An old link keeps its meaning, because the level it names still plays the same classic engine.
+Limits: adaptive needs one human seat and a classical engine that can score moves in the browser. `planNewGame` in `web/src/strength/manager.ts` plans four kinds of game as manual: a hot-seat game, a demo, a game against a net engine, and a game against an engine that cannot score moves (a [server engine](#the-server-engines)). The last three play the classic style; a hot-seat game plays the style of the settings. For a net engine and for a server engine the engine sheet says so ([strength sheet and result card](#strength-sheet-and-result-card)). A person who played level 3 before the update finds Adaptive and Considerate after it. To play the classic engine at a fixed level again, the person chooses Manual and Classic in the engine sheet.
+
+### The three layers
+
+The feature is built in three layers, each in its own directory. Each layer uses only the layer below it.
+
+| Layer | What it does | Where | What it knows |
+|---|---|---|---|
+| 1. The algorithm | The Java and C++ search and evaluation, unchanged. `Engine.choose` plays the classic style. One addition: `hopGains`, a static measurement of how far each seat could advance with its best single move | `cpp/src/engine/hop_gain.hpp`, `engine/src/main/java/sternhalma/engine/HopGain.java`, `Engine.hopGains` in `web/src/engines/engine.ts` and `web/src/engines/hop-gains.ts` | positions and moves |
+| 2. Concessions | Pure functions that make the engine play kinder or weaker than it could: denied and gifted steps, the style rule, the ladder bonus, the error budget, and `ConcessionEngine`, which wraps an engine | `web/src/concessions/` | one `ConcessionProfile`: style, node budget, error budget, ladder bonus |
+| 3. Learning | Which concessions a person needs, learned from results: game type, counting rules, rung tables, the staircase, the game record | `web/src/adaptive/` | ratings, games and results; it hands layer 2 only a `ConcessionProfile` |
+
+The app wiring sits on top. `web/src/strength/` holds the settings, the texts and the `StrengthManager`, which plans each game and records its result. `web/src/app/game-engine.ts` is the one engine object of the game controller; the manager swaps its target between games. The components `EngineSheet`, `Panels` and `PlayScreen` show the result.
+
+`hopGains` makes no game decision: the search and the evaluation never call it (header of `cpp/src/engine/hop_gain.hpp`). A profile with the classic style, no error budget and no ladder bonus calls the real `Engine.choose`, so the classic presets play bit-identical moves and the golden fingerprints stay as they were.
+
+Reading order for a newcomer:
+
+1. The search as it is, then the measurement `hopGains` (`cpp/src/engine/hop_gain.hpp`, `web/src/engines/hop-gains.ts`).
+2. Layer 2 in the order of `web/src/concessions/README.md`: `profile.ts`, `hop-metrics.ts`, `considerate.ts`, `ladders.ts`, `error-budget.ts`, `chooser.ts`, `concession-engine.ts`.
+3. Layer 3 in the order of `web/src/adaptive/README.md`: `game-type.ts`, `counting.ts`, `rungs.ts`, `controller.ts`, `profile-for-rating.ts`, `record.ts`.
+4. The wiring: `web/src/strength/manager.ts`, then `web/src/app/game-engine.ts`.
+
+Every file of layers 2 and 3 that holds a rule starts with a header: what it does, the rule with a worked example, origin and limits. Two kinds of file hold no rule and have a shorter header: the two `index.ts` files list the public surface of their layer, and `web/src/concessions/profile.ts` describes the contract between the layers.
+
+Why three layers: the owner asked on 2026-12-19 to keep the real algorithm apart from the concessions to weak players and from the learning, for teaching. A reader of the search then meets no concession and no rating. The separation also decides how each layer is tested: layer 2 with constructed positions and no staircase (`web/src/concessions/concessions.test.ts`), layer 3 with a seeded synthetic player and no engine (`web/src/adaptive/controller.test.ts`).
+
+### Play styles
+
+The two kind styles do not change the search. Before each engine move, `ConcessionEngine` (`web/src/concessions/concession-engine.ts`) scores every legal move with `Engine.analyse` at the node budget of the game, asks `hopGains` how far each human seat could advance after each move, and lets `chooseMove` (`web/src/concessions/chooser.ts`) pick the move.
+
+**Denied and gifted steps** (`web/src/concessions/hop-metrics.ts`). The hop gain of a seat is the largest distance gain of any single legal move of that seat, as if it were that seat's turn; a whole hop chain counts as one move. For a candidate move *i*, the denied steps are D = sum over human seats of max(0, gain before − gain after move *i*). The gifted steps are G = sum of max(0, gain after − gain before). Each seat is clamped on its own, so with two human seats a loss for one is not offset by a gain for the other. Example: the human could advance 5 steps; after a blocking move only 2, so D = 3.
+
+**The style rule.** With *best* the highest score and loss = *best* − score:
+
+| Style | Tolerance δ | Penalty per denied step | Chooses |
+|---|---|---|---|
+| Classic | 0 | 0 | the real `Engine.choose` |
+| Considerate | 20 points | 30 points | among the moves with loss ≤ 20, the one with the highest −loss − 30·D + μ·G |
+| Cooperative | 75 points | 30 points | the same with loss ≤ 75 |
+
+Example (header of `web/src/concessions/considerate.ts`): scores 100, 95 and 60, the first move denies 3 steps and the others none. The considerate style allows the first two moves (losses 0 and 5) and plays the second: −5 beats −90. A tie goes to the move listed first.
+
+- **Ladder bonus μ** (`ladders.ts`, schedule in `web/src/adaptive/profile-for-rating.ts`): points per gifted step, so that the engine sometimes builds a hop path for the person. It is 15 points at ratings up to that of level 1 (1,000 nodes: 604 on `2p-adj-r4`, 635 on `2p-adj-r5`). Above that it falls linearly to 0 at 100 Elo higher. It applies only in adaptive mode with a kind style.
+- **Error budget L** (`error-budget.ts`): for the weakest rungs, which play 50 nodes. Per move the engine draws a budget b from an exponential distribution with mean L points (seeded generator). If b exceeds the style's tolerance, the engine plays the allowed move with the largest loss up to b; D and G only break ties. Inside the race band a loss of one race move counts as 60 points (`RACE_MOVE_POINTS`), so the budget also weakens the race end.
+- **Guard.** A forced win (a positive mate score) is always played.
+- **Cap.** Above 20,000 nodes (level 3) the engine plays classic whatever the person chose (`CLASSIC_ABOVE_NODES`), in adaptive and in manual mode.
+
+**Measured on 2026-12-19** (`scripts/web/measure-concessions.md`, result file and units in `models/runs/concession-measurement/`; 2p-adj-r4, seed 7000, C++ engine in Node.js). Denial: each engine played 24 games per budget against a classic 1,000-node engine, the stand-in for the human. The script measured D for every engine move after 4 random opening plies. The baseline picks at random among the moves within 20 points of the best: an engine that ignores the opponent's chains.
+
+| Nodes | Classic | Considerate | Cooperative | Baseline |
+|---|---|---|---|---|
+| 1,000 | 0.40 ± 0.07 | 0.26 ± 0.05 | 0.10 ± 0.03 | 0.37 ± 0.06 |
+| 5,000 | 0.36 ± 0.06 | 0.28 ± 0.06 | 0.13 ± 0.04 | 0.30 ± 0.06 |
+| 20,000 | 0.40 ± 0.08 | 0.34 ± 0.05 | 0.14 ± 0.05 | 0.35 ± 0.05 |
+
+(Mean denied steps per engine move; ± is the 95 % interval over game means.) At 1,000 nodes the point value of the considerate style is below the baseline, but only just. Its interval reaches up to 0.31 and the baseline's down to 0.31, so the two touch. It denies as many as the baseline, within the intervals, at 5,000 and 20,000. The cooperative style denies fewer than the baseline at all three budgets. On this measure the classic engine is not distinguishable from the baseline either: its intervals overlap the baseline's at every budget.
+
+Strength at the same node budget, on the scale of `web/src/adaptive/rungs.ts` (classic 1,000 / 5,000 / 20,000 nodes = 604 / 838 / 1000): considerate 650 / 1000 / 1135, cooperative 540 / 820 / 1000, with 95 % half-widths of 84 to 95 Elo. So the considerate engine plays stronger than the classic one at the same budget, and the cooperative one about as strong or weaker. The script's description gives the reason: the chooser searches every move with the full budget. This is why each style has its own rung table ([rung tables](#rung-tables)). The cost is time. On a loaded machine (load average 7.6 to 9.3 on 16 CPUs), a considerate move took 40 / 183 / 677 ms at 1,000 / 5,000 / 20,000 nodes. A classic move took 0.67 / 3.0 / 10.2 ms, about one sixtieth; a cooperative move took 37 / 180 / 677 ms.
+
+Origin: the owner's decisions of 2026-12-19. They define D, G, the style rule and the error budget, and the ladder rule "only for very weak players, fade out fast". The measurement did not change the first values of the constants: δ = 20 and 75, the penalty 30, μ = 15 with a fade of 100 Elo, and `RACE_MOVE_POINTS` = 60.
+Rationale: a node-limited search blocks a hop chain whenever that wins points; a 6-step hop of the opponent is worth about 180 points to it. One step of progress is worth about 30 points, so a penalty of 30 points per denied step cancels that value. δ = 20 is the noise of the search. Scores of one position differ by about 20 points between budgets (`web/src/engines/analysis.ts`), so a loss below 20 is no evidence that a move is worse. The cap at 20,000 nodes follows from the cost above.
+Limits: D and G look one human move ahead and do not see combinations of two moves. They measure what the person could do, not what the person will find. The guard "no retreat unless the best move retreats" was decided on the same day but is not built: the chooser's inputs do not carry the distance sums (section Guards of `chooser.ts`). Without a hop report (an engine without `hopGains`), D = G = 0 and the styles differ only by δ and the error budget.
+
+### The staircase
+
+`web/src/adaptive/controller.ts` keeps one number per person and game type: the rating of the engine for the next game. After each counted game:
+
+r_new = r + K · (S − target)
+
+S is the person's score ([what counts as a game](#what-counts-as-a-game)); the target is 0.5 with two players and 1/3 with three (`targetWinRate` in `web/src/adaptive/game-type.ts`). K is 160, 120, 96, 80 and 64 for the 1st to the 5th counted game, then 48. Example, two players, rating 1000, first game: a win gives 1080, a loss 920, a draw 1000. With three players a win gives 1106.67 and a loss 946.67.
+
+- **Rung.** The game plays the rung of the person's style table nearest to the rating; a tie goes to the weaker rung. Above the highest rung of a style table the classic table serves ([rung tables](#rung-tables)).
+- **Clamps.** The rating stays between the weakest and the strongest rung of the game type's classic table. The state remembers which end the last update hit, and the sheet then says that the goal cannot be met.
+- **Start.** When the [skill estimate](#skill-estimate) has enough moves, the first rating of a game type is the rating of its node budget, interpolated in log(nodes) between the classic rungs. Otherwise it is the rating of level 1, 1,000 nodes (604 on `2p-adj-r4`, 635 on `2p-adj-r5`).
+- **Guest mode** freezes the state, the count of games included.
+- **One result per game.** The state keeps the last 50 game ids; a repeated id changes nothing.
+
+**Why the target holds when the table is wrong.** The expected step is K · (E[S] − target). It is zero only at a rung against which the person scores the target on average; above it the person loses more and the rating falls, below it the rating rises. The table only names the rating at which a rung is played. If the table rates a rung too high or too low, the staircase still settles on the same rung, under a different number. Between two rungs the rating alternates, and the mix of the two gives the target (inferred from the update rule). `web/src/adaptive/controller.test.ts` plays the real controller against a seeded synthetic player for 2,000 games. The mean score of games 200 to 2,000 lies within 0.5 ± 0.04 in three cases: a correct table, 10 % draws, and a table that compresses every rating difference to 0.7 of its true size. With three players it lies within 1/3 ± 0.04.
+
+**Spread.** From 10 counted games the sheet shows the rating with ±. The ± is the standard deviation of the staircase around its fixed point, √(K / (8 · s)) (`staircaseSpread` in `web/src/strength/manager.ts`). s = ln 10 / 1600 ≈ 0.0014 per Elo is the slope of the logistic curve at 50 %. At K = 48 that is 64.6 Elo, shown rounded to 10 as ± 60.
+
+Origin: the owner's decisions of 2026-12-19, with the K schedule above. It is the Elo update of chess federations, with a large K while little is known and a small K later.
+Rationale: the fixed point of 50 % (or 1/3) follows from the update rule alone, so it does not depend on how accurate the rung table is. A wrong table costs games until the rating has moved, not the target.
+Limits: a person who changes strength quickly is followed with a lag of about 1 / (K · s) = 15 games at K = 48 (inferred from the slope). At the ends of the table the target cannot be reached. The argument above needs the rungs in the order of their true strength. Where the table puts two rungs in the wrong order, the rating can stall between them (inferred); on 5 rows the table may do so ([limits and open items](#limits-and-open-items), "5-row styles and error budgets"). The rating does not move within a game: no rubber banding.
+
+### What counts as a game
+
+Only a game that was planned adaptive can move the rating (`StrengthManager` in `web/src/strength/manager.ts`). A manual game, a game opened from a link and a game against a net or server engine are recorded in the game history but never counted. A demo is not recorded, and neither is a game abandoned before ply 30. For a game planned adaptive, `classifyResult` in `web/src/adaptive/counting.ts` decides; the first matching row applies:
+
+| Situation | Counts | Score of the person (two players) |
+|---|---|---|
+| Demo, hot seat, guest mode on when the game ends | no | – |
+| Game loaded from a link that carried moves | no | – |
+| Sides swapped after move 1 | no | – |
+| Strength or engine changed during the game | no | – |
+| Win or loss | yes | 1 or 0 |
+| Draw, move limit, a side without a legal move | yes | 0.5 |
+| Abandoned before ply 30 | no | – |
+| Abandoned from ply 30, adjudication score +200 or more | yes, flagged as adjudicated | 0 |
+| Abandoned from ply 30, adjudication score −200 or less | yes, flagged as adjudicated | 1 |
+| Abandoned from ply 30, any other score or none | no | – |
+
+Undo and move guides do not stop a game from counting; the record flags them. A game is abandoned when the person starts or opens another game, or the page goes away, before the end. The adjudication score is in search points, from the engine's point of view (about 30 per step, so 200 points are about 7 steps). Example: at ply 40 the adjudication score is +230, so the game counts as a loss; at ply 29 it would not count, and neither at +199.
+
+**Where the adjudication score comes from** (`finish` and `watchRace` in `web/src/strength/manager.ts`). After an ordinary engine move it is the search score of that move. A race move has no search score, because the race table decides it. So after each engine race move of a two-player adaptive game, the manager analyses the new position in the background. The analysis runs at `GUIDE_NODES` (4,000 nodes). The person moves next, so the adjudication score is minus the best score of that analysis. It is an ordinary search score without the race table, so it is rougher than the race arithmetic. Play never waits for this analysis. A new game waits at most 1.5 s for it (`ADJUDICATION_WAIT_MS`) and then aborts it. When the page goes away (`pagehide`), the manager uses the value stored at that moment. A game whose analysis failed, was aborted or has not answered has no score and does not count.
+
+Two cases have rules of their own. A swap of sides at ply 0 or 1 keeps the game counted, for the new seat. Only a swap after move 1 stops the game from counting (`noteSwap` in `web/src/strength/manager.ts`). Back and Forward act as undo and redo when they reach a history entry that the running game itself wrote to the address (`entryKeys` and `travel` in `web/src/app/App.tsx`). The game keeps counting, and each step back counts as an undo in the record. Any other entry ends the running game as abandoned and loads the entry as a game of its own. Such an entry belongs to another game or variant, or seats other players. It may also hold moves that do not continue this game, or be an entry that the running game did not write.
+
+With three players, under first-winner rules, a win scores 1 and any other result 0. Under the full ranking, ranks 1, 2 and 3 score 2/3, 1/3 and 0. A draw, a move limit or a side without moves scores the target 1/3. At equal strength each rank has a probability of 1/3, so each mapping has the mean 1/3, the target. The mapping 1, 0.5, 0 would have the mean 0.5 and push every player up. An abandoned three-player game never counts: with two engines, an engine score does not say which of the three seats wins.
+
+Origin: the owner's decision of 2026-12-19 ("Zählregeln wie von Fable empfohlen"). It adopts the counting rules that an analysis by the language model Fable recommended.
+Rationale: a draw carries no information, so it scores the neutral value. Adjudication stops a person from dodging every lost game by leaving it. Undo and guides help the person, but without them almost no game would count, so they count with a flag. A game that tells nothing about the person's strength (a demo, a changed engine, a game that came with moves) does not count.
+Limits: the ply 30 and the threshold of 200 points are first values and were not measured. The guest switch is read when the game ends, not when it starts.
+
+### Rung tables
+
+A rung is one engine setting: a node budget, or 50 nodes plus an error budget L. Its id is `n<nodes>` or `e<L>`, for example `n5000` or `e35`; the id is the same in every style table. Each rung has a rating on the Elo scale of its game type and in its style (`web/src/adaptive/rungs.ts`, `RUNG_TABLE_VERSION` 3). The scale is the one of [Elo study](elo.md): the classic engine at 20,000 nodes is 1000.
+
+| Scale | Classic rungs from 1,000 nodes | Classic rungs below 1,000 nodes | Error-budget rungs | Considerate and cooperative tables |
+|---|---|---|---|---|
+| `2p-adj-r4` | measured, copied from [Elo study, 2p-adj-r4](elo.md#2p-adj-r4-two-players-4-rows); 500,000 nodes assumed: 100,000 nodes + 196 | measured 2026-12-19 | measured 2026-12-19, per style | measured 2026-12-19 |
+| `2p-adj-r5` | measured, [Elo study, extension 2026-12-19](elo.md#extension-2026-12-19-5-row-rungs-below-1000-nodes) | measured there too; two rungs derived | the `2p-adj-r4` values moved by +31, provisional | none: every style uses the classic table |
+| `3p-adj-r4` | measured, [Elo study](elo.md) (Luce scale); 500,000 nodes assumed | the `2p-adj-r4` values moved by +138, provisional | the same | none |
+| any other game type | the table of the nearest measured scale, used nominally and flagged uncalibrated | | | |
+
+The shift moves a rung measured on 4 rows by the difference of the 1,000-node ratings of the two scales. A rung that is assumed, derived or moved carries `provisional`; a measured rung with a 95 % half-width above 200 Elo would carry `uncertain`, which no rung of version 3 reaches (largest: 175).
+
+**Measured on 2p-adj-r4** (`scripts/web/measure-concessions.md`, 2026-12-19, seed 7000, 40 games per pairing, 366 pairings, one weighted least-squares fit with the classic rungs at 1,000, 5,000, 20,000 and 100,000 nodes fixed):
+
+| Nodes | Classic | Considerate | Cooperative |
+|---|---|---|---|
+| 50 | 75 | 225 | 90 |
+| 100 | 95 | 250 | 115 |
+| 150 | – | 350 | 200 |
+| 200 | 215 | 440 | 270 |
+| 500 | 415 | 590 | 450 |
+| 707 | 540 | – | – |
+| 1,000 | 604 (fixed) | 650 | 540 |
+| 2,236 | 705 ([Elo study](elo.md)) | 820 | 735 |
+| 5,000 | 838 (fixed) | 1000 | 820 |
+| 20,000 | 1000 (fixed) | 1135 | 1000 |
+
+The half-widths are 60 to 97 Elo and do not include the uncertainty of the fixed rungs (±116 at 1,000 nodes in [Elo study](elo.md)). 10,000 nodes were not measured for the two styles. The error-budget rungs reach down to e70 at −1155 (classic). In the classic table the budget costs about 20 Elo per point of L from L = 12 to 25, and 25 to 35 Elo per point from L = 30 to 50 (header of `error-budget.ts`). The full list with intervals is in `scripts/web/measure-concessions.md`.
+
+**2p-adj-r5, the default board of a fresh browser.** The 13 classic rungs from 50 to 500,000 nodes are the refit of [Elo study, extension 2026-12-19](elo.md#extension-2026-12-19-5-row-rungs-below-1000-nodes), rounded to 5 Elo. Among them: 50 → −210, 100 → −175, 200 → 45, 500 → 320, 1,000 → 635, 5,000 → 920, 20,000 → 1000, 100,000 → 1235, 500,000 → 1425. Three gaps between neighbouring measured rungs are larger than 200 Elo: 100 → 200 nodes (220), 200 → 500 (275) and 500 → 1,000 (315). The error-budget rungs, moved over from 4 rows, close the first gap with `e20` (−84) and `e16` (−24). Between 200 and 500 nodes they add `e12` (66) and `e3` (311). The step 66 → 311 is still 245 Elo, so this gap and 500 → 1,000 stay open (`web/src/adaptive/rungs.ts`, point 2a of the header). Two rungs are therefore derived by interpolation in log(nodes) and flagged provisional, `n316` = 180 and `n707` = 475; nothing was played at these budgets on 5 rows. The four lowest rungs hang on few matches. Without the matches that scored below 0.05, the refit puts 50, 100 and 200 nodes 58 to 93 Elo higher ([Elo study, sensitivity](elo.md#sensitivity)). On this scale the classic rungs are calibrated; the error-budget rungs and the style tables are open ([limits and open items](#limits-and-open-items)).
+
+**What the sheet says.** On a calibrated game type (`2p-adj-r4`, `2p-adj-r5`) the sheet shows the note `strength_rough` ("The engine's strength in the next game is only roughly known: estimated, or measured with a wide margin. …") while the next game would play a provisional or uncertain rung. On every other game type it shows the note `strength_uncalibrated` ("The engine's strength levels were not measured for this variant, so its starting strength and the numbers above are estimates. …").
+
+Origin: the owner's decisions of 2026-12-19 and the measurements cited above. The limit of 200 Elo between neighbouring rungs of one table, which `web/src/adaptive/rungs.test.ts` checks, has no recorded origin.
+Rationale: a small, fixed set of rungs keeps the pool of C++ players (`players:jump:rows:nodes`) from growing. A wrong rating costs the staircase games, not the target ([the staircase](#the-staircase)).
+Limits: every change of the search or the evaluation makes the tables stale, and `RUNG_TABLE_VERSION` must then be raised; the game record and the stored rating carry it. All ratings come from games between engines, not against people.
+
+### Strength sheet and result card
+
+- **Mode switch.** The engine sheet ("Engine and strength") has the buttons Adaptive and Manual above the slider. Switching from Adaptive to Manual sets the preset nearest to the adaptive position. With a net engine or a server engine both buttons are disabled. A note (key `strength_net_hint`) then replaces the styles and the guest switch. It says that adaptive strength and play styles need a classical engine that runs in this browser and rates the moves. A net engine has no node budget, so for it the note also replaces the slider. The sheet then shows the groups for the model and the simulations. A server engine has a node budget, so for it the slider stays and sets the manual level. The sheet knows this before the engine exists. The definition of a server engine carries `analyses: false` (`web/src/engines/server/load.ts`), and `describeEngines` in `web/src/engines/registry.ts` copies it into the `EngineInfo` that the sheet sees.
+- **Slider.** In adaptive mode the thumb stands at the position of the next game's rating (`levelPositionOfRating` in `rungs.ts`). The position is 0 to 4 at the five preset levels, a fraction between them, and negative below level 1. The track ends at −3 (`SLIDER_MIN` in `web/src/strength/labels.ts`), and the sheet clamps every lower position to it (`web/src/ui/EngineSheet.tsx`). So −3 is not the weakest rung: on `2p-adj-r5` every rung below about −535 Elo shows at −3. The position comes from the rating and the classic table, so it shows strength, not the node budget. Tick marks name 50, 1k, 5k, 20k, 100k and 500k nodes. Dragging the thumb switches to Manual at the nearest preset.
+- **Keyboard on the slider.** The arrow keys, PageUp and PageDown move the thumb to the previous or next preset in the pressed direction. From a position between two presets, that is the preset on that side. A thumb below level 1 has no preset below it, so every one of these keys takes it to level 1. Home goes to level 1 and End to level 5 (`presetByKey` in `EngineSheet.tsx`). In adaptive mode each of these keys switches to Manual, like dragging. A live region announces the switch after a key or a drag: "Strength mode is now “Manual”: the engine no longer adapts to you." (key `strength_manual_switched`)
+- **Readout.** Adaptive mode shows "Adaptive · currently level 2.4 (between Easy and Standard)", at a preset "currently level 2 (Easy)", below level 1 "currently below level 1 (weaker than Beginner)". Below it the sheet shows the rating, for example "Your strength in Elo, measured against the engine levels: 1,080"; from the 10th counted game the line adds "± 60" ([the staircase](#the-staircase)). At the weakest rung a note says "The engine cannot play any weaker. You may win less than 50 % of your games." (key `strength_clamp_weakest`; the goal is 33 % in three-player games). Two further notes appear for an uncalibrated game type (`strength_uncalibrated`) and for a rough rung (`strength_rough`). Manual mode shows the level name and the node budget as before.
+- **Style.** Three buttons: Classic, Considerate, Cooperative, with a hint. In manual mode above level 3 a note says that the engine plays classic there.
+- **Guest switch.** Only in adaptive mode: "A guest is playing", with the hint "While this is on, games do not count and the engine's strength stays as it is."
+- **Time per move.** The hint "Expected time per move with this engine" uses the node budget of the next adaptive game, or that of the manual level.
+- **Engine card.** In an adaptive game: "Adaptive (currently Easy+) · Considerate"; the level name gets a plus from a quarter step above a preset, and a minus more than a quarter step below level 1. In a manual game with a kind style, the style follows the node line.
+- **Result card.** After a counted game: "Next game: slightly stronger", "Next game: slightly weaker" or "Next game: same strength". From the 10th counted game of the game type also a line such as "Recent games: 11 of 20 won", where a game counts as won with a score above 0.6. After a game that did not count, one line says why, for example "This game did not count: it was loaded from a link." Each reason code of the manager has its own text (`reasonText` in `web/src/strength/labels.ts`, keys `result_nc_*`). Examples: `server` says "the engine ran on the server and cannot adapt its strength to you". The manager reports it for a game against a server engine that would otherwise have counted, if the settings were on Adaptive when the game was planned. `net` says "a net engine played". `undecided` says "it was stopped, and no side could be rated as clearly ahead"; it also covers an abandoned game without a score. `three` says "a game with 3 players counts only when it is played to the end". Any reason the manager does not name gives `other`, the plain "This game did not count."
+
+  Neither a demo nor a game left before ply 30 writes a record or a report, so neither shows a result card. The strength lines appear only after a game that reached its end on the board and was no demo (`strengthLines` in `web/src/app/PlayScreen.tsx`). The report of an abandoned game is cleared when the next game begins (`begin` in `manager.ts`). So `undecided` and `three`, which only an abandoned game gets, normally do not reach the card. One narrow case remains (inferred from the code, not seen in the app). An engine move that was already under way can end the abandoned game before the next game begins. The gap between `abandonCurrent` and `begin` is longest when a new game of another variant makes the app load another engine (`session.setVariant()` in `startSetup`, `web/src/app/App.tsx`).
+
+  While the settings are on Manual, the card shows no strength line. The reason "the strength was set by hand" (`result_nc_manual`) covers every other game that was not planned adaptive but would have counted. The card shows it mainly for a game played in manual mode, once the settings are back on Adaptive and before the next game begins. The manager keeps the report until `begin` clears it (`web/src/strength/manager.ts`).
+
+The texts are the keys `strength_*`, `engine_adaptive` and `result_next_*`, `result_recent`, `result_nc_*` in `web/src/i18n/en.json` and `de.json`. Tests: `web/src/app/App.adaptive.test.tsx` and `web/e2e/adaptive.spec.ts`.
+
+### URL fields and stored data
+
+**URL fields** (`web/src/app/game-url.ts`; the format is in [game URL](#game-url)):
+
+- `l=r<id>` names the rung an adaptive game plays, for example `l=rn5000` or `l=re35`. The id must exist in a style table of the link's game type; otherwise the link is broken with the reason `field`. The plain forms `l=0` to `l=4` and `l=10` to `l=5000000` are unchanged.
+- `y=c` (considerate) or `y=k` (cooperative) names the style. A classic game has no `y`, like every link written before the field existed. Other values are a broken link.
+
+Example: `#g=v1.<payload>&h=0&l=rn5000&y=k` is a cooperative game at 5,000 nodes. A game opened from a link plays manual, with the rung and style the link names, and never moves the rating.
+
+Rule: a link never carries the adaptive mode or a rating.
+Origin: the owner's decisions of 2026-12-19.
+Rationale (inferred; the decision gives no reason): the rating belongs to the person in one browser, so a link opened elsewhere must not set it or depend on it. The rung id and the style are enough to replay the same engine setting.
+Limits: the concession engine draws its random numbers from a seed that the link does not carry, so a game with an error budget is not reproducible from its link (header of `manager.ts`).
+
+**Stored data.** The feature keeps its data in the `localStorage` of the browser. When storage is missing or blocked, a copy in memory serves the page. No code of the feature sends anything over the network. After a failed write, for example with full storage, the copy in memory is newer than the stored text. It then stays authoritative for the page until a later write succeeds; reads do not replace it with the older stored text (`browserStrengthStore` in `web/src/strength/settings.ts`, `browserAdaptiveStore` in `web/src/adaptive/controller.ts`, `browserGameStore` in `web/src/adaptive/record.ts`).
+
+| Key | Content | Limits |
+|---|---|---|
+| `ml.strength.v1` | `{"v":1,"mode":"adaptive","style":"considerate","guest":false}` | text that is not exactly valid gives the default |
+| `ml.adaptive.v1` | `{"v":1,"entries":{...}}`, one entry per `<profile>|<game type>`, for example `device|2p-adj-r5`: rating, counted games, table version, the last 50 game ids, the last clamp | a damaged entry is dropped, damaged text gives no entries; the profile is `device`, one per browser |
+| `ml.games.v1` | `{"v":1,"games":[...]}`, one record per finished game, oldest first: random id, profile, game type, date, the seats (human with profile, or engine with id, version, style, rung, node and error budget), result, flags (undos, guide level, swapped, loaded, changed, adjudicated, guest), counted, score, rating before and after with K and table version, and the moves in the `g=v1` format | at most 200 records; moves only for the newest 50; an invalid record is dropped |
+| `ml.skill.v1` | the measurement ledger of the [skill estimate](#skill-estimate), unchanged | its estimate gives the first rating of a game type |
+
+`web/src/adaptive/record.ts` writes a record for every game the manager ends, also for manual games, except a demo and a game abandoned before ply 30. The seats are generic (human or engine), so a later mode with two people needs no new format.
+
+### Limits and open items
+
+- **Uncalibrated game types.** Three players, the long hop and the foreign-corner rules `pass-through` and `open` use the table of the nearest measured scale nominally. The sheet shows the note `strength_uncalibrated`; the staircase still finds the target, from a worse start.
+- **5-row styles and error budgets.** On `2p-adj-r5` the considerate and cooperative tables and the error-budget rungs are not measured: every style plays the classic table, and the error-budget rungs are the 4-row values moved by +31. The 50-node rung of 5 rows is 285 Elo below that of 4 rows (−210 against 75). The moved error-budget rungs are therefore probably rated too high by a similar amount, and they sit among the measured low rungs (header of `rungs.ts`, point 5). Nobody has measured the 5-row style tables or the 5-row error-budget rungs yet.
+- **The stand-in for the human.** The denial measurement used a classic 1,000-node engine as the human, not a person; a casual player denies and is denied differently. All ratings come from games between engines.
+- **Provisional constants.** δ, the penalty, μ and its fade, `RACE_MOVE_POINTS`, the ply 30 and the 200 points of adjudication are first values and were not tuned by a measurement.
+- **No-retreat guard.** Not built ([play styles](#play-styles)).
+- **Out of scope, for later:** games of two people against each other, and an upload of game records, with the person's consent, for calibration. The record format already describes seats generically for both. The subsection [planned: human data export](#planned-human-data-export) plans the export of the skill ledger. It also lists what `ml.games.v1` already carries for such an upload and what is missing.
