@@ -101,11 +101,27 @@ describe('the name in the result line (gap G12)', () => {
   ] as const)('a game of three that seat %s took back names that seat', (by, name) => {
     expect(resultNameOf(three({ reason: 'opponent-undid', at: 1_000, by, undoPly: 1 }))).toBe(name);
   });
+  // Oracle: help spec, "Ending a three-player game" (`by` is the seat that resigned or left) and UI spec G12 ("as it does for `opponent_resigned` and `opponent_left` of a game of three").
+  // Contribution: the two further reasons of the condition of `resultNameOf`.
+  it.each([
+    ['opponent-resigned', 1, 'Grandma'],
+    ['opponent-resigned', 2, 'Office'],
+    ['opponent-left', 1, 'Grandma'],
+    ['opponent-left', 2, 'Office'],
+  ] as const)('a game of three that ended by %s of seat %s names that seat', (reason, by, name) => {
+    expect(resultNameOf(three({ reason, at: 1_000, by }))).toBe(name);
+  });
+  it.each(['opponent-resigned', 'opponent-left'] as const)('a game of three with %s and no `by` (an earlier build) names the contacts', (reason) => {
+    expect(resultNameOf(three({ reason, at: 1_000 }))).toBe('Grandma, Office');
+  });
+  it.each(['opponent-resigned', 'opponent-left'] as const)('a game of two with %s names its contact', (reason) => {
+    expect(resultNameOf(ended(reason, { end: { reason, at: 1_000 } }))).toBe('Grandma');
+  });
   it('a game of three without `by` (a record of an earlier build) names the contacts', () => {
     expect(resultNameOf(three({ reason: 'opponent-undid', at: 1_000, undoPly: 1 }))).toBe('Grandma, Office');
   });
   it('another ending of a game of three names the contacts, also with a `by`', () => {
-    expect(resultNameOf(three({ reason: 'opponent-resigned', at: 1_000, by: 2 }))).toBe('Grandma, Office');
+    expect(resultNameOf(three({ reason: 'resigned', at: 1_000, by: 2 }))).toBe('Grandma, Office');
   });
   it('a game of two names its contact', () => {
     expect(resultNameOf(ended('opponent-undid', { end: { reason: 'opponent-undid', at: 1_000, undoPly: 1 } }))).toBe('Grandma');

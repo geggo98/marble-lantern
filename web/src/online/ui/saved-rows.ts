@@ -67,11 +67,12 @@ export const keptUntil = (rec: OnlineGameRecord): number => (rec.end?.at ?? rec.
 export const namesOf = (rec: OnlineGameRecord): string => rec.seats.flatMap((s) => (s.kind === 'contact' ? [s.label] : [])).join(', ');
 
 /**
- * The name in the result line of a row. A game of three people that a co-player took back names the seat `end.by` (the record keeps it for this), not both contacts (gap G12 of the P6 spec);
+ * The name in the result line of a row. A game of three people that a co-player took back, resigned or left names the seat `end.by` (the record keeps it for this), not both contacts (gap G12 of the P6 spec);
  * every other row names the contacts, as `namesOf`. A record of an earlier build has no `by`: it falls back to the contacts.
  */
 export function resultNameOf(rec: OnlineGameRecord): string {
-  const seat = rec.end?.reason === 'opponent-undid' && rec.players === 3 && rec.end.by !== undefined ? rec.seats[rec.end.by] : undefined;
+  const named = rec.end?.reason === 'opponent-undid' || rec.end?.reason === 'opponent-resigned' || rec.end?.reason === 'opponent-left';
+  const seat = named && rec.players === 3 && rec.end?.by !== undefined ? rec.seats[rec.end.by] : undefined;
   return seat?.kind === 'contact' ? seat.label : namesOf(rec);
 }
 
