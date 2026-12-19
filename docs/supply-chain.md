@@ -42,11 +42,41 @@ Limits:
 
 A transitive dependency with a security alert is fixed with an `overrides` entry in `package.json` (exact version) and `npm install --package-lock-only --ignore-scripts`. The target version must be at least 14 days old; if the fix is younger, either wait or record an explicit exception here with the release date and the reason.
 
-Current override: `app/package.json` has `"nanoid@5.0.9": "5.1.16"`. `@vaadin/hilla-react-signals` pins nanoid 5.0.9 exactly; the key replaces only that version. Version 5.1.16 (released 2026-06-24) is the highest fixed version of the three open Dependabot alerts (fixed in 5.1.6, 5.1.11 and 5.1.16). The key is version-qualified because `postcss` uses nanoid 3.x, which is not affected and is CommonJS; a plain `"nanoid"` key would force it to 5.x too. Remove the override when Hilla ships a fixed nanoid itself.
+- **Origin:** written with this policy on 2026-11-19 (commit `876b423`), together with the first override below. Who asked for the override mechanism itself is not recorded; the 14-day age is the owner's request of 2026-11-19 at the top of this document.
+- **Rationale:** an override replaces one transitive version without waiting for the parent package, and the exact version keeps the lock file reproducible. The age rule applies to a fix as to any other release, because a hijacked release can also pose as a fix.
+- **Limits:** the rule covers npm in the directories of [What the policy covers](#what-the-policy-covers). In `app/`, the Vaadin Gradle plugin keeps only flat entries (last paragraph of this section). An override that a parent package's range already allows is still written as an override, so that the fixed version is visible in `package.json`.
+
+First override: `app/package.json` has `"nanoid@5.0.9": "5.1.16"`. `@vaadin/hilla-react-signals` pins nanoid 5.0.9 exactly; the key replaces only that version. Version 5.1.16 (released 2026-06-24) is the highest fixed version of the three Dependabot alerts that were open on 2026-11-19 (fixed in 5.1.6, 5.1.11 and 5.1.16). The key is version-qualified because `postcss` uses nanoid 3.x, which is not affected and is CommonJS; a plain `"nanoid"` key would force it to 5.x too. Remove the override when Hilla ships a fixed nanoid itself.
 
 Second override: `signal/package.json` has `"ws": "8.23.0"`. `ws` comes in through miniflare, under `wrangler` and `@cloudflare/vitest-plugin`, all dev dependencies for local runs and tests; `npm audit` reported versions 8.0.0 to 8.22.2 under GHSA-37g9-w4hg-h9qr on 2026-12-06 (`signal/README.md`, section "Measured and not measured"). Whether 8.23.0 was at least 14 days old when the override was written was not recorded; check it before the next change of the override. Remove the override when miniflare ships a fixed `ws` itself.
 
+Third and fourth override, of 2026-12-19: `app/package.json` has `"dompurify@3.4.17": "3.5.0"` and `"ws@6.2.6": "6.2.7"`. Both fix Dependabot alerts on `main`; the table in [Dependabot fixes of 2026-12-19](#dependabot-fixes-of-2026-12-19) gives the alerts and release dates. The parents allow the fixed versions by range (`@vaadin/markdown` asks for `^3.4.17`, `atmosphere.js` for `^6.1.0`), so `npm update` would also have fixed them; the fix follows the rule of this section, which asks for an override. Remove each override when its parent requires a fixed version itself; check both at the next Vaadin platform update.
+
 The Vaadin Gradle plugin rewrites the `overrides` block of `app/package.json` (task `vaadinBuildFrontend`). It keeps flat `"name": "version"` entries, including the `name@version` form, and drops nested objects such as `"pkg": { "nanoid": "…" }` (measured 2026-11-19). Use only flat entries there. After any change, run `./gradlew --no-build-cache :app:vaadinBuildFrontend` and check that `git diff app/package.json` still shows the override.
+
+### Dependabot fixes of 2026-12-19
+
+On 2026-12-19 GitHub reported 8 open Dependabot alerts on `main`, 4 of them critical. The local branch `fix/dependabot-alerts` fixes 7 of them in commits `ddfe1de` and `fe0ce6a`, on top of `main` at `d6ae7b3`. The same day, `main` and this branch were merged into `feat/online-mode` (merge commit `79ae077`). Nothing was pushed on that day.
+
+| Package | Where | Before | After | Released | Alerts | Severity | Mechanism |
+|---|---|---|---|---|---|---|---|
+| `vite` | dev dependency in `web/` and `app/` | 8.3.5 | 8.3.7 | 2026-11-09 | 4 alerts of one GitHub security advisory (GHSA), GHSA-p4f5-76q4-ffq7 (code execution through the dev server; first fixed version 8.3.7), one each for `package.json` and `package-lock.json` in `web/` and in `app/` | 4 critical | exact version in `package.json` |
+| `dompurify` | transitive in `app/`, through `@vaadin/markdown` | 3.4.17 | 3.5.0 | 2026-11-22 | 2 alerts: GHSA-qm7q-q8h9-jg8q (first fixed version 3.4.18) and GHSA-hrxw-jjj6-2g2j (first fixed version 3.5.0) | 1 medium, 1 high | override `"dompurify@3.4.17": "3.5.0"` |
+| `ws` | transitive in `app/`, through `atmosphere.js` | 6.2.6 | 6.2.7 | 2026-11-12 | 1 alert: GHSA-37g9-w4hg-h9qr (first fixed version 6.2.7) | 1 high | override `"ws@6.2.6": "6.2.7"` |
+| `@vaadin/icon` | dependency in `app/` | 25.3.5 | 25.3.5, not changed | — | 1 alert: GHSA-4j9p-q6f9-vmwg (first fixed version 25.3.6); open, see below | 1 low | — |
+| `rolldown` and its 16 platform packages | transitive in `web/` and `app/`, through `vite` | 1.2.16 | 1.2.19 | 2026-11-11 | none; `vite` 8.3.7 asks for `~1.2.18` | — | lock file |
+| `@emnapi/core` 2.0.0-beta.2, `@emnapi/runtime`, `@emnapi/wasi-threads` 2.2.0, `@napi-rs/wasm-runtime` 1.2.6, `@tybys/wasm-util` 0.10.5, `tslib` 2.9.1, `@rolldown/binding-wasm32-wasi` 1.2.19 | new optional packages in `web/` and `app/`, through `rolldown` 1.2.19 | absent | as listed | each more than 14 days before 2026-12-19 | none | — | lock file |
+
+The alerts, their severities and first fixed versions come from the Dependabot alerts of the repository, read with `gh api` on 2026-12-19; the release dates from `npm view <package> time`, read the same day. The 8 alerts are the 4 of `vite`, the 2 of `dompurify`, the 1 of `ws` and the 1 of `@vaadin/icon`.
+
+Each chosen version is the smallest change that closes every alert of its package: for `vite` and `ws` the first fixed version, for `dompurify` the higher of its two first fixed versions. Each was older than 14 days. A query of `https://api.osv.dev/v1/query` reported no vulnerability for any of the three new versions on 2026-12-19. Newer versions were skipped on purpose, because they fix no further alert and would only add change: `vite` 8.3.8 (released 2026-11-11) and `dompurify` 3.5.1 (2026-12-02), both older than 14 days on 2026-12-19. `ws` 6.2.8 (2026-12-09) and 6.2.9 (2026-12-18) were younger than 14 days and fix no alert of the table either. The Vaadin plugin keeps the `vite` pin and both overrides; `vaadinBuildFrontend` changed only the `vaadin.hash` in `app/package.json`. The `vaadin.dependencies` block there still names `vite` 8.3.5; the plugin did not rewrite it.
+
+After the change, `npm audit` reported 0 vulnerabilities in `web/`. In `app/` it reported 6: 5 low and 1 moderate. Both remaining items need a decision of the owner:
+
+- **The alert on `@vaadin/icon`** 25.3.5, GHSA-4j9p-q6f9-vmwg (low), fixed in 25.3.6. The 5 low items of `npm audit` are this alert and the packages that depend on `@vaadin/icon`. `app/package.json` pins every `@vaadin/*` package to 25.3.5, and the Vaadin Gradle plugin writes that block from `app/build.gradle.kts`; a single override of `@vaadin/icon` would conflict with those pins or be reset. The fix is a Vaadin platform update: the plugin, the bill of materials `vaadin-bom`, every 25.3.5 pin in `app/package.json`, and new Gradle verification metadata (`scripts/gradle-verification-update.zsh`). On 2026-12-19, 25.3.7 was the newest platform version older than 14 days.
+- **`semver` 6.3.1** in `app/`, through `@babel/core` (dev), GHSA-rfgr-cjwv-66j6 (moderate). It is no Dependabot alert on `main`. Version 6.3.2 was released on 2026-11-02, and `npm update semver` would fix it without an override.
+
+The Hilla production build of `app/` (`./gradlew --no-build-cache :app:vaadinBuildFrontend`) failed after the change with 24 TypeScript errors from `vite-plugin-checker` in `web/src/`. It fails with the same 24 errors on `main` at `d6ae7b3`, so the update did not cause them; the Hilla bundle with `vite` 8.3.7 is therefore not tested.
 
 ## Gradle: verification metadata, mirror, retries and cache
 
