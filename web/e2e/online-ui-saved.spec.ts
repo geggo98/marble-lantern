@@ -13,6 +13,7 @@ import { instrument } from './online-instrument.ts';
 import { SIGNAL_PORT } from './online-ports.ts';
 import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
 import { freshService } from './online-service.ts';
+import { CHROMIUM_ARGS } from './online-browser-args.ts';
 
 freshService('test'); // one service per test: the service caps the live offers of one IP pseudonym, and every browser of a run is 127.0.0.1 (online-service.ts)
 
@@ -496,10 +497,10 @@ async function move(p: Page): Promise<void> {
 
 // The tests that pair two browsers run in a browser of their own, closed at their end. Without that, the next test of this file (the keyboard test) failed in about two of four runs on its first `page.goto`: the
 // document request left the browser only after 20 to 45 s (net log: no request for 22 s after the two contexts of the pairing test had closed; a probe of the server answered in under 0.1 s meanwhile), and the
-// test sat just under its 45 s limit. The cause inside the browser is not found. Such a test leaves behind closed contexts with WebRTC connections and the engine's WebAssembly, and `browser.close` takes about 12 s
-// after it. Playwright cannot give one test its own worker from inside a `describe` (`test.use({ launchOptions })` is refused there), so the test launches and closes the browser itself.
+// test sat just under its 45 s limit. The cause is the closing of the mDNS sockets of the peer connections on the network service's one IO thread (online-browser-args.ts); the own browser passes the same flag.
+// `browser.close` took about 12 s after such a test. Playwright cannot give one test its own worker from inside a `describe` (`test.use({ launchOptions })` is refused there), so the test launches and closes the browser itself.
 async function inOwnBrowser(playwright: PlaywrightWorkerArgs['playwright'], browserName: NonNullable<PlaywrightWorkerOptions['browserName']>, run: (browser: Browser) => Promise<void>): Promise<void> {
-  const browser = await playwright[browserName].launch();
+  const browser = await playwright[browserName].launch(browserName === 'chromium' ? { args: CHROMIUM_ARGS } : {});
   try {
     await run(browser);
   } finally {

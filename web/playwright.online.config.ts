@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 import { HARNESS_PORT, HARNESS_ORIGIN, SIGNAL_URL } from './e2e/online-ports.ts';
+import { CHROMIUM_ARGS } from './e2e/online-browser-args.ts';
 
 // The operator's details of the tests (UI spec, "Texts and languages", rule 10): invented values in a file outside the repository's working tree, which the dev server reads as the build does.
 const valuesDir = mkdtempSync(join(tmpdir(), 'ml-privacy-values-'));
@@ -53,7 +54,7 @@ export default defineConfig({
     timeout: 60_000,
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: CHROMIUM_ARGS } } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
     { name: 'webkit', use: { ...devices['Desktop Safari'] }, metadata: { informative: true } },
   ],
