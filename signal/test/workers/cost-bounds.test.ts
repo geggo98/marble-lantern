@@ -57,6 +57,7 @@ const wipe = () =>
     await st.storage.deleteAlarm();
     const s = st.storage.sql;
     s.exec("DELETE FROM mailbox");
+    s.exec("DELETE FROM owner_keys"); // owner decision 2026-12-19: a key left by an earlier test would rotate (or not) at this test's clock
     s.exec("UPDATE counters SET n = 0 WHERE k = 'mailbox'");
     s.exec("DELETE FROM counters WHERE k LIKE 'daily/%'");
   });
@@ -370,7 +371,8 @@ describe("goal a, mailbox rows for an offer over an expired mailbox of the same 
     expect((await offer()).t).toBe("ok");
     const n = await rowCountsSince();
     // The expired mailbox is read by the SELECT of the write and again by its DELETE: 2 rows are the deletion of the expired mailbox, not counted.
-    expect(n.read - 2, "rows read apart from the expired mailbox").toBeLessThanOrEqual(5);
+    // 5 + 1: the offer reads the one row of the owner keys (owner decision 2026-12-19: the tag is an HMAC under a key from the DO's storage).
+    expect(n.read - 2, "rows read apart from the expired mailbox").toBeLessThanOrEqual(5 + 1);
     expect(n.written, "rows written").toBeLessThanOrEqual(5);
     expect(await sql((s) => s.exec("SELECT COUNT(*) AS n FROM mailbox").one().n)).toBe(1);
     expect(await sql((s) => s.exec("SELECT n FROM counters WHERE k = 'mailbox'").one().n)).toBe(1);

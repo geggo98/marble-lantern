@@ -41,6 +41,7 @@ const wipe = () =>
     await state.storage.deleteAlarm();
     const s = state.storage.sql;
     s.exec("DELETE FROM mailbox");
+    s.exec("DELETE FROM owner_keys"); // owner decision 2026-12-19: a key left by an earlier test would rotate (or not) at this test's clock
     s.exec("UPDATE counters SET n = 0 WHERE k = 'mailbox'");
   });
 const rowsOf = (inviteId: string) => sql((s) => s.exec("SELECT COUNT(*) AS n FROM mailbox WHERE invite_id = ?", inviteId).one().n as number);
@@ -160,8 +161,9 @@ describe("criterion 9: five write-once slots (ADR 0006, 'Pairing over the mailbo
     const box = new Box();
     await box.offer();
     const tables = await sql((s) => [...s.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'sqlite_%'")].map((r) => r.name as string));
-    // spec, "What the storage holds": the mailbox rows and a table of counters; the credential window is one more table of numbers (issue times), added 2026-12-09
-    expect(tables.sort()).toEqual(["counters", "mailbox", "turn_window"]);
+    // spec, "What the storage holds": the mailbox rows and a table of counters; the credential window is one more table of numbers (issue times), added 2026-12-09;
+    // the keys of the owner tags are one more table (owner decision 2026-12-19: random keys that live only in the DO's storage)
+    expect(tables.sort()).toEqual(["counters", "mailbox", "owner_keys", "turn_window"]);
     const window = await sql((s) => [...s.exec("SELECT issued FROM turn_window")].map((r) => r.issued as string));
     expect(window.every((v) => /^[0-9,]*$/.test(v))).toBe(true); // numbers only
     const keys = await sql((s) => [...s.exec("SELECT k FROM counters")].map((r) => r.k as string));
@@ -519,7 +521,8 @@ describe("criterion 33: cost bound of 5 rows read and 5 rows written per request
     const n = await rowCountsSince();
     // spec: "reads each expired row once"; the bound is one read per expired row plus a few for the counter and the new row,
     // plus 1 for the count of the sender's live mailboxes (the cap per IP pseudonym; the sender has none live here; review finding)
-    expect(n.read).toBeLessThanOrEqual(MAX + BOUND + 1);
+    // plus 1 for the one row of the owner keys (owner decision 2026-12-19)
+    expect(n.read).toBeLessThanOrEqual(MAX + BOUND + 1 + 1);
     expect(await counter()).toBe(1);
   }, 90000);
 

@@ -29,6 +29,7 @@ import {
   MAILBOX_CLEANUP_SLACK_MS,
   MAILBOX_MAX_LIVE,
   MAILBOX_MAX_LIVE_PER_PSEUDONYM,
+  MAILBOX_OWNER_KEY_ROTATE_MS,
   MAILBOX_TTL_MS,
   MAX_CONNECTIONS,
   MAX_CONNECTIONS_PER_PSEUDONYM,
@@ -201,6 +202,10 @@ const PONG = '{"t":"pong"}';
 
 const REARM_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
+/** The tags of one pseudonym: under the current owner key, under the previous one (null if none), and the key epoch they were made in. */
+interface OwnerTags { current: Uint8Array; previous: Uint8Array | null; epoch: number }
+const OWNER_KEYS_CHANGED = Symbol("owner keys changed");
+
 export class Rendezvous extends DurableObject<Env> {
   /** token -> connections that hold it. Rebuilt from the attachments after a wake-up. */
   private readonly holders = new Map<string, Set<WebSocket>>();
@@ -216,6 +221,8 @@ export class Rendezvous extends DurableObject<Env> {
   /** token -> its room and day budget. Rebuilt from the attachments of the holders after a wake-up. */
   private readonly records = new Map<string, TokenRecord>();
   private schemaReady = false;
+  /** Counts every change of the table `owner_keys`; an offer that computed its tags before a change computes them again (the HMAC awaits). In memory only: an eviction ends every pending request too. */
+  private ownerKeyEpoch = 0;
   /** `now()` of the last re-arm check of any traffic; limits the check to one read per interval. */
   private lastRearmCheck = -Infinity;
 
@@ -261,7 +268,7 @@ export class Rendezvous extends DurableObject<Env> {
          offer BLOB NOT NULL, answer BLOB, confirm BLOB, sas_ok_b BLOB, sas_ok_a BLOB, owner BLOB
        ) WITHOUT ROWID`,
     );
-    // `owner` is 8 bytes of SHA-256 over a fixed prefix and the IP pseudonym of the connection that wrote the offer; it lives and dies with the row, and the count of live
+    // `owner` is 8 bytes of HMAC-SHA-256(K, IP pseudonym of the connection that wrote the offer) under a random key K of `owner_keys`; it lives and dies with the row, and the count of live
     // rows per owner is the cap per pseudonym (review finding). The index makes that count read only the owner's own rows.
     sql.exec("CREATE INDEX IF NOT EXISTS mailbox_owner ON mailbox (owner, expiry)");
     // Without this index every offer at the cap and every clean-up scans the whole table.
@@ -269,6 +276,9 @@ export class Rendezvous extends DurableObject<Env> {
     // Numbers only: 'mailbox' = rows in `mailbox` (expired ones included until the clean-up), 'daily/turn/<UTC day>' = credentials issued that day.
     sql.exec("CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID");
     // The credential window (spec, "TURN credentials"): one row, id 1, with the issue times (ms) of the credentials of the current window as a comma-separated list of numbers.
+    // The keys of the owner tags (owner decision 2026-12-19): one row, id 1, with the current key `cur` (made at the ms clock `cur_created`) and the previous key `prev` (NULL if none).
+    // Random bytes made in this object, never derived from a secret. One row keeps a read of the keys at 1 row and a rotation at 1 row written. Created here when a database has no such table.
+    sql.exec("CREATE TABLE IF NOT EXISTS owner_keys (id INTEGER PRIMARY KEY CHECK (id = 1), cur BLOB NOT NULL, cur_created INTEGER NOT NULL, prev BLOB)");
     sql.exec("CREATE TABLE IF NOT EXISTS turn_window (id INTEGER PRIMARY KEY, issued TEXT NOT NULL)");
     if (sql.exec("SELECT 1 FROM counters WHERE k = 'mailbox'").toArray().length === 0) {
       sql.exec("INSERT INTO counters (k, n) SELECT 'mailbox', COUNT(*) FROM mailbox");
@@ -966,10 +976,16 @@ export class Rendezvous extends DurableObject<Env> {
       await this.rearmCleanup();
       this.ensureSchema();
       const presented = "cap" in m ? await this.verifierOf(m.cap) : null;
-      const owner = m.slot === "offer" ? await this.ownerTag(this.conn(ws).pseudonym) : null;
-      if (m.slot === "offer") await this.ensureCleanupAlarm();
-      // One transaction for the row statements and the counter update: a throw rolls all of them back (spec, "Failure modes").
-      const refused = this.ctx.storage.transactionSync(() => this.applyWrite(m, presented, owner));
+      let refused: ErrorCode | null | typeof OWNER_KEYS_CHANGED;
+      for (let attempt = 0; ; attempt++) {
+        const owner = m.slot === "offer" ? await this.ownerTags(this.conn(ws).pseudonym) : null;
+        if (m.slot === "offer") await this.ensureCleanupAlarm();
+        // One transaction for the row statements and the counter update: a throw rolls all of them back (spec, "Failure modes").
+        // The tags were made before the awaits above; if the keys changed meanwhile (a rotation, or the clean-up deleted them), make them again.
+        refused = this.ctx.storage.transactionSync(() => (owner !== null && owner.epoch !== this.ownerKeyEpoch ? OWNER_KEYS_CHANGED : this.applyWrite(m, presented, owner)));
+        if (refused !== OWNER_KEYS_CHANGED) break;
+        if (attempt >= 2) throw new Error("owner keys keep changing"); // answered as server_error below; cannot happen without a clean-up between each attempt
+      }
       if (refused !== null) return this.error(ws, m.id, refused);
       this.ok(ws, m.id);
     } catch {
@@ -989,12 +1005,71 @@ export class Rendezvous extends DurableObject<Env> {
     return v === null || v === undefined ? null : b64urlEncode(new Uint8Array(v as ArrayBuffer));
   }
 
-  /** The owner of an offer as the row stores it: 8 bytes of SHA-256("mailbox-owner:" + pseudonym). Never the pseudonym itself. */
-  private async ownerTag(pseudonym: string): Promise<Uint8Array> {
-    return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`mailbox-owner:${pseudonym}`))).slice(0, 8);
+  /**
+   * The owner of an offer as the row stores it: the first 8 bytes of HMAC-SHA-256(K, pseudonym) under the current key K (owner decision 2026-12-19).
+   * Never the pseudonym itself. `previous` is the tag of the same pseudonym under the previous key, or null when there is none: the cap counts both.
+   */
+  private async ownerTags(pseudonym: string): Promise<OwnerTags> {
+    const { current, previous } = this.ownerKeys(this.now());
+    const epoch = this.ownerKeyEpoch;
+    return { current: await this.tagUnder(current, pseudonym), previous: previous === null ? null : await this.tagUnder(previous, pseudonym), epoch };
   }
 
-  private applyWrite(m: MailboxWrite, presented: string | null, owner: Uint8Array | null): ErrorCode | null {
+  private async tagUnder(key: Uint8Array, pseudonym: string): Promise<Uint8Array> {
+    const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(pseudonym))).slice(0, 8);
+  }
+
+  /**
+   * The keys of the owner tags. Makes the current key at the first offer and again at the first offer once it is 49 hours old, moving the old one to the previous slot
+   * (which drops the key that was there: its rows are gone by then, because a row lives 48 hours). Synchronous: no other request runs between the read and the write.
+   */
+  private ownerKeys(now: number): { current: Uint8Array; previous: Uint8Array | null } {
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      const row = sql.exec("SELECT cur, cur_created, prev FROM owner_keys WHERE id = 1").toArray()[0];
+      const current = row === undefined ? null : new Uint8Array(row.cur as ArrayBuffer);
+      const previous = row?.prev == null ? null : new Uint8Array(row.prev as ArrayBuffer);
+      if (current !== null && now - (row!.cur_created as number) < MAILBOX_OWNER_KEY_ROTATE_MS) return { current, previous };
+      const fresh = crypto.getRandomValues(new Uint8Array(32));
+      if (current !== null) sql.exec("UPDATE owner_keys SET prev = cur, cur = ?, cur_created = ? WHERE id = 1", fresh, now);
+      else sql.exec("INSERT INTO owner_keys (id, cur, cur_created, prev) VALUES (1, ?, ?, NULL)", fresh, now);
+      this.ownerKeyEpoch += 1;
+      return { current: fresh, previous: current };
+    });
+  }
+
+  /**
+   * Ends the retention of the owner keys (run by the clean-up alarm after it deleted the expired rows): with no live mailbox row both keys go; otherwise the previous
+   * key goes unless a live row still carries a tag made under it. Those rows were written before the current key was made, so they expire before that time plus 48 hours,
+   * and every row under the current key expires at or after it.
+   */
+  private pruneOwnerKeys(now: number): void {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      const keys = sql.exec("SELECT cur_created, prev IS NOT NULL AS has_prev FROM owner_keys WHERE id = 1").toArray()[0];
+      if (keys === undefined) return;
+      if (sql.exec("SELECT 1 FROM mailbox WHERE expiry > ? LIMIT 1", now).toArray().length === 0) {
+        sql.exec("DELETE FROM owner_keys");
+        this.ownerKeyEpoch += 1;
+      } else if (keys.has_prev === 1 && sql.exec("SELECT 1 FROM mailbox WHERE expiry > ? AND expiry < ? LIMIT 1", now, (keys.cur_created as number) + MAILBOX_TTL_MS).toArray().length === 0) {
+        sql.exec("UPDATE owner_keys SET prev = NULL WHERE id = 1");
+        this.ownerKeyEpoch += 1;
+      }
+    });
+  }
+
+  /** The live rows of a pseudonym: those with its tag under the current or the previous key. One probe of the index when there is no previous key (two equal probes would read twice). */
+  private liveOwned(owner: OwnerTags, now: number): number {
+    const sql = this.ctx.storage.sql;
+    const cursor =
+      owner.previous === null
+        ? sql.exec("SELECT COUNT(*) AS n FROM mailbox WHERE owner = ? AND expiry > ?", owner.current, now)
+        : sql.exec("SELECT COUNT(*) AS n FROM mailbox WHERE owner IN (?, ?) AND expiry > ?", owner.current, owner.previous, now);
+    return cursor.one().n as number;
+  }
+
+  private applyWrite(m: MailboxWrite, presented: string | null, owner: OwnerTags | null): ErrorCode | null {
     const sql = this.ctx.storage.sql;
     const now = this.now();
     const row = sql
@@ -1017,13 +1092,14 @@ export class Rendezvous extends DurableObject<Env> {
         if (replaced) replaced = false; // it was expired, so the purge deleted it
       }
       if (stored >= MAILBOX_MAX_LIVE) return "mailbox_full";
-      // The share of one IP pseudonym: its live mailboxes, counted over the index on (owner, expiry), read at most as many rows as the cap.
-      if (owner !== null && (sql.exec("SELECT COUNT(*) AS n FROM mailbox WHERE owner = ? AND expiry > ?", owner, now).one().n as number) >= MAILBOX_MAX_LIVE_PER_PSEUDONYM) return "mailbox_full";
+      // The share of one IP pseudonym: its live mailboxes under the current or the previous key (a row lives 48 hours, the key 49 hours, so two keys cover every live row),
+      // counted over the index on (owner, expiry), read at most as many rows as the cap.
+      if (owner !== null && (this.liveOwned(owner, now) >= MAILBOX_MAX_LIVE_PER_PSEUDONYM)) return "mailbox_full";
       if (replaced) {
         sql.exec("DELETE FROM mailbox WHERE invite_id = ?", m.inviteId);
         stored -= 1;
       }
-      sql.exec("INSERT INTO mailbox (invite_id, expiry, va, offer, owner) VALUES (?, ?, ?, ?, ?)", m.inviteId, now + MAILBOX_TTL_MS, this.pack((m as { verifier: string }).verifier), this.pack(m.blob), owner);
+      sql.exec("INSERT INTO mailbox (invite_id, expiry, va, offer, owner) VALUES (?, ?, ?, ?, ?)", m.inviteId, now + MAILBOX_TTL_MS, this.pack((m as { verifier: string }).verifier), this.pack(m.blob), owner?.current ?? null);
       this.setMailboxCounter(stored + 1);
       return null;
     }
@@ -1112,6 +1188,7 @@ export class Rendezvous extends DurableObject<Env> {
     try {
       this.ensureSchema();
       this.purgeExpired(this.now());
+      this.pruneOwnerKeys(this.now());
       const mailbox = this.ctx.storage.sql.exec("SELECT MIN(expiry) AS e FROM mailbox").one().e as number | null;
       const next = Math.min(mailbox === null ? Infinity : mailbox + MAILBOX_CLEANUP_SLACK_MS, this.nextRetention(this.now()) ?? Infinity);
       // Never schedule in the past of the real clock: that would loop when `now()` is replaced in tests.

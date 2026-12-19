@@ -252,7 +252,8 @@ describe("criterion 60: app forwarding", () => {
       const rows = names.flatMap((n) => [...state.storage.sql.exec(`SELECT * FROM ${n}`)].map((r) => JSON.stringify(r)));
       return { names: names.sort(), rows: rows.join("\n") };
     });
-    expect(dump.names).toEqual(["counters", "mailbox", "turn_window"]);
+    // owner_keys: the random keys of the mailbox owner tags (owner decision 2026-12-19); they hold no byte count, token or blob either
+    expect(dump.names).toEqual(["counters", "mailbox", "owner_keys", "turn_window"]);
     expect(dump.rows).not.toContain(T);
   });
 });

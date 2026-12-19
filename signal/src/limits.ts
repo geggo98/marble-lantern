@@ -15,6 +15,11 @@ export const MAILBOX_MAX_LIVE = 2_000;
 export const MAILBOX_MAX_LIVE_PER_PSEUDONYM = 20;
 /** A mailbox lives 48 hours from its offer; all five slots share this expiry. */
 export const MAILBOX_TTL_MS = 172_800_000;
+/**
+ * The owner key of the mailbox tags (owner decision 2026-12-19) rotates once it is this old: 49 hours = the 48 hours of a mailbox plus the 1 hour
+ * until the clean-up, so a row never outlives two keys.
+ */
+export const MAILBOX_OWNER_KEY_ROTATE_MS = 176_400_000;
 /** The clean-up alarm runs this long after the earliest expiry, so that rows expiring in between go in one run. At most 1 hour (spec). */
 export const MAILBOX_CLEANUP_SLACK_MS = 1_800_000;
 /** A clean-up run that failed sets its retry this far ahead; at most the slack, so that the 1 hour bound holds. */
