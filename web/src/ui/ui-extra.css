@@ -25,6 +25,9 @@
 /* Adaptive strength (docs/web-ui.md, "Adaptive strength"): the extended slider track, the readout lines, the guest switch, the result line. */
 .ml-strength__ticks--ext { display: block; position: relative; height: 1.3em; padding-inline: 0; margin-inline: 0.875rem; }
 .ml-strength__ticks--ext span { position: absolute; top: 0; width: auto; transform: translateX(-50%); }
+/* The switches of the strength section fill the row and may wrap a label: three German labels (Klassisch, Rücksichtsvoll, Kooperativ) in a wide font are wider than a 320 px dialog as one pill. */
+.ml-strength .ml-seg { display: flex; max-width: 100%; }
+.ml-strength .ml-seg__opt { flex: 1 1 auto; min-width: 0; padding-block: 0.25rem; padding-inline: 0.3rem; text-align: center; line-height: 1.15; overflow-wrap: anywhere; }
 .ml-strength__adaptive { display: grid; gap: var(--ml-space-2); }
 .ml-strength__elo { margin: 0; color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
 .ml-strength__guest { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 var(--ml-space-2); font-size: var(--ml-text-sm); }

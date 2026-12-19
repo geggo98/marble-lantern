@@ -11,6 +11,13 @@ const hashOf = (page: Page): string => new URL(page.url()).hash;
 const sliderValue = async (page: Page): Promise<number> => Number(await page.locator('[data-strength-slider]').inputValue());
 const stored = (page: Page, key: string): Promise<unknown> => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null') as unknown, key);
 
+// The game address (`#g=...`) is written a moment after the start (when the engine is ready). A plain `page.reload()` keeps it, and a page with a game link
+// shows no start dialog, so whether the dialog came back depended on timing (it failed on a slower CI runner in Firefox). Opening the address without the
+// fragment is a full load that always shows the start dialog; the storage the spec wrote before stays.
+async function reloadToStartDialog(page: Page): Promise<void> {
+  await page.goto(page.url().replace(/#.*$/, ''));
+}
+
 test('a fresh profile plays adaptive + considerate; the address names the rung and the style', async ({ page }) => {
   const errors = watchPageErrors(page);
   await openApp(page, 'en', '', 'human', 4, 'fresh');
@@ -50,7 +57,7 @@ test('on 5 rows a rating that falls on a derived rung says "rough"; on a measure
   await expect(dialog.locator('[data-strength-uncalibrated]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.evaluate(([key, text]) => localStorage.setItem(key!, text!), [ADAPTIVE_KEY, entry(920)]); // n5000 = 920, measured
-  await page.reload();
+  await reloadToStartDialog(page);
   await page.locator('[data-choice="begin-yes"]').click();
   await openEngineSheet(page);
   await expect(page.locator('[data-strength-rough]')).toHaveCount(0);
@@ -69,7 +76,7 @@ test('the slider thumb follows the rating: a stored rating of level 2 and one be
   await page.keyboard.press('Escape');
 
   await page.evaluate(([key, text]) => localStorage.setItem(key!, text!), [ADAPTIVE_KEY, entry(919)]);
-  await page.reload();
+  await reloadToStartDialog(page);
   await page.locator('[data-choice="begin-yes"]').click();
   dialog = await openEngineSheet(page);
   const position = await sliderValue(page);
