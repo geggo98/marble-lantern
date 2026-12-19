@@ -3,7 +3,7 @@
 //
 // The facade exports string-only methods that never throw (see Web.java): the reply is "ok <fields>" or
 // "error <code> <message>". The move history is the game state and crosses the boundary as "1,2,3".
-import type { AnalysisResult, BenchResult, ChooseResult, EngineOutcome, FeatureReport, GameSetup } from '../engine';
+import type { AnalysisResult, BenchResult, ChooseResult, EngineOutcome, FeatureReport, GameSetup, HopGainReport } from '../engine';
 import { DEFAULT_VARIANT, campsOf, rankingOf } from '../../game/variant';
 import type { Player, Variant } from '../../game/variant';
 import { needsTable, requireThreePlayers, rowsArg, seatNodes, variantOf } from '../variant-args';
@@ -42,6 +42,12 @@ export interface JavaModule {
    * before the export (an older cached file).
    */
   features?(history: string, jump: string, players: string, ranking: string, camps: string, rows: string): string;
+  /**
+   * `ok <moves> <before> <after>`: the hop gains (sternhalma.engine.HopGain), comma separated lists: the moves measured, G(0),G(1),G(2) of the
+   * position and three integers per move after it. `moves` is a comma separated list, or empty for all legal moves. Missing in an engine
+   * file built before the export (an older cached file).
+   */
+  hopGains?(history: string, moves: string, jump: string, players: string, ranking: string, camps: string, rows: string): string;
 }
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -217,6 +223,31 @@ export class JavaCore {
       throw new EngineFailure('internal', `unexpected features reply: ${f.join(' ').slice(0, 120)}`);
     }
     return { features: values, score, sideToMove: side, distance: [d0, d1] };
+  }
+
+  /**
+   * The best one-move distance gain of every seat in the position after `history` and after each of `moves` (null: all legal moves), see
+   * hop-gains.ts (Web.hopGains): no search and no table, no game or analysis player is touched. Any variant. Rejects with unsupported for an
+   * engine file that predates the export.
+   */
+  hopGains(history: readonly number[], moves: readonly number[] | null, variant: Variant = DEFAULT_VARIANT): HopGainReport {
+    const webHopGains = this.m.hopGains;
+    if (typeof webHopGains !== 'function') {
+      throw new EngineFailure('unsupported', 'this engine file has no hop gains export; reload the page to update the engine');
+    }
+    if (moves !== null && (moves.length === 0 || !moves.every((m) => Number.isInteger(m) && m >= 0))) {
+      throw new EngineFailure('illegal-move', 'the move list is empty or not made of moves');
+    }
+    const f = fields(webHopGains.call(this.m, this.encode(history), moves === null ? '' : moves.join(','), variant.jump, String(variant.players), rankingOf(variant), campsOf(variant), rowsArg(variant)));
+    const measured = numbers(f[0]);
+    const before = numbers(f[1]);
+    const flat = numbers(f[2]);
+    const seats = variant.players;
+    if (f.length !== 3 || measured.length === 0 || before.length !== 3 || flat.length !== 3 * measured.length || ![...before, ...flat].every(Number.isInteger)) {
+      throw new EngineFailure('internal', `unexpected hopGains reply: ${f.join(' ').slice(0, 120)}`);
+    }
+    const row = (offset: number, values: number[]): number[] => values.slice(offset, offset + seats);
+    return { moves: measured, seats, before: row(0, before), after: measured.map((_, i) => row(3 * i, flat)) };
   }
 
   /**

@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest';
 import { CppCore } from '../engines/cpp/core';
 import type { CppModuleFactory } from '../engines/cpp/core';
 import { SKILL_NODES, scoreLoss } from '../engines/analysis';
-import { CALIBRATION } from './data';
+import { calibrationFor } from './data';
+
+// the real-engine test runs on 4 rows (the table rows2.bin.gz is the 4-row race table); the 5-row table is covered by calibration.data.test.ts
+const CALIBRATION = calibrationFor(4)!;
 import { estimateSkill } from './calibration';
 import { seededRandom } from './stats';
 

@@ -19,6 +19,8 @@ export interface LadderRung {
 
 export interface Calibration {
   v: 1;
+  /** House size (board rows) the table was measured on. Absent in calibration.json (4 rows, written before the 5-row table existed); 5 in calibration.r5.json. */
+  rows?: 4 | 5;
   statistic: { name: string; cap: number };
   /** The node budget of the analysis that produced every loss (SKILL_NODES). */
   analysisNodes: number;

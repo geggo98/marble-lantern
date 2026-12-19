@@ -112,6 +112,8 @@ export class NetRequestHandler {
         throw new EngineFailure('unsupported', 'the net engines have no static evaluation vector');
       case 'features':
         throw new EngineFailure('unsupported', 'the net engines have no feature report');
+      case 'hopGains':
+        throw new EngineFailure('unsupported', 'the net engines have no hop gains');
       case 'netForward':
         return this.ready().netForward(request.history);
       case 'outcome':

@@ -10,6 +10,9 @@ import type { ControllerSeat } from '../game/game';
 import { DEFAULT_VARIANT, rankingOf, sameVariant } from '../game/variant';
 import type { Variant } from '../game/variant';
 import { formatGameFragment } from './game-url';
+import type { LinkStyle } from './game-url';
+import { sameLevel } from '../skill/level';
+import type { Level } from '../skill/level';
 
 export interface NavEvent {
   hash: string;
@@ -69,10 +72,13 @@ export interface UrlSnapshot {
   moves: readonly number[];
   /** Two players: the side of the human. Ignored for three players. */
   humanSide?: Side;
-  level?: number;
+  /** A preset index, a node budget, or the rung that an adaptive game plays (skill/level.ts). */
+  level?: Level;
+  /** The play style when it is not classic (`&y=`). */
+  style?: LinkStyle;
   /**
    * Set for a game whose address says no seats (owner decision R4): 'online' (one entry for the game, each move replaces it) or
-   * 'hot-seat' (one entry per move). Then `humanSide`, `level` and `seats` are absent.
+   * 'hot-seat' (one entry per move). Then `humanSide`, `level`, `style` and `seats` are absent.
    */
   seatless?: 'online' | 'hot-seat';
   /** Missing means the default variant. */
@@ -80,6 +86,8 @@ export interface UrlSnapshot {
   /** Three players: who plays each seat. */
   seats?: readonly ControllerSeat[];
 }
+
+const sameOptionalLevel = (a: Level | undefined, b: Level | undefined): boolean => (a === undefined || b === undefined ? a === b : sameLevel(a, b));
 
 const sameMoves = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((m, i) => m === b[i]);
 
@@ -110,7 +118,7 @@ export class GameUrlSync {
   /** Writes the snapshot to the URL if it differs from what the URL shows. */
   observe(snapshot: UrlSnapshot): 'push' | 'replace' | null {
     const before = this.written;
-    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && before.level === snapshot.level && before.seatless === snapshot.seatless &&
+    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && sameOptionalLevel(before.level, snapshot.level) && before.style === snapshot.style && before.seatless === snapshot.seatless &&
       sameVariant(before.variant ?? DEFAULT_VARIANT, snapshot.variant ?? DEFAULT_VARIANT) && sameSeats(before.seats, snapshot.seats)) {
       return null;
     }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearEngines } from '../engines/registry';
 import type { EnginesManifest } from '../engines/registry';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 
@@ -56,7 +57,7 @@ async function start(wide: boolean): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={new FakeNavigation('')} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={new FakeNavigation('')} />);
   });
   await until(() => !q('.ml-loading') && q('[data-choice="begin-yes"]') !== null, 'the dialog');
   await click(q('[data-choice="begin-yes"]')!);

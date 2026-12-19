@@ -55,6 +55,9 @@ import { useT } from '../ui/texts';
 import type { TextKey } from '../ui/texts';
 import { SkillCard } from '../ui/SkillCard';
 import type { SkillTracker } from '../skill/tracker';
+import type { StrengthManager } from '../strength/manager';
+import type { StrengthChoice } from '../strength/choice';
+import { levelName, resultLines, styleName } from '../strength/labels';
 import type { EngineSession } from './session';
 import type { SessionError } from './session';
 
@@ -83,6 +86,8 @@ export interface PlayModel {
   level: number;
   /** Skill estimate: the tracker, and the preset level that "Back to preset level" returns to. */
   tracker: SkillTracker;
+  /** Adaptive strength and play style: the settings, the rating and the result lines. Absent: the plain engine sheet. */
+  strength?: StrengthManager;
   presetLevel: number;
   /** Copy link: only while a human game runs. */
   canShare: boolean;
@@ -95,7 +100,7 @@ export interface PlayModel {
   onUndo: () => void;
   /** "Play on for 2nd place": the game goes on under full ranking (GameController.continuePlay). */
   onPlayOn?: () => void;
-  onApply: (engine: EngineId, level: number, net?: { modelId?: string | null; sims: Sims }) => void;
+  onApply: (engine: EngineId, choice: StrengthChoice, net?: { modelId?: string | null; sims: Sims }) => void;
   /** Loads the model again after a failed load (session.applyNet). */
   onRetryNet?: () => void;
   onRestart: () => void;
@@ -139,10 +144,14 @@ function describeError(
 
 /** No slot: the screen as it was before P6 (UI spec, criterion 84). Local on purpose: a value import of `play-slots.ts` would put it into an offline build. */
 const NO_SLOTS: PlaySlots = {};
+const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+const ZERO = (): number => 0;
 
 export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { model: PlayModel; slots?: PlaySlots; noticeSentence?: string }): React.JSX.Element {
   const { t, n } = useT();
   const { game, session, demo } = model;
+  const strengthManager = model.strength;
+  useSyncExternalStore(strengthManager?.subscribe ?? NO_SUBSCRIBE, strengthManager?.getVersion ?? ZERO);
   const state = useSyncExternalStore(game.subscribe.bind(game), () => game.state);
   // an online game sits on the board: the person at the board is the human seat of the controller, not the side of the app's offline setup
   const humanSide: Side = state.seats.includes('remote') ? (state.seats.indexOf('human') as Side) : model.humanSide;
@@ -379,6 +388,9 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
     const count = t(e.capped ? 'result_distance_more' : 'result_distance_about', { n: n(e.plies) });
     return { state: 'done', text: t(e.kind === 'solo' ? 'result_distance_solo' : 'result_distance_second', { count }) };
   };
+  // adaptive strength: the line of the engine card, and what the finished game did to the rating
+  const sview = strengthManager ? strengthManager.viewFor(variant) : null;
+  const strengthLines = sview && !demo && state.outcome ? resultLines(sview, t, n) : undefined;
   let notice: React.JSX.Element | null = null;
   let onlineResult = false;
   if (error) {
@@ -407,6 +419,7 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
           plies={state.history.length}
           distance={distanceLine()}
           onClose={onClose}
+          strengthLines={strengthLines}
           onPlayOn={three && state.canPlayOn && model.onPlayOn ? playOn : undefined}
         />
       );
@@ -438,6 +451,7 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
           plies={o.reason === 'move-limit' ? moveLimit(variant) : state.history.length}
           ranking={ranks}
           onClose={onClose}
+          strengthLines={strengthLines}
         />
       );
     } else if (o.kind === 'move-limit') {
@@ -462,12 +476,16 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
           distances={rows}
           leadText={three ? t('closest') : undefined}
           onClose={onClose}
+          strengthLines={strengthLines}
         />
       );
     } else {
-      notice = <ResultCard winner={null} headline={t('result_nomoves')} plies={state.history.length} onClose={onClose} />;
+      notice = <ResultCard winner={null} headline={t('result_nomoves')} plies={state.history.length} onClose={onClose} strengthLines={strengthLines} />;
     }
   }
+
+  /** The choice "manual at this level" in the style and guest setting that are stored; the skill card's two buttons take the strength by hand. */
+  const manualChoice = (level: number): StrengthChoice => ({ mode: 'manual', level, style: sview?.settings.style ?? 'classic', guest: sview?.settings.guest ?? false });
 
   // net engines: what plays the moves now, from the warnings of the session (the engine decides, not the selection)
   const netEngine = !!s.current && isNetEngine(s.current.info.id);
@@ -490,6 +508,14 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
 
   // an online game asks first (the slot calls `proceed` when the player confirms); offline it is the app's own action
   const newGame = (): void => (slots.newGame ? slots.newGame(model.onNewGame) : model.onNewGame());
+
+  const engineCardStrength: { adaptiveText?: string; styleText?: string } = {};
+  if (sview && !netEngine && !demo && sview.playing) {
+    const playing = sview.playing;
+    if (playing.adaptive) engineCardStrength.adaptiveText = t('engine_adaptive', { level: levelName(playing.position, t), style: styleName(playing.style, t) });
+    else if (playing.style !== 'classic') engineCardStrength.styleText = styleName(playing.style, t);
+  }
+
   const controls = (part: 'all' | 'secondary'): React.JSX.Element => (
     <Controls
       part={part}
@@ -538,6 +564,7 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
       <EngineCard
         info={s.current?.info ?? null}
         level={model.level}
+        {...engineCardStrength}
         onChange={() => setSheet(true)}
         warnings={s.warnings}
         {...(netBackend ? { net: { sims: model.netSelection?.selection.sims ?? DEFAULT_SIMS, backend: netBackend } } : {})}
@@ -547,8 +574,8 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
         <SkillCard
           tracker={model.tracker}
           level={model.level}
-          onMatch={(level) => model.onApply(s.current!.info.id, level)}
-          onReset={() => model.onApply(s.current!.info.id, model.presetLevel)}
+          onMatch={(level) => model.onApply(s.current!.info.id, manualChoice(level))}
+          onReset={() => model.onApply(s.current!.info.id, manualChoice(model.presetLevel))}
         />
       )}
       <Telemetry result={state.lastEngine} stale={state.thinking} />
@@ -704,8 +731,19 @@ export function PlayScreen({ model, slots = NO_SLOTS, noticeSentence = '' }: { m
           variant={variant}
           onApply={(engine, level, net) => {
             setSheet(false);
-            model.onApply(engine, level, net);
+            model.onApply(engine, manualChoice(level), net);
           }}
+          strength={
+            sview
+              ? {
+                  view: sview,
+                  onApply: (engine, choice, net) => {
+                    setSheet(false);
+                    model.onApply(engine, choice, net);
+                  },
+                }
+              : undefined
+          }
         />
       )}
     </main>

@@ -31,6 +31,8 @@ export interface EngineDefinition {
   id: EngineId;
   labelKey: string;
   runtime: EngineInfo['runtime'];
+  /** False when the engine cannot score moves (`Engine.analyses`); copied to the info. Missing: it can. */
+  analyses?: boolean;
   language: EngineInfo['language'];
   /** Feature detection. Must not throw. */
   isAvailable(): boolean;
@@ -107,6 +109,7 @@ export function describeEngines(manifest: EnginesManifest, variant: Variant = DE
       binaryBytes: entry?.binaryBytes ?? 0,
       binaryGzipBytes: entry?.binaryGzipBytes ?? 0,
       ...(entry?.downloadGzipBytes ? { downloadGzipBytes: entry.downloadGzipBytes } : {}),
+      ...(definition.analyses === false ? { analyses: false } : {}),
     };
     const shipped = definition.runtime === 'server' || (entry?.files.length ?? 0) > 0;
     if (!shipped) return { definition, info, available: false, reason: 'not-shipped' as const };

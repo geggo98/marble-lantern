@@ -317,6 +317,7 @@ The web UI exists; [web UI](web-ui.md) describes it. In short:
 - Offline, the engine runs in the browser: the Java engine compiled by TeaVM to Wasm GC (default), or the C++ port compiled to WebAssembly as the fallback for browsers without Wasm GC ([ADR 0002](adr/0002-browser-engines.md), [ADR 0003](adr/0003-teavm-default-engine.md)). It plays `BROWSER_SPEC`, which needs only the small race table ([ADR 0001](adr/0001-browser-mode-without-rows1.md)).
 - Online, the server adds `BEST_SPEC` and the network player. The network player can evaluate on the GPU with TornadoVM; without it, it uses the CPU path.
 - The board is SVG. The player picks the engine and the strength (a node budget per move).
+- By default the strength adapts between games (`web/src/adaptive/`), and the considerate style picks, among nearly equal moves, the one that blocks the player least (`web/src/concessions/`). The search is unchanged; the only engine addition is the static hop-gain count (`HopGain` in `engine`, `hop_gain` in `cpp/`).
 
 Planned and not built: a "suggest move" button backed by an `Advisor` API (top-k moves with visit share, value and principal variation), and a live evaluation bar per player.
 

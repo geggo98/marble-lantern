@@ -28,6 +28,10 @@ describe('ServerEngineAdapter', () => {
     await expect(new ServerEngineAdapter(entry, api()).analyse([], null, 100)).rejects.toMatchObject({ code: 'unsupported' });
   });
 
+  it('declares that it cannot analyse (Engine.analyses), the capability the strength manager checks', () => {
+    expect(new ServerEngineAdapter(entry, api()).analyses).toBe(false);
+  });
+
   it('describes itself as a server engine with the server prefix', () => {
     const info = new ServerEngineAdapter(entry, api()).info;
     expect(info).toMatchObject({ id: 'server:browser', runtime: 'server', language: 'Java', labelKey: 'engine.serverBrowser', version: 'jvm' });

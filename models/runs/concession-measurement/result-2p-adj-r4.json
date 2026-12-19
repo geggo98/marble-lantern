@@ -1,0 +1,4364 @@
+{
+  "v": 1,
+  "gameType": "2p-adj-r4",
+  "date": "2026-12-19T09:45:40.732Z",
+  "seed": 7000,
+  "quick": false,
+  "constants": {
+    "DELTA_CONSIDERATE": 20,
+    "DELTA_COOPERATIVE": 75,
+    "LAMBDA": 30,
+    "BASELINE_BAND": 20,
+    "HUMAN_PROXY_NODES": 1000,
+    "OPENING_PLIES": 4,
+    "TAU": 38,
+    "MOVE_LIMIT": 200
+  },
+  "units": {
+    "finished": 14932,
+    "expected": 13532,
+    "left": 0
+  },
+  "gamesPerPairing": 40,
+  "denialGames": 24,
+  "ladder": [
+    {
+      "nodes": 1000,
+      "elo": 604
+    },
+    {
+      "nodes": 5000,
+      "elo": 838
+    },
+    {
+      "nodes": 20000,
+      "elo": 1000
+    },
+    {
+      "nodes": 100000,
+      "elo": 1227
+    }
+  ],
+  "denial": [
+    {
+      "engine": "classic",
+      "nodes": 1000,
+      "games": 24,
+      "engineMoves": 1135,
+      "meanD": 0.4,
+      "meanDpm": 0.07,
+      "shareD3": 0.06,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.56,
+      "humanGainNextPm": 0.16,
+      "humanGainBefore": 3.84,
+      "engineScore": 0.48
+    },
+    {
+      "engine": "considerate",
+      "nodes": 1000,
+      "games": 24,
+      "engineMoves": 1105,
+      "meanD": 0.26,
+      "meanDpm": 0.05,
+      "shareD3": 0.03,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.56,
+      "humanGainNextPm": 0.13,
+      "humanGainBefore": 3.7,
+      "engineScore": 0.67
+    },
+    {
+      "engine": "cooperative",
+      "nodes": 1000,
+      "games": 24,
+      "engineMoves": 1074,
+      "meanD": 0.1,
+      "meanDpm": 0.03,
+      "shareD3": 0.01,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.74,
+      "humanGainNextPm": 0.13,
+      "humanGainBefore": 3.71,
+      "engineScore": 0.54
+    },
+    {
+      "engine": "baseline",
+      "nodes": 1000,
+      "games": 24,
+      "engineMoves": 1138,
+      "meanD": 0.37,
+      "meanDpm": 0.06,
+      "shareD3": 0.05,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.45,
+      "humanGainNextPm": 0.14,
+      "humanGainBefore": 3.67,
+      "engineScore": 0.54
+    },
+    {
+      "engine": "classic",
+      "nodes": 5000,
+      "games": 24,
+      "engineMoves": 1107,
+      "meanD": 0.36,
+      "meanDpm": 0.06,
+      "shareD3": 0.04,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.59,
+      "humanGainNextPm": 0.12,
+      "humanGainBefore": 3.82,
+      "engineScore": 0.92
+    },
+    {
+      "engine": "considerate",
+      "nodes": 5000,
+      "games": 24,
+      "engineMoves": 1078,
+      "meanD": 0.28,
+      "meanDpm": 0.06,
+      "shareD3": 0.04,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.69,
+      "humanGainNextPm": 0.15,
+      "humanGainBefore": 3.82,
+      "engineScore": 0.88
+    },
+    {
+      "engine": "cooperative",
+      "nodes": 5000,
+      "games": 24,
+      "engineMoves": 1081,
+      "meanD": 0.13,
+      "meanDpm": 0.04,
+      "shareD3": 0.02,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.9,
+      "humanGainNextPm": 0.18,
+      "humanGainBefore": 3.89,
+      "engineScore": 0.73
+    },
+    {
+      "engine": "baseline",
+      "nodes": 5000,
+      "games": 24,
+      "engineMoves": 1107,
+      "meanD": 0.3,
+      "meanDpm": 0.06,
+      "shareD3": 0.04,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.6,
+      "humanGainNextPm": 0.13,
+      "humanGainBefore": 3.77,
+      "engineScore": 0.75
+    },
+    {
+      "engine": "classic",
+      "nodes": 20000,
+      "games": 24,
+      "engineMoves": 1131,
+      "meanD": 0.4,
+      "meanDpm": 0.08,
+      "shareD3": 0.05,
+      "shareD3pm": 0.02,
+      "humanGainNext": 3.5,
+      "humanGainNextPm": 0.11,
+      "humanGainBefore": 3.78,
+      "engineScore": 0.92
+    },
+    {
+      "engine": "considerate",
+      "nodes": 20000,
+      "games": 24,
+      "engineMoves": 1097,
+      "meanD": 0.34,
+      "meanDpm": 0.05,
+      "shareD3": 0.05,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.56,
+      "humanGainNextPm": 0.11,
+      "humanGainBefore": 3.77,
+      "engineScore": 0.92
+    },
+    {
+      "engine": "cooperative",
+      "nodes": 20000,
+      "games": 24,
+      "engineMoves": 1071,
+      "meanD": 0.14,
+      "meanDpm": 0.05,
+      "shareD3": 0.02,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.75,
+      "humanGainNextPm": 0.15,
+      "humanGainBefore": 3.74,
+      "engineScore": 0.79
+    },
+    {
+      "engine": "baseline",
+      "nodes": 20000,
+      "games": 24,
+      "engineMoves": 1100,
+      "meanD": 0.35,
+      "meanDpm": 0.05,
+      "shareD3": 0.05,
+      "shareD3pm": 0.01,
+      "humanGainNext": 3.6,
+      "humanGainNextPm": 0.11,
+      "humanGainBefore": 3.82,
+      "engineScore": 0.79
+    }
+  ],
+  "strength": [
+    {
+      "candidate": "n50",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 0,
+      "elo": 74,
+      "pm": 64,
+      "ratingInRungsTs": 213,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@50",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 0,
+      "elo": 226,
+      "pm": 73,
+      "ratingInRungsTs": 213,
+      "edges": [
+        {
+          "opp": "considerate@100",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 62,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@50",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 0,
+      "elo": 91,
+      "pm": 71,
+      "ratingInRungsTs": 213,
+      "edges": [
+        {
+          "opp": "cooperative@100",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr3",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 3,
+      "elo": 279,
+      "pm": 84,
+      "edges": [
+        {
+          "opp": "cerr5",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "cerr8",
+          "games": 40,
+          "points": 26.5,
+          "p": 0.66,
+          "diff": 114,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 32,
+          "p": 0.79,
+          "diff": 233,
+          "seDiff": 71,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 19,
+          "p": 0.48,
+          "diff": -17,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 9,
+          "p": 0.23,
+          "diff": -208,
+          "seDiff": 64,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err3",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 3,
+      "elo": 206,
+      "pm": 79,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 18.5,
+          "p": 0.46,
+          "diff": -25,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "err5",
+          "games": 40,
+          "points": 19.5,
+          "p": 0.49,
+          "diff": -8,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "err8",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr3",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 3,
+      "elo": 95,
+      "pm": 79,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr5",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr8",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr5",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 5,
+      "elo": 224,
+      "pm": 80,
+      "edges": [
+        {
+          "opp": "cerr12",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "cerr8",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err5",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 5,
+      "elo": 203,
+      "pm": 77,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 19,
+          "p": 0.48,
+          "diff": -17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "err10",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "err8",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 19,
+          "p": 0.48,
+          "diff": -17,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr5",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 5,
+      "elo": 97,
+      "pm": 77,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr12",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr8",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr8",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 8,
+      "elo": 178,
+      "pm": 80,
+      "edges": [
+        {
+          "opp": "cerr12",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "cerr16",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 76,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err8",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 8,
+      "elo": 171,
+      "pm": 76,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "err10",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "err12",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 13,
+          "p": 0.33,
+          "diff": -124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 23,
+          "p": 0.57,
+          "diff": 51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 3,
+          "p": 0.09,
+          "diff": -412,
+          "seDiff": 97,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr8",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 8,
+      "elo": 100,
+      "pm": 75,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr12",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr16",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err10",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 10,
+      "elo": 127,
+      "pm": 75,
+      "ratingInRungsTs": 163,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 13.5,
+          "p": 0.34,
+          "diff": -114,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "err12",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "err16",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "err20",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 13,
+          "p": 0.33,
+          "diff": -124,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 23,
+          "p": 0.57,
+          "diff": 51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "cerr12",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 12,
+      "elo": 35,
+      "pm": 80,
+      "edges": [
+        {
+          "opp": "cerr16",
+          "games": 40,
+          "points": 23.5,
+          "p": 0.59,
+          "diff": 60,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "cerr20",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 7,
+          "p": 0.18,
+          "diff": -260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 19,
+          "p": 0.48,
+          "diff": -17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err12",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 12,
+      "elo": 86,
+      "pm": 77,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 71,
+          "used": true
+        },
+        {
+          "opp": "err16",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "err20",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 23,
+          "p": 0.57,
+          "diff": 51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr12",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 12,
+      "elo": 79,
+      "pm": 76,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 20.5,
+          "p": 0.51,
+          "diff": 8,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr16",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr20",
+          "games": 40,
+          "points": 19,
+          "p": 0.48,
+          "diff": -17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 17,
+          "p": 0.43,
+          "diff": -51,
+          "seDiff": 65,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr16",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 16,
+      "elo": -53,
+      "pm": 84,
+      "edges": [
+        {
+          "opp": "cerr20",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "cerr25",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 3,
+          "p": 0.09,
+          "diff": -412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err16",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 16,
+      "elo": -26,
+      "pm": 80,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "err20",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "err25",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 92,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 69,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 104,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr16",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 16,
+      "elo": 57,
+      "pm": 76,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 19.5,
+          "p": 0.49,
+          "diff": -8,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "kerr20",
+          "games": 40,
+          "points": 18,
+          "p": 0.45,
+          "diff": -34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr25",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 15,
+          "p": 0.38,
+          "diff": -86,
+          "seDiff": 65,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr20",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 20,
+      "elo": -116,
+      "pm": 87,
+      "ratingInRungsTs": 113,
+      "edges": [
+        {
+          "opp": "cerr25",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "cerr30",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "cerr35",
+          "games": 40,
+          "points": 39,
+          "p": 0.96,
+          "diff": 568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "err20",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 20,
+      "elo": -185,
+      "pm": 85,
+      "ratingInRungsTs": 113,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "err25",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "err30",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "err35",
+          "games": 40,
+          "points": 40,
+          "p": 0.99,
+          "diff": 763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr20",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 20,
+      "elo": 46,
+      "pm": 76,
+      "ratingInRungsTs": 113,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 16.5,
+          "p": 0.41,
+          "diff": -60,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr25",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr30",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 64,
+          "used": true
+        },
+        {
+          "opp": "kerr35",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 92,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 15,
+          "p": 0.38,
+          "diff": -86,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 3,
+          "p": 0.09,
+          "diff": -412,
+          "seDiff": 97,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr25",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 25,
+      "elo": -236,
+      "pm": 96,
+      "edges": [
+        {
+          "opp": "cerr30",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "cerr35",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 83,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "err25",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 25,
+      "elo": -293,
+      "pm": 101,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err30",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "err35",
+          "games": 40,
+          "points": 32,
+          "p": 0.79,
+          "diff": 233,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 3,
+          "p": 0.09,
+          "diff": -412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 2,
+          "p": 0.06,
+          "diff": -475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr25",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 25,
+      "elo": -68,
+      "pm": 79,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "kerr30",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr35",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 9,
+          "p": 0.23,
+          "diff": -208,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 71,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr30",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 30,
+      "elo": -349,
+      "pm": 103,
+      "edges": [
+        {
+          "opp": "cerr35",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "cerr38",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "cerr40",
+          "games": 40,
+          "points": 32.5,
+          "p": 0.8,
+          "diff": 246,
+          "seDiff": 68,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 2,
+          "p": 0.06,
+          "diff": -475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "err30",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 30,
+      "elo": -443,
+      "pm": 108,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "err35",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 78,
+          "used": true
+        },
+        {
+          "opp": "err38",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "err40",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 2,
+          "p": 0.06,
+          "diff": -475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr30",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 30,
+      "elo": -120,
+      "pm": 82,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 83,
+          "used": true
+        },
+        {
+          "opp": "kerr35",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "kerr38",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "kerr40",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 76,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 10,
+          "p": 0.26,
+          "diff": -185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "cerr35",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 35,
+      "elo": -497,
+      "pm": 116,
+      "ratingInRungsTs": 63,
+      "edges": [
+        {
+          "opp": "cerr38",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "cerr40",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "cerr45",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "cerr50",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "err35",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 35,
+      "elo": -570,
+      "pm": 125,
+      "ratingInRungsTs": 63,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err38",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "err40",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 76,
+          "used": true
+        },
+        {
+          "opp": "err45",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "err50",
+          "games": 40,
+          "points": 39,
+          "p": 0.96,
+          "diff": 568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "err55",
+          "games": 40,
+          "points": 38,
+          "p": 0.94,
+          "diff": 475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr35",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 35,
+      "elo": -214,
+      "pm": 83,
+      "ratingInRungsTs": 63,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "kerr38",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr40",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "kerr45",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 64,
+          "used": true
+        },
+        {
+          "opp": "kerr50",
+          "games": 40,
+          "points": 38,
+          "p": 0.94,
+          "diff": 475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 7,
+          "p": 0.18,
+          "diff": -260,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr38",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 38,
+      "elo": -529,
+      "pm": 130,
+      "edges": [
+        {
+          "opp": "cerr40",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "cerr45",
+          "games": 40,
+          "points": 32.5,
+          "p": 0.8,
+          "diff": 246,
+          "seDiff": 72,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err38",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 38,
+      "elo": -691,
+      "pm": 138,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err40",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "err45",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr38",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 38,
+      "elo": -258,
+      "pm": 102,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 2,
+          "p": 0.06,
+          "diff": -475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "kerr40",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "kerr45",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 59,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr40",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 40,
+      "elo": -610,
+      "pm": 130,
+      "edges": [
+        {
+          "opp": "cerr45",
+          "games": 40,
+          "points": 29.5,
+          "p": 0.73,
+          "diff": 174,
+          "seDiff": 63,
+          "used": true
+        },
+        {
+          "opp": "cerr50",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "cerr70",
+          "games": 40,
+          "points": 39,
+          "p": 0.96,
+          "diff": 568,
+          "seDiff": 145,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err40",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 40,
+      "elo": -755,
+      "pm": 139,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err45",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "err50",
+          "games": 40,
+          "points": 36,
+          "p": 0.89,
+          "diff": 364,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "err70",
+          "games": 40,
+          "points": 39.5,
+          "p": 0.98,
+          "diff": 641,
+          "seDiff": 176,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr40",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 40,
+      "elo": -327,
+      "pm": 101,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 3,
+          "p": 0.09,
+          "diff": -412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "kerr45",
+          "games": 40,
+          "points": 26,
+          "p": 0.65,
+          "diff": 105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "kerr50",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "kerr70",
+          "games": 40,
+          "points": 39,
+          "p": 0.96,
+          "diff": 568,
+          "seDiff": 145,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr45",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 45,
+      "elo": -760,
+      "pm": 140,
+      "edges": [
+        {
+          "opp": "cerr50",
+          "games": 40,
+          "points": 29.5,
+          "p": 0.73,
+          "diff": 174,
+          "seDiff": 61,
+          "used": true
+        },
+        {
+          "opp": "cerr55",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "cerr60",
+          "games": 40,
+          "points": 36.5,
+          "p": 0.9,
+          "diff": 386,
+          "seDiff": 91,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err45",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 45,
+      "elo": -886,
+      "pm": 145,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err50",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 61,
+          "used": true
+        },
+        {
+          "opp": "err55",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 64,
+          "used": true
+        },
+        {
+          "opp": "err60",
+          "games": 40,
+          "points": 36.5,
+          "p": 0.9,
+          "diff": 386,
+          "seDiff": 91,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr45",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 45,
+      "elo": -421,
+      "pm": 110,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "kerr50",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "kerr55",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "kerr60",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 76,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr50",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 50,
+      "elo": -953,
+      "pm": 148,
+      "edges": [
+        {
+          "opp": "cerr100",
+          "games": 40,
+          "points": 38,
+          "p": 0.94,
+          "diff": 475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "cerr55",
+          "games": 40,
+          "points": 20.5,
+          "p": 0.51,
+          "diff": 8,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "cerr60",
+          "games": 40,
+          "points": 23.5,
+          "p": 0.59,
+          "diff": 60,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "cerr70",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 64,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err50",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 50,
+      "elo": -1032,
+      "pm": 157,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err100",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "err55",
+          "games": 40,
+          "points": 19.5,
+          "p": 0.49,
+          "diff": -8,
+          "seDiff": 61,
+          "used": true
+        },
+        {
+          "opp": "err60",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 73,
+          "used": true
+        },
+        {
+          "opp": "err70",
+          "games": 40,
+          "points": 36.5,
+          "p": 0.9,
+          "diff": 386,
+          "seDiff": 91,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr50",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 50,
+      "elo": -544,
+      "pm": 118,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 1,
+          "p": 0.04,
+          "diff": -568,
+          "seDiff": 145,
+          "used": true
+        },
+        {
+          "opp": "kerr100",
+          "games": 40,
+          "points": 40,
+          "p": 0.99,
+          "diff": 763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "kerr55",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "kerr60",
+          "games": 40,
+          "points": 30,
+          "p": 0.74,
+          "diff": 185,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "kerr70",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr55",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 55,
+      "elo": -995,
+      "pm": 160,
+      "ratingInRungsTs": 13,
+      "edges": [
+        {
+          "opp": "cerr60",
+          "games": 40,
+          "points": 25.5,
+          "p": 0.63,
+          "diff": 96,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "cerr70",
+          "games": 40,
+          "points": 28.5,
+          "p": 0.71,
+          "diff": 153,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err55",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 55,
+      "elo": -1089,
+      "pm": 161,
+      "ratingInRungsTs": 13,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err60",
+          "games": 40,
+          "points": 22.5,
+          "p": 0.56,
+          "diff": 43,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "err70",
+          "games": 40,
+          "points": 31.5,
+          "p": 0.78,
+          "diff": 220,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "err86",
+          "games": 40,
+          "points": 34.5,
+          "p": 0.85,
+          "diff": 306,
+          "seDiff": 77,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr55",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 55,
+      "elo": -612,
+      "pm": 134,
+      "ratingInRungsTs": 13,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "kerr60",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 62,
+          "used": true
+        },
+        {
+          "opp": "kerr70",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr60",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 60,
+      "elo": -1086,
+      "pm": 160,
+      "edges": [
+        {
+          "opp": "cerr100",
+          "games": 40,
+          "points": 31.5,
+          "p": 0.78,
+          "diff": 220,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "cerr70",
+          "games": 40,
+          "points": 22.5,
+          "p": 0.56,
+          "diff": 43,
+          "seDiff": 55,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err60",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 60,
+      "elo": -1203,
+      "pm": 168,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err100",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "err70",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr60",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 60,
+      "elo": -712,
+      "pm": 136,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "kerr100",
+          "games": 40,
+          "points": 39.5,
+          "p": 0.98,
+          "diff": 641,
+          "seDiff": 176,
+          "used": false
+        },
+        {
+          "opp": "kerr70",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 62,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cerr70",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 70,
+      "elo": -1153,
+      "pm": 162,
+      "edges": [
+        {
+          "opp": "cerr100",
+          "games": 40,
+          "points": 28.5,
+          "p": 0.71,
+          "diff": 153,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err70",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 70,
+      "elo": -1333,
+      "pm": 175,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "err100",
+          "games": 40,
+          "points": 28.5,
+          "p": 0.71,
+          "diff": 153,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "kerr70",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 70,
+      "elo": -893,
+      "pm": 147,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "kerr100",
+          "games": 40,
+          "points": 38.5,
+          "p": 0.95,
+          "diff": 516,
+          "seDiff": 126,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "err86",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 86,
+      "elo": -1395,
+      "pm": 233,
+      "ratingInRungsTs": -37,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "cerr100",
+      "style": "classic",
+      "nodes": 50,
+      "errorBudget": 100,
+      "elo": -1325,
+      "pm": 178,
+      "edges": []
+    },
+    {
+      "candidate": "err100",
+      "style": "considerate",
+      "nodes": 50,
+      "errorBudget": 100,
+      "elo": -1469,
+      "pm": 185,
+      "edges": [
+        {
+          "opp": "considerate@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "kerr100",
+      "style": "cooperative",
+      "nodes": 50,
+      "errorBudget": 100,
+      "elo": -1409,
+      "pm": 297,
+      "edges": [
+        {
+          "opp": "cooperative@50",
+          "games": 40,
+          "points": 0,
+          "p": 0.01,
+          "diff": -763,
+          "seDiff": 247,
+          "used": false
+        }
+      ]
+    },
+    {
+      "candidate": "n100",
+      "style": "classic",
+      "nodes": 100,
+      "errorBudget": 0,
+      "elo": 94,
+      "pm": 63,
+      "ratingInRungsTs": 252,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 2,
+          "p": 0.06,
+          "diff": -475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 71,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 74,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@100",
+      "style": "considerate",
+      "nodes": 100,
+      "errorBudget": 0,
+      "elo": 251,
+      "pm": 79,
+      "ratingInRungsTs": 252,
+      "edges": [
+        {
+          "opp": "considerate@150",
+          "games": 40,
+          "points": 13,
+          "p": 0.33,
+          "diff": -124,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "considerate@200",
+          "games": 40,
+          "points": 7,
+          "p": 0.18,
+          "diff": -260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 31,
+          "p": 0.77,
+          "diff": 208,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 23,
+          "p": 0.57,
+          "diff": 51,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@100",
+      "style": "cooperative",
+      "nodes": 100,
+      "errorBudget": 0,
+      "elo": 114,
+      "pm": 78,
+      "ratingInRungsTs": 252,
+      "edges": [
+        {
+          "opp": "cooperative@150",
+          "games": 40,
+          "points": 16.5,
+          "p": 0.41,
+          "diff": -60,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "cooperative@200",
+          "games": 40,
+          "points": 11.5,
+          "p": 0.29,
+          "diff": -153,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 13,
+          "p": 0.33,
+          "diff": -124,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n50",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@150",
+      "style": "considerate",
+      "nodes": 150,
+      "errorBudget": 0,
+      "elo": 348,
+      "pm": 86,
+      "edges": [
+        {
+          "opp": "considerate@200",
+          "games": 40,
+          "points": 18.5,
+          "p": 0.46,
+          "diff": -25,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 76,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 27,
+          "p": 0.67,
+          "diff": 124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@150",
+      "style": "cooperative",
+      "nodes": 150,
+      "errorBudget": 0,
+      "elo": 202,
+      "pm": 83,
+      "edges": [
+        {
+          "opp": "cooperative@200",
+          "games": 40,
+          "points": 16.5,
+          "p": 0.41,
+          "diff": -60,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 22.5,
+          "p": 0.56,
+          "diff": 43,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 66,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "n200",
+      "style": "classic",
+      "nodes": 200,
+      "errorBudget": 0,
+      "elo": 216,
+      "pm": 61,
+      "ratingInRungsTs": 274,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 9,
+          "p": 0.23,
+          "diff": -208,
+          "seDiff": 66,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@200",
+      "style": "considerate",
+      "nodes": 200,
+      "errorBudget": 0,
+      "elo": 440,
+      "pm": 77,
+      "ratingInRungsTs": 274,
+      "edges": [
+        {
+          "opp": "considerate@500",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 38,
+          "p": 0.94,
+          "diff": 475,
+          "seDiff": 113,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 5,
+          "p": 0.13,
+          "diff": -324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 20.5,
+          "p": 0.51,
+          "diff": 8,
+          "seDiff": 54,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@200",
+      "style": "cooperative",
+      "nodes": 200,
+      "errorBudget": 0,
+      "elo": 271,
+      "pm": 73,
+      "ratingInRungsTs": 274,
+      "edges": [
+        {
+          "opp": "cooperative@500",
+          "games": 40,
+          "points": 14,
+          "p": 0.35,
+          "diff": -105,
+          "seDiff": 57,
+          "used": true
+        },
+        {
+          "opp": "n100",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 6,
+          "p": 0.16,
+          "diff": -290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "n500",
+      "style": "classic",
+      "nodes": 500,
+      "errorBudget": 0,
+      "elo": 414,
+      "pm": 60,
+      "ratingInRungsTs": 444,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@500",
+      "style": "considerate",
+      "nodes": 500,
+      "errorBudget": 0,
+      "elo": 592,
+      "pm": 75,
+      "ratingInRungsTs": 444,
+      "edges": [
+        {
+          "opp": "considerate@1000",
+          "games": 40,
+          "points": 13,
+          "p": 0.33,
+          "diff": -124,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 21,
+          "p": 0.52,
+          "diff": 17,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 35,
+          "p": 0.87,
+          "diff": 324,
+          "seDiff": 80,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@500",
+      "style": "cooperative",
+      "nodes": 500,
+      "errorBudget": 0,
+      "elo": 450,
+      "pm": 75,
+      "ratingInRungsTs": 444,
+      "edges": [
+        {
+          "opp": "cooperative@1000",
+          "games": 40,
+          "points": 12.5,
+          "p": 0.32,
+          "diff": -133,
+          "seDiff": 58,
+          "used": true
+        },
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 12,
+          "p": 0.3,
+          "diff": -143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 32.5,
+          "p": 0.8,
+          "diff": 246,
+          "seDiff": 68,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "n707",
+      "style": "classic",
+      "nodes": 707,
+      "errorBudget": 0,
+      "elo": 542,
+      "pm": 88,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 20,
+          "p": 0.5,
+          "diff": 0,
+          "seDiff": 54,
+          "used": true
+        },
+        {
+          "opp": "n200",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n500",
+          "games": 40,
+          "points": 25,
+          "p": 0.62,
+          "diff": 86,
+          "seDiff": 56,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@1000",
+      "style": "considerate",
+      "nodes": 1000,
+      "errorBudget": 0,
+      "elo": 650,
+      "pm": 85,
+      "ratingInRungsTs": 604,
+      "classicRatingSameNodes": 604,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 22,
+          "p": 0.55,
+          "diff": 34,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 7,
+          "p": 0.18,
+          "diff": -260,
+          "seDiff": 70,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@1000",
+      "style": "cooperative",
+      "nodes": 1000,
+      "errorBudget": 0,
+      "elo": 541,
+      "pm": 89,
+      "ratingInRungsTs": 604,
+      "classicRatingSameNodes": 604,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 4,
+          "p": 0.11,
+          "diff": -364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@2236",
+      "style": "considerate",
+      "nodes": 2236,
+      "errorBudget": 0,
+      "elo": 820,
+      "pm": 97,
+      "ratingInRungsTs": 705,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 34,
+          "p": 0.84,
+          "diff": 290,
+          "seDiff": 74,
+          "used": true
+        },
+        {
+          "opp": "n2236",
+          "games": 40,
+          "points": 28,
+          "p": 0.7,
+          "diff": 143,
+          "seDiff": 59,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 16,
+          "p": 0.4,
+          "diff": -69,
+          "seDiff": 62,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "n2236",
+      "style": "classic",
+      "nodes": 2236,
+      "errorBudget": 0,
+      "elo": 670,
+      "pm": 122,
+      "ratingInRungsTs": 705,
+      "edges": []
+    },
+    {
+      "candidate": "cooperative@2236",
+      "style": "cooperative",
+      "nodes": 2236,
+      "errorBudget": 0,
+      "elo": 734,
+      "pm": 97,
+      "ratingInRungsTs": 705,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 33,
+          "p": 0.82,
+          "diff": 260,
+          "seDiff": 70,
+          "used": true
+        },
+        {
+          "opp": "n2236",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 67,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@5000",
+      "style": "considerate",
+      "nodes": 5000,
+      "errorBudget": 0,
+      "elo": 1001,
+      "pm": 95,
+      "ratingInRungsTs": 838,
+      "classicRatingSameNodes": 838,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 36,
+          "p": 0.89,
+          "diff": 364,
+          "seDiff": 87,
+          "used": true
+        },
+        {
+          "opp": "n20000",
+          "games": 40,
+          "points": 15,
+          "p": 0.38,
+          "diff": -86,
+          "seDiff": 56,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 37,
+          "p": 0.91,
+          "diff": 412,
+          "seDiff": 97,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@5000",
+      "style": "cooperative",
+      "nodes": 5000,
+      "errorBudget": 0,
+      "elo": 818,
+      "pm": 88,
+      "ratingInRungsTs": 838,
+      "classicRatingSameNodes": 838,
+      "edges": [
+        {
+          "opp": "n1000",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n20000",
+          "games": 40,
+          "points": 9,
+          "p": 0.23,
+          "diff": -208,
+          "seDiff": 66,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 24,
+          "p": 0.6,
+          "diff": 69,
+          "seDiff": 72,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "considerate@20000",
+      "style": "considerate",
+      "nodes": 20000,
+      "errorBudget": 0,
+      "elo": 1133,
+      "pm": 87,
+      "ratingInRungsTs": 1000,
+      "classicRatingSameNodes": 1000,
+      "edges": [
+        {
+          "opp": "n100000",
+          "games": 40,
+          "points": 11,
+          "p": 0.28,
+          "diff": -164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n20000",
+          "games": 40,
+          "points": 29,
+          "p": 0.72,
+          "diff": 164,
+          "seDiff": 60,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 36,
+          "p": 0.89,
+          "diff": 364,
+          "seDiff": 87,
+          "used": true
+        }
+      ]
+    },
+    {
+      "candidate": "cooperative@20000",
+      "style": "cooperative",
+      "nodes": 20000,
+      "errorBudget": 0,
+      "elo": 1001,
+      "pm": 84,
+      "ratingInRungsTs": 1000,
+      "classicRatingSameNodes": 1000,
+      "edges": [
+        {
+          "opp": "n100000",
+          "games": 40,
+          "points": 8,
+          "p": 0.21,
+          "diff": -233,
+          "seDiff": 67,
+          "used": true
+        },
+        {
+          "opp": "n20000",
+          "games": 40,
+          "points": 17.5,
+          "p": 0.44,
+          "diff": -43,
+          "seDiff": 55,
+          "used": true
+        },
+        {
+          "opp": "n5000",
+          "games": 40,
+          "points": 32,
+          "p": 0.79,
+          "diff": 233,
+          "seDiff": 71,
+          "used": true
+        }
+      ]
+    }
+  ],
+  "cost": [
+    {
+      "nodes": 50,
+      "positions": 24,
+      "classicMs": 0.08,
+      "classicMsPm": 0.01,
+      "considerateMs": 2.43,
+      "considerateMsPm": 0.32,
+      "cooperativeMs": 2.3,
+      "cooperativeMsPm": 0.32,
+      "loadavgAtRun": 9.34,
+      "cpus": 16
+    },
+    {
+      "nodes": 1000,
+      "positions": 24,
+      "classicMs": 0.67,
+      "classicMsPm": 0.12,
+      "considerateMs": 39.77,
+      "considerateMsPm": 5.61,
+      "cooperativeMs": 37.46,
+      "cooperativeMsPm": 5.49,
+      "loadavgAtRun": 9.34,
+      "cpus": 16
+    },
+    {
+      "nodes": 5000,
+      "positions": 24,
+      "classicMs": 3.03,
+      "classicMsPm": 0.56,
+      "considerateMs": 183.15,
+      "considerateMsPm": 28.68,
+      "cooperativeMs": 180.05,
+      "cooperativeMsPm": 28.32,
+      "loadavgAtRun": 8.66,
+      "cpus": 16
+    },
+    {
+      "nodes": 20000,
+      "positions": 24,
+      "classicMs": 10.19,
+      "classicMsPm": 1.92,
+      "considerateMs": 676.93,
+      "considerateMsPm": 101.66,
+      "cooperativeMs": 677.32,
+      "cooperativeMsPm": 101.83,
+      "loadavgAtRun": 7.61,
+      "cpus": 16
+    }
+  ]
+}

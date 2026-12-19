@@ -14,6 +14,7 @@ import { GUIDES_KEY } from '../guides/preference';
 import type { NetAvailability, NetHintsModel, NetHintState } from '../guides/net-hints-types';
 import type { UseNetHintsInput } from '../guides/useNetHints';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 
 const hook = vi.hoisted(() => ({
   availability: { available: true, reason: null, lostInSession: false } as NetAvailability,
@@ -90,7 +91,7 @@ async function start(small: boolean): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} />);
   });
   await click(document.querySelector('[data-choice="begin-no"]')!);
   await until(() => status() === 'Your move', 'the engine loads and moves first');

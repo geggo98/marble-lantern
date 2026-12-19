@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { AnalysisResult } from '../engines/engine';
 import { DEFAULT_VARIANT } from '../game/variant';
 import type { Variant } from '../game/variant';
-import { CALIBRATION } from './data';
+import { calibrationFor } from './data';
+
+const CALIBRATION = calibrationFor(4)!;
 import { estimateForVariant, skillCalibrated, skillEnabled } from './estimate';
 import { LEDGER_KEY, browserLedgerStore, hashKey, parseLedger, serializeLedger } from './ledger';
 import type { LedgerData, LedgerStore } from './ledger';

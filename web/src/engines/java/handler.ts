@@ -93,6 +93,8 @@ export class JavaRequestHandler {
         return this.ready().evaluate3(request.history, request.variant);
       case 'features':
         return this.ready().features(request.history, request.variant);
+      case 'hopGains':
+        return this.ready().hopGains(request.history, request.moves, request.variant);
       case 'netForward':
         throw new EngineFailure('unsupported', 'the classical engines have no network');
       case 'outcome':

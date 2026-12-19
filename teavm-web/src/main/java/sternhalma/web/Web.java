@@ -188,6 +188,28 @@ public final class Web {
         }
     }
 
+    /**
+     * {@code ok <moves> <before> <after>}: the hop gains, see {@link WebCore#hopGains}. {@code moves} is a comma separated
+     * list of the moves to measure, or empty for all legal moves; the reply lists the moves measured, then G(0),G(1),G(2)
+     * of the current position, then three integers per move (G(0),G(1),G(2) after that move), all comma separated.
+     */
+    @JSExport
+    public static String hopGains(String history, String moves, String jump, String players, String ranking, String camps,
+            String rows) {
+        try {
+            WebCore.HopGains g = CORE.hopGains(parse(history), moves == null || moves.isEmpty() ? null : parse(moves),
+                    WebCore.parseJump(jump), WebCore.parsePlayers(players), WebCore.parseRanking(ranking),
+                    WebCore.parseCamps(camps), WebCore.parseRows(rows));
+            int[] flat = new int[g.after().length * 3];
+            for (int i = 0; i < g.after().length; i++) {
+                System.arraycopy(g.after()[i], 0, flat, i * 3, 3);
+            }
+            return "ok " + join(g.moves()) + " " + join(g.before()) + " " + join(flat);
+        } catch (RuntimeException e) {
+            return error(e);
+        }
+    }
+
     /** {@code ok <moves> <nodes per ply> <ms per ply> <rows1Requests>}, the three lists comma separated. */
     @JSExport
     public static String bench(int plies, int nodes, String jump, String players, String ranking, String camps, String rows) {

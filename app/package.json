@@ -56,7 +56,7 @@
     "strip-css-comments": "5.0.0",
     "transform-ast": "2.4.4",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vite": "8.3.5",
+    "vite": "8.3.7",
     "vite-plugin-checker": "0.14.5"
   },
   "vaadin": {
@@ -117,7 +117,7 @@
       "vite": "8.3.5",
       "vite-plugin-checker": "0.14.5"
     },
-    "hash": "4f257ae91e9093567d65f49965ff391013b2a887dd43d6a298719ee8eeab670a"
+    "hash": "d7e120133aed35944f4631241c273a143a027dcec5a716bab9ccf2b7de30dff0"
   },
   "overrides": {
     "@vaadin/a11y-base": "25.3.5",
@@ -199,10 +199,12 @@
     "@vaadin/vertical-layout": "25.3.5",
     "@vaadin/virtual-list": "25.3.5",
     "date-fns": "$date-fns",
+    "dompurify@3.4.17": "3.5.0",
     "lit": "$lit",
     "nanoid@5.0.9": "5.1.16",
     "react": "$react",
     "react-dom": "$react-dom",
-    "react-router": "$react-router"
+    "react-router": "$react-router",
+    "ws@6.2.6": "6.2.7"
   }
 }

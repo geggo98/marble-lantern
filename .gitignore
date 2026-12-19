@@ -48,6 +48,9 @@ devenv.local.yaml
 .jqwik-database
 /.claude/worktrees/
 
+# Lock file that a match run of the Elo study holds in its output directory (models/runs/elo-study); it is never a result
+.match.lock
+
 # Results of scripts/cloud/aws-spot.sh
 cloud-results/
 /cloud-results/

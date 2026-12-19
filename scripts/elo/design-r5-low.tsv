@@ -1,0 +1,12 @@
+# Design of the 5-row low-node extension (2026-12-19, owner request): rungs 50, 100, 200 and 500 nodes of the classical 5-row engine,
+# connected to the existing rungs 1000 and 2236. Tier-2 format; run with: run.py --tier 2 --design 2=scripts/elo/design-r5-low.tsv. Not part of the Tier 2 plan.
+edge_id	scale	block	kind	players	units	existing_units	seed	priority	source	of
+t2.2p-adj-r5.101	2p-adj-r5	r5-low	pair	ab:browser-r5@n50|ab:browser-r5@n100	200	0	8102	1	new	-
+t2.2p-adj-r5.102	2p-adj-r5	r5-low	pair	ab:browser-r5@n100|ab:browser-r5@n200	200	0	8102	1	new	-
+t2.2p-adj-r5.103	2p-adj-r5	r5-low	pair	ab:browser-r5@n200|ab:browser-r5@n500	200	0	8102	1	new	-
+t2.2p-adj-r5.104	2p-adj-r5	r5-low	pair	ab:browser-r5@n500|ab:browser-r5@n1000	200	0	8102	1	new	-
+t2.2p-adj-r5.105	2p-adj-r5	r5-low	pair	ab:browser-r5@n50|ab:browser-r5@n200	200	0	8102	1	new	-
+t2.2p-adj-r5.106	2p-adj-r5	r5-low	pair	ab:browser-r5@n100|ab:browser-r5@n500	200	0	8102	1	new	-
+t2.2p-adj-r5.107	2p-adj-r5	r5-low	pair	ab:browser-r5@n200|ab:browser-r5@n1000	200	0	8102	1	new	-
+t2.2p-adj-r5.108	2p-adj-r5	r5-low	pair	ab:browser-r5@n50|ab:browser-r5@n500	200	0	8102	1	new	-
+# Pilot (10 pairs per edge, 2026-12-19) dropped two planned edges as saturated (0 wins in 20 games): 500|2236 and 100|1000.

@@ -1,0 +1,6 @@
+# The four new configs of the 5-row low-node extension (2026-12-19); the registry of that run is configs.tsv plus these rows (same columns).
+config_id	scale	engine	spec_name	spec	nodes	sims	net_id	net_source	net_archive	sha256_raw	sha256_stored	basis	level	anchor	bridge	tier
+ab:browser-r5@n50	2p-adj-r5	ab	BROWSER_ROWS5_SPEC	ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=50,tt=16	50	-	-	-	-	-	-	-	-	0	-	2
+ab:browser-r5@n100	2p-adj-r5	ab	BROWSER_ROWS5_SPEC	ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=100,tt=16	100	-	-	-	-	-	-	-	-	0	-	2
+ab:browser-r5@n200	2p-adj-r5	ab	BROWSER_ROWS5_SPEC	ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=200,tt=16	200	-	-	-	-	-	-	-	-	0	-	2
+ab:browser-r5@n500	2p-adj-r5	ab	BROWSER_ROWS5_SPEC	ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=500,tt=16	500	-	-	-	-	-	-	-	-	0	-	2

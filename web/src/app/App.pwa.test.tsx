@@ -9,6 +9,7 @@ import { clearEngines } from '../engines/registry';
 import type { EnginesManifest } from '../engines/registry';
 import type { PwaPort, PwaState } from '../pwa/pwa';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() })); // no adapter modules, no fetch
@@ -68,7 +69,7 @@ afterEach(async () => {
 
 it('registers once the engine is ready, and shows the update notice over a running game until the person clicks', async () => {
   const pwa = port();
-  await act(async () => root.render(<App manifestLoader={async () => manifest} pwa={pwa} />));
+  await act(async () => root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} pwa={pwa} />));
   await act(async () => document.querySelector<HTMLElement>('[data-choice="begin-no"]')!.click());
   const ply = (): string => q('.ml-status__ply')?.textContent ?? '';
   await until(() => /^\D*1\s*\//.test(ply()), 'the engine makes its first move');

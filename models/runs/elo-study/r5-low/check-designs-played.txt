@@ -1,0 +1,119 @@
+# check_designs.py on the design that was played (2026-12-19). Scratch copy of the repository: configs.tsv = registry minus the four unplayed LARGE configs of the Tier 2 plan plus the new configs, design-tier2.tsv = only the played 5-row edges.
+## B: the 8 edges of run 1 (seed 8102); 2p-adj-r5 lines only
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n2236: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n2236 | ab:browser-r5@n5000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n10000 | ab:browser-r5@n5000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n10000 | ab:browser-r5@n20000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | ab:browser-r5@n44721: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | ab:browser-r5@n44721: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | ab:browser-r5@n223607: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | ab:browser-r5@n500000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s200 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen1@s200 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen2@s200 | net:r5-small-gen4@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen4@s200 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen6@s200 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s200 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen2@s200 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen4@s200 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-large-gen0@s200 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-large-gen0@s200 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s100 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s100 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s1000 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s1000 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s1000 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen9@s100: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | net:r5-small-gen4@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n44721 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n44721 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | net:r5-large-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n50 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: scale 2p-adj-r5: edge ab:browser-r5@n1000 - ab:browser-r5@n2236 is a bridge in the graph of both tiers
+ERROR: scale 2p-adj-r5: edge ab:browser-r5@n10000 - ab:browser-r5@n20000 is a bridge in the graph of both tiers
+ERROR: scale 2p-adj-r5: edge ab:browser-r5@n10000 - ab:browser-r5@n5000 is a bridge in the graph of both tiers
+ERROR: scale 2p-adj-r5: edge ab:browser-r5@n2236 - ab:browser-r5@n5000 is a bridge in the graph of both tiers
+2p-adj-r5: 25 configs, Tier 1 38 edges, Tier 2 8 new edges
+## C: run 1 plus the 3 edges of run 2 (seed 8112); 2p-adj-r5 and n1600 lines only
+ERROR: configs.tsv:93: spec of ab:browser-r5@n1600 is 'ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=1600', the Java constant BROWSER_ROWS5_SPEC gives 'ab:eval=linear-r3,pvs=1,killers=1,history=1,lmr=2,asp=1,ttrep=1,mate=1,partial=1,fut=1,futk=20,fut2=1,rows=5,nodes=1600,tt=16'
+ERROR: design-tier2.tsv:10 (t2.2p-adj-r5.112): seed 8112 but scale 2p-adj-r5 uses 8102
+ERROR: design-tier2.tsv:11 (t2.2p-adj-r5.114): seed 8112 but scale 2p-adj-r5 uses 8102
+ERROR: design-tier2.tsv:12 (t2.2p-adj-r5.115): seed 8112 but scale 2p-adj-r5 uses 8102
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n2236: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n2236 | ab:browser-r5@n5000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n10000 | ab:browser-r5@n5000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n10000 | ab:browser-r5@n20000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | ab:browser-r5@n44721: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | ab:browser-r5@n44721: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | ab:browser-r5@n223607: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | ab:browser-r5@n500000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s200 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen1@s200 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen2@s200 | net:r5-small-gen4@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen4@s200 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen6@s200 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s200 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen2@s200 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen4@s200 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-large-gen0@s200 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-large-gen0@s200 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s100 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s100 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen9@s1000 | net:r5-small-gen9@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s1000 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair net:r5-small-gen0@s1000 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen9@s50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen9@s100: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n500000 | net:r5-small-gen6@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n223607 | net:r5-small-gen4@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n44721 | net:r5-small-gen2@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | net:r5-small-gen1@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n20000 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n44721 | net:r5-small-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100000 | net:r5-large-gen0@s200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n50 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n10000: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n1600: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1600 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: scale 2p-adj-r5: edge ab:browser-r5@n10000 - ab:browser-r5@n20000 is a bridge in the graph of both tiers
+2p-adj-r5: 26 configs, Tier 1 38 edges, Tier 2 11 new edges
+## A: as first reported, whole unplayed Tier 2 plan in the union; full output
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n200 | ab:browser-r5@n50: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n100 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n1000 | ab:browser-r5@n200: 200 units after Tier 2, the plan wants 400
+ERROR: 2p-adj-r5 pair ab:browser-r5@n50 | ab:browser-r5@n500: 200 units after Tier 2, the plan wants 400
+ERROR: Tier 2 block r5-low is not in the plan
+configs: 93 rows
+2p-adj-r4: 25 configs, Tier 1 16 edges, Tier 2 19 new edges
+2p-adj-r5: 29 configs, Tier 1 38 edges, Tier 2 17 new edges
+2p-long-r4: 13 configs, Tier 1 0 edges, Tier 2 21 new edges
+3p-adj-r4: 13 configs, Tier 1 32 edges, Tier 2 10 new edges
+3p-long-r4: 13 configs, Tier 1 0 edges, Tier 2 42 new edges
+Tier 1: 86 rows, Tier 2: 203 rows
+9 error(s)

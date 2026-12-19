@@ -1,6 +1,6 @@
 // The online adapter: the Engine interface on top of the Hilla endpoint GameEndpoint (app/.../GameEndpoint.java).
 // It knows nothing about Hilla: the generated client is injected as a ServerApi (see load.ts), so tests run without it.
-import type { AnalysisResult, ChooseResult, Engine, EngineInfo, EngineOutcome, GameSetup, LoadReport, Progress } from '../engine';
+import type { AnalysisResult, ChooseResult, Engine, EngineInfo, EngineOutcome, GameSetup, HopGainReport, LoadReport, Progress } from '../engine';
 import { replay, outcomeOf } from '../../game/board-state';
 import { DEFAULT_VARIANT, isDefault } from '../../game/variant';
 import type { Variant } from '../../game/variant';
@@ -54,6 +54,8 @@ export function isAbort(e: unknown): boolean {
 
 export class ServerEngineAdapter implements Engine {
   readonly info: EngineInfo;
+  /** The endpoint has no analysis method (see `analyse`). */
+  readonly analyses = false;
   private readonly serverId: string;
   private readonly api: ServerApi;
   private nodes: [number, number] = [20_000, 20_000];
@@ -121,6 +123,11 @@ export class ServerEngineAdapter implements Engine {
    */
   async analyse(_history: readonly number[], _moves: readonly number[] | null, _nodes: number, _signal?: AbortSignal, _variant?: Variant): Promise<AnalysisResult> {
     throw new ServerError('unsupported', 'the server engines have no analysis endpoint');
+  }
+
+  /** The hop gains are a static measurement of the classical engines; a server engine has none. */
+  async hopGains(_history: readonly number[], _moves: readonly number[] | null, _variant?: Variant): Promise<HopGainReport> {
+    throw new ServerError('unsupported', 'the server engines have no hop gains');
   }
 
   /** The endpoint has no outcome method: the board rules decide a win and the move limit, the legal moves decide the rest. */

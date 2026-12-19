@@ -3,7 +3,7 @@
 //
 // The move history is the game state: every call replays it from the start position in the module's one global game.
 // One player per side lives for the whole game (so its transposition table carries over); newGame replaces them.
-import type { AnalysisResult, BenchResult, ChooseResult, EngineOutcome, FeatureReport, GameSetup } from '../engine';
+import type { AnalysisResult, BenchResult, ChooseResult, EngineOutcome, FeatureReport, GameSetup, HopGainReport } from '../engine';
 import { DEFAULT_VARIANT, campsOf, playsOn, rankingOf, rowsOf } from '../../game/variant';
 import type { Player, Variant } from '../../game/variant';
 import { needsTable, requireThreePlayers, seatNodes, variantOf } from '../variant-args';
@@ -66,6 +66,12 @@ export interface CppModule {
    * the classic one. Missing in an engine file built before the export (an older cached file).
    */
   _shw_features?(out13: number, outScoreSide: number, outDist242: number): number;
+  /**
+   * The hop gains (cpp/src/engine/hop_gain.hpp) of the current position and after each move: `movesIn` (nIn ints, or 0 for all legal moves),
+   * `movesOut` (cap ints), `beforeOut` (3 ints), `afterOut` (3 * cap ints). The number of moves, or -1 illegal move, -2 game over, -3 cap too
+   * small, -4 failure (shw_error). Missing in an engine file built before the export (an older cached file).
+   */
+  _shw_hop_gains?(movesIn: number, nIn: number, movesOut: number, beforeOut: number, afterOut: number, cap: number): number;
   _shw_rows1_requests(): number;
 }
 
@@ -105,6 +111,8 @@ export class CppCore {
   private movesPtr = 0;
   /** Scratch for analyse: input moves, output moves, output scores (MOVE_CAPACITY ints each). */
   private analysisPtr = 0;
+  /** Scratch for hopGains: input moves, output moves (MOVE_CAPACITY ints each), before (3 ints), after (3 * MOVE_CAPACITY ints). */
+  private hopGainsPtr = 0;
   /** Scratch for features: 13 doubles, score and side, 242 distances (FEATURES_BYTES). */
   private featuresPtr = 0;
 
@@ -300,6 +308,51 @@ export class CppCore {
       score,
       sideToMove: side,
       distance: [Array.from(heap.subarray(d, d + CELLS)), Array.from(heap.subarray(d + CELLS, d + 2 * CELLS))],
+    };
+  }
+
+  // ---- Hop gains (layer 1, a static measurement: hop-gains.ts) ----
+
+  /**
+   * The best one-move distance gain of every seat in the position after `history` and after each of `moves` (null: all legal moves),
+   * see hop-gains.ts (shw_hop_gains). No search, no table, no game or analysis player is touched. Any variant.
+   */
+  hopGains(history: readonly number[], moves: readonly number[] | null, variant: Variant = DEFAULT_VARIANT): HopGainReport {
+    const shwHopGains = this.m._shw_hop_gains;
+    if (typeof shwHopGains !== 'function') {
+      throw new EngineFailure('unsupported', 'this engine file has no hop gains export; reload the page to update the engine');
+    }
+    if (moves !== null && (moves.length === 0 || moves.length > MOVE_CAPACITY || !moves.every((m) => Number.isInteger(m) && m >= 0))) {
+      throw new EngineFailure('illegal-move', 'the move list is empty, too long or not made of moves');
+    }
+    this.replay(history, variant);
+    if (this.hopGainsPtr === 0) {
+      this.hopGainsPtr = this.m._malloc((2 * MOVE_CAPACITY + 3 + 3 * MOVE_CAPACITY) * 4);
+      if (this.hopGainsPtr === 0) throw new EngineFailure('internal', 'out of memory for the hop gains buffers');
+    }
+    const inBase = this.hopGainsPtr;
+    const outMoves = inBase + MOVE_CAPACITY * 4;
+    const before = outMoves + MOVE_CAPACITY * 4;
+    const after = before + 3 * 4;
+    if (moves !== null) this.m.HEAP32.set(moves, inBase >>> 2);
+    const n = shwHopGains.call(this.m, moves === null ? 0 : inBase, moves === null ? 0 : moves.length, outMoves, before, after, MOVE_CAPACITY);
+    if (n < 0) {
+      const text = n === -4 ? this.m.UTF8ToString(this.m._shw_error()) : '';
+      const [code, message]: [ErrorCode, string] =
+        n === -1 ? ['illegal-move', 'a move to measure is not legal'] :
+        n === -2 ? ['illegal-history', 'the game is over'] :
+        ['internal', `shw_hop_gains returned ${n} ${text}`.trim()];
+      throw new EngineFailure(code, message);
+    }
+    // HEAP32 is read after the call: a view taken earlier may be stale after memory growth.
+    const heap = this.m.HEAP32;
+    const seats = variant.players;
+    const row = (base: number): number[] => Array.from(heap.subarray(base >>> 2, (base >>> 2) + seats));
+    return {
+      moves: Array.from(heap.subarray(outMoves >>> 2, (outMoves >>> 2) + n)),
+      seats,
+      before: row(before),
+      after: Array.from({ length: n }, (_, i) => row(after + i * 3 * 4)),
     };
   }
 

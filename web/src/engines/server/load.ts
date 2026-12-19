@@ -19,6 +19,7 @@ export async function registerServerEngines(): Promise<void> {
         labelKey: entry.labelKey,
         runtime: 'server',
         language: 'Java',
+        analyses: false,
         isAvailable: () => true,
         supportsVariant: isDefault,
         create: () => new ServerEngineAdapter(entry, api),
