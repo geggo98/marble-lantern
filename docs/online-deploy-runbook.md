@@ -124,6 +124,28 @@ Run these steps before the session, or at its start. Each step names its working
 
    Every other line is a finding: stop and show it to the owner before any push. The lines come from commits, so a new commit that replaces the value is not enough; the value stays in the history unless the owner decides to rewrite the branch, which is still unpushed. The two files hold real data of the owner after the scan; delete them: `rm "$TMPDIR/online.diff" "$TMPDIR/online.log"`.
 
+   Then list the refs that must stay local. Since 2026-12-19 a local safety tag holds the service branch as it was before the rewrite. The second command names it ([Push the service branch](#push-the-service-branch), "Never push the safety tag"):
+
+   ```sh
+   git for-each-ref --format='%(refname)' | perl -ne 'print unless m{^refs/(heads|remotes)/}'
+   git branch -a --contains backup/pre-rewrite-2026-12-19
+   git ls-remote --tags origin
+   git config --get-regexp '^(push\.followtags|remote\.origin\.(mirror|push|tagopt))$'
+   ```
+
+   Expected on 2026-12-19:
+   - the first command prints the two refs below; neither may be pushed;
+   - the second command prints nothing: no branch carries the old history;
+   - the third command prints nothing: `origin` has no tag;
+   - the fourth command prints nothing: no setting pushes tags or all refs.
+
+   ```text
+   refs/stash
+   refs/tags/backup/pre-rewrite-2026-12-19
+   ```
+
+   Any other line is a finding: show it to the owner before any push. After the owner has deleted the tag, the first command prints only the stash ref, and the second fails with `malformed object name`.
+
 6. **Check the git state of both repositories.** The first two commands run in any checkout of this repository:
 
    ```sh
@@ -414,7 +436,7 @@ Preconditions: the edge checks P7-1 to P7-4 of [Post-deploy checks](#post-deploy
 
 1. **Settle the working tree.** In the checkout of `feat/online-mode`: `git status --short`. Expected: nothing, or only changes that the owner decides to leave out of the push. A push carries commits, not the working tree.
 2. **Scan the final range.** Run [pre-flight](#pre-flight-checklist) step 5 again with `<commit>` set to the commit that the push carries. Expected: the same kinds of lines as there, no line for the owner's pattern.
-3. **Push.** The owner: `git push -u origin feat/online-mode`. Expected: the branch exists on GitHub.
+3. **Push.** The owner: `git push -u origin feat/online-mode`, with the branch name only: no `--tags`, no `--mirror` and no tag name (see "Never push the safety tag" below). Expected: the branch exists on GitHub, and `git ls-remote --tags origin` still prints nothing.
 4. **Open the pull request.** The owner decides title and text; for example `gh pr create --base main --head feat/online-mode`. Expected: `ci.yml` runs its two jobs, "Java build and tests" and "Web build and tests"; both pass. Do not merge yet: the merge is the last step of [Publish the online build](#publish-the-online-build).
 
 Scan before every push:
@@ -422,6 +444,19 @@ Scan before every push:
 - **Origin:** the owner's rule that the repository becomes public, so it holds no personal names, e-mail addresses or host names ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#operator-identification), "Operator identification"; the repository records no date for it). Also the owner's global rule on third-party data and internal infrastructure, which asks for a search by format, not by keyword; it is not stored in this repository.
 - **Rationale:** a pushed commit stays in the public history; a later clean-up needs a rewrite of the history and a force push. Identifiers such as an account ID carry no keyword, so only a scan by format finds them.
 - **Limits:** the scan finds what its patterns describe; a name that matches none of them passes. The author lines of the commits carry the owner's git identity, which `main` already publishes; the scan of the messages reads `%B` only.
+
+Never push the safety tag. On 2026-12-19 the history of the service branch was rewritten. Some commits were split, one follow-up commit was folded into its predecessor, and the rest were rebased. A local safety tag, named in the commands below, points to the old tip and keeps the old history. While this tag exists, never push this repository with `--tags` or `--mirror`, and never name the tag in a push. The commit citations in the docs were re-pointed after the rewrite. Commit `4cb934a` changed 245 citations of 69 old hashes in 28 files to the new hashes. An old hash resolves only through the tag. After the owner has accepted the rewrite, the owner decides whether to delete the tag. If yes, these commands, in any checkout of this repository, delete the old commits locally:
+
+```sh
+git tag -d backup/pre-rewrite-2026-12-19
+git reflog expire --expire=now --all
+git gc --prune=now
+```
+
+- **Origin:** the history rewrite of 2026-12-19 and the safety tag that it left; the rule was written into this runbook on the same day. The owner has not yet accepted the rewrite or decided on the tag.
+- **Rationale:** a push of the tag publishes the old history beside the new one, and a pushed commit stays public ("Scan before every push" above). `--tags` pushes every local tag and `--mirror` pushes every local ref, the stash included, so both carry the tag. The plain branch push of step 3 does not carry it, because no branch contains the tag (pre-flight step 5).
+- **Limits:** the rule applies while the tag exists in any checkout of this repository. `git reflog expire --expire=now --all` also deletes every stash entry except the newest. Git keeps older stash entries only in the reflog of the stash ref (git documentation of `git stash`). On 2026-12-19 there was one entry. `git gc` keeps every commit that a branch, a worktree or the stash still references.
+- **Expiry:** the rule ends when the tag is deleted and `git gc --prune=now` has run.
 
 ## Publish the online build
 
