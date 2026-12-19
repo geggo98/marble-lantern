@@ -3,7 +3,10 @@
 
 import type { Player, Variant } from '../game/variant';
 
+import type { HopGainReport } from './hop-gains';
 import type { EngineWarning, NetOptions } from './warnings';
+
+export type { HopGainReport } from './hop-gains';
 
 export type EngineId = 'cpp-wasm' | 'java-wasmgc' | 'java-js' | 'net-wasm' | 'net-webgpu' | `server:${string}`;
 
@@ -23,6 +26,8 @@ export interface EngineInfo {
   binaryGzipBytes: number;
   /** Net engines: gzip bytes of a typical load (facade and one CPU flavour), from engines.json. The sum above counts every flavour. */
   downloadGzipBytes?: number;
+  /** False when the engine cannot score moves (a server engine; the same fact as `Engine.analyses`, known before the engine exists): no adaptive strength, no style. */
+  analyses?: boolean;
 }
 
 /** All values in milliseconds, measured inside the worker. */
@@ -156,6 +161,11 @@ export interface Engine {
   readonly warnings?: readonly EngineWarning[];
   /** Net engines: calls the listener when `warnings` changed. Returns the unsubscribe function. */
   subscribeWarnings?(listener: () => void): () => void;
+  /**
+   * False when `analyse` always rejects with code unsupported (the server engines). Absent or true: it scores moves. The strength manager
+   * plans the adaptive mode and the play styles only for an engine that can analyse (they score every legal move).
+   */
+  readonly analyses?: boolean;
   init(onProgress?: (p: Progress) => void): Promise<LoadReport>;
   newGame(setup: GameSetup): Promise<void>;
   /**
@@ -186,6 +196,13 @@ export interface Engine {
    * absent on the others. Rejects with code unsupported for a variant that is not classic, illegal-history for an illegal history.
    */
   features?(history: readonly number[], variant?: Variant): Promise<FeatureReport>;
+  /**
+   * The hop gains of the position after `history` and after each of `moves` (null: all legal moves): a static measurement without
+   * search, see hop-gains.ts. Offered by the classical engines (C++ and Java), any variant; absent on the others. Rejects with code
+   * illegal-move if a move is not legal, illegal-history if the game is over or the history is illegal, unsupported for an engine
+   * file that predates the export. A SwitchableEngine answers for a net engine through the classical analysis engine, as analyse does.
+   */
+  hopGains?(history: readonly number[], moves: readonly number[] | null, variant?: Variant): Promise<HopGainReport>;
   /**
    * Net engines: encodes the position after `history`, runs the reference forward pass on the loaded model and reports planes,
    * layers and heads. Rejects with code unsupported when there is nothing to evaluate (game over, one legal move). Aborting

@@ -54,6 +54,7 @@ int shw_analyse(int nodes, const std::int32_t* moves_in, int n_in, std::int32_t*
 double shw_analysis_nodes();
 int shw_evaluate3(std::int32_t* out3);
 int shw_features(double* out13, std::int32_t* out_score_side, std::int32_t* out_dist242);
+int shw_hop_gains(const std::int32_t* moves_in, int n_in, std::int32_t* moves_out, std::int32_t* before_out, std::int32_t* after_out, int cap);
 int shw_last_score(int id);
 double shw_last_nodes(int id);
 }
@@ -569,6 +570,65 @@ SH_TEST(features_between_two_choose_calls_leave_the_choose_results_unchanged) {
     const std::vector<Step> plain = game(false);
     const std::vector<Step> interleaved = game(true);
     CHECK(plain == interleaved);
+}
+
+// ---- shw_hop_gains: the C ABI of the hop-gain measurement (the value itself is tested in hop_gain_test.cpp) ----
+
+// Requirement: the report of a start position. Both seats start with G = 2 (a piece of the second row hops over a front piece, see
+// hop_gain_test.cpp); the moves listed are all legal moves in legal order (taken from shw_legal_moves, an independent source); a move of
+// player 0 does not touch player 1's start house, so after every move seat 1 still has G = 2; the unused third seat stays 0.
+SH_TEST(hop_gains_reports_all_legal_moves_of_the_start_position) {
+    for (const int players : {2, 3}) {
+        CHECK_EQ(shw_game_new2(0, players), 0);
+        std::array<std::int32_t, kCap> legal{};
+        const int count = shw_legal_moves(legal.data(), kCap);
+        CHECK(count > 0);
+        std::array<std::int32_t, kCap> moves{};
+        std::array<std::int32_t, 3> before{};
+        std::vector<std::int32_t> after(static_cast<std::size_t>(kCap) * 3);
+        const int n = shw_hop_gains(nullptr, 0, moves.data(), before.data(), after.data(), kCap);
+        CHECK_EQ(n, count);
+        CHECK_EQ(before, (std::array<std::int32_t, 3>{2, 2, players == 3 ? 2 : 0}));
+        for (int i = 0; i < n; ++i) {
+            CHECK_EQ(moves[static_cast<std::size_t>(i)], legal[static_cast<std::size_t>(i)]);
+            CHECK_EQ(after[static_cast<std::size_t>(i) * 3 + 1], 2);
+            CHECK_EQ(after[static_cast<std::size_t>(i) * 3 + 2], players == 3 ? 2 : 0);
+        }
+        CHECK_EQ(shw_ply(), 0);  // the game is left as it was
+    }
+}
+
+// Requirement: a list of moves is measured in the order given; an illegal move gives -1, a too small cap -3, and the call never changes the game.
+SH_TEST(hop_gains_takes_a_move_list_and_the_error_codes_of_analyse) {
+    CHECK_EQ(shw_game_new(0), 0);
+    std::array<std::int32_t, kCap> legal{};
+    const int count = shw_legal_moves(legal.data(), kCap);
+    CHECK(count >= 3);
+    const std::array<std::int32_t, 2> list = {legal[2], legal[0]};
+    std::array<std::int32_t, kCap> moves{};
+    std::array<std::int32_t, 3> before{};
+    std::vector<std::int32_t> after(static_cast<std::size_t>(kCap) * 3);
+    CHECK_EQ(shw_hop_gains(list.data(), 2, moves.data(), before.data(), after.data(), kCap), 2);
+    CHECK_EQ(moves[0], legal[2]);
+    CHECK_EQ(moves[1], legal[0]);
+    const std::array<std::int32_t, 1> bad = {0x7f7f};
+    CHECK_EQ(shw_hop_gains(bad.data(), 1, moves.data(), before.data(), after.data(), kCap), -1);
+    CHECK_EQ(shw_hop_gains(nullptr, 0, moves.data(), before.data(), after.data(), 1), -3);
+    CHECK_EQ(shw_ply(), 0);
+}
+
+// Requirement (header of shw_hop_gains and shw_analyse): "-1 a move in the list is not legal". A list with a negative length is no valid list: it
+// gives -1 and reads nothing from moves_in (a span of -1 entries must never be built or walked).
+SH_TEST(a_negative_move_list_length_gives_minus_one_in_hop_gains_and_analyse) {
+    CHECK_EQ(shw_game_new(0), 0);
+    const std::array<std::int32_t, 1> one = {0};
+    std::array<std::int32_t, kCap> moves{};
+    std::array<std::int32_t, kCap> scores{};
+    std::array<std::int32_t, 3> before{};
+    std::vector<std::int32_t> after(static_cast<std::size_t>(kCap) * 3);
+    CHECK_EQ(shw_hop_gains(one.data(), -1, moves.data(), before.data(), after.data(), kCap), -1);
+    CHECK_EQ(shw_analyse(100, one.data(), -1, moves.data(), scores.data(), kCap), -1);
+    CHECK_EQ(shw_ply(), 0);
 }
 
 int main() { return sh::test::run_all(); }

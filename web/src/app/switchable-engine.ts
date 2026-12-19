@@ -3,7 +3,7 @@
 // The move history is the whole game state, so the new engine needs no copy of the position: it replays the history
 // on the next call (design-notes.md, section 12, point 4).
 import { isNetEngine } from '../engines/engine';
-import type { AnalysisResult, ChooseResult, Engine, EngineId, EngineInfo, EngineOutcome, GameSetup, LoadReport, Progress } from '../engines/engine';
+import type { AnalysisResult, ChooseResult, Engine, EngineId, EngineInfo, EngineOutcome, GameSetup, HopGainReport, LoadReport, Progress } from '../engines/engine';
 import type { Variant } from '../game/variant';
 import { DEFAULT_VARIANT } from '../game/variant';
 import { EngineFailure } from '../engines/protocol';
@@ -68,6 +68,11 @@ export class SwitchableEngine implements Engine {
   /** The info of the current engine; a placeholder until the first engine is in use. */
   get info(): EngineInfo {
     return this.inner?.info ?? PLACEHOLDER;
+  }
+
+  /** False when the engine in use cannot score moves (a server engine); a net engine is judged by its analysis source, not here. */
+  get analyses(): boolean {
+    return this.inner?.analyses !== false;
   }
 
   get hasEngine(): boolean {
@@ -232,6 +237,13 @@ export class SwitchableEngine implements Engine {
     const inner = await this.analyser();
     if (!inner.evaluate3) throw new EngineFailure('unsupported', 'this engine has no static evaluation vector');
     return await inner.evaluate3(history, variant);
+  }
+
+  /** The static hop gains, from the same engine as analyse (the classical analysis engine for a net engine); unsupported if it has none. */
+  async hopGains(history: readonly number[], moves: readonly number[] | null, variant?: Variant): Promise<HopGainReport> {
+    const inner = await this.analyser();
+    if (!inner.hopGains) throw new EngineFailure('unsupported', 'this engine has no hop gains');
+    return await inner.hopGains(history, moves, variant);
   }
 
   async outcome(history: readonly number[], variant?: Variant): Promise<EngineOutcome> {

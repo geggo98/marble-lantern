@@ -11,6 +11,7 @@
 
 #include "alpha_beta_player.hpp"
 #include "geometry.hpp"
+#include "hop_gain.hpp"
 #include "linear_eval.hpp"
 #include "player_spec.hpp"
 #include "position.hpp"
@@ -292,7 +293,7 @@ int analyse3(sh::Position& pos, int nodes, bool long_hop, bool five, std::span<c
 // for a long-hop game the same search with eval=linear-r3 and jump=long (no race arithmetic). Three players: the same contract with the
 // paranoid three-player search (ThreePlayerPlayer::analyse_move, spec of shw_player_new3 with this node budget): the child is searched for
 // the mover as root player, so no negation is needed, and the same mate shift applies. Returns the number of moves scored, or -1 a move in
-// the list is not legal, -2 the game is over, -3 cap too small, -4 the player could not be created (shw_error), -5 nodes < 1.
+// the list is not legal or n_in is negative, -2 the game is over, -3 cap too small, -4 the player could not be created (shw_error), -5 nodes < 1.
 SHW_API int shw_analyse(int nodes, const std::int32_t* moves_in, int n_in, std::int32_t* moves_out, std::int32_t* scores_out, int cap) {
     if (nodes < 1) return -5;
     sh::Position& pos = *g_pos;
@@ -304,8 +305,8 @@ SHW_API int shw_analyse(int nodes, const std::int32_t* moves_in, int n_in, std::
     if (moves_in == nullptr) {
         for (; n < count; ++n) chosen[static_cast<std::size_t>(n)] = legal[static_cast<std::size_t>(n)];
     } else {
+        if (n_in < 0 || n_in > count) return -1;
         const std::span<const std::int32_t> list(moves_in, static_cast<std::size_t>(n_in));
-        if (n_in > count) return -1;
         for (const std::int32_t m : list) {
             bool found = false;
             for (int i = 0; i < count; ++i) found = found || legal[static_cast<std::size_t>(i)] == m;
@@ -388,6 +389,50 @@ SHW_API int shw_features(double* out13, std::int32_t* out_score_side, std::int32
     for (int p = 0; p < 2; ++p)
         for (int cell = 0; cell < sh::kCells; ++cell) distance[static_cast<std::size_t>(p * sh::kCells + cell)] = pos.layout().distance(p, cell);
     return 0;
+}
+// ---- Hop gains (layer 1, a static measurement; no search, no player, no table: see src/engine/hop_gain.hpp) ----
+// The best one-move distance gain G(s) of every seat (sh::hop_gains), before and after each of the moves. `moves_in` (n_in entries) lists the
+// moves to measure, or is null for all legal moves of the side to move; the moves measured are written to `moves_out` (capacity `cap`).
+// `before_out` receives G(0), G(1), G(2) of the current position and `after_out` three integers per move (after_out[3 * i + s] is G(s) in the
+// position after moves_out[i]); entries of seats that do not exist and of finished seats are 0. Any game: two or three players, both jump
+// rules, 4 or 5 rows, every foreign-corner rule. Returns the number of moves measured, or -1 a move in the list is not legal or n_in is negative, -2 the game is
+// over, -3 cap too small, -4 the measurement failed (shw_error()).
+SHW_API int shw_hop_gains(const std::int32_t* moves_in, int n_in, std::int32_t* moves_out, std::int32_t* before_out, std::int32_t* after_out, int cap) {
+    sh::Position& pos = *g_pos;
+    std::array<int, sh::kMaxMoves>& legal = g_analyse_legal;
+    const int count = pos.generate(legal);
+    if (pos.outcome().has_value() || count == 0) return -2;
+    std::array<int, sh::kMaxMoves>& chosen = g_analyse_chosen;
+    int n = 0;
+    if (moves_in == nullptr) {
+        for (; n < count; ++n) chosen[static_cast<std::size_t>(n)] = legal[static_cast<std::size_t>(n)];
+    } else {
+        if (n_in < 0 || n_in > count) return -1;
+        const std::span<const std::int32_t> list(moves_in, static_cast<std::size_t>(n_in));
+        for (const std::int32_t m : list) {
+            bool found = false;
+            for (int i = 0; i < count; ++i) found = found || legal[static_cast<std::size_t>(i)] == m;
+            if (!found) return -1;
+            chosen[static_cast<std::size_t>(n++)] = m;
+        }
+    }
+    if (n > cap) return -3;
+    const std::span<std::int32_t, 3> before(before_out, 3);
+    const std::span<std::int32_t> out_moves(moves_out, static_cast<std::size_t>(cap));
+    const std::span<std::int32_t> after(after_out, static_cast<std::size_t>(cap) * 3);
+    const auto now = sh::hop_gains(pos);
+    if (!now) { g_error = now.error(); return -4; }
+    for (std::size_t s = 0; s < 3; ++s) before[s] = (*now)[s];
+    for (int i = 0; i < n; ++i) {
+        const int move = chosen[static_cast<std::size_t>(i)];
+        pos.make(move);
+        const auto gains = sh::hop_gains(pos);
+        pos.unmake();
+        if (!gains) { g_error = gains.error(); return -4; }
+        out_moves[static_cast<std::size_t>(i)] = move;
+        for (std::size_t s = 0; s < 3; ++s) after[static_cast<std::size_t>(i) * 3 + s] = (*gains)[s];
+    }
+    return n;
 }
 // Nodes searched by the last shw_analyse call, all moves together.
 SHW_API double shw_analysis_nodes() { return static_cast<double>(g_analysis_visited); }

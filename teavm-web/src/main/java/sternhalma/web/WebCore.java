@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import sternhalma.engine.Geometry;
+import sternhalma.engine.HopGain;
 import sternhalma.engine.Outcome;
 import sternhalma.engine.Position;
 import sternhalma.engine.RuleSet;
@@ -676,6 +677,46 @@ public final class WebCore {
             }
         }
         return new Features(values, score, position.sideToMove(), distance);
+    }
+
+    // ---- Hop gains (layer 1, a static measurement; no search, no player, no table: see sternhalma.engine.HopGain) ----
+
+    /**
+     * The result of {@link #hopGains}: the moves measured, G(s) of the three seats before any move ({@code before}) and
+     * after each move ({@code after[i][seat]}, the position after {@code moves[i]}). Entries of seats that do not exist
+     * and of finished seats are 0.
+     */
+    public record HopGains(int[] moves, int[] before, int[][] after) {
+    }
+
+    /**
+     * The best one-move distance gain G(s) of every seat ({@link HopGain#gains}) in the position after {@code history}
+     * and after each of {@code moves} (null: all legal moves in legal order). Any game: two or three players, both jump
+     * rules, 4 or 5 rows, every foreign-corner rule. Errors as {@link #analyse}: {@code illegal-history} when the game
+     * is over, {@code illegal-move} for a move that is not legal. No search, no table; the replayed position is the
+     * only state used.
+     */
+    public HopGains hopGains(int[] history, int[] moves, RuleSet.JumpRule jump, int playerCount, RuleSet.Ranking ranking,
+            RuleSet.ForeignCamps camps, TriangleRows rows) {
+        Position position = replay(history, jump, playerCount, ranking, camps, rows);
+        int[] legal = position.outcome() != null ? new int[0] : position.legalMoves();
+        if (legal.length == 0) {
+            throw new WebFailure("illegal-history", "the game is over after " + history.length + " plies");
+        }
+        int[] chosen = moves == null ? legal : moves;
+        for (int move : chosen) {
+            if (!contains(legal, move)) {
+                throw new WebFailure("illegal-move", "move " + move + " is not legal after " + history.length + " plies");
+            }
+        }
+        int[] before = HopGain.gains(position);
+        int[][] after = new int[chosen.length][];
+        for (int i = 0; i < chosen.length; i++) {
+            position.make(chosen[i]);
+            after[i] = HopGain.gains(position);
+            position.unmake();
+        }
+        return new HopGains(chosen.clone(), before, after);
     }
 
     /**

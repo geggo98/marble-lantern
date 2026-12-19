@@ -1,5 +1,5 @@
 // Wraps a Worker into an Engine: id counter, pending map, progress routing, terminate-and-restart on abort.
-import type { AnalysisResult, ChooseResult, Engine, FeatureReport, NetForwardReport, EngineInfo, EngineOutcome, GameSetup, LoadReport, Progress } from './engine';
+import type { AnalysisResult, ChooseResult, Engine, FeatureReport, HopGainReport, NetForwardReport, EngineInfo, EngineOutcome, GameSetup, LoadReport, Progress } from './engine';
 import { DEFAULT_VARIANT } from '../game/variant';
 import type { Variant } from '../game/variant';
 import { isEvent, EngineFailure } from './protocol';
@@ -130,6 +130,10 @@ export class WorkerEngine implements Engine {
 
   async features(history: readonly number[], variant: Variant = DEFAULT_VARIANT): Promise<FeatureReport> {
     return (await this.call({ type: 'features', history: [...history], variant })) as FeatureReport;
+  }
+
+  async hopGains(history: readonly number[], moves: readonly number[] | null, variant: Variant = DEFAULT_VARIANT): Promise<HopGainReport> {
+    return (await this.call({ type: 'hopGains', history: [...history], moves: moves === null ? null : [...moves], variant })) as HopGainReport;
   }
 
   async netForward(history: readonly number[], signal?: AbortSignal): Promise<NetForwardReport> {

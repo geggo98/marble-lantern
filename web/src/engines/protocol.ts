@@ -24,6 +24,8 @@ export type Request =
   | { id: number; type: 'evaluate3'; history: number[]; variant: Variant }
   /** The linear-r3 feature report of a classic position (the classical engines only). */
   | { id: number; type: 'features'; history: number[]; variant: Variant }
+  /** The hop gains of the position and of the positions after `moves` (null: all legal moves); the classical engines only. */
+  | { id: number; type: 'hopGains'; history: number[]; moves: number[] | null; variant: Variant }
   /** The reference forward pass on the root position (the net engines only). */
   | { id: number; type: 'netForward'; history: number[] }
   /** Ongoing, won or drawn after the history. */

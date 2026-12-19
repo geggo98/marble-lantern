@@ -63,6 +63,16 @@ describe('registry', () => {
     expect('downloadGzipBytes' in byId['cpp-wasm']!).toBe(false);
   });
 
+  // Requirement: the sheet must know before an engine exists that it cannot score moves (Engine.analyses === false), so the info carries it.
+  it("passes 'analyses: false' of a definition to the info, and leaves it out otherwise", () => {
+    registerEngine(def('server:browser', 'server'));
+    registerEngine({ ...def('cpp-wasm', 'wasm'), analyses: false });
+    registerEngine(def('java-wasmgc', 'wasm-gc'));
+    const byId = Object.fromEntries(describeEngines(manifest).map((c) => [c.info.id, c.info]));
+    expect(byId['cpp-wasm']!.analyses).toBe(false);
+    expect('analyses' in byId['java-wasmgc']!).toBe(false);
+  });
+
   it('offers server engines without shipped files', () => {
     registerEngine(def('server:browser', 'server'));
     expect(describeEngines(manifest)[0]).toMatchObject({ available: true });
