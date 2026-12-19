@@ -32,8 +32,7 @@ test('three players: the human on seat 0, two engines answer in turn, the addres
   await playHumanMove(page);
   await expect.poll(() => plyOf(page)).toBe(3); // the human, then the engines of seats 1 and 2
   await waitForHumanTurn(page);
-  const hash = new URL(page.url()).hash;
-  expect(hash).toMatch(/^#g=v1\.[A-Za-z0-9_-]+&l=0&p=3&s=hee$/);
+  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#g=v1\.[A-Za-z0-9_-]+&l=0&p=3&s=hee$/);
   // move guides for three players (e2e/guides3.spec.ts), but no skill estimate
   await expect(page.locator('[data-guides-levels]')).toHaveCount(1);
   await expect(page.locator('[data-testid="skill-pause"]')).toHaveCount(0);
@@ -67,7 +66,7 @@ test('long hop, two players: the link continues through the dialog, the engine a
   await playHumanMove(page);
   await expect.poll(() => plyOf(page)).toBe(2);
   await waitForHumanTurn(page);
-  expect(new URL(page.url()).hash).toMatch(/^#g=v1\.[A-Za-z0-9_-]+&h=0&l=0&j=long$/);
+  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#g=v1\.[A-Za-z0-9_-]+&h=0&l=0&j=long$/);
   // the long hop has analysis, so move guides and the skill card stay
   await expect(page.locator('[data-guides-levels]')).toHaveCount(1);
   await expect(page.locator('[data-testid="skill-pause"]')).toHaveCount(1);

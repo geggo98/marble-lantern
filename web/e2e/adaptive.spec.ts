@@ -24,7 +24,7 @@ test('a fresh profile plays adaptive + considerate; the address names the rung a
   await expect(page.locator('[data-engine-adaptive]')).toHaveText('Adaptive (currently Beginner) · Considerate');
   await playOneExchange(page);
   // 4 rows, considerate table: rating 604 (level 1) is nearest to the 500-node rung (590), not to 1,000 nodes (650); rungs.ts header, point 3
-  expect(hashOf(page)).toMatch(/&l=rn500&y=c(&|$)/);
+  await expect.poll(() => hashOf(page)).toMatch(/&l=rn500&y=c(&|$)/);
 
   const dialog = await openEngineSheet(page);
   await expect(dialog.locator('[data-strength-mode-option="adaptive"]')).toHaveAttribute('aria-pressed', 'true');
@@ -38,7 +38,7 @@ test('a fresh profile on the 5-row board (the default of a fresh browser) starts
   const errors = watchPageErrors(page);
   await openApp(page, 'en', '', 'human', 'fresh', 'fresh');
   await playOneExchange(page);
-  expect(hashOf(page)).toMatch(/&l=rn1000&y=c(&|$)/); // docs/elo.md Extension 2026-12-19: level 1 = 1,000 nodes = 635 on 5 rows
+  await expect.poll(() => hashOf(page)).toMatch(/&l=rn1000&y=c(&|$)/); // docs/elo.md Extension 2026-12-19: level 1 = 1,000 nodes = 635 on 5 rows
   const dialog = await openEngineSheet(page);
   await expect(dialog.getByTestId('strength-elo')).toHaveText('Your strength in Elo, measured against the engine levels: 635');
   expect(await sliderValue(page)).toBeCloseTo(0, 3);

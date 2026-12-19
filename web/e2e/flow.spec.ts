@@ -29,7 +29,7 @@ test('a page without a game link asks "Do you want to begin?" and starts nothing
   await expect(dialog(page)).toBeHidden();
   await waitForHumanTurn(page);
   expect(await plyOf(page)).toBe(0); // "Yes": the human begins
-  expect(new URL(page.url()).hash).toMatch(/^#g=v1\.&h=0&l=\d$/);
+  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#g=v1\.&h=0&l=\d$/);
   errors.expectNone();
 });
 
