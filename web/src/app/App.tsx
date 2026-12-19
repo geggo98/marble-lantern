@@ -43,6 +43,7 @@ import type { EnginesManifest } from '../engines/registry';
 import { Footer, Header } from '../ui/Chrome';
 import type { HeaderShell, Screen } from '../ui/Chrome';
 import { FooterPrivacyLink } from '../online-shell/FooterPrivacyLink';
+import { OnlineAppLink } from '../online-link/OnlineAppLink';
 import { OnlineChip } from '../online-shell/OnlineChip';
 import { IncomingNoticeHost } from '../online-shell/IncomingNoticeHost';
 import { OnlineScreenHost } from '../online-shell/OnlineScreenHost';
@@ -623,7 +624,9 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const playing = flow.kind === 'playing';
 
   const model: PlayModel = {
-    ...(__ML_SIGNAL__ ? { privacyRow: <PrivacyMenuRow /> } : {}),
+    // the extra row of the side column and of the menu: in a signal-URL build "Online privacy"; in an offline build with an address of the online version, the link to it (src/online-link/);
+    // without either, no key at all (the constants make the rest dead code, so such a build holds none of it)
+    ...(__ML_SIGNAL__ ? { privacyRow: <PrivacyMenuRow /> } : __ML_ONLINE_APP_URL__ !== '' ? { privacyRow: <OnlineAppLink url={__ML_ONLINE_APP_URL__} variant="menu" /> } : {}),
     game,
     session,
     netSelection: netStore,
@@ -856,7 +859,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         {screen === 'play' && <PlayScreen model={model} {...(slots ? { slots, noticeSentence } : {})} />}
         {screen === 'bench' && <BenchScreen runner={benchRunner} />}
         {screen === 'about' && <AboutScreen {...about} onJumpSection={jumpSection} {...(explain ? { live: explain } : {})} {...(__ML_SIGNAL__ ? { privacyLink: <FooterPrivacyLink /> } : {})} />}
-        <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : undefined} />
+        {/* The footer's one extra link: the privacy notice of a signal-URL build, or, in an offline build with an address of the online version, the link to it (the slot is named after the first). */}
+        <Footer privacyLink={__ML_SIGNAL__ ? <FooterPrivacyLink /> : __ML_ONLINE_APP_URL__ !== '' ? <OnlineAppLink url={__ML_ONLINE_APP_URL__} variant="footer" /> : undefined} />
         <UpdateNotice {...(pwa ? { pwa } : {})} />
       </div>
       {showDialog && dialogModel && <StartDialog model={dialogModel} onCancel={started.current ? keepGame : undefined} />}
