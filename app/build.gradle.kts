@@ -1,7 +1,8 @@
 import java.io.File
 
 // The server engines build: a Vaadin Hilla app that serves the shared React UI (web/src) and runs the server engines.
-// Versions come from the Hilla scout (Hilla and Vaadin 25.3.7, Spring Boot 4.1.2 as the Vaadin platform manages it).
+// Versions: Hilla and Vaadin 25.3.7. The Spring Boot plugin and BOM below say 4.1.2, but vaadin-bom 25.3.7 manages
+// Spring Boot 4.1.3, and Gradle's conflict resolution picks 4.1.3 at runtime (docs/supply-chain.md).
 plugins {
     id("sternhalma.java-conventions")
     id("org.springframework.boot") version "4.1.2"
