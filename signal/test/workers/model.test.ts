@@ -45,6 +45,15 @@ const H = 3_600_000;
 const MIN = 60_000;
 const TTL = 172_800_000; // spec, "Lifetime, one rule"
 const TICK = 1000;
+/**
+ * Start of the simulated clock: a fixed instant, mid-day UTC, far from midnight and from every boundary the model keeps away from. It lies far in the real future on purpose:
+ * the object arms its clean-up alarm at the later of the simulated expiry and the REAL now plus 1 s (`Date.now()`), so a base in the real past would let the alarm fire on its
+ * own between two commands, with the simulated clock, and purge mailboxes that the model keeps.
+ */
+const BASE = Date.UTC(2100, 0, 5, 12, 0, 0);
+// Owner decision D9 (spec "TURN credentials"): at most 10 credentials in any window of 600 s, all users together. Written here from the spec, not imported from the code under test.
+const WINDOW_MAX = 10;
+const WINDOW_MS = 600_000;
 
 // ---- the verifier of each capability: SHA-256 computed outside the code under test (see support/client.ts) ----
 const VERIFIER_OF: Record<string, string> = { [CAP_A]: VER_A, [CAP_B]: VER_B, [CAP_WRONG]: VER_WRONG };
@@ -90,6 +99,8 @@ class Model {
   t: number;
   turnDay = "";
   turnCount = 0;
+  /** Credentials issued since the last `Advance`, all users together (spec "TURN credentials", owner decision D9: at most 10 in any 600 s). Every jump is at least 37 minutes, so a jump empties the window and, without a jump, all of them are in it (the drift of one run stays far below 600 s, asserted in `Turn`). */
+  windowCount = 0;
   /** Limiter budgets are per IP pseudonym (spec "Rate limits"): RL_MAILBOX 10 and RL_TURN 5 a minute. Counted per address; the model stays below both. */
   mbOps = new Map<string, number>();
   turnOps = new Map<string, number>();
@@ -188,18 +199,37 @@ function connected(m: Model, s: number): boolean {
   return m.clients[s] !== null;
 }
 
-/** The upgrade of a new connection closes the idle ones (spec "Connections", idle timeout): the model removes them, and the real clients must see 4001. */
+/**
+ * The upgrade of a new connection closes the idle ones (spec "Connections", idle timeout): the model removes them, and the real clients must see their close code.
+ * The frames that each victim is owed before the sweep are recorded first (see `expectDroppedFrames`).
+ */
 function applyIdleSweep(m: Model, r: Real): () => Promise<void> {
-  const closed = m.idleCloses().map(({ slot: i, code }) => ({ i, code, old: m.remove(i), c: r.clients[i]! }));
+  const closed = m.idleCloses().map(({ slot: i, code }) => ({ i, code, owed: m.clients[i]!.expected.length, old: m.remove(i), c: r.clients[i]! }));
   for (const { i } of closed) r.clients[i] = null;
   // Call after the upgrade: the close comes with it.
   return async () => {
-    for (const { i, code, old, c } of closed) {
+    for (const { i, code, old, c, owed: before } of closed) {
       expect((await c.waitClosed()).code, `idle slot ${i}`).toBe(code);
       tally.set("IdleClose", (tally.get("IdleClose") ?? 0) + 1);
-      expect(pushFrames(c)).toEqual(old.expected.map(norm));
+      expectDroppedFrames(pushFrames(c), old, before);
     }
   };
+}
+
+/**
+ * Spec "Connections", Drop: a drop releases the tokens of the dropped connection, so that each remaining holder that is now alone on a token gets `off`. An upgrade
+ * that closes several idle connections drops them one after the other, in an order that the spec does not fix (workerd lists the sockets in an order of its own: here,
+ * the newest first). So which of the connections dropped in the same sweep is the lone holder of a token for a moment, and gets `off` for it before its own close, is
+ * unspecified; the model removes them in slot order and cannot know. What the spec does fix: the frames owed before the sweep come first and unchanged, and anything
+ * after them is an `off`-only presence frame. Connections that survive the sweep are checked exactly, as before.
+ */
+function expectDroppedFrames(real: Frame[], old: MClient, owed: number): void {
+  const before = old.expected.slice(0, owed).map(norm);
+  expect(real.slice(0, owed), `frames of ${old.connId} before the sweep`).toEqual(before);
+  for (const f of real.slice(owed)) {
+    expect(f.t, `frame of ${old.connId} during the sweep`).toBe("presence");
+    if (f.t === "presence") expect({ on: f.on, offNotEmpty: f.off.length > 0 }, `frame of ${old.connId} during the sweep carries only off`).toEqual({ on: [], offNotEmpty: true });
+  }
 }
 
 class Connect implements Cmd {
@@ -240,10 +270,10 @@ class Replace implements Cmd {
   async run(m: Model, r: Real) {
     const old = m.clients[this.s]!;
     const oldC = r.clients[this.s]!;
-    m.remove(this.s);
-    r.clients[this.s] = null;
+    // Order of the real object: the upgrade drops the idle connections first (spec "Connections", idle timeout), the claim that follows drops the old connection.
+    // The old one is no sweep victim (the precondition), but it can be the lone holder that the sweep leaves, and then it gets `off` before its own close.
     const verifySweep = applyIdleSweep(m, r);
-    r.clients[this.s] = oldC;
+    m.remove(this.s);
     const ip = m.ips[this.ipIdx]!;
     const c = await connect(ip, undefined, old.connId);
     await verifySweep();
@@ -357,8 +387,12 @@ class Turn implements Cmd {
     const others = m.holders(token).filter((c) => c !== me && c.ip !== me.ip);
     if (!me.held.has(token)) expect(reply).toMatchObject({ t: "error", code: "not_subscribed" });
     else if (others.length === 0) expect(reply).toMatchObject({ t: "error", code: "no_peer" });
+    else if (m.windowCount >= WINDOW_MAX) { tally.set("TurnBusy", (tally.get("TurnBusy") ?? 0) + 1); expect(reply).toMatchObject({ t: "error", code: "turn_busy" }); } // D9: the 11th credential in 600 s is refused and not counted
     else {
+      // The window rows of every earlier command are in the 600 s only while the clock has not jumped: the drift of the run must stay below the window.
+      expect(r.sim.drift, "drift of the simulated clock").toBeLessThan(WINDOW_MS / 2);
       expect(reply).toMatchObject({ t: "turn", ttl: 600 });
+      m.windowCount++;
       const day = dayOf(m.t);
       if (day !== m.turnDay) { m.turnDay = day; m.turnCount = 0; }
       m.turnCount++;
@@ -367,11 +401,28 @@ class Turn implements Cmd {
   toString = () => `turn(${this.s}, tok ${this.tok})`;
 }
 
+/** Three rounds of `turn` requests from every connected slot, so that a run reaches the credential window of D9: 5 requests a minute per IP pseudonym and 3 pseudonyms allow 15 credentials in a row, 10 are allowed in 600 s. */
+class TurnAll implements Cmd {
+  constructor(readonly tok: number) {}
+  check = (m: Model) => m.clients.some((c, s) => c !== null && new Turn(s, this.tok).check(m));
+  async run(m: Model, r: Real) {
+    for (let round = 0; round < 3; round++) {
+      for (let s = 0; s < SLOTS_N; s++) {
+        if (!new Turn(s, this.tok).check(m)) continue;
+        await new Turn(s, this.tok).run(m, r);
+        m.clients[s]!.lastAt = simNow(r.sim); // `Checked` does this for commands of one slot; this command sends from several
+      }
+    }
+  }
+  toString = () => `turnAll(tok ${this.tok})`;
+}
+
 class Advance implements Cmd {
   constructor(readonly jump: number) {}
   check = (m: Model) => m.safeJump(this.jump);
   async run(m: Model, r: Real) {
     m.t += this.jump;
+    m.windowCount = 0; // a jump is at least 37 minutes: every credential issued so far is older than 600 s
     r.sim.jump += this.jump;
   }
   toString = () => `advance(${Math.round(this.jump / MIN)} min)`;
@@ -527,6 +578,7 @@ const rawArbs: { weight: number; arbitrary: fc.Arbitrary<Cmd> }[] = [
   { weight: 2, arbitrary: pickTok.map((t) => new SubscribeAll(t)) },
   { weight: 4, arbitrary: fc.tuple(pickSlot, pickTok, fc.integer({ min: 1, max: 40 }), fc.nat(255)).map(([s, t, n, seed]) => new Relay(s, t, n, seed)) },
   { weight: 2, arbitrary: fc.tuple(pickSlot, pickTok).map(([s, t]) => new Turn(s, t)) },
+  { weight: 2, arbitrary: pickTok.map((t) => new TurnAll(t)) },
   { weight: 2, arbitrary: jump.map((j) => new Advance(j)) },
   { weight: 1, arbitrary: fc.constant(new RunAlarm()) },
   { weight: 1, arbitrary: fc.constant(new Evict()) },
@@ -563,6 +615,9 @@ async function resetStore(): Promise<void> {
     s.exec("DELETE FROM mailbox");
     s.exec("UPDATE counters SET n = 0 WHERE k = 'mailbox'");
     s.exec("DELETE FROM counters WHERE k LIKE 'daily/%'");
+    // The credential window (D9) lives in the Durable Object's storage and counts all users together: a credential of an earlier run, issued at an earlier simulated time, would count in this run.
+    s.exec("CREATE TABLE IF NOT EXISTS turn_window (id INTEGER PRIMARY KEY, issued TEXT NOT NULL)");
+    s.exec("DELETE FROM turn_window");
   });
 }
 
@@ -595,7 +650,7 @@ describe("stateful model of the Durable Object (spec: presence, relay, claim, ma
     await fc.assert(
       fc.asyncProperty(fc.commands([weightedCommand], { maxCommands: 40, size: "max" }), async (cmds) => {
         await resetStore();
-        const base = Date.now();
+        const base = BASE; // never the real clock: the time of day decides which jumps `safeJump` allows, so a real base made the sequence of one seed differ from hour to hour
         const sim: Sim = { base, jump: 0, drift: 0 };
         await installClock(sim);
         const model = new Model(base, [freshB16(), freshB16()], [freshB32(), freshB32()], [freshIp(), freshIp(), freshIp()]);
@@ -618,6 +673,6 @@ describe("stateful model of the Durable Object (spec: presence, relay, claim, ma
     );
     // The generator must have driven the operations that carry the spec rules (filter validation: count before trusting a pass).
     console.info("[model] commands run:", JSON.stringify(Object.fromEntries(tally)));
-    for (const name of ["Connect", "Subscribe", "Relay", "MbWrite", "MbGet", "MbDelete", "Evict", "Advance", "RunAlarm", "Turn", "Replace", "IdleClose"]) expect(tally.get(name) ?? 0, name).toBeGreaterThan(0);
+    for (const name of ["Connect", "Subscribe", "Relay", "MbWrite", "MbGet", "MbDelete", "Evict", "Advance", "RunAlarm", "Turn", "TurnAll", "TurnBusy", "Replace", "IdleClose"]) expect(tally.get(name) ?? 0, name).toBeGreaterThan(0);
   }, 120_000);
 });
