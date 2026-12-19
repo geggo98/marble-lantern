@@ -78,6 +78,7 @@ export function appPageCspPlugin(signalUrl: string): Plugin {
       include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'bench/**/*.test.ts', 'tooling/**/*.test.ts'],
       // against the real local service; its own command: `npm run test:integration` (vitest.integration.config.ts)
       exclude: [...configDefaults.exclude, '**/*.integration.test.ts'],
+      setupFiles: ['./src/test-setup/no-act-warnings.ts'],
       testTimeout: 30_000, // a loaded CI runner needs more than the default 5 s for the engine tests that hash the 12 MB table
     },
   };
