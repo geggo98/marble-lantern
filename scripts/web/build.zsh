@@ -151,6 +151,10 @@ if [[ -z ${VITE_ML_SIGNAL_URL:-} ]]; then
   npm exec --no -- vite build --sourcemap --manifest --outDir dist-maps --emptyOutDir > /dev/null
   node e2e/bundle/analyse.mjs dist-maps --offline
   rm -rf dist-maps
+  # Check 6d: the link to the online version (ML_ONLINE_APP_URL; web/tooling/online-app-url-dist.ts). Without an address the build holds no marker of the link module (so it is byte-identical to a build
+  # from before the link existed). With one, the address stands only as the url of the anchor in a JavaScript chunk: no fetch, no prefetch, no preconnect, no precache, no policy source, and no
+  # placeholder text ships to visitors. The control: the markers must be in the build when the address is set.
+  node tooling/online-app-url-dist-check.ts dist
 else
   # Check 6 (control): a signal-URL build holds every marker, so that check 6 reads the right files and the markers survive minification.
   online_markers | perl -e '
@@ -173,6 +177,8 @@ else
   # Check 7: the operator's details (UI spec, "Texts and languages", rule 10): ML_PRIVACY_VALUES_FILE is set, lies outside the repository, has a value for every placeholder in angle
   # brackets, and no chunk holds one.
   node tooling/privacy-release-check.ts dist
+  # Check 7b: a build with the online mode links to nothing (the address of the online version is the offline build's): the link module is not in it. ML_ONLINE_APP_URL is set to nothing for the scan.
+  ML_ONLINE_APP_URL= node tooling/online-app-url-dist-check.ts dist
   # Check 8: the three tiers (web/e2e/bundle/analyse.mjs --tiers): no eager chunk holds a source of web/src/online/, no chunk of the local tier holds one of the network tier; it also prints the
   # sizes of the budgets of rule 5. The measurement build is a signal-URL build of its own.
   rm -rf dist-measure

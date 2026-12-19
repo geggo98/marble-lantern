@@ -24,6 +24,13 @@ typeset -i gate=0 info=0
 print -u2 "web:e2e: gate projects chromium, firefox"
 npm exec --no -- playwright test --project=chromium --project=firefox "$@"
 gate=$?
+# The link to the online version (e2e/app-link.spec.ts): its own build of the offline site with an invented address, which the config builds itself (playwright.link.config.ts).
+# Only a run without arguments adds it: arguments select tests of the default config.
+if (( $# == 0 )); then
+  print -u2 "web:e2e: link to the online version (own build, gate projects chromium, firefox)"
+  npm exec --no -- playwright test -c playwright.link.config.ts --project=chromium --project=firefox
+  (( $? == 0 )) || gate=1
+fi
 
 print -u2 "web:e2e: informative project webkit (does not change the exit code)"
 # Capped: on the CI runner Playwright's WebKit crashes and restarts workers (every ~23 s a new one), so an uncapped run took more than

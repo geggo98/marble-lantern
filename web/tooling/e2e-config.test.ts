@@ -38,13 +38,26 @@ describe('playwright configs: the online specs', () => {
     expect(new RegExp(testMatch!).test('/e2e/online-contacts.spec.ts')).toBe(true);
   });
 
-  it('no spec of e2e/ runs in neither config: a spec that the default config ignores is matched by the online config', () => {
+  // The link config (playwright.link.config.ts) runs the one spec that needs the offline build with an address of the online version (task of 2026-12-19). Its `testMatch` is a pattern in the source, read like the online one.
+  const linkSource = readFileSync(new URL('../playwright.link.config.ts', import.meta.url), 'utf8');
+  const linkMatch = /^\s*testMatch:\s*\/(?<pattern>.+)\/,\s*$/m.exec(linkSource)?.groups?.['pattern'];
+
+  it('no spec of e2e/ runs in neither config: a spec that the default config ignores is matched by the online config or the link config', () => {
     const online = new RegExp(testMatch!);
+    expect(linkMatch, 'testMatch of playwright.link.config.ts').toBeDefined();
+    const link = new RegExp(linkMatch!);
     const ignore = defaultConfig.testIgnore as RegExp;
     const all = readdirSync(e2eDir).filter((f) => /\.spec\.ts$/.test(f));
     expect(all.length).toBeGreaterThan(specs.length); // the offline specs are in the list too, or the check below sees nothing
-    const orphans = all.filter((f) => ignore.test(`/e2e/${f}`) && !online.test(`/e2e/${f}`));
-    expect(orphans, 'ignored by the default config and not matched by the online config').toEqual([]);
+    const orphans = all.filter((f) => ignore.test(`/e2e/${f}`) && !online.test(`/e2e/${f}`) && !link.test(`/e2e/${f}`));
+    expect(orphans, 'ignored by the default config and matched by neither the online nor the link config').toEqual([]);
+  });
+
+  it('the link config runs app-link.spec.ts, the default config ignores it, and the online config does not match it (one config per spec)', () => {
+    expect(readdirSync(e2eDir)).toContain('app-link.spec.ts');
+    expect(new RegExp(linkMatch!).test('/e2e/app-link.spec.ts')).toBe(true);
+    expect((defaultConfig.testIgnore as RegExp).test('/e2e/app-link.spec.ts')).toBe(true);
+    expect(new RegExp(testMatch!).test('/e2e/app-link.spec.ts')).toBe(false);
   });
 
   // Oracle: signal/src/limits.ts, MAILBOX_MAX_LIVE_PER_PSEUDONYM = 20 ("At most this many live mailboxes were offered by one IP pseudonym; the next offer of that pseudonym fails with

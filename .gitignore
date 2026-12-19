@@ -64,6 +64,7 @@ __pycache__/
 /web/node_modules/
 /web/dist/
 /web/dist-e2e/
+/web/dist-link/
 /web/dist-measure/
 /web/public/engines/
 /web/public/tables/

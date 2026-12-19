@@ -11,7 +11,8 @@ export default defineConfig({
   testDir: 'e2e',
   // Every online spec needs the harness server and the signal-URL build of playwright.online.config.ts (online-contacts.spec.ts too: the offline build here has no signal URL, so its
   // 6 tests fail against it) and fails against this offline build. tooling/e2e-config.test.ts checks that this pattern and the `testMatch` of that config agree.
-  testIgnore: /online-[\w-]*\.spec\.ts/,
+  // app-link.spec.ts needs the offline build with an address of the online version: playwright.link.config.ts builds it (its `testMatch`; tooling/e2e-config.test.ts checks the partition).
+  testIgnore: /(?:online-[\w-]*|app-link)\.spec\.ts/,
   outputDir: 'test-results/e2e',
   // A search of 20,000 nodes in the slowest engine (Java as JavaScript) takes under a second on a normal machine;
   // the budget covers a loaded CI runner and the download of the table.
