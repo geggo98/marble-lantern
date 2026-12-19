@@ -350,6 +350,21 @@ describe("the previous key goes when its last row is gone; with no live row both
     expect((await keys()).count).toBe(1);
   });
 
+  // Contribution: the upper end of the retain window (ON and OFF point): a row written 1 ms before the rotation is under the previous key and expires 1 ms before the
+  // earliest expiry of a row under the new key.
+  it("a row written 1 ms before the rotation holds the previous key until its own expiry, which is 1 ms before the first expiry of a row under the new key", async () => {
+    await offerAt(freshIp(), T0);
+    await offerAt(freshIp(), T0 + ROTATE - 1); // under K1; expires at T0 + 49 h + 48 h - 1
+    await offerAt(freshIp(), T0 + ROTATE); // rotation; expires at T0 + 49 h + 48 h
+    expect((await keys()).previous, "setup").toBeDefined();
+    const E = T0 + ROTATE - 1 + TTL;
+    await alarmAt(E - 1);
+    expect((await keys()).previous, "OFF: the row under the previous key is live").toBeDefined();
+    await alarmAt(E);
+    expect((await keys()).previous, "ON: it expired; the row under the new key does not hold the previous key").toBeUndefined();
+    expect((await keys()).current).toBeDefined();
+  });
+
   // Contribution: the retry when the key table changed during the HMAC await (epoch mismatch branch).
   it("an offer whose HMAC is still pending while the alarm deletes the keys is written under a key that exists afterwards", async () => {
     const ip = freshIp();
@@ -378,6 +393,71 @@ describe("the previous key goes when its last row is gone; with no live row both
     expect(k.current, "a key exists for the row that was written").toBeDefined();
     expect(Array.from(k.current!.key)).not.toEqual(Array.from(k1));
     expect(await tagOf(id)).toEqual(await expectedTag(k.current!.key, ip));
+  });
+
+  /** Holds the first `stalls` HMAC signatures of the object until `step(i)` has run for each; every later call passes through. */
+  const stallSigns = (stalls: number) => {
+    const realSign = crypto.subtle.sign.bind(crypto.subtle);
+    const entered: (() => void)[] = [];
+    const enteredP = Array.from({ length: stalls }, () => new Promise<void>((r) => entered.push(r)));
+    const release: (() => void)[] = [];
+    const gates = Array.from({ length: stalls }, () => new Promise<void>((r) => release.push(r)));
+    let n = 0;
+    vi.spyOn(crypto.subtle, "sign").mockImplementation((async (...a: Parameters<typeof realSign>) => {
+      const i = n++;
+      if (i < stalls) { entered[i]!(); await gates[i]; }
+      return realSign(...a);
+    }) as never);
+    return { entered: enteredP, release };
+  };
+
+  // Contribution: the rotation changes the keys while an offer waits (the epoch of a rotation); without it the row is written under a tag of the key that is now the previous one.
+  it("an offer whose HMAC is pending while another offer rotates the key is written under the new key", async () => {
+    const ipA = freshIp();
+    await offerAt(freshIp(), T0);
+    const k1 = (await keys()).current!.key;
+    await setClock(T0 + ROTATE - 1); // K1 is 1 ms short of 49 h: A holds a tag under K1
+    const a = await connect(ipA);
+    const stall = stallSigns(1);
+    const idA = freshB32();
+    const pendingA = offerOn(a, idA);
+    await stall.entered[0];
+    await offerAt(freshIp(), T0 + ROTATE); // B: rotation, K1 becomes the previous key
+    expect(Array.from((await keys()).previous!.key)).toEqual(Array.from(k1));
+    stall.release[0]!();
+    expect((await pendingA).t).toBe("ok");
+    expect(await tagOf(idA)).toEqual(await expectedTag((await keys()).current!.key, ipA));
+  });
+
+  /** An offer at T0 + 48.5 h (its row of T0 expired, the key is not 49 h old yet) whose first `stalls` HMACs each wait for an alarm run that deletes all keys. */
+  const staleOffer = async (stalls: number) => {
+    const ip = freshIp();
+    await offerAt(ip, T0);
+    await setClock(T0 + 48.5 * H);
+    const c = await connect(ip);
+    const stall = stallSigns(stalls);
+    const id = freshB32();
+    const pending = offerOn(c, id);
+    for (let i = 0; i < stalls; i++) {
+      await stall.entered[i];
+      await runInDurableObject(stub(), (inst: Rendezvous) => inst.alarm()); // no live row: both keys go
+      expect((await keys()).count, `keys after stall ${i + 1}`).toBe(0);
+      stall.release[i]!();
+    }
+    return { ip, id, reply: await pending };
+  };
+
+  // Contribution: the bound of the retry loop, both sides: two changes in a row are survived, a third gives server_error.
+  it("an offer that finds the keys changed twice in a row still succeeds under the key that exists at last", async () => {
+    const { ip, id, reply } = await staleOffer(2);
+    expect(reply.t).toBe("ok");
+    expect(await tagOf(id)).toEqual(await expectedTag((await keys()).current!.key, ip));
+  });
+
+  it("an offer that finds the keys changed three times in a row gets server_error and writes no row", async () => {
+    const { id, reply } = await staleOffer(3);
+    expect(reply).toMatchObject({ t: "error", code: "server_error" });
+    expect(await sql((s) => s.exec("SELECT COUNT(*) AS n FROM mailbox WHERE invite_id = ?", id).one().n)).toBe(0);
   });
 });
 
