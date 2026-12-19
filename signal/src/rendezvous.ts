@@ -1053,8 +1053,8 @@ export class Rendezvous extends DurableObject<Env> {
         sql.exec("DELETE FROM owner_keys");
         this.ownerKeyEpoch += 1;
       } else if (keys.has_prev === 1 && sql.exec("SELECT 1 FROM mailbox WHERE expiry > ? AND expiry < ? LIMIT 1", now, (keys.cur_created as number) + MAILBOX_TTL_MS).toArray().length === 0) {
+        // No epoch change here: no live row carries a tag under the previous key, so an offer that holds both tags counts nothing under it and loses nothing.
         sql.exec("UPDATE owner_keys SET prev = NULL WHERE id = 1");
-        this.ownerKeyEpoch += 1;
       }
     });
   }
