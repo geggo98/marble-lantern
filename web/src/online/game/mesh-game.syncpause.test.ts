@@ -7,7 +7,7 @@
  * The peer's rule (it cannot know that the other side holds): it pauses while the SYNC that it sent carries moves that the peer's SYNC lacks, the only case that the other side
  * can hold, and never longer than the start window of 300,000 ms. Both are decisions of this change, to be written into the spec (report of the change).
  * Contribution: the branches of `mesh-game.ts` that pause, resume and expire the sync window of a link (`#holdSync`, `#waitSyncPeer`, `#resumeSync`, `#syncExpire`), the reset of the
- * pause on a new session, and the field `syncPaused` of the link view; all red against the code of commit 3f7d2b7 (the session closed at 15,000 ms).
+ * pause on a new session, and the field `syncPaused` of the link view; all red against the code of commit f314cba (the session closed at 15,000 ms).
  */
 import { describe, expect, it } from 'vitest';
 import { parseMessage } from './codec';

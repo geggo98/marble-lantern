@@ -6,7 +6,7 @@
  * links, sessions and attempts" (items "Glare on the guest link" and "One attempt budget per side"; P4 allows one session per contact), "Rate limits for retries"; and the model
  * docs/verification/online-mesh (`Node.dfy`: a side is `Closed` until it has opened the session, the sync window runs from its SYNC to the peer's ACK). Every expected value comes
  * from those texts; none is read from the code under test.
- * Contribution: each test below was red against the code of commit f36c291 (the assertion that fails is named in the commit message of the fix); together they take the branches of
+ * Contribution: each test below was red against the code of commit a240fd3 (the assertion that fails is named in the commit message of the fix); together they take the branches of
  * `mesh-game.ts` that defer a MOVE until the start, count a link without an open session as waiting, relay an END `finished`, adopt or close the session of a glare, and reserve
  * a `room.open` slot at the moment of the check.
  */

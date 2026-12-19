@@ -25,7 +25,7 @@ The suite does not drive the screens of phase P6; slices 1 to 7 of them exist si
 
 ## Run it
 
-Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to use another) and about 4 gigabytes of disk for the images. The production build comes from the working tree of `web/`, including whatever sits in `web/public`. It also reads `docs/online-privacy-page.md`, the text of the privacy notice, which the stage `web-build` of `test/fault-injection/Dockerfile` copies into the image and `Dockerfile.dockerignore` lets through (since commit `20ed09f` of 2026-12-16; without it the build fails with `ENOENT`, which a warning about a missing `engines.json` hides; `web/tooling/fault-injection-build.test.ts` guards both lines).
+Prerequisites: Docker with the `orbstack` context (set `FI_DOCKER_CONTEXT` to use another) and about 4 gigabytes of disk for the images. The production build comes from the working tree of `web/`, including whatever sits in `web/public`. It also reads `docs/online-privacy-page.md`, the text of the privacy notice, which the stage `web-build` of `test/fault-injection/Dockerfile` copies into the image and `Dockerfile.dockerignore` lets through (since commit `cd5a7e6` of 2026-12-16; without it the build fails with `ENOENT`, which a warning about a missing `engines.json` hides; `web/tooling/fault-injection-build.test.ts` guards both lines).
 
 1. Run `test/fault-injection/run.zsh smoke`. The first run builds the images (a few minutes, with `npm ci`) and starts the stack; later runs reuse both.
 2. Read the summary at the end of the output. Every test appears with `PASSED`, `EXPECTED-FAIL`, `UNEXPECTED-PASS`, `FAILED` or `SKIPPED`. Each expected failure and each skip carries its reason.
@@ -102,7 +102,7 @@ Four faults carry more tests or other tests than these two:
 
 `test/fault-injection/controller/expected-failures.json` lists the tests that fail because a feature does not exist yet. It is empty since 2026-12-15. Each entry has the test title, the reason with the measurement, and what has to exist before the test can pass.
 
-The two entries that waited for the R13/R14 slice left the list on 2026-12-15, after the step-1 commits (the last one is `8a6be08`):
+The two entries that waited for the R13/R14 slice left the list on 2026-12-15, after the step-1 commits (the last one is `58823c6`):
 
 | Test | What happened |
 |---|---|
@@ -198,5 +198,5 @@ Origin of all four rules: the request that created this suite (2026-12-15), plus
 - The engine is the fake engine of the unit tests. The suite finds protocol faults, not engine faults.
 - Faults hit the signalling link and the interface. A netem or toxiproxy fault hits every link of a player, because all of them run over the one `ws` connection of that player; `link-blackhole-10s+rebuild` silences one link at the page. Every measured game ran over the `ws` relay path. The direct path and the relay through Traversal Using Relays around Network Address Translation (TURN) are not exercised.
 - netem applies a profile per direction, so `lossy-5` costs a round trip about 10 % loss. The profile names say what is set, not what a user experiences.
-- The controller (`test/fault-injection/controller/`) is not type-checked; Playwright transpiles it. The harness page is: since commit `e4b83c9` of 2026-12-16, `web/tsconfig.json` includes the harness page `test/fault-injection/harness/game.ts`, so `npm run typecheck` in `web/` checks it with the strict settings.
+- The controller (`test/fault-injection/controller/`) is not type-checked; Playwright transpiles it. The harness page is: since commit `0efee60` of 2026-12-16, `web/tsconfig.json` includes the harness page `test/fault-injection/harness/game.ts`, so `npm run typecheck` in `web/` checks it with the strict settings.
 - Timing depends on the host. The service delays every WebSocket upgrade by at least 3 s (connect delay), so a scenario that reconnects often is slow.

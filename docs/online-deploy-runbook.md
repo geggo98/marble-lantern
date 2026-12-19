@@ -82,7 +82,7 @@ Run these steps before the session, or at its start. Each step names its working
    devenv shell -- npm run typecheck
    ```
 
-   Expected: each command exits 0 and Vitest reports 0 failed. On 2026-12-17, 848 tests in 45 files passed; commit `99c9f77` adds a test file, so the count can be higher. Use the npm of devenv: `signal/.npmrc` needs npm 11.10 or newer ([supply-chain policy](supply-chain.md), "Limits").
+   Expected: each command exits 0 and Vitest reports 0 failed. On 2026-12-17, 848 tests in 45 files passed; commit `668d56b` adds a test file, so the count can be higher. Use the npm of devenv: `signal/.npmrc` needs npm 11.10 or newer ([supply-chain policy](supply-chain.md), "Limits").
 
 3. **Run the web suites.** In `<service>`:
 
@@ -104,7 +104,7 @@ Run these steps before the session, or at its start. Each step names its working
    perl -ne '$a++ if /^\+(?!\+\+ )/; $f++ if /^diff --git /; END { print "files $f, added lines $a\n" }' "$TMPDIR/online.diff"
    ```
 
-   Expected: a count above zero. On 2026-12-18, at commit `99c9f77`, it printed `files 876, added lines 171236`. A count of zero means that the scans below see nothing (`--no-ext-diff` is needed when git has an external diff program). Then:
+   Expected: a count above zero. On 2026-12-18, at commit `668d56b`, it printed `files 876, added lines 171236`. A count of zero means that the scans below see nothing (`--no-ext-diff` is needed when git has an external diff program). Then:
 
    ```sh
    # e-mail addresses on added lines
@@ -149,7 +149,7 @@ Run these steps before the session, or at its start. Each step names its working
    ls -l "$OUT"; shasum -a 256 "$OUT/index.js"
    ```
 
-   The empty config directory and the removed token variables hide any stored wrangler login, so the command cannot deploy: without `--dry-run` it stops at the login (inference; not tried). Wrangler 4.166.0 reads its login on macOS from `XDG_CONFIG_HOME` when that is set (read in its `cli.js` on 2026-12-18). Expected: the output ends with `--dry-run: exiting now.`; wrangler asks for no login; the directory holds `index.js`, `index.js.map` and `README.md` only. On 2026-12-18, wrangler 4.166.0 built commit `a13caf9` into an `index.js` of 58,010 bytes with SHA-256 `f1db91b76424e6f2cb4d725f81793d2bfde21a3a2d8d2857ef50ef21c996a807`, twice with the same hash. Commit `99c9f77` changes only a test file in `signal/test/`, so it should give the same hash (inference). A different hash for one of these two commits is a stop sign: find out why before the deploy. Write the hash down; step 8 of [Deploy the stack](#deploy-the-stack) records it. `infra/.halma-signal-bundle/` is in the `.gitignore` of `<infra>`.
+   The empty config directory and the removed token variables hide any stored wrangler login, so the command cannot deploy: without `--dry-run` it stops at the login (inference; not tried). Wrangler 4.166.0 reads its login on macOS from `XDG_CONFIG_HOME` when that is set (read in its `cli.js` on 2026-12-18). Expected: the output ends with `--dry-run: exiting now.`; wrangler asks for no login; the directory holds `index.js`, `index.js.map` and `README.md` only. On 2026-12-18, wrangler 4.166.0 built commit `56caa29` into an `index.js` of 58,010 bytes with SHA-256 `f1db91b76424e6f2cb4d725f81793d2bfde21a3a2d8d2857ef50ef21c996a807`, twice with the same hash. Commit `668d56b` changes only a test file in `signal/test/`, so it should give the same hash (inference). A different hash for one of these two commits is a stop sign: find out why before the deploy. Write the hash down; step 8 of [Deploy the stack](#deploy-the-stack) records it. `infra/.halma-signal-bundle/` is in the `.gitignore` of `<infra>`.
 
 8. **Fill in the decisions.** Items 1 to 9 of [Open decisions](#open-decisions) give the values of the stack configuration. Expected: for each key of [the appendix](#appendix-stack-configuration-keys) that [Deploy the stack](#deploy-the-stack), step 3, sets, the owner has a value. The pepper is the exception: it is generated in that step.
 
@@ -350,7 +350,7 @@ Preconditions: P7-1 to P7-4 passed; [Publish the online build](#publish-the-onli
    - the game survives 1 minute with the iPhone screen in the background, or ends with `lost` and a new session resumes it. Record which case occurred.
 4. **M1 in mode `ws`** (proposal of ADR 0008): one device on a network that blocks the direct path, neither hides its IP address. Expected: the game starts after the 8-second attempt, and the status shows the relay.
 5. **M3 in mode `ws`** (proposal of ADR 0008): a relayed game of more than 20 minutes. Expected: the game goes on past 1,200 seconds.
-6. **The back/forward cache.** On the iPhone in Safari, and on the desktop: tap "Go online", open another site in the same tab, then go back. Expected: the app shows offline and connects only after a new tap on "Go online" ([`docs/online-mode.md`](online-mode.md#the-offline-default-and-the-extra-click); since commit `ab07e45`).
+6. **The back/forward cache.** On the iPhone in Safari, and on the desktop: tap "Go online", open another site in the same tab, then go back. Expected: the app shows offline and connects only after a new tap on "Go online" ([`docs/online-mode.md`](online-mode.md#the-offline-default-and-the-extra-click); since commit `b3361b3`).
 7. **The direct path on WebKit.** A game of two without "Hide my IP address", the iPhone against the desktop, both on Wi-Fi. Expected: the game runs. Record whether the path was direct or the relay: in Playwright's WebKit the direct path failed on 2026-12-09 for a reason not found, and no real iPhone has tried it.
 8. Record M1, M3 and M7 in the build report of the transport spec (its criterion 70) and in `signal/README.md`, section "Measured and not measured".
 
@@ -393,7 +393,7 @@ The owner can act faster in the dashboard: remove the custom domain of the Worke
 | Uptime check of ADR 0005, condition 5, every 5 minutes | 288 Worker requests and 288 Durable Object requests a day, under 0.3 % of each free quota |
 | Mode `turn` (not deployed) | up to about 75 USD a day without a spending limit, and only under two unconfirmed assumptions |
 
-**The burst close.** Cloudflare bills every frame that reaches the Durable Object, also a frame that the Worker refuses with `rate_limited`. Since commit `6e3ba37` of 2026-12-16, more than 10 refusals within 10,000 ms close the connection with code 1008, so an open connection sends at most about 1 refused frame a second on average. The owner confirmed the numbers on 2026-12-18.
+**The burst close.** Cloudflare bills every frame that reaches the Durable Object, also a frame that the Worker refuses with `rate_limited`. Since commit `483bdc1` of 2026-12-16, more than 10 refusals within 10,000 ms close the connection with code 1008, so an open connection sends at most about 1 refused frame a second on average. The owner confirmed the numbers on 2026-12-18.
 
 **Spending limits are a brake, not a cap.** Cloudflare's page for Durable Objects states that "Messages on WebSocket connections that are already open are not blocked by the limit", and that "a limit does not guarantee a maximum invoice amount" (read 2026-12-10). A limit blocks every Worker or every Durable Object of the account, so it stops the online mode for every player until the next billing period or until the owner raises it. No spending limit covers TURN.
 
@@ -460,7 +460,7 @@ The recommendations are proposals of this runbook of 2026-12-18; none is decided
 | 7 | The pepper | generate it in deploy step 3; store it nowhere else | deploy step 3 |
 | 8 | Relay mode | `ws`, no TURN key and no TURN secrets (owner decision R1 of 2026-12-10, ADR 0008, rules 1 and 2); confirm | deploy step 3 |
 | 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | stay on Workers Free; set the budget alert and a usage notice or the uptime check before the online build is linked anywhere | post-deploy checks |
-| 10 | The service commit | the commit that the push carries: `99c9f77` on 2026-12-18, or the newest commit after the other open work is committed; rebuild the bundle from exactly that commit | pre-flight step 1 |
+| 10 | The service commit | the commit that the push carries: `668d56b` on 2026-12-18, or the newest commit after the other open work is committed; rebuild the bundle from exactly that commit | pre-flight step 1 |
 | 11 | Who runs P7-1 to P7-4, and the test origin | the owner reads the dashboard; the assistant writes a small raw WebSocket client for P7-1 to P7-3 before the session (none exists); the test clients send `https://<host>` itself, so `allowedOrigins` holds one entry throughout and P7-4 needs no second deploy | post-deploy checks |
 | 12 | The jurisdiction `eu` of the Durable Object (ADR 0005, condition 4) | before go-live, deploy a throwaway test Worker whose stub uses `jurisdiction("eu")` and record in `signal/README.md` whether the Free plan accepts it; nothing for this test is prepared | before the public deploy |
 | 13 | Where the device tests run | at `<app origin>` itself, before anyone links to it. If setting the custom domain redirects the old project URL, visitors arrive at once; then test on a second origin, listed in `allowedOrigins` only for the tests, and read P7-4 again after it is removed | device tests |

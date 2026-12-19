@@ -206,8 +206,8 @@ module Session {
 // SessionPause: the sync pause of 2026-12-15 as a layer over the model above.
 //
 // Source: the owner decision of 2026-12-15, built in web/src/online/game/mesh-game.ts
-// (`#holdSync`, `#waitForPeerStart`, `#resumeSync`, `#syncExpired`; commits ae38e60 to
-// 979aac6), and rule 9 of "Invitation with two guests" (a side that has not started applies
+// (`#holdSync`, `#waitForPeerStart`, `#resumeSync`, `#syncExpired`; commits 9d403d1 to
+// 2424e8a), and rule 9 of "Invitation with two guests" (a side that has not started applies
 // nothing; a first SYNC that carries moves it lacks waits, with the messages behind it).
 //
 // The layer adds to each side whether it has started and whether it holds the peer's SYNC,

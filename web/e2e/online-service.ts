@@ -1,6 +1,6 @@
 // A fresh local signalling service for the specs of the browser suite of the online mode (playwright.online.config.ts).
 //
-// Origin: the share per IP pseudonym of the service (`MAILBOX_MAX_LIVE_PER_PSEUDONYM` = 20 live offers, signal/src/limits.ts, commit 58ea57d). Every browser of an e2e run reaches the service as
+// Origin: the share per IP pseudonym of the service (`MAILBOX_MAX_LIVE_PER_PSEUDONYM` = 20 live offers, signal/src/limits.ts, commit fc93a23). Every browser of an e2e run reaches the service as
 // 127.0.0.1 (no `CF-Connecting-IP`, one pseudonym), so all offers of a run on ONE service shared one budget of 20, and from the 21st invite on every spec failed with "Der Server ist ausgelastet".
 // Rationale: the cap is production behaviour and stays as it is (no test-only variable in signal/src). A new service has an empty mailbox, a full `RL_MAILBOX` budget and no connections, so
 // the cap never sees more than the offers of one test (at most three pairings in one test) or, for a file of serial tests that share their browsers, of one file. The service is started by the

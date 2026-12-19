@@ -22,7 +22,7 @@ Targets (`fuzz/targets.cjs`): `parseRaw`, `parseStructured` (field-aware input),
 
 | Target | Checked besides "does not throw" | Source of the expected value |
 |---|---|---|
-| `parseRaw`, `parseStructured` | accepted or refused as the spec says, with the error code; exact key set; id range; blob and token caps; every client type of the spec, `room.open` and `app` included since commit `dd7b68a` of 2026-12-16 (an `app` frame carries no id, and its refusal echoes none); parse, serialise, parse again gives the same message; `Object.prototype` unchanged; under 250 ms per input | spec, "Field formats" and "Client to server"; Node `Buffer` for base64url |
+| `parseRaw`, `parseStructured` | accepted or refused as the spec says, with the error code; exact key set; id range; blob and token caps; every client type of the spec, `room.open` and `app` included since commit `9410d3d` of 2026-12-16 (an `app` frame carries no id, and its refusal echoes none); parse, serialise, parse again gives the same message; `Object.prototype` unchanged; under 250 ms per input | spec, "Field formats" and "Client to server"; Node `Buffer` for base64url |
 | `b64` | `b64urlDecode`, `b64urlEncode`, `isB16`, `isB32` agree with `Buffer` (RFC 4648 section 3.5); encode of decode is the identity | RFC 4648; Node `Buffer` |
 | `ip` | result equals the reference (v4 as is, mapped v6 as v4, other v6 as first 64 bits); idempotent on v4 | spec, "Terms: Normalised IP"; Node `URL` parser |
 | `bucket` | accepted frames never exceed capacity + refill x elapsed; `retryAfterSeconds` is an integer of at least 1 and a take succeeds after it | spec, "Rate limits" |
@@ -30,7 +30,7 @@ Targets (`fuzz/targets.cjs`): `parseRaw`, `parseStructured` (field-aware input),
 
 ## Corpus
 
-`fuzz/corpus/` holds the merged corpus of two random seeds (162 files, 10,437 bytes). `fuzz/seeds/` holds hand-made valid examples (`node fuzz/gen-seeds.cjs` writes them). `fuzz/dict/protocol.dict` holds the protocol constants. The seeds, the dictionary and the type list of the targets name `room.open` and `app` since commit `dd7b68a`; the committed corpus was not merged again then, so its count above is that of the earlier merge. To merge a new run into the corpus:
+`fuzz/corpus/` holds the merged corpus of two random seeds (162 files, 10,437 bytes). `fuzz/seeds/` holds hand-made valid examples (`node fuzz/gen-seeds.cjs` writes them). `fuzz/dict/protocol.dict` holds the protocol constants. The seeds, the dictionary and the type list of the targets name `room.open` and `app` since commit `9410d3d`; the committed corpus was not merged again then, so its count above is that of the earlier merge. To merge a new run into the corpus:
 
 ```zsh
 cd fuzz/work && ../../node_modules/.bin/jazzer ../targets.cjs -f parseRaw --sync --includes=.build/ --excludes=node_modules --excludes=oracles \

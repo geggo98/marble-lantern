@@ -13,7 +13,7 @@
 **Status:** informal argument, written 2026-12-08, revised the same day for the fixes after decisions D1 to D3, and revised on 2026-12-10 for the wave of 2026-12-09. It is no machine-checked proof ([What this argument is and is not](#what-this-argument-is-and-is-not)).
 **Readers:** the project owner, and maintainers who change `signal/` or deploy it in phase P7.
 **Code state:** two states.
-- The lemmas a-L1 to e-L17 and every line number in them refer to `signal/` at commit `2e83a27` of 2026-12-08, the fixes of decisions D1 to D3. The wave of 2026-12-09 changed every file of `signal/src/` except `ip.ts`, so these line numbers are stale. This revision did not re-check them.
+- The lemmas a-L1 to e-L17 and every line number in them refer to `signal/` at commit `b7b8d5d` of 2026-12-08, the fixes of decisions D1 to D3. The wave of 2026-12-09 changed every file of `signal/src/` except `ip.ts`, so these line numbers are stale. This revision did not re-check them.
 - The section [The wave of 2026-12-09](#the-wave-of-2026-12-09-d9-to-d12) refers to the uncommitted working tree of branch `feat/online-mode` on 2026-12-10. The writer of this revision checked each line number there against that tree.
 
 If `signal/src/` changes again, the line numbers go stale ([Keeping this argument current](#keeping-this-argument-current)).
@@ -725,7 +725,7 @@ Tests: `signal/test/workers/close-race.test.ts`.
 
 On 2026-12-09 the owner decided D9 to D12 ([Terms](#terms)). The spec was revised the same day (its section "Changes of 2026-12-09"), and a build step made the Worker follow it. This section states what the new code claims, as lemmas of the five goals. **No analysis run has argued any of them, so each has the status "not discharged; new after the analysis".** What stands behind each lemma is the code, the tests named with it, the build step's manual mutation check, and one reading by the writer of this revision. The next analysis run argues them first ([Next analysis run](#next-analysis-run)).
 
-Every line number in this section refers to the uncommitted working tree of 2026-12-10, not to commit `2e83a27`.
+Every line number in this section refers to the uncommitted working tree of 2026-12-10, not to commit `b7b8d5d`.
 
 **The relay mode decides which relay the service offers.** `RELAY_MODE` must be exactly `turn`, `ws` or `both`; any other value, a missing one included, makes the Worker refuse every upgrade with `500` (`signal/src/index.ts:44`), and the DO refuses too (`signal/src/rendezvous.ts:279-280`). The committed `signal/wrangler.jsonc:25` holds `turn`, as D9 and D12 require until the owner decides; the tests run with `both` (`signal/vitest.config.ts:23`). ADR 0005, section "Relay mode: WebSocket relay or TURN", recommends `ws` once the client implements it and manual test M7 of the transport spec has passed. The reasons: the honest cost is the same in both modes, `ws` removes the one harm to third parties (abuse argument, finding A-NF-3), and it turns the worst case from about 75 USD a day without a brake into about 1.30 USD a day on Workers Paid with a brake. The owner has not decided (question 26).
 
@@ -963,11 +963,11 @@ What the steps of the wave reported, not repeated by this writer:
 - **Build step:** 41 files and 795 tests, all passed, twice; before the wave 33 files and 639 tests. 8 new test files and a set-up file. About 95 manual mutants of the new code in a scratch copy, one fault at a time: every mutant with a verdict was killed, except the equivalent one of b-L18. Survivors found on the way were killed by new or stronger tests. Two branches were removed because their mutants could not be reached.
 - **Fix step of the review:** 42 files and 800 tests, all passed; the new file `signal/test/workers/rooms-review.test.ts` with 5 tests, each seen red before the fix.
 
-Coverage was not measured in this wave, so the figures of [Coverage](#coverage) describe commit `2e83a27`.
+Coverage was not measured in this wave, so the figures of [Coverage](#coverage) describe commit `b7b8d5d`.
 
 ### The state of 2026-12-08
 
-The subsections from here to [Fuzzing](#fuzzing) describe commit `2e83a27`, except the last paragraph of [Fuzzing](#fuzzing). All their figures were measured on 2026-12-08 in local workerd, on macOS, with Node 24.21.0, workerd 1.20261119.1, wrangler 4.166.0, Vitest 5.0.5 and `@cloudflare/vitest-plugin` 1.9.0. Nothing was measured on the edge.
+The subsections from here to [Fuzzing](#fuzzing) describe commit `b7b8d5d`, except the last paragraph of [Fuzzing](#fuzzing). All their figures were measured on 2026-12-08 in local workerd, on macOS, with Node 24.21.0, workerd 1.20261119.1, wrangler 4.166.0, Vitest 5.0.5 and `@cloudflare/vitest-plugin` 1.9.0. Nothing was measured on the edge.
 
 ### Tests
 
@@ -1065,7 +1065,7 @@ The analysts and the writer of this document belong to one model family, and mod
 
 ## Next analysis run
 
-A new analysis run argues the lemmas again on the code after the fixes. Only that run can move a lemma from "not discharged" to "discharged". It needs the owner's approval. Before it starts, it re-checks every line number of the lemmas a-L1 to e-L17, which refer to commit `2e83a27`.
+A new analysis run argues the lemmas again on the code after the fixes. Only that run can move a lemma from "not discharged" to "discharged". It needs the owner's approval. Before it starts, it re-checks every line number of the lemmas a-L1 to e-L17, which refer to commit `b7b8d5d`.
 
 It checks the code of the wave of 2026-12-09 first, in this order:
 
