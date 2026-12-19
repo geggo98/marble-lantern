@@ -211,14 +211,34 @@ for (const name of RUN) {
       const ply = Number(o.facts.forgedPly);
       info.annotations.push({ type: 'outcome', description: `${JSON.stringify(d)}; after the compare ${o.facts.afterCompare}` });
       // spec: "that merge then ends the game with `conflict`" and "A conflict on one session ends the game for all three: REJECT `conflict` on that session and END `desync` to both co-players";
-      // the common ply is the longest history that every honest side confirmed: the plies before the forged one
       for (const p of ['a', 'b', 'c']) {
         expect(d[p]?.phase, `player ${p} is over`).toBe('over');
         expect(d[p]?.reason, `player ${p} reason`).toBe('desync');
       }
       expect(d.a!.cause, 'a found the conflict on its own session').toBe('conflict');
       expect(['conflict', null], 'c found the conflict on its own session (conflict) or learned it from the END (null)').toContain(d.c!.cause);
-      expect(d.a!.commonPly, 'the common ply of a is the forged ply').toBe(ply);
+      // Common ply, spec "Confirmed ply and common position": after a desync in a game of three people a co-player's confirmed ply comes from source 3 only, "the largest value, over every SYNC and END
+      // history of that co-player that this side compared in this game, of the longest common prefix of that history and this side's history"; the common ply is the smallest value over both co-players,
+      // and the prefix is "a prefix of every honest side's history". Limits: source 3 alone can give "a lower c ... down to the largest prefix shared with a history compared with that co-player in this
+      // game", and "two honest sides can compute different common plies". The honest histories of a and c share the plies before `ply` and differ at `ply`, so no side may show more than `ply`.
+      // Per co-player, a side shows `ply` if it compared a history that shares `ply` plies with its own (the compare of a with c; a history of b, which holds the move that b sent to a), else the start ply,
+      // which is 0 here (the challenge of the scenario names no start position). So a and c show `ply` or 0, depending on whether an END of b reached them; b compared both ENDs and shows `ply`.
+      const common = (p: 'a' | 'b' | 'c'): number => {
+        const v = d[p]?.commonPly;
+        expect(typeof v, `player ${p} shows a common ply`).toBe('number');
+        return v as number;
+      };
+      for (const p of ['a', 'b', 'c'] as const) expect(common(p), `the common ply of ${p} is a prefix of both honest histories: at most the forged ply`).toBeLessThanOrEqual(ply);
+      expect(common('b'), 'b compared the history of a and the history of c: its common ply is the forged ply').toBe(ply);
+      for (const p of ['a', 'c'] as const) expect([0, ply], `${p}: the forged ply (a history of b compared) or the start ply 0 (none compared)`).toContain(common(p));
+      if (d.b!.cause === 'conflict') {
+        // b found the conflict on its own session (it merged the END of c first) and sent "END desync to both co-players" with its history: a and c both compared a history of b
+        expect(common('a'), 'b ended with an END to both: a compared the history of b, the common ply is the forged ply').toBe(ply);
+        expect(common('c'), 'b ended with an END to both: c compared the history of b, the common ply is the forged ply').toBe(ply);
+      } else {
+        // b learned the desync from an END (the END of a came first) and relays it once, to the other co-player only: that co-player compared the history of b, the sender of the first END did not (0)
+        expect(Math.max(common('a'), common('c')), 'b relayed the END it learned from to one co-player: that one compared the history of b').toBe(ply);
+      }
     });
     continue;
   }
