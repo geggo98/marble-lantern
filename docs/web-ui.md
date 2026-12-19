@@ -1346,6 +1346,32 @@ Open <http://localhost:4173/marble-lantern/>. The build uses the base path `/mar
 
 A build without a signal URL is not checked. The check sees the build's inputs, not the host that serves the result: `BASE_PATH=/` on the root of a shared `github.io` origin passes. Tests: `web/tooling/online-build-guard.test.ts`. Since commit `e644274` of 2026-12-18 the consent gate also checks the host when the page runs (the owner's answer of 2026-12-18 to open question 23 of the [UI spec](plans/2026-12-15-online-ui.spec.md); criterion 90). On `github.io` or a host that ends in `.github.io`, "Go online" fails with the reason `shared-origin` before anything loads. The strip then says "Online play is not available here" and shows no button.
 
+### Link to the online version
+
+The offline build can name the online version with a link: the owner's wish of 2026-12-19 that the Pages site point to the online version instead of only turning the online mode off. The build variable `ML_ONLINE_APP_URL` holds the address of the online build. Without it, or with an empty value, the build holds nothing of the link. Such a build was byte-identical to a build of the commit before the link existed (compared with `diff -r` on 2026-12-19). The Pages workflow does not set it on 2026-12-19; the [deploy runbook](online-deploy-runbook.md#link-the-offline-build-to-the-online-build) sets it after the online build is live.
+
+```sh
+ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh
+```
+
+**The address.** `web/tooling/online-app-url.ts` checks the value; the rules and their reasons are in its header. It accepts `https` only, the origin root or a path below it, a lower-case host, and at most 200 characters. It refuses a user name or password, a query, a fragment, dot segments, empty segments, percent-encoding, spaces, a backslash, and characters outside ASCII (American Standard Code for Information Interchange). A bare origin gets its trailing slash. `scripts/web/build.zsh` stops a wrong value before any work (`web/tooling/online-app-url-check.ts`), and `web/vite.config.ts` throws on it. Vite puts the checked value into the constant `__ML_ONLINE_APP_URL__`. A signal-URL build always gets an empty value, so a build with the online mode links to nothing.
+
+**Where the link appears.** `web/src/online-link/OnlineAppLink.tsx` renders it in two places:
+
+- in the footer, as one line: the notice, then the link;
+- on the play screen, in the row that a signal-URL build uses for "Online privacy": in the side column on a wide screen, and in the menu on a small screen, where the footer is hidden. There the link is a button with the notice as a hint below it.
+
+On a wide play screen the link therefore appears twice, as "Online privacy" does in a signal-URL build. The texts are the keys `online.link.notice` and `online.link.anchor` in German and English, in `web/src/online-link/texts.ts`, not in `web/src/i18n/en.json` and `de.json`. Those two catalogs are in every build whole, so the keys there would change a build without an address. The directory lies outside `web/src/online/` and `web/src/online-shell/`, so that the scans of an offline build, which refuse every source of those two directories, still hold.
+
+**No request, no referrer.** The link is a plain anchor with `rel="noopener noreferrer"` and `referrerPolicy="no-referrer"`. The page sends nothing to the online host before the click: no fetch, no prefetch, no preconnect, no precache. The click opens the address in the same tab, without the `Referer` header. The Content Security Policy of the offline build stays the same, because a navigation needs no `connect-src`.
+
+**Build checks.** `web/tooling/online-app-url-dist.ts`, run from `build.zsh`:
+
+- Check 6d, offline build. Without an address, no file holds a marker of the link module. With an address, the markers must be present (the control). The address may stand only as the value `url:` in a JavaScript chunk, and no other file may name its host: not `index.html`, `sw.js`, the manifest, CSS or the policy. No text may hold the placeholder `[[TEXT NEEDED`. A passing build prints `web:build: link to the online version ok`.
+- Check 7b, signal-URL build: the link module is not in the build.
+
+**Tests.** `web/tooling/online-app-url.test.ts` (the rules), `web/tooling/online-app-url-dist.test.ts` (the scan, with real builds), `web/src/online-link/OnlineAppLink.test.tsx` and `web/src/app/App.online-link.test.tsx` (component and placement). The browser test `web/e2e/app-link.spec.ts` runs under its own config `web/playwright.link.config.ts`, which builds the site into `web/dist-link/` (git-ignored) with an invented address. It checks that no request goes to the address, that the click is the only navigation and carries no `Referer`, that the policy has no violation, and that axe finds no serious issue in light and dark. The default `web/playwright.config.ts` ignores the spec; `scripts/web/e2e.zsh` runs the link config only when it is called without arguments.
+
 ### Online mode
 
 ```sh

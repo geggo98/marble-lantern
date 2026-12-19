@@ -1,10 +1,10 @@
 # Online mode: deploy and publish runbook
 
-- **Status:** written on 2026-12-18. No step of this runbook has run: nothing was sent to Pulumi Cloud or Cloudflare, and nothing was pushed.
+- **Status:** written on 2026-12-18; extended on 2026-12-19 by the [Dependabot fixes](#state-on-2026-12-19-dependabot-fixes-and-main) and the [link from the offline build](#link-the-offline-build-to-the-online-build). No step of this runbook has run: nothing was sent to Pulumi Cloud or Cloudflare, and nothing was pushed.
 - **Readers:** the project owner and the assistant, together in one session at the end of phase P7.
 - **Kind:** how-to, with reference sections for the facts that the steps need.
 
-**TL;DR:** This runbook deploys the signalling Worker of the online mode to Cloudflare with the `just` recipes of the owner's infrastructure repository, checks it on the edge, and then pushes the branch `feat/online-mode` of this repository. The assistant prepares and checks; the owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, any Cloudflare token, any DNS change ([Who does what](#who-does-what)). The order is: [pre-flight](#pre-flight-checklist), [deploy the stack](#deploy-the-stack), the [edge checks](#post-deploy-checks) P7-1 to P7-4, the [push](#push-the-service-branch), the [publication of the online build](#publish-the-online-build), and last the [device tests](#device-tests-p7-6-and-the-smoke-test) before anyone links to the online mode. Fifteen decisions are open before the session starts; [Open decisions](#open-decisions) lists them with a recommendation each. The most important are the web origin of the online build (ADR 0006, D12) and the Cloudflare token. [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service, and [Cost watch](#cost-watch) why Cloudflare's spending limits only brake the cost.
+**TL;DR:** This runbook deploys the signalling Worker of the online mode to Cloudflare with the `just` recipes of the owner's infrastructure repository, checks it on the edge, and then pushes the branch `feat/online-mode` of this repository. The assistant prepares and checks; the owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, any Cloudflare token, any DNS change ([Who does what](#who-does-what)). The order is: [pre-flight](#pre-flight-checklist), [deploy the stack](#deploy-the-stack), the [edge checks](#post-deploy-checks) P7-1 to P7-4, the [push](#push-the-service-branch), the [publication of the online build](#publish-the-online-build), the [device tests](#device-tests-p7-6-and-the-smoke-test) before anyone links to the online mode, and last the [link from the offline build](#link-the-offline-build-to-the-online-build) to the online build. Sixteen decisions are open before the session starts; [Open decisions](#open-decisions) lists them with a recommendation each. The most important are the web origin of the online build (ADR 0006, D12) and the Cloudflare token. [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service, and [Cost watch](#cost-watch) why Cloudflare's spending limits only brake the cost.
 
 ## Contents
 
@@ -19,6 +19,7 @@
 - [Cost watch](#cost-watch)
 - [Push the service branch](#push-the-service-branch)
 - [Publish the online build](#publish-the-online-build)
+- [Link the offline build to the online build](#link-the-offline-build-to-the-online-build)
 - [Open decisions](#open-decisions)
 - [Appendix: stack configuration keys](#appendix-stack-configuration-keys)
 
@@ -458,9 +459,18 @@ git gc --prune=now
 - **Limits:** the rule applies while the tag exists in any checkout of this repository. `git reflog expire --expire=now --all` also deletes every stash entry except the newest. Git keeps older stash entries only in the reflog of the stash ref (git documentation of `git stash`). On 2026-12-19 there was one entry. `git gc` keeps every commit that a branch, a worktree or the stash still references.
 - **Expiry:** the rule ends when the tag is deleted and `git gc --prune=now` has run.
 
+### State on 2026-12-19: Dependabot fixes and `main`
+
+On 2026-12-19 GitHub reported 8 open Dependabot alerts on `main`, 4 of them critical. The owner asked the same day to fix them before the online mode goes live. The state at the end of that day:
+
+- The local branch `fix/dependabot-alerts` fixes 7 alerts in two commits on `main` at `d6ae7b3`: `vite` 8.3.7 in `web/` and `app/`, and the overrides for `dompurify` 3.5.0 and `ws` 6.2.7 in `app/`. [`docs/supply-chain.md`](supply-chain.md#dependabot-fixes-of-2026-12-19), section "Dependabot fixes of 2026-12-19", lists versions, release dates and the two items that stay open: the alert on `@vaadin/icon` (low) and `semver` in `app/`.
+- On 2026-12-19, `main` and `fix/dependabot-alerts` were merged into `feat/online-mode` (merge commit `79ae077`, no rebase). The push of step 3 therefore carries the fixes.
+- `pages.yml` builds `main`, so the published site keeps `vite` 8.3.5 until one of the two branches is merged into `main`. The branch `fix/dependabot-alerts` is not pushed; the owner decides whether it goes to `main` in its own pull request, ahead of the service branch.
+- The Pages build stays offline-only: it sets no `VITE_ML_SIGNAL_URL`. The link to the online build is built but inactive until `ML_ONLINE_APP_URL` is set ([Link the offline build to the online build](#link-the-offline-build-to-the-online-build)).
+
 ## Publish the online build
 
-Preconditions: [Deploy the stack](#deploy-the-stack) is done up to step 10, and P7-1 to P7-4 passed. Steps 1 to 4 of [Push the service branch](#push-the-service-branch) are done, and the pull request holds the workflow commit of pre-flight step 10. `<host>` is the host of `<app origin>`. Each step names who runs it ([Who does what](#who-does-what)).
+Preconditions: [Deploy the stack](#deploy-the-stack) is done up to step 10, and P7-1 to P7-4 passed. The Dependabot fixes are on `main` ([State on 2026-12-19](#state-on-2026-12-19-dependabot-fixes-and-main)). Steps 1 to 4 of [Push the service branch](#push-the-service-branch) are done, and the pull request holds the workflow commit of pre-flight step 10. `<host>` is the host of `<app origin>`. Each step names who runs it ([Who does what](#who-does-what)).
 
 1. **DNS record for the app host.** Owner, in the Cloudflare dashboard or through `<infra>`: a `CNAME` record from `<host>` to `<account>.github.io`, not proxied. GitHub needs the unproxied record to issue the certificate (not checked against GitHub's current docs). Expected: `dig +short CNAME <host>` prints `<account>.github.io.`.
 2. **The values file as an Actions secret.** Owner, in any checkout of this repository:
@@ -479,6 +489,32 @@ Preconditions: [Deploy the stack](#deploy-the-stack) is done up to step 10, and 
    ```
 
    prints `'self' wss://<signal host>`. Run the [device tests](#device-tests-p7-6-and-the-smoke-test) next, before anyone links to the online build.
+
+## Link the offline build to the online build
+
+The offline build on the Pages site does not hide the online mode; it names the online build with a link. Since 2026-12-19 the offline build can show this link in the footer and in the menu of the play screen. The link appears only in a build that has the address in the build variable `ML_ONLINE_APP_URL`. Without it, the build is byte-identical to the build before the link existed ([`docs/web-ui.md`](web-ui.md#link-to-the-online-version), section "Link to the online version").
+
+Preconditions:
+
+- The [device tests](#device-tests-p7-6-and-the-smoke-test) passed. The link is the first place that links to the online build, so the conditions of item 15 of [Open decisions](#open-decisions) apply to it.
+- The offline build and the online build are on two origins: the offline build on the Pages project path, the online build at `<app origin>` ([Open decisions](#open-decisions), item 16).
+
+1. **Set the address in the Pages workflow.** The assistant adds one line to the `env` block of the job `build` in `.github/workflows/pages.yml`, beside `REPO_NAME`, and commits; the owner pushes it in a pull request:
+
+   ```yaml
+       env:
+         REPO_NAME: ${{ github.event.repository.name }}
+         ML_ONLINE_APP_URL: https://<host>/
+   ```
+
+   The value is public, because the page shows it; it needs no secret. `web/tooling/online-app-url.ts` checks it at the start of `scripts/web/build.zsh` and stops the build on a wrong value. The rules: `https` only; the origin root or a path below it; a lower-case host; no user name, password, query or fragment; at most 200 characters.
+2. **Check the build locally.** In the root of a checkout of the commit: `ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh`. Expected: exit 0, and the line `web:build: link to the online version ok (…; the address stands only as the url of the anchor, in JavaScript, and nowhere else)`. Tried on 2026-12-19 with an invented address: exit 0.
+3. **Rebuild the site.** Owner: merge the pull request into `main`, or start `pages.yml` with "Run workflow" when the line is already on `main`. Expected: the run passes, and its log of the step "Test and build the offline UI" holds the line of step 2. `pages.yml` runs `scripts/web/ci.zsh` through `devenv tasks run`; `REPO_NAME` reaches `ci.zsh` that way, so `ML_ONLINE_APP_URL` is expected to reach `build.zsh` as well (not tried in CI). If the log says `no address: the build holds nothing of the link`, the variable did not arrive. The browser tests of `ci.zsh` then run against a `web/dist` that holds the link. On 2026-12-19 no test of the default browser configuration ran against such a build.
+4. **Check the published page.** Open the Pages site, play screen and footer. Expected: the notice and the link "Open the online version" (German "Online-Version öffnen"); the link opens `<app origin>` in the same tab.
+
+To remove the link, delete the line of step 1 and rebuild. An installed offline app shows the link until its service worker updates.
+
+The browser test of the link (`web/e2e/app-link.spec.ts`) builds its own site with an invented address and needs no secret and no value from this step.
 
 ## Open decisions
 
@@ -501,6 +537,7 @@ The recommendations are proposals of this runbook of 2026-12-18; none is decided
 | 13 | Where the device tests run | at `<app origin>` itself, before anyone links to it. If setting the custom domain redirects the old project URL, visitors arrive at once; then test on a second origin, listed in `allowedOrigins` only for the tests, and read P7-4 again after it is removed | device tests |
 | 14 | How CI builds the online variant, and where the values file comes from | a build of its own after `web:ci` has passed, with `BASE_PATH=/`, `VITE_ML_SIGNAL_URL` and a values file that the job writes from a GitHub Actions secret to `$RUNNER_TEMP` | pre-flight step 10 |
 | 15 | The conditions of ADR 0007, "Before public launch" | announce the online mode only after layer 3 and the imprint carry real values, Cloudflare's Data Privacy Framework listing is checked, a lawyer has checked at least points L1 to L6, and a Cloudflare source confirms the 60-second counter, or the texts drop it | before the public deploy |
+| 16 | Where the offline build stays (owner's wish of 2026-12-19: the Pages version names the online version with a link instead of only turning it off) | keep the offline build on the Pages project path and serve the online build from an origin of its own. A repository has one Pages site, so option A of item 1 moves that site to `<host>` and leaves no offline build to carry the link; with the link, choose B (or C, D) for the online build. Option B in an existing Cloudflare zone is the owner's question of 2026-12-19, not yet answered | pre-flight step 10 |
 
 ## Appendix: stack configuration keys
 
