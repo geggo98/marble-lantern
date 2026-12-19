@@ -1,15 +1,15 @@
 import java.io.File
 
 // The online mode: a Vaadin Hilla app that serves the shared React UI (web/src) and runs the server engines.
-// Versions come from the Hilla scout (Hilla and Vaadin 25.3.5, Spring Boot 4.1.2 as the Vaadin platform manages it).
+// Versions come from the Hilla scout (Hilla and Vaadin 25.3.7, Spring Boot 4.1.2 as the Vaadin platform manages it).
 plugins {
     id("sternhalma.java-conventions")
     id("org.springframework.boot") version "4.1.2"
-    id("com.vaadin") version "25.3.5"
+    id("com.vaadin") version "25.3.7"
 }
 
 dependencies {
-    implementation(platform("com.vaadin:vaadin-bom:25.3.5"))
+    implementation(platform("com.vaadin:vaadin-bom:25.3.7"))
     implementation(platform("org.springframework.boot:spring-boot-dependencies:4.1.2"))
     implementation("com.vaadin:hilla-spring-boot-starter")
     // hilla-spring-boot-starter declares vaadin-spring-boot-starter with Maven scope "provided", which Gradle drops;
