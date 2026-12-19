@@ -11,13 +11,20 @@ const hashOf = (page: Page): string => new URL(page.url()).hash;
 const sliderValue = async (page: Page): Promise<number> => Number(await page.locator('[data-strength-slider]').inputValue());
 const stored = (page: Page, key: string): Promise<unknown> => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null') as unknown, key);
 
+// The game address (`#g=...`) is written a moment after the start (when the engine is ready). A plain `page.reload()` keeps it, and a page with a game link
+// shows no start dialog, so whether the dialog came back depended on timing (it failed on a slower CI runner in Firefox). Opening the address without the
+// fragment is a full load that always shows the start dialog; the storage the spec wrote before stays.
+async function reloadToStartDialog(page: Page): Promise<void> {
+  await page.goto(page.url().replace(/#.*$/, ''));
+}
+
 test('a fresh profile plays adaptive + considerate; the address names the rung and the style', async ({ page }) => {
   const errors = watchPageErrors(page);
   await openApp(page, 'en', '', 'human', 4, 'fresh');
   await expect(page.locator('[data-engine-adaptive]')).toHaveText('Adaptive (currently Beginner) · Considerate');
   await playOneExchange(page);
   // 4 rows, considerate table: rating 604 (level 1) is nearest to the 500-node rung (590), not to 1,000 nodes (650); rungs.ts header, point 3
-  expect(hashOf(page)).toMatch(/&l=rn500&y=c(&|$)/);
+  await expect.poll(() => hashOf(page)).toMatch(/&l=rn500&y=c(&|$)/);
 
   const dialog = await openEngineSheet(page);
   await expect(dialog.locator('[data-strength-mode-option="adaptive"]')).toHaveAttribute('aria-pressed', 'true');
@@ -31,7 +38,7 @@ test('a fresh profile on the 5-row board (the default of a fresh browser) starts
   const errors = watchPageErrors(page);
   await openApp(page, 'en', '', 'human', 'fresh', 'fresh');
   await playOneExchange(page);
-  expect(hashOf(page)).toMatch(/&l=rn1000&y=c(&|$)/); // docs/elo.md Extension 2026-12-19: level 1 = 1,000 nodes = 635 on 5 rows
+  await expect.poll(() => hashOf(page)).toMatch(/&l=rn1000&y=c(&|$)/); // docs/elo.md Extension 2026-12-19: level 1 = 1,000 nodes = 635 on 5 rows
   const dialog = await openEngineSheet(page);
   await expect(dialog.getByTestId('strength-elo')).toHaveText('Your strength in Elo, measured against the engine levels: 635');
   expect(await sliderValue(page)).toBeCloseTo(0, 3);
@@ -50,7 +57,7 @@ test('on 5 rows a rating that falls on a derived rung says "rough"; on a measure
   await expect(dialog.locator('[data-strength-uncalibrated]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.evaluate(([key, text]) => localStorage.setItem(key!, text!), [ADAPTIVE_KEY, entry(920)]); // n5000 = 920, measured
-  await page.reload();
+  await reloadToStartDialog(page);
   await page.locator('[data-choice="begin-yes"]').click();
   await openEngineSheet(page);
   await expect(page.locator('[data-strength-rough]')).toHaveCount(0);
@@ -69,7 +76,7 @@ test('the slider thumb follows the rating: a stored rating of level 2 and one be
   await page.keyboard.press('Escape');
 
   await page.evaluate(([key, text]) => localStorage.setItem(key!, text!), [ADAPTIVE_KEY, entry(919)]);
-  await page.reload();
+  await reloadToStartDialog(page);
   await page.locator('[data-choice="begin-yes"]').click();
   dialog = await openEngineSheet(page);
   const position = await sliderValue(page);
