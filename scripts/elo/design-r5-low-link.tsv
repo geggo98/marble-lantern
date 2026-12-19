@@ -1,0 +1,9 @@
+# Second link of the 5-row low-node extension (2026-12-19, review fix): the rungs 50..1000 hung on ONE edge into the old ladder (t1.2p-adj-r5.001, 1000|2236).
+# These edges tie the 1000-node rung to higher rungs directly, past 2236. Tier-2 format; seed 8112 (not 8102, so the openings differ from edge 001).
+# Run with: run.py --tier 2 --design 2=scripts/elo/design-r5-low-link.tsv --configs models/runs/elo-study/r5-low/configs-r5-all.tsv. Not part of the Tier 2 plan.
+edge_id	scale	block	kind	players	units	existing_units	seed	priority	source	of
+t2.2p-adj-r5.112	2p-adj-r5	r5-low-link	pair	ab:browser-r5@n1000|ab:browser-r5@n10000	200	0	8112	1	new	-
+t2.2p-adj-r5.114	2p-adj-r5	r5-low-link	pair	ab:browser-r5@n1000|ab:browser-r5@n1600	200	0	8112	1	new	-
+t2.2p-adj-r5.115	2p-adj-r5	r5-low-link	pair	ab:browser-r5@n500|ab:browser-r5@n1600	200	0	8112	1	new	-
+# Pilot (60 games = 30 pairs per edge, 2026-12-19) of five candidate edges. Dropped as saturated (score below 0.10): 1000|5000 (4 wins in 60 games, 0.067) and 500|5000 (0 in 60).
+# Kept: 1000|1600 (0.367), 500|1600 (0.133), 1000|10000 (0.133); the pilot pairs are the first pairs of the full run.
