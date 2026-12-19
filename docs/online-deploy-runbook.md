@@ -156,7 +156,7 @@ Run these steps before the session, or at its start. Each step names its working
    ```
 
    Expected:
-   - the first command prints `0` on the left and `269` or more on the right: on 2026-12-18 the branch was 269 commits ahead of `main` and 0 behind;
+   - the first command prints `0` on the left: the branch is not behind `main`. On the right it prints the number of commits that the owner's final review of the branch covered; for the reviewed commit, that review number is the output of `git rev-list --count main..<commit>`. A higher number means commits that nobody reviewed: stop and show them to the owner (`git log --oneline <commit>..feat/online-mode`). A lower number means that the branch lost commits: stop;
    - `main` and `origin/main` print the same hash, `588b248…` on 2026-12-18;
    - `<infra>` has no uncommitted change;
    - the newest commit of `<infra>` is the preparation commit "docs(infra): Add the preflight facts for the signalling Worker deploy", or a later one.
@@ -432,7 +432,7 @@ Rules for the account:
 
 ## Push the service branch
 
-Preconditions: the edge checks P7-1 to P7-4 of [Post-deploy checks](#post-deploy-checks) passed, or the owner has decided to push before them. State on 2026-12-18: `feat/online-mode` exists only locally, 269 commits ahead of `main`; `main` equals `origin/main`; `origin` is the public GitHub repository; `pages.yml` publishes on every push to `main`, and `ci.yml` runs on every pull request to `main`.
+Preconditions: the edge checks P7-1 to P7-4 of [Post-deploy checks](#post-deploy-checks) passed, or the owner has decided to push before them. State on 2026-12-18: `feat/online-mode` exists only locally and is ahead of `main` by the commits of the owner's final review ([pre-flight](#pre-flight-checklist) step 6); `main` equals `origin/main`; `origin` is the public GitHub repository; `pages.yml` publishes on every push to `main`, and `ci.yml` runs on every pull request to `main`.
 
 1. **Settle the working tree.** In the checkout of `feat/online-mode`: `git status --short`. Expected: nothing, or only changes that the owner decides to leave out of the push. A push carries commits, not the working tree.
 2. **Scan the final range.** Run [pre-flight](#pre-flight-checklist) step 5 again with `<commit>` set to the commit that the push carries. Expected: the same kinds of lines as there, no line for the owner's pattern.
