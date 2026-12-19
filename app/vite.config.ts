@@ -10,7 +10,7 @@ const repoRoot = path.resolve(__dirname, '..');
 const customConfig: UserConfigFn = () => ({
   // Compile-time constant: true only in this (online) build. web/vite.config.ts sets it to false.
   // `__ML_SIGNAL__` (web/vite.config.ts) is false here: the opt-in online mode of the static site is not part of this build, but its sources are in the module graph.
-  define: { __ONLINE__: 'true', __ML_SIGNAL__: 'false' },
+  define: { __ONLINE__: 'true', __ML_SIGNAL__: 'false', __ML_ONLINE_APP_URL__: '""' },
   plugins: [privacyValuesPlugin({ warn: () => undefined })],
   resolve: { dedupe: ['react', 'react-dom'] },
   worker: { format: 'es' },

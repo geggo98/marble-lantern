@@ -9,7 +9,7 @@ export default {
   root: fileURLToPath(new URL('../..', import.meta.url)),
   configFile: false,
   // a signal-URL build: the shell of the online mode (web/src/online-shell/) and the virtual module of the privacy notice need the same two things as web/vite.config.ts
-  define: { __ONLINE__: 'false', __ML_SIGNAL__: 'true' },
+  define: { __ONLINE__: 'false', __ML_SIGNAL__: 'true', __ML_ONLINE_APP_URL__: '""' },
   plugins: [privacyValuesPlugin({ warn: () => undefined })],
   worker: { format: 'es' },
   build: {

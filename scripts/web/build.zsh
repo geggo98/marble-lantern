@@ -12,6 +12,8 @@ fi
 # Guards of ADR 0006, decision D12, before any work: a build with a signal URL (the online mode) is served from an origin root of its own and uses wss:. The default BASE_PATH
 # above is the Pages project path, so a signal-URL build that forgets BASE_PATH=/ stops here.
 node tooling/online-build-check.ts || exit 1
+# ML_ONLINE_APP_URL (the link of the offline build to the online version; web/tooling/online-app-url.ts): an invalid value stops here, before any work. Unset or empty = no link.
+node tooling/online-app-url-check.ts || exit 1
 npm run --silent typecheck
 $root/scripts/web/models.zsh
 rm -rf dist

@@ -48,7 +48,7 @@ describe('scripts/web/build.zsh', () => {
   mkdirSync(join(scratch, 'web/tooling'), { recursive: true });
   copyFileSync(real, join(scratch, 'scripts/web/build.zsh'));
   chmodSync(join(scratch, 'scripts/web/build.zsh'), 0o755);
-  for (const f of ['online-build-guard.ts', 'online-build-check.ts']) copyFileSync(join(realWeb, 'tooling', f), join(scratch, 'web/tooling', f));
+  for (const f of ['online-build-guard.ts', 'online-build-check.ts', 'online-app-url.ts', 'online-app-url-check.ts']) copyFileSync(join(realWeb, 'tooling', f), join(scratch, 'web/tooling', f));
   writeFileSync(join(scratch, 'web/package.json'), '{"name":"scratch","scripts":{"typecheck":"echo REACHED-TYPECHECK >&2; exit 9"}}');
   afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -56,6 +56,7 @@ describe('scripts/web/build.zsh', () => {
     const base: NodeJS.ProcessEnv = { ...process.env };
     delete base.VITE_ML_SIGNAL_URL; // the CI environment may set either; each case names what it needs
     delete base.BASE_PATH;
+    delete base.ML_ONLINE_APP_URL; // the same: each case names it when it needs it
     return spawnSync('/bin/zsh', [join(scratch, 'scripts/web/build.zsh')], { env: { ...base, ...env }, encoding: 'utf8', timeout: 60_000 });
   };
 
@@ -80,6 +81,22 @@ describe('scripts/web/build.zsh', () => {
     const r = run({ VITE_ML_SIGNAL_URL: WSS, BASE_PATH: '/' });
     expect(r.stderr).toContain('REACHED-TYPECHECK');
     expect(r.stderr).not.toContain('D12');
+  });
+  // ML_ONLINE_APP_URL (the link of the offline build to the online version; tooling/online-app-url.ts): an invalid value fails before any work, a valid or an unset one does not.
+  it.each(['http://play.example.test/', 'https://user:pw@play.example.test/', 'https://play.example.test/?a=1', 'https://Play.example.test/'])('ML_ONLINE_APP_URL=%s stops the build before the typecheck', (url) => {
+    const r = run({ BASE_PATH: '/marble-lantern/', ML_ONLINE_APP_URL: url });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('ML_ONLINE_APP_URL');
+    expect(r.stderr).not.toContain('REACHED-TYPECHECK');
+  });
+  it('control: a valid ML_ONLINE_APP_URL passes the check and reaches the typecheck', () => {
+    const r = run({ BASE_PATH: '/marble-lantern/', ML_ONLINE_APP_URL: 'https://play.example.test/' });
+    expect(r.stderr).toContain('REACHED-TYPECHECK');
+    expect(r.stderr).not.toContain('ML_ONLINE_APP_URL');
+  });
+  it('control: an empty ML_ONLINE_APP_URL means "no online version yet" and reaches the typecheck', () => {
+    const r = run({ BASE_PATH: '/marble-lantern/', ML_ONLINE_APP_URL: '' });
+    expect(r.stderr).toContain('REACHED-TYPECHECK');
   });
   it('control: an offline build (no signal URL) at the Pages project path passes the check and reaches the typecheck', () => {
     const r = run({ BASE_PATH: '/marble-lantern/' });
