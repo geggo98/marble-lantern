@@ -12,6 +12,7 @@ import { FakeEngineCore, FakeWorker } from '../engines/testing/fake-engine';
 import en from '../i18n/en.json';
 import { GUIDES_KEY } from '../guides/preference';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
 
@@ -75,7 +76,7 @@ async function start(analyseFails = false): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} />);
   });
   await click(document.querySelector('[data-choice="begin-no"]')!); // the engine begins
   await until(() => status() === 'Your move', 'the engine loads and moves first');

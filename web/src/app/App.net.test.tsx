@@ -9,6 +9,7 @@ import { clearEngines, registerEngine } from '../engines/registry';
 import type { EnginesManifest } from '../engines/registry';
 import { listModels } from '../engines/net/model-manifest';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { NetSelectionStore } from './net-selection';
 
@@ -45,7 +46,7 @@ describe('a stored net engine at the next visit', () => {
     const modelId = listModels()[0]!.id;
     const store = new NetSelectionStore({ initial: { engine: 'net-wasm', modelId, sims: 50 }, storage: null, wasm: true });
     await act(async () => {
-      root.render(<App manifestLoader={async () => manifest} netSelection={store} />);
+      root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} netSelection={store} />);
     });
     const dialog = document.querySelector('[data-dialog="begin"]');
     expect(dialog, 'the start dialog is open').not.toBeNull();
@@ -57,7 +58,7 @@ describe('a stored net engine at the next visit', () => {
   it('a stored net engine without a model: still no warning while a classical engine plays', async () => {
     const store = new NetSelectionStore({ initial: { engine: 'net-wasm', modelId: null, sims: 200 }, storage: null, wasm: true });
     await act(async () => {
-      root.render(<App manifestLoader={async () => manifest} netSelection={store} />);
+      root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} netSelection={store} />);
     });
     expect(document.querySelector('[data-dialog="begin"] [data-net-warning]'), 'no warning before the engine is loaded').toBeNull();
     await settle(() => store.selection.engine !== 'net-wasm');

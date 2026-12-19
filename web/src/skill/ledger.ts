@@ -94,11 +94,12 @@ export function serializeLedger(data: LedgerData): string {
 /** The store of the page: localStorage when it works, memory otherwise. */
 export function browserLedgerStore(storage: () => Storage | null = () => globalThis.localStorage ?? null): LedgerStore {
   let memory: LedgerData = { paused: false, entries: [] };
+  let dirty = false; // a write failed: the memory copy is newer than the stored text and stays the truth until a save works
   return {
     load() {
       try {
         const s = storage();
-        if (s) {
+        if (s && !dirty) {
           memory = parseLedger(s.getItem(LEDGER_KEY));
         }
       } catch {
@@ -110,7 +111,9 @@ export function browserLedgerStore(storage: () => Storage | null = () => globalT
       memory = copyOf(data);
       try {
         storage()?.setItem(LEDGER_KEY, serializeLedger(memory));
+        dirty = false;
       } catch {
+        dirty = true;
         /* full or blocked: the memory copy still serves this page */
       }
     },

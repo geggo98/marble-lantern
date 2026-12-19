@@ -7,11 +7,24 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { EngineSession } from './session';
 import { loadManifest } from './adapters';
 import { SwitchableEngine } from './switchable-engine';
+import { GameEngine } from './game-engine';
 import { DEFAULT_SELECTION, NetSelectionStore } from './net-selection';
 import { GameUrlSync, browserNavigation, isOwnEntry } from './game-nav';
 import type { NavEvent, NavigationPort, UrlSnapshot } from './game-nav';
 import { formatGameFragment, parseHash, variantOfLink } from './game-url';
 import type { GameLink } from './game-url';
+import { StrengthManager } from '../strength/manager';
+import type { PlannedGame } from '../strength/manager';
+import { browserStrengthStore } from '../strength/settings';
+import type { StrengthStore } from '../strength/settings';
+import type { StrengthChoice } from '../strength/choice';
+import { browserAdaptiveStore } from '../adaptive/controller';
+import type { AdaptiveStore } from '../adaptive/controller';
+import { browserGameStore } from '../adaptive/record';
+import type { GameStore } from '../adaptive/record';
+import { estimateForVariant } from '../skill/estimate';
+import { calibrationFor } from '../skill/data';
+import { GUIDE_LEVELS, loadGuideLevel } from '../guides/preference';
 import { GameController } from '../game/game';
 import { sideToMove } from '../game/board-state';
 import type { Side } from '../game/board-state';
@@ -19,7 +32,7 @@ import { controllerSeats, humanSeatOf, humanSideOf, humanVsEngine, isDemo, level
 import { DEFAULT_VARIANT, campsOf, rankingOf, rowsOf, variantKey, withRanking, withRows } from '../game/variant';
 import type { Player } from '../game/variant';
 import { loadChoice, saveChoice, setupOfChoice } from './start-choice';
-import { isVariantLink, setupFromLink, snapshotOf, snapshotOfLink } from './link-setup';
+import { isVariantLink, numberLevelOfLink, rungOfLink, setupFromLink, snapshotOf, snapshotOfLink } from './link-setup';
 import type { GameSetup } from '../game/setup';
 import { isNetEngine } from '../engines/engine';
 import type { EngineId } from '../engines/engine';
@@ -52,6 +65,10 @@ export interface AppProps {
   benchRunner?: BenchRunner | null;
   /** Tests replace the place where the skill measurements are kept; the default is localStorage. */
   ledgerStore?: LedgerStore;
+  /** Tests replace where mode, style and guest switch are kept (`ml.strength.v1`), the staircase state (`ml.adaptive.v1`) and the game records (`ml.games.v1`); the defaults are localStorage. */
+  strengthStore?: StrengthStore;
+  adaptiveStore?: AdaptiveStore;
+  gameStore?: GameStore;
   /** Tests pass a fake history; the default is the browser's. */
   navigation?: NavigationPort;
   /**
@@ -76,7 +93,14 @@ interface Plan {
   setup: GameSetup;
   /** Absent for a new game. */
   moves?: readonly number[];
+  /** The link the moves came from, when they did: its rung and style say how the engine played. */
+  link?: GameLink;
+  /** How the engine plays this game (strength/manager.ts); made at the start of the game, never later. */
+  strength?: PlannedGame;
 }
+
+/** The style a plan puts in the address: absent for classic. */
+const styleInLink = (planned: PlannedGame): 'considerate' | 'cooperative' | undefined => (planned.profile.style === 'classic' ? undefined : planned.profile.style);
 
 function screenFromHash(hash: string): Screen {
   const parsed = parseHash(hash);
@@ -124,7 +148,7 @@ function whenIdle(game: GameController): Promise<void> {
 /** A link for three players names its seats, so it needs no dialog: the app continues it at once. */
 const continuesAtOnce = (link: GameLink): boolean => (link.variant?.players ?? 2) === 3;
 
-export function App({ manifestLoader, benchRunner = null, navigation, ledgerStore, initialSetup, netSelection, pwa }: AppProps): React.JSX.Element {
+export function App({ manifestLoader, benchRunner = null, navigation, ledgerStore, strengthStore, adaptiveStore, gameStore, initialSetup, netSelection, pwa }: AppProps): React.JSX.Element {
   const nav = useMemo(() => navigation ?? browserNavigation(), [navigation]);
   const [screen, setScreen] = useState<Screen>(() => screenFromHash(nav.hash));
   const [about, setAboutState] = useState<AboutRoute>(() => aboutFromHash(nav.hash));
@@ -181,7 +205,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     engine.setNodes(nodes);
     // The board behind the start dialog has the size the dialog preselects (the stored or default choice; for a link that carries a game, the size of that game: 4 rows without t=).
     const rows = rowsOf(variantOf(setupRef.current));
-    const game = new GameController({ engine, mode: 'human-vs-engine', humanSide: 1, nodes: [nodes, nodes], ...(rows === 4 ? {} : { variant: withRows(DEFAULT_VARIANT, rows) }) });
+    const proxy = new GameEngine(engine);
+    const game = new GameController({ engine: proxy, mode: 'human-vs-engine', humanSide: 1, nodes: [nodes, nodes], ...(rows === 4 ? {} : { variant: withRows(DEFAULT_VARIANT, rows) }) });
     const baseUrl = import.meta.env.BASE_URL;
     const netStore = netSelection ?? new NetSelectionStore();
     // The session always starts with a classical engine (never a net engine, defaultChoice): the stored net engine does not play, so it
@@ -205,10 +230,28 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       isReady: () => session.getState().phase === 'ready',
       store: ledgerStore ?? browserLedgerStore(),
     });
-    return { engine, game, session, sync, tracker, netStore };
+    // adaptive strength and play style (docs/web-ui.md, "Adaptive strength"): plans each game at its start, records the result
+    const strength = new StrengthManager({
+      game,
+      base: engine,
+      proxy,
+      setNodes: (nodes) => engine.setNodes(nodes),
+      settings: strengthStore ?? browserStrengthStore(),
+      adaptive: adaptiveStore ?? browserAdaptiveStore(),
+      games: gameStore ?? browserGameStore(),
+      skillNodes: (variant) => {
+        const estimate = estimateForVariant(tracker.ledgerFor(variant), calibrationFor(rowsOf(variant)), variant);
+        return estimate?.enough ? estimate.nodes : null;
+      },
+      guideLevel: () => GUIDE_LEVELS.indexOf(loadGuideLevel()),
+      engineInfo: () => session.getState().current?.info ?? null,
+      canAnalyse: () => engine.analyses,
+      analyse: (history, moves, nodes, signal, variant) => engine.analyse(history, moves, nodes, signal, variant ?? variantOf(setupRef.current)),
+    });
+    return { engine, game, session, sync, tracker, netStore, strength };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one instance for the life of the page
   }, []);
-  const { engine, game, session, sync, tracker, netStore } = parts;
+  const { engine, game, session, sync, tracker, netStore, strength } = parts;
   const sessionState = useSyncExternalStore(session.subscribe, session.getState);
   // The store names the engine in use, not the one that was wanted last: after a load that ended in another engine (a failed load, a
   // variant that the engine cannot play) the start dialog and the sheet judge what plays.
@@ -223,7 +266,23 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     if (settled) void pwa?.start();
   }, [settled, pwa]);
 
-  const snapshot = (): UrlSnapshot => snapshotOf(game.state.history, setupRef.current, lastHuman.current, levelRef.current);
+  /** The positions that the running game wrote to the address (key: its moves). Back and Forward to one of them stay in this game; cleared when another game begins. */
+  const entryKeys = useRef(new Set<string>());
+  const keyOfMoves = (moves: readonly number[]): string => moves.join(',');
+  const snapshot = (): UrlSnapshot => {
+    entryKeys.current.add(keyOfMoves(game.state.history));
+    return snapshotOf(game.state.history, setupRef.current, lastHuman.current, strength.urlLevel(levelRef.current), strength.urlStyle());
+  };
+  /** Another game begins (the running one is abandoned by the manager): its entries are not those of the game before. */
+  const beginGame = (planned: PlannedGame, startPly = 0, moves?: readonly number[]): void => {
+    strength.begin(planned, startPly);
+    entryKeys.current.clear();
+    if (moves) entryKeys.current.add(keyOfMoves(moves));
+  };
+  const netEngineNow = (): boolean => {
+    const id = session.getState().current?.info.id;
+    return id !== undefined && isNetEngine(id);
+  };
 
   // A page opened with a game link: the URL shows that game already.
   const adoptedLink = useRef(false);
@@ -245,11 +304,27 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     sync.adopt(snapshotOfLink(link, fallback));
     const sameSeats = controllerSeats(next).join() === controllerSeats(setupRef.current).join();
     if (same && sameSeats && level === levelRef.current && variantKeyOf(next) === variantKeyOf(setupRef.current) && !isDemo(setupRef.current)) return;
-    applySetup(next);
-    engine.setNodes(nodesOfLevel(level));
+    // Back or Forward inside the running game is undo and redo: the game, its plan and its rating stay; no new record. Only an entry of
+    // ANOTHER game (other variant or seats, moves that do not follow from this game, an entry the running game never wrote) ends the
+    // running game as abandoned and loads the entry as a game of its own.
+    const related = link.moves.every((m, i) => m === current[i]) || current.every((m, i) => m === link.moves[i]);
+    // A game that is over (its result is recorded once) is no game to undo in: Back inside it, then playing on, is a NEW game, loaded with the
+    // moves of that entry (not counted, like any loaded game).
+    const sameGame = sameSeats && variantKeyOf(next) === variantKeyOf(setupRef.current) && !isDemo(setupRef.current) && related && entryKeys.current.has(keyOfMoves(link.moves)) && !strength.gameFinished();
+    if (sameGame) {
+      if (same) return;
+      if (link.moves.length < current.length) strength.noteUndo();
+      void game.loadGame(link.moves, controllerOptions(next)).catch(() => setFlow({ kind: 'broken', reason: 'moves' }));
+      return;
+    }
+    const planned = strength.planLoad(next, { rungId: rungOfLink(link)?.id ?? null, style: link.style, level }, { netEngine: netEngineNow() });
+    applySetup(planned.setup);
+    engine.setNodes(planned.profile.nodes);
     void (async () => {
       const switching = session.setVariant(); // the engine in use may not play the variant of that entry
       if (switching && !(await switching)) return;
+      await strength.whenAdjudicated(); // the game that ran ends as abandoned: its result waits for the analysis of a race move
+      beginGame(planned, link.moves.length, link.moves);
       await game.loadGame(link.moves, controllerOptions(next));
     })().catch(() => setFlow({ kind: 'broken', reason: 'moves' }));
   };
@@ -276,7 +351,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     // a pasted link, or the first state of a page that waits for its dialog
     sync.adopt(snapshotOfLink(parsed.link, { humanSide: 1, level: DEFAULT_LEVEL }));
     if (continuesAtOnce(parsed.link)) {
-      startSetup(setupFromLink(parsed.link, { humanSide: lastHuman.current, level: levelRef.current }), parsed.link.moves);
+      startSetup(setupFromLink(parsed.link, { humanSide: lastHuman.current, level: levelRef.current }), parsed.link.moves, parsed.link);
       return;
     }
     setFlow({ kind: 'link', link: parsed.link });
@@ -315,6 +390,26 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The strength manager follows the game: it records the result when the game ends. A page that goes away ends the running game
+  // (abandoned: from ply 30 it is judged by the last engine score); a page that goes into the back/forward cache does not.
+  useEffect(() => {
+    const detach = strength.attach();
+    const onHide = (event: PageTransitionEvent): void => {
+      if (!event.persisted) strength.abandonCurrent();
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      detach();
+      window.removeEventListener('pagehide', onHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A net engine, and an engine that cannot score moves (a server engine), play without concessions (the style needs the analysis of a classical engine).
+  useEffect(() => {
+    if (loadedId && (isNetEngine(loadedId) || !engine.analyses)) strength.netEngineIn();
+  }, [loadedId, strength, engine]);
+
   // One history entry per turn: write the position to the URL whenever the history of the game changes.
   useEffect(() => {
     let seen = game.state.history;
@@ -335,6 +430,16 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const runPlan = async (p: Plan): Promise<void> => {
     const startedBefore = started.current;
     started.current = true;
+    // how the engine plays this game is decided here, once; a plan without it (a link that continues at once, the test hook) gets it now
+    let planned = p.strength;
+    if (!planned) {
+      planned = p.moves
+        ? strength.planLoad(p.setup, { rungId: p.link ? rungOfLink(p.link)?.id ?? null : null, style: p.link?.style, level: levelOf(p.setup, levelRef.current) }, { netEngine: netEngineNow() })
+        : strength.planNewGame(p.setup, { netEngine: netEngineNow(), fallbackLevel: levelRef.current });
+      applySetup(planned.setup);
+      p = { ...p, setup: planned.setup };
+    }
+    beginGame(planned, p.moves?.length ?? 0, p.moves);
     if (p.moves) {
       try {
         await game.loadGame(p.moves, controllerOptions(p.setup));
@@ -366,7 +471,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     booted.current = true;
     const parsed = parseHash(nav.hash);
     if (parsed.kind === 'game' && continuesAtOnce(parsed.link)) {
-      plan.current = { setup: setupRef.current, moves: parsed.link.moves };
+      plan.current = { setup: setupRef.current, moves: parsed.link.moves, link: parsed.link };
       tracker.startAt(parsed.link.moves.length);
     } else if (initialSetup && parsed.kind !== 'game' && parsed.kind !== 'broken') {
       plan.current = { setup: initialSetup };
@@ -375,28 +480,54 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * True while a start waits for the analysis of the game that ran (`startSetup`, `onDemo`). Another start during that wait is ignored: one click that
+   * arrives twice must not begin two games. Set before the wait, checked again after it, cleared in `finally`.
+   */
+  const starting = useRef(false);
   /** Starts the game of `next`, new or (with `moves`) continuing a link, once an engine that plays its variant is ready. */
-  const startSetup = (next: GameSetup, moves?: readonly number[]): void => {
+  const startSetup = (chosen: GameSetup, moves?: readonly number[], link?: GameLink): void => {
+    if (starting.current) return;
+    if (strength.adjudicationPending()) {
+      // the game that ran ended in the race: its result waits (at most 1.5 s) for the analysis that judges it, then this game starts
+      starting.current = true;
+      void (async () => {
+        try {
+          await strength.whenAdjudicated();
+          starting.current = false; // the wait is over; the start below is the one that was asked for
+          startSetup(chosen, moves, link);
+        } finally {
+          starting.current = false;
+        }
+      })();
+      return;
+    }
     if (moves) tracker.startAt(moves.length); // the moves of a link were not necessarily played by this person
+    strength.abandonCurrent(); // the game that ran is over for the person; its result is judged before the rating is read for the next one
+    // The engine of the new game is planned now, from the settings and the rating: adaptive for a new game, what the link says for a link.
+    const planned = moves
+      ? strength.planLoad(chosen, { rungId: link ? rungOfLink(link)?.id ?? null : null, style: link?.style, level: levelOf(chosen, levelRef.current) }, { netEngine: netEngineNow() })
+      : strength.planNewGame(chosen, { netEngine: netEngineNow(), fallbackLevel: levelRef.current });
+    const next = planned.setup;
     const level = levelOf(next, levelRef.current);
     applySetup(next);
-    engine.setNodes(nodesOfLevel(level));
+    engine.setNodes(planned.profile.nodes);
     setFlow({ kind: 'playing' });
     if (moves) {
       // The entry that holds the link becomes an entry of this game, so that Back can return to it without a dialog.
-      const landing = snapshotOf(moves, next, lastHuman.current, level);
+      const landing = snapshotOf(moves, next, lastHuman.current, planned.rung ? { rung: planned.rung } : level, styleInLink(planned));
       sync.adopt(landing);
       nav.replace(formatGameFragment(landing));
     }
-    plan.current = moves ? { setup: next, moves } : { setup: next };
+    plan.current = moves ? { setup: next, moves, strength: planned, ...(link ? { link } : {}) } : { setup: next, strength: planned };
     const switching = session.setVariant(); // the engine in use may not play this variant
     if (switching) void switching.then(async (ok) => { if (ok) await afterReady(); });
     else if (session.getState().phase === 'ready') void afterReady();
   };
 
   /** The dialog is answered: start a new game, or continue the game of a link, on the chosen side. */
-  const startGame = (humanSide: Side, moves?: readonly number[], level = levelRef.current, variant = variantOf(setupRef.current)): void => {
-    startSetup(withBoardRows(withForeignCamps(humanVsEngine(humanSide, level, variant.jump), campsOf(variant)), rowsOf(variant)), moves);
+  const startGame = (humanSide: Side, moves?: readonly number[], level = levelRef.current, variant = variantOf(setupRef.current), link?: GameLink): void => {
+    startSetup(withBoardRows(withForeignCamps(humanVsEngine(humanSide, level, variant.jump), campsOf(variant)), rowsOf(variant)), moves, link);
   };
 
   /** Escape, a click beside the dialog or "keep my game": the dialog closes, the running game goes on untouched, the address shows it again. */
@@ -437,6 +568,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     demo,
     level,
     tracker,
+    strength,
     ...(pwa ? { pwa } : {}),
     presetLevel: presetLevel.current,
     canShare: playing && !demo,
@@ -464,6 +596,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       const players = variantOf(setupRef.current).players;
       // two players: the other side; three players: the next seat, the board stays
       const next = (current === null ? lastHuman.current : players === 2 ? (current === 1 ? 0 : 1) : (current + 1) % players) as Player;
+      strength.noteSwap(next);
       applySetup(withHumanSeat(setupRef.current, next, levelRef.current));
       tracker.startAt(game.state.history.length); // the moves so far were not all the person's
       if (playing) sync.observe(snapshot()); // the address shows the new side, same position
@@ -474,10 +607,20 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         game.cancel();
         return;
       }
-      const demoSetup = withAllEngines(setupRef.current, levelRef.current);
-      applySetup(demoSetup);
+      if (starting.current) return;
+      starting.current = true;
       void (async () => {
-        await game.newGame(controllerOptions(demoSetup));
+        let demoSetup: GameSetup;
+        try {
+          // the game that ran ends as abandoned: its result waits (at most 1.5 s) for the analysis of a race move, like a new game does
+          await strength.whenAdjudicated();
+          demoSetup = withAllEngines(setupRef.current, levelRef.current);
+          applySetup(demoSetup);
+          beginGame(strength.planNewGame(demoSetup, { netEngine: netEngineNow(), fallbackLevel: levelRef.current }));
+          await game.newGame(controllerOptions(demoSetup));
+        } finally {
+          starting.current = false;
+        }
         await game.runEngineVsEngine();
       })();
     },
@@ -489,15 +632,25 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     },
     onUndo: () => {
       tracker.abort();
+      strength.noteUndo();
       void game.undo();
     },
-    onApply: (id: EngineId, nextLevel: number, net?: { modelId?: string | null; sims: Sims }) => {
+    onApply: (id: EngineId, choice: StrengthChoice, net?: { modelId?: string | null; sims: Sims }) => {
       void (async () => {
         game.cancel();
         tracker.abort();
         await whenIdle(game);
+        const engineBefore = session.getState().current?.info.id;
+        strength.update({ mode: choice.mode, style: choice.style, guest: choice.guest });
+        // Manual: the level of the slider plays from the next move on, as always. Adaptive: the game that runs keeps its strength;
+        // the rating decides at the start of the next game (never in the middle of one).
+        const nextLevel = choice.mode === 'manual' ? choice.level : levelRef.current;
         applySetup(withLevel(setupRef.current, nextLevel));
-        engine.setNodes(nodesOfLevel(nextLevel));
+        if (id !== engineBefore) strength.noteChange();
+        if (choice.mode === 'manual' || isNetEngine(id)) {
+          const manual = strength.planNewGame(setupRef.current, { netEngine: isNetEngine(id), fallbackLevel: nextLevel });
+          strength.switchManual(manual);
+        }
         if (playing && !isDemo(setupRef.current)) sync.observe(snapshot()); // the strength is part of the address
         netStore.setSelection({ engine: id, ...(net ?? {}) });
         if (id !== session.getState().current?.info.id || session.getState().phase !== 'ready') {
@@ -506,7 +659,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
           // same net engine: new model or simulations, no reload of the engine
           if (await session.applyNet()) await afterReady();
         } else {
-          await engine.newGame({ nodes: [nodesOfLevel(nextLevel), nodesOfLevel(nextLevel)], variant: variantOf(setupRef.current) });
+          const nodes = nodesOfLevel(nextLevel);
+          await engine.newGame({ nodes: [nodes, nodes], variant: variantOf(setupRef.current) });
           await afterReady();
         }
         tracker.pump();
@@ -545,7 +699,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       net: netStore,
       sideToMove: sideToMove(link.moves.length),
       preferred: link.humanSide,
-      onContinueAs: (side) => startGame(side, link.moves, link.level, variantOfLink(link)),
+      onContinueAs: (side) => startGame(side, link.moves, numberLevelOfLink(link, levelRef.current), variantOfLink(link), link),
       onNew: () => {
         // the linked game stays reachable with Back: its entry becomes an entry of this page
         const landing = snapshotOfLink(link, { humanSide: lastHuman.current, level: levelRef.current });

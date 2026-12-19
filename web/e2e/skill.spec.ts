@@ -1,7 +1,7 @@
 // The skill estimate on the real engine: play some moves, see the estimate (with the number of moves), match the engine to it,
 // see the level change to "custom" in the card and the address, and go back.
 import { expect, test } from '@playwright/test';
-import { openApp, pickEngine, playOneExchange, watchPageErrors } from './helpers';
+import { openApp, pickEngine, playHumanMove, playOneExchange, waitForHumanTurn, watchPageErrors } from './helpers';
 
 test('the estimate appears after 8 moves; "Match engine to my strength" sets a custom level; "Back to preset level" goes back', async ({ page }) => {
   const errors = watchPageErrors(page);
@@ -30,5 +30,22 @@ test('the estimate appears after 8 moves; "Match engine to my strength" sets a c
   await skill.getByRole('button', { name: 'Back to preset level' }).click();
   await expect(page.locator('.ml-engine__level')).not.toContainText('Custom');
   await expect.poll(() => new URL(page.url()).hash.match(/&l=(\d+)$/)?.[1]).toBe('0');
+  errors.expectNone();
+});
+
+test('on the 5-row board the estimate uses the 5-row table: it appears after 8 moves without the "uncalibrated" note', async ({ page }) => {
+  const errors = watchPageErrors(page);
+  await openApp(page, 'en', '', 'human', 5);
+  await pickEngine(page, 'cpp-wasm');
+  const skill = page.locator('.ml-skill');
+  await expect(skill).toBeVisible();
+  // 8 human moves are the minimum for an estimate. The first-piece-first-target player loses this 5-row game at ply 16 (right after
+  // the engine's reply to the 8th move), so the 8th move is played without waiting for another turn.
+  for (let i = 0; i < 7; i++) await playOneExchange(page);
+  await waitForHumanTurn(page);
+  await playHumanMove(page);
+  await expect(page.locator('[data-testid="skill-estimate"]')).toBeVisible({ timeout: 180_000 });
+  await expect(page.locator('[data-testid="skill-uncalibrated"]')).toHaveCount(0); // calibration.r5.json, 2026-12-19
+  await expect(skill).toContainText('not a rating');
   errors.expectNone();
 });

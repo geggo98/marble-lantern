@@ -1,4 +1,4 @@
-// The skill tracker on the 5-row board: the estimate is on but uncalibrated, and the ledger is separate per (jump rule, house size):
+// The skill tracker on the 5-row board: the estimate is on and calibrated (calibration.r5.json, 2026-12-19) for adjacent jumps with closed corners, and the ledger is separate per (jump rule, house size):
 // a loss measured with 10 pieces says nothing about 15 (and the position hash is made from the moves alone, so the same move list
 // on the other board would collide without the separate ledger).
 import { describe, expect, it } from 'vitest';
@@ -42,11 +42,15 @@ const scores = (played: number, score: number): AnalysisResult => ({ moves: [pla
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 describe('skill estimate on 5 rows', () => {
-  it('is on for two players, off for three, and uncalibrated on 5 rows only', () => {
+  it('is on for two players, off for three; calibrated on 4 and 5 rows for adjacent jumps and closed corners, uncalibrated for the long hop and for open or pass-through corners', () => {
     expect(skillEnabled(FIVE)).toBe(true);
     expect(skillEnabled(FIVE_THREE)).toBe(false);
-    expect(skillCalibrated(FIVE)).toBe(false);
+    expect(skillCalibrated(FIVE)).toBe(true);
     expect(skillCalibrated(FIVE_LONG)).toBe(false);
+    expect(skillCalibrated({ ...FIVE, camps: 'open' })).toBe(false);
+    expect(skillCalibrated({ ...FIVE, camps: 'pass-through' })).toBe(false);
+    expect(skillCalibrated({ jump: 'adjacent', players: 2, rows: 4, camps: 'open' })).toBe(false);
+    expect(skillCalibrated({ jump: 'adjacent', players: 3, rows: 5 })).toBe(false);
     expect(skillCalibrated(DEFAULT_VARIANT)).toBe(true);
     expect(skillCalibrated({ jump: 'adjacent', players: 2, rows: 4 })).toBe(true);
   });
@@ -62,7 +66,7 @@ describe('skill estimate on 5 rows', () => {
     const { calls, tracker } = setup([1, 2, 3], FIVE, store);
     tracker.pump();
     expect(calls[0]!.variant).toEqual(FIVE);
-    expect(tracker.getState()).toMatchObject({ enabled: true, calibrated: false, variant: FIVE });
+    expect(tracker.getState()).toMatchObject({ enabled: true, calibrated: true, variant: FIVE });
     calls[0]!.resolve(scores(3, 60)); // loss 40
     await flush();
     calls[1]!.resolve(scores(1, 100)); // loss 0
@@ -92,7 +96,10 @@ describe('skill estimate on 5 rows', () => {
     expect(tracker.getState()).toMatchObject({ variant: DEFAULT_VARIANT, calibrated: true });
     game.state = { ...game.state, variant: FIVE };
     game.emit();
-    expect(tracker.getState()).toMatchObject({ variant: FIVE, calibrated: false });
+    expect(tracker.getState()).toMatchObject({ variant: FIVE, calibrated: true });
+    game.state = { ...game.state, variant: FIVE_LONG };
+    game.emit();
+    expect(tracker.getState()).toMatchObject({ variant: FIVE_LONG, calibrated: false });
   });
 
   it('switches the ledger when only the house size changes, and "delete" clears all four', () => {
@@ -128,5 +135,21 @@ describe('the ledger file with the 5-row lists', () => {
     const back = parseLedger(serializeLedger({ paused: false, entries: many, five: many }));
     expect(back.entries).toHaveLength(LEDGER_MAX);
     expect(back.five).toHaveLength(LEDGER_MAX);
+  });
+});
+
+describe('ledgerFor: the ledger of the variant that is about to be planned', () => {
+  // Requirement: the start rating of a game uses the losses measured on ITS board size and the calibration table of that size.
+  // While the tracker still shows the game before (4 rows), ledgerFor(5-row variant) must return the 5-row list, not the 4-row one.
+  it('returns the list of the asked variant while another variant is on', () => {
+    const h = (s: string): string => hashKey(s);
+    const store = memoryStore({ paused: false, entries: [[h('a'), 11]], five: [[h('b'), 7], [h('c'), 9]], long: [[h('d'), 5]] });
+    const { tracker, game } = setup([], DEFAULT_VARIANT, store);
+    expect(game.state.variant).toEqual(DEFAULT_VARIANT);
+    expect(tracker.getState().ledger).toEqual([11]);
+    expect(tracker.ledgerFor(FIVE)).toEqual([7, 9]);
+    expect(tracker.ledgerFor({ jump: 'long', players: 2 })).toEqual([5]);
+    expect(tracker.ledgerFor(FIVE_LONG)).toEqual([]);
+    expect(tracker.ledgerFor(DEFAULT_VARIANT)).toEqual([11]);
   });
 });

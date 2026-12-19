@@ -8,6 +8,13 @@ import { evaluateSelection } from '../engines/net/selection';
 import type { Sims } from '../engines/warnings';
 import { DEFAULT_VARIANT } from '../game/variant';
 import type { Variant } from '../game/variant';
+import type { PlayStyle } from '../concessions/profile';
+import { CLASSIC_ABOVE_NODES } from '../adaptive/profile-for-rating';
+import { targetWinRate } from '../adaptive/game-type';
+import type { StrengthChoice } from '../strength/choice';
+import type { StrengthView } from '../strength/manager';
+import type { StrengthMode } from '../strength/settings';
+import { SLIDER_MAX, SLIDER_MIN, goalText, positionText, styleName } from '../strength/labels';
 import { NetSelectionStore, useNetSelection } from '../app/net-selection';
 import { MODEL_GROUP, ModelGroup, SimsGroup } from './NetGroups';
 import { NetWarnings, ReasonDetails, reasonText } from './net-warnings';
@@ -24,6 +31,30 @@ import type { TextKey } from './texts';
  */
 const NODES_PER_SECOND: Record<string, number> = { wasm: 1_850_000, 'wasm-gc': 940_000, js: 260_000, server: 1_400_000 };
 
+/** Positions closer than this to a preset count as that preset, so that a thumb at 2.0000001 steps by one preset. */
+const PRESET_EPSILON = 1e-6;
+
+/**
+ * The preset a slider key goes to from the thumb position `value`: ArrowLeft, ArrowDown and PageDown the next preset below, ArrowRight,
+ * ArrowUp and PageUp the next one above (a position between two presets goes to the one in the pressed direction; an exact preset steps
+ * by one), Home the first and End the last. Null for every other key. Always a preset from 0 to SLIDER_MAX.
+ *
+ * The track of the adaptive slider reaches left of preset 0 (positions down to SLIDER_MIN: the error-budget rungs, named "Beginner−"), but
+ * a manual level is one of the presets 0 to SLIDER_MAX (the drag handler clamps to them as well). That zone has no manual level, so from
+ * there the decreasing keys stay at the weakest preset 0 and the increasing keys go to 0, the first preset above the position: the
+ * direction never flips (a decreasing key never gives more than an increasing key from the same position).
+ */
+export function presetByKey(key: string, value: number): number | null {
+  const clamp = (v: number): number => Math.max(0, Math.min(SLIDER_MAX, v));
+  switch (key) {
+    case 'ArrowLeft': case 'ArrowDown': case 'PageDown': return value <= PRESET_EPSILON ? 0 : clamp(Math.ceil(value - PRESET_EPSILON) - 1);
+    case 'ArrowRight': case 'ArrowUp': case 'PageUp': return clamp(Math.floor(value + PRESET_EPSILON) + 1);
+    case 'Home': return 0;
+    case 'End': return SLIDER_MAX;
+    default: return null;
+  }
+}
+
 export function estimateMs(runtime: string, nodes: number): number {
   return Math.max(1, Math.round((nodes / (NODES_PER_SECOND[runtime] ?? 1_000_000)) * 1000));
 }
@@ -38,6 +69,11 @@ export interface SheetProps {
   netStore?: NetSelectionStore | undefined;
   /** The variant of the game: only the models that may play it are offered. */
   variant?: Variant | undefined;
+  /**
+   * Adaptive strength and play style (docs/web-ui.md, "Adaptive strength"). Absent: the sheet is the plain one, `onApply` gets the level.
+   * Present: the sheet shows the mode switch, the style and the guest switch, and Apply goes to `strength.onApply` with the choice.
+   */
+  strength?: { view: StrengthView; onApply: (engine: EngineId, choice: StrengthChoice, net?: { modelId?: string | null; sims: Sims }) => void } | undefined;
   /** Where the focus goes when the sheet opens: the engine list (default) or the model group (the buttons "choose a model" of the engine card). */
   initialFocus?: 'engines' | 'model';
   onClose: () => void;
@@ -48,12 +84,18 @@ const kb = (bytes: number, n: (v: number) => string): string => `${n(Math.round(
 export const gzipShown = (info: { binaryGzipBytes: number; downloadGzipBytes?: number }): number => info.downloadGzipBytes ?? info.binaryGzipBytes;
 
 export function EngineSheet(props: SheetProps): React.JSX.Element {
-  const { t, n } = useT();
+  const { t, n, language } = useT();
   const first = props.choices.find((c) => c.info.id === props.currentId && c.available) ?? props.choices.find((c) => c.available);
   /** The engine the session starts with: the first available one in registry order (ADR 0003). */
   const defaultId = props.choices.find((c) => c.available)?.info.id ?? null;
   const [engine, setEngine] = useState<EngineId | null>(first?.info.id ?? null);
   const [level, setLevel] = useState(props.level < NODE_LEVELS.length ? props.level : DEFAULT_LEVEL);
+  const sv = props.strength?.view;
+  const [mode, setMode] = useState<StrengthMode>(sv?.settings.mode ?? 'manual');
+  const [style, setStyle] = useState<PlayStyle>(sv?.settings.style ?? 'classic');
+  const [guest, setGuest] = useState(sv?.settings.guest ?? false);
+  /** The slider switched the sheet from Adaptive to Manual: said once in a live region, for assistive technology. */
+  const [manualAnnounced, setManualAnnounced] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const fallbackStore = useMemo(() => props.netStore ?? new NetSelectionStore({ storage: null }), [props.netStore]);
   const variant = props.variant ?? DEFAULT_VARIANT;
@@ -200,6 +242,8 @@ export function EngineSheet(props: SheetProps): React.JSX.Element {
   const nodes = NODE_LEVELS[level] ?? NODE_LEVELS[DEFAULT_LEVEL];
   const fill = `${(level / (NODE_LEVELS.length - 1)) * 100}%`;
   const isNet = engine !== null && isNetEngine(engine);
+  // no adaptive strength and no style: a net engine, and an engine that cannot score moves (a server engine, `info.analyses === false`)
+  const plain = isNet || chosen?.info.analyses === false;
   const evaluation = evaluateSelection(
     { engine: engine ?? 'cpp-wasm', modelId: modelChoice === undefined ? net.selection.modelId : modelChoice, sims },
     variant,
@@ -216,6 +260,146 @@ export function EngineSheet(props: SheetProps): React.JSX.Element {
   };
   const browser = props.choices.filter((c) => c.info.runtime !== 'server');
   const server = props.choices.filter((c) => c.info.runtime === 'server');
+
+  /** The strength section with the mode switch, the slider that shows the adaptive position, the style and the guest switch. */
+  const strengthBlock = (): React.JSX.Element => {
+    const view = sv!;
+    const adaptive = mode === 'adaptive' && !plain;
+    const position = Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, view.next.levelPosition));
+    const value = adaptive ? position : level;
+    const fillPct = `${((value - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * 100}%`;
+    const goal = goalText(targetWinRate(view.type));
+    const modes: StrengthMode[] = ['adaptive', 'manual'];
+    const styles: PlayStyle[] = ['classic', 'considerate', 'cooperative'];
+    const tickLeft = (pos: number): string => `${((pos - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * 100}%`;
+    const manualNodes = NODE_LEVELS[level] ?? NODE_LEVELS[DEFAULT_LEVEL] ?? 0;
+    return (
+      <div className="ml-strength" data-strength-mode={plain ? 'manual' : mode} data-strength-style={style}>
+        <p className="ml-kicker" id="ml-strength-label">{t('strength')}</p>
+        <div className="ml-seg ml-seg--touch" role="group" aria-label={t('strength_mode')} data-strength-switch="mode">
+          {modes.map((m) => (
+            <button
+              key={m}
+              type="button"
+              className="ml-seg__opt"
+              aria-pressed={(plain ? 'manual' : mode) === m}
+              data-strength-mode-option={m}
+              disabled={plain}
+              onClick={() => {
+                if (m === mode) return;
+                // adaptive -> manual: carry on at the preset nearest to the adaptive position
+                if (m === 'manual') setLevel(Math.max(0, Math.min(SLIDER_MAX, Math.round(position))));
+                setManualAnnounced(false);
+                setMode(m);
+              }}
+            >
+              {t(m === 'adaptive' ? 'strength_mode_adaptive' : 'strength_mode_manual')}
+            </button>
+          ))}
+        </div>
+        {plain && (
+          <p className="ml-hint" data-strength-net-hint>
+            <Icon name="alert" />
+            <span>{t('strength_net_hint')}</span>
+          </p>
+        )}
+        {/* A net engine has no node budget. An engine that cannot score moves (a server engine) keeps the manual slider, but gets no play style and no adaptive strength. */}
+        {!isNet && (
+          <>
+            <div className="ml-strength__readout">
+              {adaptive ? (
+                <span className="ml-strength__level" data-testid="strength-readout">{t('strength_readout_adaptive', { position: positionText(position, t, language) })}</span>
+              ) : (
+                <>
+                  <span className="ml-strength__level">{t(levelKey(level))}</span>
+                  <span className="ml-strength__nodes">
+                    {n(manualNodes)} <small>{t('nodes_per_move')}</small>
+                  </span>
+                </>
+              )}
+            </div>
+            <input
+              className="ml-slider"
+              type="range"
+              min={SLIDER_MIN}
+              max={SLIDER_MAX}
+              step={adaptive ? 'any' : 1}
+              value={value}
+              style={{ ['--ml-slider-fill' as string]: fillPct }}
+              aria-labelledby="ml-strength-label"
+              aria-valuetext={adaptive ? positionText(position, t, language) : `${t(levelKey(level))}, ${n(manualNodes)}`}
+              data-strength-slider
+              onKeyDown={(e) => {
+                // the keyboard steps from the thumb to the previous or next PRESET in the pressed direction; rounding would turn ArrowLeft at
+                // 1.635 into 2, a step up (the browser's own step of 'any' would move by a fraction of a preset)
+                const target = presetByKey(e.key, value);
+                if (target === null) return;
+                e.preventDefault();
+                if (mode !== 'manual') setManualAnnounced(true);
+                setMode('manual');
+                setLevel(target);
+              }}
+              onChange={(e) => {
+                // dragging takes the strength by hand: manual, at the preset nearest to where the thumb was let go (presets 0 to 4 only)
+                if (mode !== 'manual') setManualAnnounced(true);
+                setMode('manual');
+                setLevel(Math.max(0, Math.min(SLIDER_MAX, Math.round(Number(e.target.value)))));
+              }}
+            />
+            <p className="ml-visually-hidden" role="status" aria-live="polite" data-strength-announce>{manualAnnounced ? t('strength_manual_switched') : ''}</p>
+            <div className="ml-strength__ticks ml-strength__ticks--ext ml-data" aria-hidden="true">
+              <span style={{ left: tickLeft(Math.log(50 / NODE_LEVELS[0]) / Math.log(NODE_LEVELS[1] / NODE_LEVELS[0])) }}>50</span>
+              {NODE_LEVELS.map((v, i) => (
+                <span key={v} style={{ left: tickLeft(i) }} {...(!adaptive && i === level ? { 'aria-current': true } : {})}>
+                  {v >= 1000 ? `${v / 1000}k` : v}
+                </span>
+              ))}
+            </div>
+            {adaptive && (
+              <div className="ml-strength__adaptive" data-strength-adaptive>
+                <p className="ml-hint"><Icon name="tune" /><span>{t(view.type.startsWith('3p') ? 'strength_adaptive_hint_3' : 'strength_adaptive_hint_2')}</span></p>
+                <p className="ml-strength__elo ml-data" data-testid="strength-elo">
+                  {view.spread === null ? t('strength_elo', { rating: n(Math.round(view.rating)) }) : t('strength_elo_spread', { rating: n(Math.round(view.rating)), spread: n(view.spread) })}
+                </p>
+                {view.clamped && <p className="ml-hint" role="status" data-strength-clamp={view.clamped}><Icon name="alert" /><span>{t(view.clamped === 'weakest' ? 'strength_clamp_weakest' : 'strength_clamp_strongest', { goal })}</span></p>}
+                {!view.calibrated && <p className="ml-hint" data-strength-uncalibrated><Icon name="alert" /><span>{t('strength_uncalibrated')}</span></p>}
+                {view.rough && <p className="ml-hint" data-strength-rough><Icon name="alert" /><span>{t('strength_rough')}</span></p>}
+              </div>
+            )}
+            {!plain && (
+              <>
+                <div className="ml-seg ml-seg--touch" role="group" aria-label={t('strength_style')} data-strength-switch="style">
+                  {styles.map((st) => (
+                    <button key={st} type="button" className="ml-seg__opt" aria-pressed={style === st} data-strength-style-option={st} onClick={() => setStyle(st)}>
+                      {styleName(st, t)}
+                    </button>
+                  ))}
+                </div>
+                <p className="ml-hint"><Icon name="tune" /><span>{t('strength_style_hint')}</span></p>
+                {style !== 'classic' && !adaptive && (NODE_LEVELS[level] ?? 0) > CLASSIC_ABOVE_NODES && (
+                  <p className="ml-hint" data-strength-style-capped><Icon name="alert" /><span>{t('strength_style_capped')}</span></p>
+                )}
+              </>
+            )}
+            {adaptive && (
+              <label className="ml-strength__guest">
+                <input type="checkbox" checked={guest} data-strength-guest onChange={(e) => setGuest(e.target.checked)} />
+                <span>{t('strength_guest')}</span>
+                <small>{t('strength_guest_hint')}</small>
+              </label>
+            )}
+            <p className="ml-hint">
+              <Icon name="tune" />
+              <span>
+                {t('strength_hint')}{' '}
+                <span className="ml-data">≈ {chosen ? n(estimateMs(chosen.info.runtime, adaptive ? view.next.profile.nodes : manualNodes)) : '–'} ms</span>
+              </span>
+            </p>
+          </>
+        )}
+      </div>
+    );
+  };
 
   return createPortal(
     <div className="ml-overlay" onMouseDown={(e) => e.target === e.currentTarget && props.onClose()}>
@@ -244,7 +428,7 @@ export function EngineSheet(props: SheetProps): React.JSX.Element {
             <SimsGroup sims={sims} backend={engine === 'net-webgpu' ? 'webgpu' : 'wasm'} onChange={setSims} />
           </>
         )}
-        {!isNet && <div className="ml-strength">
+        {!isNet && !sv && <div className="ml-strength">
           <p className="ml-kicker" id="ml-strength-label">{t('strength')}</p>
           <div className="ml-strength__readout">
             <span className="ml-strength__level">{t(levelKey(level))}</span>
@@ -279,13 +463,23 @@ export function EngineSheet(props: SheetProps): React.JSX.Element {
             </span>
           </p>
         </div>}
+        {sv && strengthBlock()}
         <div className="ml-sheet__actions">
           <button type="button" className="ml-btn" onClick={props.onClose}>{t('cancel')}</button>
           <button
             type="button"
             className="ml-btn ml-btn--primary"
             disabled={engine === null}
-            onClick={() => engine && (isNetEngine(engine) ? props.onApply(engine, level, { ...(modelChoice === undefined ? {} : { modelId: modelChoice }), sims }) : props.onApply(engine, level))}
+            onClick={() => {
+              if (!engine) return;
+              const net = isNetEngine(engine) ? { ...(modelChoice === undefined ? {} : { modelId: modelChoice }), sims } : undefined;
+              if (props.strength) {
+                const choice: StrengthChoice = mode === 'adaptive' ? { mode, style, guest } : { mode, level, style, guest };
+                if (net) props.strength.onApply(engine, choice, net);
+                else props.strength.onApply(engine, choice);
+              } else if (net) props.onApply(engine, level, net);
+              else props.onApply(engine, level);
+            }}
           >
             {t('apply')}
           </button>

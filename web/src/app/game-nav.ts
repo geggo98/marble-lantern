@@ -10,6 +10,9 @@ import type { ControllerSeat } from '../game/game';
 import { DEFAULT_VARIANT, rankingOf, sameVariant } from '../game/variant';
 import type { Variant } from '../game/variant';
 import { formatGameFragment } from './game-url';
+import type { LinkStyle } from './game-url';
+import { sameLevel } from '../skill/level';
+import type { Level } from '../skill/level';
 
 export interface NavEvent {
   hash: string;
@@ -64,7 +67,10 @@ export interface UrlSnapshot {
   moves: readonly number[];
   /** Two players: the side of the human. Ignored for three players. */
   humanSide: Side;
-  level: number;
+  /** A preset index, a node budget, or the rung that an adaptive game plays (skill/level.ts). */
+  level: Level;
+  /** The play style when it is not classic (`&y=`). */
+  style?: LinkStyle;
   /** Missing means the default variant. */
   variant?: Variant;
   /** Three players: who plays each seat. */
@@ -99,7 +105,7 @@ export class GameUrlSync {
   /** Writes the snapshot to the URL if it differs from what the URL shows. */
   observe(snapshot: UrlSnapshot): 'push' | 'replace' | null {
     const before = this.written;
-    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && before.level === snapshot.level &&
+    if (before && sameMoves(before.moves, snapshot.moves) && before.humanSide === snapshot.humanSide && sameLevel(before.level, snapshot.level) && before.style === snapshot.style &&
       sameVariant(before.variant ?? DEFAULT_VARIANT, snapshot.variant ?? DEFAULT_VARIANT) && sameSeats(before.seats, snapshot.seats)) {
       return null;
     }

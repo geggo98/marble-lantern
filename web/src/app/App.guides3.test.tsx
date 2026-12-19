@@ -14,6 +14,7 @@ import en from '../i18n/en.json';
 import { hotSeatVsEngine, humanVsTwoEngines } from '../game/setup';
 import type { GameSetup } from '../game/setup';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 
@@ -66,7 +67,7 @@ async function mount(setup: GameSetup, chooseDelayMs = 0): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={new FakeNavigation('')} initialSetup={setup} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={new FakeNavigation('')} initialSetup={setup} />);
   });
 }
 

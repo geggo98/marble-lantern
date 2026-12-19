@@ -16,6 +16,7 @@ import { wonGame2 } from '../engines/testing/won-game';
 import { withBoardRows, humanVsEngine, humanVsTwoEngines } from '../game/setup';
 import type { GameSetup } from '../game/setup';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { encodeMoves, parseHash } from './game-url';
@@ -76,6 +77,7 @@ async function mount(options: { nav?: FakeNavigation; initialSetup?: GameSetup }
     root.render(
       <App
         manifestLoader={async () => manifest}
+        strengthStore={manualStrength()}
         {...(options.nav ? { navigation: options.nav } : {})}
         {...(options.initialSetup ? { initialSetup: options.initialSetup } : {})}
       />,

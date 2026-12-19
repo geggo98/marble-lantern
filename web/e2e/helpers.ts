@@ -7,6 +7,15 @@ export type EngineId = 'cpp-wasm' | 'java-wasmgc' | 'java-js' | 'net-wasm' | 'ne
 
 export const LANGUAGE_KEY = 'ml.language';
 export const CHOICE_KEY = 'ml.start-choice';
+export const STRENGTH_KEY = 'ml.strength.v1';
+export const ADAPTIVE_KEY = 'ml.adaptive.v1';
+export const GAMES_KEY = 'ml.games.v1';
+
+/**
+ * How the strength of the engine starts. A fresh visitor plays adaptive + considerate; the older specs were written for the slider
+ * strength and the plain engine, so `openApp` stores manual + classic unless a spec asks for 'fresh' (stores nothing: the real default).
+ */
+export type StrengthOption = 'manual' | 'fresh';
 
 /**
  * The board size a page starts with. A fresh visitor gets 5 rows (the default of the start dialog); the older specs play the 4-row board,
@@ -47,8 +56,21 @@ export async function openApp(
   hash = '',
   begin: 'human' | 'engine' | 'ask' = 'human',
   rows: RowsOption = 4,
+  strength: StrengthOption = 'manual',
 ): Promise<void> {
   if (process.env.E2E_WIDE_FONT === '1') await useWideFont(page);
+  if (strength === 'manual') {
+    await page.addInitScript(
+      ([key]) => {
+        try {
+          if (localStorage.getItem(key!) === null) localStorage.setItem(key!, JSON.stringify({ v: 1, mode: 'manual', style: 'classic', guest: false }));
+        } catch {
+          // the page plays with its defaults
+        }
+      },
+      [STRENGTH_KEY],
+    );
+  }
   await page.addInitScript(
     ([key, value]) => {
       try {

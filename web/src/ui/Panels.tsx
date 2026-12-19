@@ -99,6 +99,10 @@ export function EngineCard(props: {
   net?: { sims: number; backend: 'wasm' | 'webgpu' | 'random' };
   /** The buttons of the warnings (choose a model: open the sheet; retry: load the model again). */
   onWarningAction?: Partial<Record<WarningAction, () => void>>;
+  /** Adaptive strength: the line that replaces the level line ("Adaptive (currently Easy+) · Considerate"). */
+  adaptiveText?: string | undefined;
+  /** A play style other than classic on a manual level: its name, shown after the node line. */
+  styleText?: string | undefined;
 }): React.JSX.Element {
   const { t, n } = useT();
   const isNet = !!props.info && isNetEngine(props.info.id);
@@ -123,11 +127,16 @@ export function EngineCard(props: {
           <strong>{n(props.net?.sims ?? 0)}</strong>
           {props.net && <Tag>{t(`net.backend.${props.net.backend}` as TextKey)}</Tag>}
         </p>
+      ) : props.adaptiveText ? (
+        <p className="ml-engine__level" data-engine-adaptive>
+          <span>{props.adaptiveText}</span>
+        </p>
       ) : (
         <p className="ml-engine__level">
           <span>{t(levelKey(props.level))}</span>
           <strong>{n(NODE_LEVELS[props.level] ?? props.level)}</strong>
           <span>{t('nodes_per_move')}</span>
+          {props.styleText && <span data-engine-style>· {props.styleText}</span>}
         </p>
       )}
       {isNet && props.warnings && props.warnings.length > 0 && <NetWarnings warnings={props.warnings} {...(props.onWarningAction ? { onAction: props.onWarningAction } : {})} />}
@@ -299,6 +308,8 @@ export function ResultCard(props: {
   distance?: { state: 'estimating' } | { state: 'done'; text: string } | undefined;
   /** Present when "Play on for 2nd place" is offered (a three-player win under first-winner rules). */
   onPlayOn?: (() => void) | undefined;
+  /** Adaptive strength: what the game did to the rating ("Next game: slightly stronger"), the recent record, or why it did not count. */
+  strengthLines?: { kind: 'next' | 'recent' | 'not-counted'; text: string }[] | undefined;
 }): React.JSX.Element {
   const { t, n } = useT();
   return (
@@ -320,6 +331,11 @@ export function ResultCard(props: {
           {props.distance.state === 'estimating' ? t('result_distance_estimating') : props.distance.text}
         </p>
       )}
+      {props.strengthLines?.map((l) => (
+        <p key={l.kind} className="ml-result__strength" data-result-strength={l.kind}>
+          {l.text}
+        </p>
+      ))}
       {props.ranking && (
         <ol className="ml-score ml-ranking" aria-label={t('ranking_heading')}>
           {props.ranking.map((r, i) => (

@@ -105,6 +105,11 @@ export class SkillTracker {
 
   getState = (): TrackerState => this.current;
 
+  /** The losses kept for ANY variant, not only the one that is on: the list of its jump rule and house size, oldest first. The adaptive start rating reads the ledger of the game it is about to plan, and the tracker may still show the variant of the game before. */
+  ledgerFor(variant: Variant): readonly number[] {
+    return [...this.caches[listOf(variant.jump, rowsOf(variant))].values()];
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

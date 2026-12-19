@@ -57,3 +57,22 @@ describe('browserLedgerStore', () => {
     expect(() => store.save({ paused: false, entries: [] })).not.toThrow();
   });
 });
+
+// Requirement (D5): after a failed write the memory copy stays the truth; a stale stored value must not overwrite it.
+describe('lost writes (ledger)', () => {
+  const failing = (stored: string | null, getThrows = false): Storage => ({
+    getItem: () => { if (getThrows) throw new Error('blocked'); return stored; },
+    setItem: () => { throw new Error('quota'); },
+  }) as unknown as Storage;
+  const stale = serializeLedger({ paused: false, entries: [[hashKey('old'), 1]] });
+  it('setItem throws, getItem works: the next load returns the unsaved ledger', () => {
+    const store = browserLedgerStore(() => failing(stale));
+    store.save({ paused: true, entries: [[hashKey('new'), 2]] });
+    expect(store.load()).toEqual({ paused: true, entries: [[hashKey('new'), 2]] });
+  });
+  it('setItem and getItem throw: the memory copy serves as before', () => {
+    const store = browserLedgerStore(() => failing(stale, true));
+    store.save({ paused: true, entries: [[hashKey('new'), 2]] });
+    expect(store.load()).toEqual({ paused: true, entries: [[hashKey('new'), 2]] });
+  });
+});

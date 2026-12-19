@@ -17,6 +17,7 @@ import { hotSeatVsEngine, humanVsEngine, humanVsTwoEngines } from '../game/setup
 import type { GameSetup } from '../game/setup';
 import type { Variant } from '../game/variant';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { encodeMoves, parseHash } from './game-url';
@@ -78,7 +79,7 @@ async function mount(nav: FakeNavigation, initialSetup?: GameSetup): Promise<voi
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={nav} {...(initialSetup ? { initialSetup } : {})} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={nav} {...(initialSetup ? { initialSetup } : {})} />);
   });
 }
 

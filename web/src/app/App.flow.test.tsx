@@ -12,6 +12,7 @@ import { tinyLegalMoves } from '../engines/testing/tiny-moves';
 import { makeMove } from '../engines/engine';
 import { applyMove, initialOwners, sideToMove } from '../game/board-state';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { formatGameFragment, parseHash } from './game-url';
@@ -81,7 +82,7 @@ async function mount(nav: FakeNavigation, delayMs = 0): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={nav} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={nav} />);
   });
 }
 

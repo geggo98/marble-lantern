@@ -18,6 +18,7 @@ import { GUIDES_KEY } from '../guides/preference';
 import en from '../i18n/en.json';
 import { hotSeatVsEngine, humanVsTwoEngines } from '../game/setup';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { FakeNavigation } from './fake-navigation';
 
 const gpu = vi.hoisted(() => ({ available: true }));
@@ -154,7 +155,7 @@ async function start(setup?: Parameters<typeof App>[0]['initialSetup']): Promise
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={new FakeNavigation('')} {...(setup ? { initialSetup: setup } : {})} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={new FakeNavigation('')} {...(setup ? { initialSetup: setup } : {})} />);
   });
   if (!setup) await click(document.querySelector('[data-choice="begin-no"]'));
 }

@@ -14,6 +14,8 @@ import { applyMove, initialOwners } from '../game/board-state';
 import type { Variant } from '../game/variant';
 import { ResultCard } from '../ui/Panels';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
+import { StrengthManager } from '../strength/manager';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { encodeMoves } from './game-url';
@@ -71,7 +73,7 @@ async function mount(hash: string, wide: boolean, nav = new FakeNavigation(hash)
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={nav} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={nav} />);
   });
   return nav;
 }
@@ -162,6 +164,36 @@ describe('after Play on', () => {
     expect(q('.ml-result')).toBeNull();
     expect(all('.ml-seats__row')[2]!.hasAttribute('data-rank-text')).toBe(true);
     expect(all('.ml-seats__row')[0]!.hasAttribute('data-on-move')).toBe(true);
+  });
+});
+
+// Gap G3 (counting rules: one record per game, a loaded game never counts): the won game is finished and recorded. Back inside it, then
+// playing on, is a NEW game, loaded with the moves of that entry. It is not an undo of the finished game, whose manager no longer tracks anything.
+describe('Back inside a game that is already finished', () => {
+  it('begins a new (loaded) game for the entry and notes no undo', async () => {
+    const begin = vi.spyOn(StrengthManager.prototype, 'begin');
+    const undo = vi.spyOn(StrengthManager.prototype, 'noteUndo');
+    try {
+      const nav = await mount(WIN, true);
+      await until(() => playOnButton() !== null, 'the button');
+      await click(playOnButton()!);
+      await until(() => nav.hash === WIN_FULL && q('.ml-result') === null, 'playing on');
+      const before = plies();
+      await anyMove();
+      await until(() => plies() >= before + 2, 'the person moved and the engine answered');
+      const begins = begin.mock.calls.length;
+      await act(async () => nav.back());
+      await until(() => plies() === before, 'Back loaded the entry inside the finished game');
+      expect(begin.mock.calls.length - begins).toBe(1);
+      const plan = begin.mock.calls.at(-1)![0];
+      expect(plan.loaded).toBe(true);
+      expect(plan.adaptive).toBe(false);
+      expect(begin.mock.calls.at(-1)![1]).toBe(before); // startPly: the moves of the entry were not played in this game
+      expect(undo).not.toHaveBeenCalled();
+    } finally {
+      begin.mockRestore();
+      undo.mockRestore();
+    }
   });
 });
 

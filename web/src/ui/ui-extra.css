@@ -21,3 +21,12 @@
 }
 @keyframes ml-fade { from { opacity: 0; } }
 @keyframes ml-rise { from { transform: translateY(100%); } }
+
+/* Adaptive strength (docs/web-ui.md, "Adaptive strength"): the extended slider track, the readout lines, the guest switch, the result line. */
+.ml-strength__ticks--ext { display: block; position: relative; height: 1.3em; padding-inline: 0; margin-inline: 0.875rem; }
+.ml-strength__ticks--ext span { position: absolute; top: 0; width: auto; transform: translateX(-50%); }
+.ml-strength__adaptive { display: grid; gap: var(--ml-space-2); }
+.ml-strength__elo { margin: 0; color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-strength__guest { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 var(--ml-space-2); font-size: var(--ml-text-sm); }
+.ml-strength__guest small { grid-column: 2; color: var(--ml-color-ink-muted); }
+.ml-result__strength { margin: 0; color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }

@@ -13,6 +13,7 @@ import type { EnginesManifest } from '../engines/registry';
 import { FakeEngineCore, FakeWorker } from '../engines/testing/fake-engine';
 import en from '../i18n/en.json';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { NetSelectionStore } from './net-selection';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() }));
@@ -114,7 +115,7 @@ describe('move guides with a net engine', () => {
   it('show marks, the advantage bar and a note naming the classical engine; the net engine is never asked to analyse', async () => {
     const store = new NetSelectionStore({ initial: { engine: 'cpp-wasm', modelId: null, sims: 200 }, storage: null, wasm: true });
     await act(async () => {
-      root.render(<App manifestLoader={async () => manifest} netSelection={store} />);
+      root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} netSelection={store} />);
     });
     await click(q('[data-choice="begin-no"]'));
     await until(() => status() === 'Your move', 'the classical engine moves first');

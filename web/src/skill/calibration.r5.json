@@ -1,0 +1,154 @@
+{
+  "v": 1,
+  "rows": 5,
+  "statistic": {
+    "name": "mean of the per-move losses, each capped at cap points",
+    "cap": 200
+  },
+  "analysisNodes": 20000,
+  "engine": {
+    "id": "cpp-wasm",
+    "version": "588b248"
+  },
+  "date": "2026-12-19",
+  "openingPlies": 4,
+  "seeds": [
+    1000,
+    1001,
+    1002,
+    1003,
+    1004,
+    1005,
+    1006,
+    1007,
+    1008,
+    1009,
+    1010,
+    1011,
+    1012,
+    1013,
+    1014,
+    1015
+  ],
+  "ladder": [
+    {
+      "nodes": 50,
+      "moves": 1919,
+      "games": 16,
+      "stat": 20.67,
+      "median": 9,
+      "se": 0.67,
+      "smoothed": 20.67
+    },
+    {
+      "nodes": 100,
+      "moves": 1927,
+      "games": 16,
+      "stat": 19.9,
+      "median": 9,
+      "se": 0.64,
+      "smoothed": 19.99
+    },
+    {
+      "nodes": 200,
+      "moves": 2376,
+      "games": 16,
+      "stat": 20.07,
+      "median": 11,
+      "se": 0.5,
+      "smoothed": 19.99
+    },
+    {
+      "nodes": 500,
+      "moves": 2265,
+      "games": 16,
+      "stat": 16.74,
+      "median": 8,
+      "se": 0.46,
+      "smoothed": 16.74
+    },
+    {
+      "nodes": 1000,
+      "moves": 1878,
+      "games": 16,
+      "stat": 14.29,
+      "median": 3,
+      "se": 0.49,
+      "smoothed": 14.29
+    },
+    {
+      "nodes": 2000,
+      "moves": 2039,
+      "games": 16,
+      "stat": 12.61,
+      "median": 3,
+      "se": 0.42,
+      "smoothed": 12.61
+    },
+    {
+      "nodes": 5000,
+      "moves": 1971,
+      "games": 16,
+      "stat": 10.18,
+      "median": 0,
+      "se": 0.4,
+      "smoothed": 10.18
+    },
+    {
+      "nodes": 10000,
+      "moves": 1937,
+      "games": 16,
+      "stat": 9.66,
+      "median": 0,
+      "se": 0.35,
+      "smoothed": 9.66
+    },
+    {
+      "nodes": 20000,
+      "moves": 1985,
+      "games": 16,
+      "stat": 8.03,
+      "median": 0,
+      "se": 0.32,
+      "smoothed": 8.03
+    },
+    {
+      "nodes": 50000,
+      "moves": 1956,
+      "games": 16,
+      "stat": 6.02,
+      "median": 0,
+      "se": 0.27,
+      "smoothed": 7.47
+    },
+    {
+      "nodes": 100000,
+      "moves": 2017,
+      "games": 16,
+      "stat": 6.44,
+      "median": 0,
+      "se": 0.27,
+      "smoothed": 7.47
+    },
+    {
+      "nodes": 200000,
+      "moves": 2073,
+      "games": 16,
+      "stat": 8.02,
+      "median": 0,
+      "se": 0.35,
+      "smoothed": 7.47
+    },
+    {
+      "nodes": 500000,
+      "moves": 1928,
+      "games": 16,
+      "stat": 9.44,
+      "median": 0,
+      "se": 0.4,
+      "smoothed": 7.47
+    }
+  ],
+  "resolvedUpTo": 50000,
+  "notes": "Self-play with the engine at each node budget on the 5-row board (15 pieces, move limit 250); loss of every move after the random opening, measured by analyse at 20000 nodes. 4 of 12 neighbouring rungs of the raw ladder increased with the budget (noise); the column \"smoothed\" is the isotonic fit that the app uses. The highest rung is 500000 nodes. The largest rise of the raw ladder is 100000 to 200000 nodes: +1.58 points, 3.5 standard errors of the difference (square root of the sum of the squared standard errors of the two rungs; the moves of a game are not independent, so the true figure is smaller)."
+}

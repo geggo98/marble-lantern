@@ -1,10 +1,12 @@
 // The game in the URL fragment (docs/web-ui.md, section "Game URL"). Pure: no DOM, no engine.
 //
-//   #g=v1.<payload>[&h=0|1][&l=<level>][&j=long][&p=3&s=<seats>][&r=full][&c=pass|open][&t=5]
+//   #g=v1.<payload>[&h=0|1][&l=<level>][&y=c|k][&j=long][&p=3&s=<seats>][&r=full][&c=pass|open][&t=5]
 //
 // payload: every move as 14 bits (from 7 bit, to 7 bit, cells 0 to 120), big-endian bit stream, zero-padded to whole
 //          bytes, base64url without padding.
-// h:       the side the human plays (0 moves first). l: the strength level: an index into NODE_LEVELS (0 to 4) or a custom node budget (skill/level.ts).
+// h:       the side the human plays (0 moves first). l: the strength level: an index into NODE_LEVELS (0 to 4) or a custom node budget (skill/level.ts),
+//          or "r<id>": the rung an adaptive game played (adaptive/rungs.ts: rn5000, re35). A link never says "adaptive" and never carries a rating.
+// y:       the play style: "c" considerate, "k" cooperative (omitted for classic). Absent means classic, as in every link before it existed.
 // j:       the jump rule, only "long" (omitted for the adjacent rule).  p: the player count, only "3" (omitted for two players).
 // s:       three players only, and then required: one character per seat, "h" a human and "e" an engine, e.g. "hhe" (hot-seat) or "hee";
 //          at least one and at most two humans. Two players keep h; three players have no h.
@@ -20,7 +22,10 @@ import type { ForeignCamps, Variant } from '../game/variant';
 import type { ControllerSeat } from '../game/game';
 import { makeMove, moveFrom, moveTo } from '../engines/engine';
 import { CELL_COUNT } from '../board/cells';
-import { isValidLevel } from '../skill/level';
+import { RUNG_ID_SHAPE, isValidLevel, levelText } from '../skill/level';
+import type { Level } from '../skill/level';
+import { gameTypeOf } from '../adaptive/game-type';
+import { hasRungId } from '../adaptive/rungs';
 import type { Screen } from '../ui/Chrome';
 import { isAboutTopic, isSlug } from '../about/routes';
 import type { AboutRoute } from '../about/routes';
@@ -39,12 +44,18 @@ export class GameUrlError extends Error {
   }
 }
 
+/** The two styles a link can name (classic is the absence of the field). */
+export type LinkStyle = 'considerate' | 'cooperative';
+const STYLE_CHAR: Readonly<Record<LinkStyle, string>> = { considerate: 'c', cooperative: 'k' };
+
 export interface GameLink {
   /** Moves from the start position, oldest first (`from | (to << 8)`). */
   moves: readonly number[];
   /** Two players: the side the human plays. */
   humanSide?: Side;
-  level?: number;
+  level?: Level;
+  /** The style of a game that was not classic; missing means classic. */
+  style?: LinkStyle;
   /** Missing means the default variant (adjacent jumps, two players). */
   variant?: Variant;
   /** Three players: who plays each seat. Always present for three players, never for two. */
@@ -149,7 +160,8 @@ export function formatGameFragment(link: GameLink): string {
   const variant = variantOfLink(link);
   let out = `#g=${GAME_URL_VERSION}.${encodeMoves(link.moves)}`;
   if (variant.players === 2 && link.humanSide !== undefined) out += `&h=${link.humanSide}`;
-  if (link.level !== undefined) out += `&l=${link.level}`;
+  if (link.level !== undefined) out += `&l=${levelText(link.level)}`;
+  if (link.style !== undefined) out += `&y=${STYLE_CHAR[link.style]}`;
   if (variant.jump === 'long') out += '&j=long';
   if (variant.players === 3) {
     if (!link.seats) throw new GameUrlError('field', 'a three-player link needs its seats');
@@ -184,7 +196,8 @@ export function parseGameFragment(fragment: string): GameLink {
   const first = fields[0]!;
   if (!first.startsWith(`g=${GAME_URL_VERSION}.`)) throw new GameUrlError('version', 'no "g=v1." prefix');
   const moves = decodeMoves(first.slice(`g=${GAME_URL_VERSION}.`.length), MAX_MOVES);
-  const link: { moves: number[]; humanSide?: Side; level?: number; variant?: Variant; seats?: ControllerSeat[] } = { moves };
+  const link: { moves: number[]; humanSide?: Side; level?: Level; style?: LinkStyle; variant?: Variant; seats?: ControllerSeat[] } = { moves };
+  let rungId: string | null = null;
   let jump: Variant['jump'] = 'adjacent';
   let players: Variant['players'] = 2;
   let ranking: Variant['ranking'] = 'first';
@@ -200,6 +213,8 @@ export function parseGameFragment(fragment: string): GameLink {
     seen.add(key);
     if (key === 'h' && (value === '0' || value === '1')) link.humanSide = Number(value) as Side;
     else if (key === 'l' && /^(0|[1-9]\d{0,6})$/.test(value) && isValidLevel(Number(value))) link.level = Number(value);
+    else if (key === 'l' && value.startsWith('r') && RUNG_ID_SHAPE.test(value.slice(1))) rungId = value.slice(1); // exists for this game type? checked below
+    else if (key === 'y' && (value === 'c' || value === 'k')) link.style = value === 'c' ? 'considerate' : 'cooperative';
     else if (key === 'j' && value === 'long') jump = 'long';
     else if (key === 'p' && value === '3') players = 3;
     else if (key === 'r' && value === 'full') ranking = 'full';
@@ -220,6 +235,10 @@ export function parseGameFragment(fragment: string): GameLink {
   if (ranking === 'full' && players !== 3) throw new GameUrlError('field', 'r=full is for three players');
   const variant: Variant = withRows(withCamps(ranking === 'full' ? { jump, players, ranking } : { jump, players }, camps), rows);
   if (!isDefault(variant)) link.variant = variant;
+  if (rungId !== null) {
+    if (!hasRungId(gameTypeOf(variant), rungId)) throw new GameUrlError('field', `no rung "${rungId}" for this game`);
+    link.level = { rung: rungId };
+  }
   if (moves.length > moveLimit(variant)) throw new GameUrlError('too-long', `${moves.length} moves, the limit is ${moveLimit(variant)}`);
   return link;
 }

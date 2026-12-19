@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearEngines, registerEngine } from '../engines/registry';
 import type { EnginesManifest } from '../engines/registry';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 
 vi.mock('./adapters', () => ({ loadManifest: vi.fn() })); // no adapter modules, no fetch
@@ -79,7 +80,7 @@ beforeEach(async () => {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} />);
   });
   // the start dialog asks first; "No" lets the engine begin, as these tests expect
   await click(document.querySelector('[data-choice="begin-no"]')!);

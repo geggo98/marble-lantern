@@ -10,6 +10,7 @@ import { clearEngines } from '../engines/registry';
 import type { EnginesManifest } from '../engines/registry';
 import { wonGame2 } from '../engines/testing/won-game';
 import { App } from './App';
+import { manualStrength } from '../strength/testing';
 import { registerFakeEngine } from './dev-fake';
 import { FakeNavigation } from './fake-navigation';
 import { encodeMoves } from './game-url';
@@ -47,7 +48,7 @@ async function mount(hash: string, wide: boolean): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<App manifestLoader={async () => manifest} navigation={new FakeNavigation(hash)} />);
+    root.render(<App manifestLoader={async () => manifest} strengthStore={manualStrength()} navigation={new FakeNavigation(hash)} />);
   });
   if (hash.includes('&h=')) {
     // a two-player link asks which side the person continues as; the person is the side to move

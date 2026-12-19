@@ -5,7 +5,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { Calibration } from '../skill/calibration';
 import { estimateForVariant } from '../skill/estimate';
 import type { VariantEstimate } from '../skill/estimate';
-import { CALIBRATION } from '../skill/data';
+import { calibrationFor } from '../skill/data';
+import { rowsOf } from '../game/variant';
 import { describeLevel } from '../skill/describe';
 import type { LevelDescription } from '../skill/describe';
 import { isCustomLevel, levelForNodes } from '../skill/level';
@@ -24,7 +25,8 @@ export interface SkillCardProps {
   onMatch: (level: number) => void;
   /** "Back to preset level": back to a preset level. */
   onReset: () => void;
-  calibration?: Calibration;
+  /** The table to use; by default the one of the game's house size (calibrationFor). null: none, the 4-row table serves and the note says so. */
+  calibration?: Calibration | null;
 }
 
 /** Two significant figures: 7,300 rather than 7,284.6; the estimate is not that exact. */
@@ -33,11 +35,11 @@ export function roundNodes(nodes: number): number {
   return Math.max(1, Math.round(nodes / digits) * digits);
 }
 
-export function SkillCard({ tracker, level, onMatch, onReset, calibration = CALIBRATION }: SkillCardProps): React.JSX.Element {
+export function SkillCard({ tracker, level, onMatch, onReset, calibration }: SkillCardProps): React.JSX.Element {
   const { t, n } = useT();
   const state = useSyncExternalStore(tracker.subscribe, tracker.getState);
   const estimate: VariantEstimate | null = useMemo(
-    () => estimateForVariant(state.ledger, calibration, state.variant),
+    () => estimateForVariant(state.ledger, calibration !== undefined ? calibration : calibrationFor(rowsOf(state.variant)), state.variant),
     [state.ledger, calibration, state.variant],
   );
 
