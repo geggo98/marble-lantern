@@ -198,6 +198,32 @@ describe('criterion 24: one-sided abort', () => {
     expect(deletesOf(B)).toEqual([]);
     expect(await B.call(() => B.store.pairings())).toEqual([]);
   }, 60_000);
+  // Regression pin of 2026-12-21: the test above failed in 12 of 200 runs under CPU load, because B's view said "ended" while B's abort still had to delete the record
+  // (the abort set `ended` before its store read and delete, so `list()` showed the end of a pairing that the store still held and that still counted as a slot).
+  // Oracle: ADR 0006, "Abort", effects 2 and 4 (the device deletes the pending pairing; it shows C11), read with the slot cap "active pairings plus contacts" (P2 spec):
+  // a pairing that the user sees as ended must no longer be stored. The gate on `deletePairing` forces the interleaving that the load produced by chance.
+  // Contribution: the window inside `abort` between its decision to end and the deleted record, on the path "B reads gone" of criterion 24.
+  it('B shows the end only after its record is gone: while the delete waits, the view does not say "ended"', async () => {
+    const { id } = await toComparison();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let deleting = false;
+    const original = B.store.deletePairing.bind(B.store);
+    const spy = vi.spyOn(B.store, 'deletePairing').mockImplementation(async (pid: string) => {
+      deleting = true;
+      await gate;
+      return original(pid);
+    });
+    await A.call(() => A.pairing.cancel(id));
+    await pump(() => deleting, 'B starts to delete its record');
+    expect((await B.call(() => B.store.pairings())).length).toBe(1); // the record is still stored while the delete waits
+    expect(viewOf(B, id)!.phase).not.toBe('ended'); // so the view must not show the end yet (ADR 0006, "Abort", effect 2 before effect 4)
+    release();
+    await until(() => viewOf(B, id)?.phase === 'ended', 'B ended after the delete');
+    expect(viewOf(B, id)!.text).toBe('C11');
+    expect(await B.call(() => B.store.pairings())).toEqual([]);
+    spy.mockRestore();
+  }, 60_000);
   it('when B cancels, A keeps its record until its own cancel', async () => {
     const { id } = await toComparison();
     const writesBefore = B.port.calls.filter((c) => c.fn === 'write').length;

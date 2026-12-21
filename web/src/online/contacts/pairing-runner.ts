@@ -120,6 +120,8 @@ interface Entry {
   queued?: { wantRead: boolean };
   /** A pass is running: its requests wait for the connection, so a connection that appears needs no second pass. */
   running?: boolean;
+  /** An abort has decided to end the pairing and has not yet deleted the record: the view stays as it was, without entries, until the record is gone. */
+  closingView?: PairingView;
 }
 
 export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort; clock?: Clock; locks?: LockPort; appUrl?: string }): Pairing {
@@ -135,6 +137,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
 
   // ------------------------------------------------------------------------------------------ views
   function viewOf(e: Entry): PairingView {
+    if (e.closingView) return e.closingView;
     const comparing = e.stage === 'comparing' && !e.ended;
     const accepts = comparing && !e.sasMatched && (e.side === 'invitee' || e.confirm);
     let phase: Phase;
@@ -277,22 +280,29 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     if (e.ended) return;
     await requireConsent(); // after withdrawal nothing is sent and nothing ends: ADR 0007, "What the app never does" item 1
     if (e.ended) return;
+    // `ended` stops every other step at once; the view shows the end only after the record is gone (ADR 0006, "Abort": effect 2, the delete, before effect 4, the text),
+    // so `list()` never shows an ended pairing that the store still holds and that still counts as a slot.
+    e.closingView = { ...viewOf(e), acceptsEntries: false };
     e.text = text ?? undefined; // the text and the end appear together: a view never shows "ended" without its text
     e.ended = true;
     stopEntry(e);
-    let cap: Bytes | null = null;
     try {
-      const p = await store.pairing(e.id);
-      if (p) cap = capOfRecord(p);
-    } catch {
-      /* the record cannot be read: no delete */
-    }
-    sendDelete(e, cap);
-    try {
-      await locked(e.id, () => store.deletePairing(e.id));
-    } catch (err) {
-      if (err instanceof ConsentRequiredError) throw err; // the pairing did not end: the record stays and the caller learns it
-      /* the store is closed: the record stays until the data are deleted */
+      let cap: Bytes | null = null;
+      try {
+        const p = await store.pairing(e.id);
+        if (p) cap = capOfRecord(p);
+      } catch {
+        /* the record cannot be read: no delete */
+      }
+      sendDelete(e, cap);
+      try {
+        await locked(e.id, () => store.deletePairing(e.id));
+      } catch (err) {
+        if (err instanceof ConsentRequiredError) throw err; // the pairing did not end: the record stays and the caller learns it
+        /* the store is closed: the record stays until the data are deleted */
+      }
+    } finally {
+      e.closingView = undefined;
     }
     emit();
     armDeadline();
