@@ -157,7 +157,7 @@ describe('criterion 20: two P5 instances over two P4 instances, a game of three 
    * checks that the new session settles it. `lost` names whose messages vanish: the guest's (the host misses the guest's move) or the host's (the guest misses the
    * AI's move and the host's own).
    */
-  async function dropAndResume(lost: 'guest' | 'host'): Promise<Pair> {
+  async function dropAndResume(lost: 'guest' | 'host', opts: { holdAiAfterResume?: boolean } = {}): Promise<Pair> {
     const p = await pair();
     await startGame(p);
     const guestOnTurn = (): boolean => phase(p.b) === 'playing' && (gv(p.b) as { turn: unknown }).turn === 'local';
@@ -183,6 +183,23 @@ describe('criterion 20: two P5 instances over two P4 instances, a game of three 
     expect(p.a.controller.state.history).toHaveLength(lengthBefore + hostExtra); // the fault is in place: the two sides differ
     // the session drops: both data channels close (the transport reports `lost`; a drop never gives `over`)
     for (const pc of p.net.pcs) pc.channel?.close();
+    // Forced interleaving: on the new session, every message that the host sends once its history holds the AI's answer to the guest's move waits on the wire, so the
+    // check below sees the state that CPU load produced by chance: both sides play, the host has stored and sent the AI's ply, the guest has not received it yet.
+    const held: Uint8Array[] = [];
+    if (opts.holdAiAfterResume) {
+      const establish = p.net.establish.bind(p.net);
+      p.net.establish = async (pc, path) => {
+        const newHostPc = p.net.pcs[sessionsBefore]; // the host connects again, so the first new peer connection is the host's
+        if (newHostPc?.channel && (pc === newHostPc || p.net.partnerOf(pc) === newHostPc)) {
+          newHostPc.channel.tamper = (data) => {
+            if (p.a.controller.state.history.length < lengthBefore + 2) return [data];
+            held.push(data);
+            return [];
+          };
+        }
+        return establish(pc, path);
+      };
+    }
     await p.drive(() => phase(p.a) === 'waiting-for-opponent' || p.net.pcs.length > sessionsBefore, 20);
     const wasWaiting = (s: Side): boolean => s.views.some((v) => v.game?.phase === 'waiting-for-opponent' && v.game.cause === 'lost');
     expect([wasWaiting(p.a), wasWaiting(p.b)]).toEqual([true, true]); // "lost never gives over: both sides wait" (P5 spec, "Sessions and reconnect")
@@ -191,6 +208,20 @@ describe('criterion 20: two P5 instances over two P4 instances, a game of three 
     expect(p.net.pcs.length).toBeGreaterThan(sessionsBefore);
     expect([phase(p.a), phase(p.b)]).toEqual(['playing', 'playing']);
     expect(p.a.controller.state.history[lengthBefore]).toBe(guestMove); // the guest's move is in both histories at its ply
+    if (opts.holdAiAfterResume) {
+      // the AI may not have answered yet when both sides play: wait for its ply (its MOVE is held), so the state below holds on every run
+      await p.drive(() => p.a.controller.state.history.length >= lengthBefore + 2 && held.length > 0, 60);
+      // the state of the flaky runs: the host is one ply ahead, the AI's, with the level ai; the guest lacks only that ply. The sync window allows it (help spec, Part C)
+      expect(held.length).toBeGreaterThan(0);
+      expect(p.a.controller.state.history).toHaveLength(lengthBefore + 2);
+      expect(gv(p.a)!.levels[lengthBefore + 1]).toBe(2);
+      expect(p.b.controller.state.history).toEqual(p.a.controller.state.history.slice(0, lengthBefore + 1));
+      const to = p.net.partnerOf(p.net.pcs[sessionsBefore]!)!.channel!;
+      p.net.pcs[sessionsBefore]!.channel!.tamper = null;
+      for (const m of held.splice(0)) to.onmessage?.({ data: m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength) });
+    }
+    // `P1_Settled` claims equal histories for two ends that both play with nothing in flight: wait until the host's last MOVE has arrived (at most 10 s of fake time)
+    await p.drive(() => phase(p.a) === 'playing' && phase(p.b) === 'playing' && p.b.controller.state.history.length === p.a.controller.state.history.length, 100);
     expect(p.b.controller.state.history).toEqual(p.a.controller.state.history);
     if (lost === 'host') expect(gv(p.b)!.levels[lengthBefore + 1]).toBe(2); // the guest took the AI's ply from the SYNC with its level, the ply after the guest's own
     expect(gv(p.b)!.levels).toEqual(gv(p.a)!.levels);
@@ -203,6 +234,15 @@ describe('criterion 20: two P5 instances over two P4 instances, a game of three 
 
   it('with one dropped and resumed session in the middle, the guest\'s move lost on the way to the host: the SYNC brings it, both sides end with equal histories and levels', async () => {
     await dropAndResume('guest');
+  }, 180_000);
+
+  // Regression pin of 2026-12-21: the test above failed in 4 of 43 runs under CPU load at the check that both histories are equal as soon as both sides play. Cause: after the
+  // SYNC settles, the AI seat is on turn, and the host plays it at once; its MOVE was still on the wire when the check ran. Oracle: the help spec, "Part C: the AI seat", and
+  // the sync window of "Moves and ACKs with two peers" (no AI move from the own SYNC to the peer's ACK, any time after it), and the Dafny model's `P1_Settled`
+  // (`SessionTheorems.dfy`), which claims equal histories only for two ends that both play WITH NOTHING IN FLIGHT. The hold forces that state on every run.
+  // Contribution: none of the unit-tested branches; it pins the test's own settling rule.
+  it('with one dropped and resumed session, the guest\'s move lost and the AI\'s answer held on the wire after the resume: the AI\'s ply in flight is no divergence; once it arrives, both sides are equal', async () => {
+    await dropAndResume('guest', { holdAiAfterResume: true });
   }, 180_000);
 
   it('with one dropped and resumed session in the middle, the AI\'s move and the host\'s move lost on the way to the guest: the SYNC brings both, with the level ai on the AI\'s ply', async () => {
