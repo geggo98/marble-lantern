@@ -94,6 +94,8 @@ export class FakeEngineCore {
         return this.netForward(request.history);
       case 'bench':
         throw new EngineFailure('internal', 'bench is not implemented by the fake engine');
+      case 'hopGains':
+        throw new EngineFailure('unsupported', 'hopGains is for the classical engines only');
     }
   }
 

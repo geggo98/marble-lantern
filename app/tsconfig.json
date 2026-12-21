@@ -16,6 +16,14 @@
     "skipLibCheck": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true,
+    // The options below equal web/tsconfig.json: the shared sources of web/src are written and checked under them, and
+    // web/tooling/app-tsconfig.test.ts keeps both configs equal. allowImportingTsExtensions needs noEmit (Vite emits, not tsc).
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "noImplicitAny": true,
     "noImplicitThis": true,
     "noUnusedLocals": false,
@@ -30,7 +38,7 @@
   },
   "include": [
     "src/main/frontend/**/*",
-    "../web/src/env.d.ts",
+    "../web/src/**/*.d.ts",
     "types.d.ts"
   ],
   "exclude": [
