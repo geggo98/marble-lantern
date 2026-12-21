@@ -257,6 +257,7 @@ It needs Docker (the context `orbstack`, or the one that `FI_DOCKER_CONTEXT` nam
 | [P6 spec](plans/2026-12-15-online-ui.spec.md) | P6: every screen state mapped to a component, the sync indicator, saved games without the network, acceptance criteria and slices |
 | [help and three players spec](plans/2026-12-14-online-help-and-three-players.spec.md) | help disclosure, the AI seat, games of three people, retries and restart |
 | [formal model](verification/online-mesh/README.md) | Dafny model and proofs of the game protocol for two and three players |
+| About topic 8, "Network game" (`#/about/network`; texts in `web/src/about/i18n/{en,de}/network.json`) | the flow and the verified model for readers of the app, with the mesh simulator; every number cites a line of this document, a spec or the model's README (`web/src/about/data/network-facts.json`) |
 | [signalling security argument](online-signalling-security-argument.md), [abuse and client security argument](online-abuse-and-client-security-argument.md) | how far the service and the client keep their bounds |
 | [`signal/README.md`](../signal/README.md) | the service: files, configuration, privacy invariants, data location |
 | [`test/fault-injection/README.md`](../test/fault-injection/README.md) | the fault-injection suite |

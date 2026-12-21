@@ -467,5 +467,21 @@
   "term.cross-origin-isolation.name": "Cross-origin isolation",
   "term.cross-origin-isolation.short": "A page state set by the headers COOP and COEP; only then may it share memory with workers through a SharedArrayBuffer.",
   "term.promise.name": "Promise",
-  "term.promise.short": "A JavaScript object for the result of an asynchronous operation, comparable to Java's CompletableFuture; await waits for it."
+  "term.promise.short": "A JavaScript object for the result of an asynchronous operation, comparable to Java's CompletableFuture; await waits for it.",
+  "term.webrtc.name": "WebRTC",
+  "term.webrtc.short": "The browser API for direct connections between two browsers; the network version sends its encrypted game over a WebRTC data channel.",
+  "term.signalling-service.name": "Signalling service",
+  "term.signalling-service.short": "The small Cloudflare service that sets up games, shows which contacts are online, holds pairing mailboxes and relays encrypted data; it cannot read moves.",
+  "term.sas.name": "Short authentication string",
+  "term.sas.short": "The 6-digit code that each device shows during pairing (SAS); each player types the code of the other device, so a swapped key shows up.",
+  "term.relay.name": "Relay",
+  "term.relay.short": "A server that passes the encrypted game on when no direct path works or a player hides the IP address; it sees size and timing, not content.",
+  "term.mesh.name": "Mesh",
+  "term.mesh.short": "Here: the three connections of a game of three people, one per pair, so that each side talks to both others directly.",
+  "term.dafny.name": "Dafny",
+  "term.dafny.short": "A programming language with built-in proofs: its verifier uses an SMT solver to check that the code meets the conditions written next to it.",
+  "term.proof-obligation.name": "Proof obligation",
+  "term.proof-obligation.short": "One condition that a verifier must show to hold, such as a postcondition or a loop invariant; Dafny counts them in its summary line.",
+  "term.test-oracle.name": "Test oracle",
+  "term.test-oracle.short": "Whatever gives a test its expected result; here the formal model, whose answers the tests compare with those of the code."
 }

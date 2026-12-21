@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "note": "Topic 8 (network): every number and date in the catalogs i18n/{en,de}/network.json, each with the line of a repository document that states it. `needle` is the text that the cited line must contain; network-facts.test.ts checks every row against the repository and every {n:} value and date of both catalogs against these rows. Lines read on 2026-12-21, branch feat/online-mode.",
+  "rows": [
+    { "id": "invite-hours", "value": 24, "needle": "can be used for 24 hours", "source": { "doc": "docs/online-mode.md", "line": 69 } },
+    { "id": "pairing-hours", "value": 49, "needle": "encrypted pairing data for at most 49 hours", "source": { "doc": "docs/online-privacy-page.md", "line": 63 } },
+    { "id": "backup-days", "value": 30, "needle": "Cloudflare's backups can bring them back for up to 30 days", "source": { "doc": "docs/online-privacy-page.md", "line": 63 } },
+    { "id": "sas-digits", "value": 6, "needle": "Each device shows a 6-digit code", "source": { "doc": "docs/online-mode.md", "line": 72 } },
+    { "id": "accept-seconds", "value": 120, "needle": "The guest has 120 seconds", "source": { "doc": "docs/online-mode.md", "line": 84 } },
+    { "id": "relay-seconds", "value": 8, "needle": "switch to the relay after 8 seconds", "source": { "doc": "docs/online-mode.md", "line": 85 } },
+    { "id": "session-window-ms", "value": 15000, "needle": "have not finished 15,000 ms after the session became", "source": { "doc": "docs/plans/2026-12-10-online-game.spec.md", "line": 288 } },
+    { "id": "start-deadline-ms", "value": 300000, "needle": "LINKED on no link 300,000 ms", "source": { "doc": "docs/plans/2026-12-14-online-help-and-three-players.spec.md", "line": 368 } },
+    { "id": "sync-window-ms", "value": 15000, "needle": "the sync window (15,000 ms)", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 154 } },
+    { "id": "pause-cap-ms", "value": 300000, "needle": "the start window (300,000 ms)", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 155 } },
+    { "id": "unconfirmed-seconds", "value": 10, "needle": "A move without an ACK for 10 seconds", "source": { "doc": "docs/online-mode.md", "line": 86 } },
+    { "id": "copies-count", "value": 10, "needle": "more than 10 received copies in 5 seconds", "source": { "doc": "docs/online-mode.md", "line": 133 } },
+    { "id": "copies-seconds", "value": 5, "needle": "10 received copies in 5 seconds", "source": { "doc": "docs/online-mode.md", "line": 133 } },
+    { "id": "reconnect-seconds", "value": 15, "needle": "at most every 15 seconds for 10 minutes", "source": { "doc": "docs/online-mode.md", "line": 87 } },
+    { "id": "reconnect-minutes", "value": 10, "needle": "every 15 seconds for 10 minutes", "source": { "doc": "docs/online-mode.md", "line": 87 } },
+    { "id": "proof-obligations", "value": 561, "needle": "checked 561 proof obligations with 0 errors", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 3 } },
+    { "id": "proof-date", "date": "2026-12-15", "needle": "On 2026-12-15 the verifier checked 561", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 3 } },
+    { "id": "model-files", "value": 19, "needle": "The 19 files hold about 6,200 lines", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 61 } },
+    { "id": "model-lines", "value": 6200, "needle": "about 6,200 lines", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 61 } },
+    { "id": "vectors-two", "value": 15671, "needle": "dafny-oracle.test.ts` feeds 15,671 vectors", "source": { "doc": "docs/verification/online-mesh/LEDGER.md", "line": 156 } },
+    { "id": "vectors-mesh", "value": 16536, "needle": "dafny-oracle.mesh.test.ts` feeds 16,536 vectors", "source": { "doc": "docs/verification/online-mesh/LEDGER.md", "line": 156 } }
+  ]
+}

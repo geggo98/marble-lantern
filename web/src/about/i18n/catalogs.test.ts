@@ -35,7 +35,13 @@ const FIGURE_PREFIXES: Record<string, readonly string[]> = {
   tuning: ['fig.story'],
   java: ['fig.javaspeed', 'fig.javaplain', 'fig.simd', 'fig.gpu', 'fig.j5'],
   'java-web': ['fig.hilla', 'fig.boundary'],
+  network: [],
 };
+// Topics whose catalog holds no figure key. Origin: topic 8 (network, 2026-12-21) embeds only the mesh simulator, which brings its own
+// catalog (figures/mesh-sim.{en,de}.json) so that any topic can embed it; build check 4b allows only two catalog files per topic under i18n/.
+// Rationale: the check below would otherwise ask for a figure key that no code reads. Limit: only the topics listed here; a figure that reads
+// keys of the topic catalog still needs its prefix in FIGURE_PREFIXES.
+const FIGURE_CATALOG_ELSEWHERE = new Set(['network']);
 
 describe.each(TOPICS)('topic catalog %s', (topic) => {
   const en = load('en', topic);
@@ -64,7 +70,7 @@ describe.each(TOPICS)('topic catalog %s', (topic) => {
     const allowed = FIGURE_PREFIXES[topic] ?? [];
     const strays = Object.keys(en).filter((k) => k.startsWith('fig.')).filter((k) => !allowed.some((p) => k.startsWith(`${p}.`)));
     expect(strays).toEqual([]);
-    expect(Object.keys(en).filter((k) => k.startsWith('fig.')).length).toBeGreaterThan(0);
+    if (!FIGURE_CATALOG_ELSEWHERE.has(topic)) expect(Object.keys(en).filter((k) => k.startsWith('fig.')).length).toBeGreaterThan(0);
   });
 
   it('has a title, a lead, and per section of the outline a toc entry, a heading and a first paragraph', () => {
@@ -187,6 +193,22 @@ describe('the key contract of the topic java-web', () => {
   });
 });
 
+describe('the key contract of the topic network', () => {
+  const en = load('en', 'network');
+
+  it('has a reading note for each of its 4 links (70 to 73) and no figure key', () => {
+    const notes = Object.keys(en).filter((k) => k.startsWith('read.')).map((k) => Number(k.split('.')[1])).sort((a, b) => a - b);
+    expect(notes).toEqual([70, 71, 72, 73]);
+    expect(Object.keys(en).filter((k) => k.startsWith('fig.'))).toEqual([]);
+  });
+
+  it('shows on its page exactly the links that its catalog has notes for', async () => {
+    const { topic } = await import('../topics/network');
+    const notes = Object.keys(en).filter((k) => k.startsWith('read.')).map((k) => k.split('.')[1]!);
+    expect([...topic.reading], 'topics/network.tsx `reading` must list every id with a note in network.json').toEqual(notes);
+  });
+});
+
 describe('glossary catalog', () => {
   const en = load('en', 'glossary');
   const de = load('de', 'glossary');
@@ -245,8 +267,8 @@ describe('glossary page keys', () => {
 });
 
 describe('the reading list', () => {
-  it('has all 61 rows keyed by the id as a string', () => {
-    expect(Object.keys(READING)).toHaveLength(61);
+  it('has all 65 rows keyed by the id as a string', () => {
+    expect(Object.keys(READING)).toHaveLength(65);
     expect(READING['19']?.url).toBe('https://en.wikipedia.org/wiki/Elo_rating_system');
     expect(READING['27']?.id).toBe('27');
     expect(READING['31']?.id).toBe('31');
@@ -254,9 +276,15 @@ describe('the reading list', () => {
   });
 
   it('lists the links of the topics java and java-web (ids 32 to 52 and 60 to 68), each verified on 2026-11-21 or 2026-11-22', () => {
-    const java = Object.values(READING).filter((e) => Number(e.id) >= 32);
+    const java = Object.values(READING).filter((e) => Number(e.id) >= 32 && Number(e.id) < 70);
     expect(java.map((e) => e.id)).toEqual([...Array.from({ length: 21 }, (_, i) => String(32 + i)), ...Array.from({ length: 9 }, (_, i) => String(60 + i))]);
     for (const e of java) expect(e.verifiedOn, e.id).toBe(Number(e.id) <= 44 ? '2026-11-21' : '2026-11-22');
+  });
+
+  it('lists the links of the topic network (ids 70 to 73), each fetched on 2026-12-21', () => {
+    const network = Object.values(READING).filter((e) => Number(e.id) >= 70);
+    expect(network.map((e) => e.id)).toEqual(['70', '71', '72', '73']);
+    for (const e of network) expect(e.verifiedOn, e.id).toBe('2026-12-21');
   });
 
   it('lists the four chapters of Russell and Norvig (Global Edition numbering) as paywalled book entries', () => {

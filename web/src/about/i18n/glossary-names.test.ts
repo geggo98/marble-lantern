@@ -39,7 +39,7 @@ const loose = (text: string): string =>
 
 describe('German glossary names', () => {
   it('sees all terms', () => {
-    expect(ids.length).toBe(188);
+    expect(ids.length).toBe(196); // 188 + 8 terms of topic 8 (network, 2026-12-21)
   });
 
   it('has no English term that the display rule would hide', () => {

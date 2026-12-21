@@ -10,4 +10,5 @@ export const OUTLINE: Record<Exclude<AboutTopic, 'glossary'>, readonly string[]>
   tuning: ['what', 'measuring', 'decisions', 'hand-tuning', 'regression', 'grids', 'sweeps', 'recipe-sweep', 'pre-registered', 'never-tuned'],
   java: ['overview', 'plain-java', 'vector-api', 'auto-vectorization', 'tornadovm', 'outlook', 'more'],
   'java-web': ['overview', 'hilla', 'teavm', 'worker'],
+  network: ['overview', 'pairing', 'connection', 'start', 'moves', 'endings', 'privacy', 'simulator', 'model', 'assumptions', 'code'],
 };

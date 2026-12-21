@@ -20,6 +20,7 @@ export const topicLoaders: Record<AboutTopic, Loader> = {
   tuning: () => import('./topics/tuning'),
   java: () => import('./topics/java'),
   'java-web': () => import('./topics/java-web'),
+  network: () => import('./topics/network'),
   glossary: () => import('./topics/glossary'),
 };
 

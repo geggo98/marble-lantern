@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "fact sheet hyperparameters-and-literature.md, section 6, rows 1 to 27; rows 28 to 31: chapters of Russell and Norvig, AIMA 4th ed., Global Edition, chapter and section numbers checked against the book's table of contents on 2026-11-21 (they differ from the US edition); rows 32 to 44: fact sheet java-facts.md, table 'Further reading' (topic 'java'), each URL answered HTTP 200 on 2026-11-21",
+  "source": "fact sheet hyperparameters-and-literature.md, section 6, rows 1 to 27; rows 28 to 31: chapters of Russell and Norvig, AIMA 4th ed., Global Edition, chapter and section numbers checked against the book's table of contents on 2026-11-21 (they differ from the US edition); rows 32 to 44: fact sheet java-facts.md, table 'Further reading' (topic 'java'), each URL answered HTTP 200 on 2026-11-21; rows 70 to 73: topic 'network', each URL fetched on 2026-12-21 (title and authors read from the page or from the publication list of the author)",
   "verifiedOn": "2026-11-21",
   "items": [
     { "id": 1, "title": "Minimax", "authors": "Chessprogramming Wiki (community)", "url": "https://www.chessprogramming.org/Minimax", "level": "beginner", "verifiedOn": "2026-11-21" },
@@ -63,6 +63,10 @@
     { "id": 65, "title": "Transferable objects", "authors": "MDN Web Docs", "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects", "level": "beginner", "verifiedOn": "2026-11-22" },
     { "id": 66, "title": "Exported WebAssembly functions", "authors": "MDN Web Docs", "url": "https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/Exported_functions", "level": "beginner to advanced", "verifiedOn": "2026-11-22" },
     { "id": 67, "title": "WebAssembly Garbage Collection (WasmGC) now enabled by default in Chrome", "authors": "T. Steiner (Chrome for Developers)", "year": 2023, "url": "https://developer.chrome.com/blog/wasmgc", "level": "beginner to advanced", "verifiedOn": "2026-11-22" },
-    { "id": 68, "title": "Interacting with code", "authors": "Emscripten project", "url": "https://emscripten.org/docs/porting/connecting_cpp_and_javascript/Interacting-with-code.html", "level": "advanced", "verifiedOn": "2026-11-22" }
+    { "id": 68, "title": "Interacting with code", "authors": "Emscripten project", "url": "https://emscripten.org/docs/porting/connecting_cpp_and_javascript/Interacting-with-code.html", "level": "advanced", "verifiedOn": "2026-11-22" },
+    { "id": 70, "title": "WebRTC API", "authors": "MDN Web Docs", "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API", "level": "beginner", "verifiedOn": "2026-12-21" },
+    { "id": 71, "title": "Dafny Reference Manual", "authors": "Dafny project", "url": "https://dafny.org/latest/DafnyRef/DafnyRef", "level": "advanced", "verifiedOn": "2026-12-21" },
+    { "id": 72, "title": "The Byzantine Generals Problem", "authors": "L. Lamport, R. Shostak, M. Pease", "year": 1982, "url": "https://lamport.azurewebsites.net/pubs/byz.pdf", "level": "advanced", "verifiedOn": "2026-12-21" },
+    { "id": 73, "title": "Time, Clocks, and the Ordering of Events in a Distributed System", "authors": "L. Lamport", "year": 1978, "url": "https://lamport.azurewebsites.net/pubs/time-clocks.pdf", "level": "beginner to advanced", "verifiedOn": "2026-12-21" }
   ]
 }
