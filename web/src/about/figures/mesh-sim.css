@@ -1,0 +1,82 @@
+/* The mesh simulator (MeshSimFigure.tsx). Colours are tokens only. Teal marks what happens in this step, plum marks what is withheld or wrong; each of the two has a
+   second cue (a filled slip and an arrow; a dashed outline, a strike or a glyph). Motion exists only without the reduced-motion preference. */
+.ml-meshsim__view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ml-space-2); min-width: 0; }
+.ml-meshsim__view .ml-fig-legend__item { white-space: normal; }
+.ml-meshsim__stable { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ml-meshsim__stable > * { grid-area: 1 / 1; min-width: 0; }
+.ml-meshsim__ghost { visibility: hidden; }
+.ml-meshsim__ref { margin: 0; font-size: var(--ml-text-xs); line-height: 1.45; color: var(--ml-color-ink-muted); }
+.ml-meshsim__ref-label { font-weight: var(--ml-weight-bold); }
+.ml-meshsim__ref a, .ml-meshsim__ref [data-ref="none"], .ml-meshsim__ref-ghost { color: var(--ml-color-ink); font-family: var(--ml-font-data); overflow-wrap: anywhere; }
+.ml-meshsim__ref a { text-decoration: underline; text-underline-offset: 2px; }
+.ml-meshsim__ref a:focus-visible { outline: 2px solid var(--ml-fig-accent); outline-offset: 2px; }
+
+.ml-fig__stage svg.ml-meshsim__svg { max-width: 30rem; justify-self: center; overflow: visible; }
+
+/* links */
+.ml-meshsim__edge line { stroke: var(--ml-fig-mark); stroke-width: 2; stroke-linecap: round; fill: none; }
+.ml-meshsim__edge[data-state="syncing"] line { stroke-dasharray: 6 5; }
+.ml-meshsim__edge[data-state="paused"] line { stroke-dasharray: 2 6; }
+.ml-meshsim__edge[data-state="down"] line { stroke: var(--ml-fig-dim); stroke-dasharray: 1 7; }
+.ml-meshsim__edge[data-changed] line { stroke-width: 3.5; }
+.ml-meshsim__mark circle { fill: var(--ml-fig-bg); stroke: var(--ml-fig-mark); stroke-width: 1.5; }
+.ml-meshsim__mark path { fill: none; stroke: var(--ml-fig-mark); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ml-meshsim__mark[data-state="paused"] circle, .ml-meshsim__mark[data-state="paused"] path { stroke: var(--ml-fig-alt); }
+.ml-meshsim__mark[data-state="paused"] path { stroke-width: 2.2; }
+.ml-meshsim__arrow { stroke: var(--ml-fig-accent); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+.ml-meshsim__head { fill: var(--ml-fig-accent); }
+
+/* sides */
+.ml-meshsim__disc { fill: var(--ml-fig-bg); stroke: var(--ml-fig-mark); stroke-width: 2; }
+.ml-meshsim__node[data-phase="starting"] .ml-meshsim__disc { stroke-dasharray: 5 4; }
+.ml-meshsim__node[data-phase="syncing"] .ml-meshsim__disc { stroke-dasharray: 9 3; }
+.ml-meshsim__node[data-phase="waiting"] .ml-meshsim__disc { stroke-dasharray: 1.5 4; stroke-linecap: round; }
+.ml-meshsim__node[data-phase="over"] .ml-meshsim__disc { fill: var(--ml-fig-panel-bg); stroke-width: 3.5; }
+.ml-meshsim__node[data-phase="faulty"] .ml-meshsim__disc { stroke: var(--ml-fig-alt); stroke-width: 3; stroke-dasharray: 7 3; }
+.ml-meshsim__name { fill: var(--ml-color-ink); font-family: var(--ml-font-ui); font-weight: var(--ml-weight-bold); }
+.ml-meshsim__node[data-phase="faulty"] .ml-meshsim__name { fill: var(--ml-fig-alt); }
+.ml-meshsim__count { fill: var(--ml-color-ink); font-family: var(--ml-font-data); }
+.ml-meshsim__turn { fill: var(--ml-fig-accent); stroke: var(--ml-fig-bg); stroke-width: 1.5; }
+.ml-meshsim__halo { fill: none; stroke: var(--ml-fig-accent); stroke-width: 2.5; }
+
+/* messages */
+.ml-meshsim__slip rect { fill: var(--ml-fig-bg); stroke: var(--ml-fig-mark); stroke-width: 1.25; }
+.ml-meshsim__slip text { fill: var(--ml-color-ink); font-family: var(--ml-font-data); }
+.ml-meshsim__slip rect.ml-meshsim__slip-shadow { fill: var(--ml-fig-panel-bg); }
+.ml-meshsim__slip[data-service] rect { stroke-dasharray: 1.5 2.5; stroke-linecap: round; stroke-width: 1.6; }
+.ml-meshsim__slip[data-stuck] rect { stroke: var(--ml-fig-alt); stroke-dasharray: 4 2.5; stroke-width: 1.6; }
+.ml-meshsim__slip[data-where="arrived"] rect { fill: var(--ml-fig-accent-bg); stroke: var(--ml-fig-accent); stroke-width: 2; stroke-dasharray: none; }
+.ml-meshsim__slip[data-where="arrived"] text { font-weight: var(--ml-weight-bold); }
+.ml-meshsim__slip[data-where="lost"] rect { fill: var(--ml-fig-panel-bg); stroke: var(--ml-fig-alt); stroke-dasharray: 2 3; stroke-width: 1.6; }
+.ml-meshsim__slip[data-where="lost"] text { fill: var(--ml-color-ink-muted); }
+.ml-meshsim__strike { fill: none; stroke: var(--ml-fig-alt); stroke-width: 1.8; stroke-linecap: round; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ml-meshsim__svg .ml-meshsim__slip { transition: transform 520ms cubic-bezier(0.3, 0.7, 0.2, 1); }
+  .ml-meshsim__svg .ml-meshsim__slip[data-fresh] { animation: meshsim-leave 520ms cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
+  .ml-meshsim__svg .ml-meshsim__halo { animation: meshsim-halo 520ms ease-out backwards; transform-box: fill-box; transform-origin: center; }
+  .ml-meshsim__edge line, .ml-meshsim__disc { transition: stroke var(--ml-dur-base), stroke-width var(--ml-dur-base); }
+}
+@keyframes meshsim-leave { from { transform: translate(var(--from-x), var(--from-y)) scale(0.4); opacity: 0; } }
+@keyframes meshsim-halo { from { transform: scale(0.8); opacity: 0; } }
+
+/* the state as text */
+.ml-meshsim__table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--ml-text-xs); line-height: 1.35; color: var(--ml-color-ink); }
+.ml-meshsim__table th, .ml-meshsim__table td { padding: 3px 6px 3px 0; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.ml-meshsim__table thead th { hyphens: auto; overflow-wrap: normal; font-weight: var(--ml-weight-medium); color: var(--ml-color-ink-muted); border-bottom: 1px solid var(--ml-color-line); height: 2.7em; vertical-align: bottom; }
+.ml-meshsim__table thead th:first-child { width: 17%; }
+.ml-meshsim__table thead th:nth-child(2) { width: 31%; }
+.ml-meshsim__table tbody td, .ml-meshsim__table tbody th[scope="row"] { font-family: var(--ml-font-data); font-weight: 400; }
+.ml-meshsim__side th { padding-top: var(--ml-space-2); border-top: 1px solid var(--ml-color-line); }
+.ml-meshsim__table tbody:first-of-type .ml-meshsim__side th { border-top: 0; }
+.ml-meshsim__side-name { display: block; font-weight: var(--ml-weight-bold); }
+.ml-meshsim__side-phase, .ml-meshsim__side-facts { min-height: 1.35em; font-weight: 400; }
+.ml-meshsim__side-facts { color: var(--ml-color-ink-muted); }
+.ml-meshsim__table tbody[data-phase="faulty"] .ml-meshsim__side-phase { color: var(--ml-fig-alt); }
+
+@media (forced-colors: active) {
+  .ml-meshsim__slip rect, .ml-meshsim__disc, .ml-meshsim__mark circle { fill: Canvas; stroke: CanvasText; }
+  .ml-meshsim__slip text, .ml-meshsim__name, .ml-meshsim__count { fill: CanvasText; }
+  .ml-meshsim__slip[data-where="arrived"] rect, .ml-meshsim__arrow, .ml-meshsim__halo { stroke: Highlight; }
+  .ml-meshsim__head, .ml-meshsim__turn { fill: Highlight; }
+}
