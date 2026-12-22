@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Topic 8 (network): every number and date in the catalogs i18n/{en,de}/network.json, each with the line of a repository document that states it. `needle` is the text that the cited line must contain; network-facts.test.ts checks every row against the repository and every {n:} value and date of both catalogs against these rows. Lines read on 2026-12-21, branch feat/online-mode.",
+  "note": "Topic 8 (network): every number and date in the catalogs i18n/{en,de}/network.json, each with the line of a repository document that states it. `needle` is the text that the cited line must contain; network-facts.test.ts checks every row against the repository and every {n:} value and date of both catalogs against these rows. Lines read on 2026-12-21, branch feat/online-mode; rows from pairing-race-fails on read on 2026-12-22, branch feat/online-mode, commit c702111; the rows of the pairing model after the fixes (proof obligations, model lines, traces, the two red runs, the oracle runs) re-read on 2026-12-22 against the README of that day.",
   "rows": [
     { "id": "invite-hours", "value": 24, "needle": "can be used for 24 hours", "source": { "doc": "docs/online-mode.md", "line": 69 } },
     { "id": "pairing-hours", "value": 49, "needle": "encrypted pairing data for at most 49 hours", "source": { "doc": "docs/online-privacy-page.md", "line": 63 } },
@@ -22,6 +22,19 @@
     { "id": "model-files", "value": 19, "needle": "The 19 files hold about 6,200 lines", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 61 } },
     { "id": "model-lines", "value": 6200, "needle": "about 6,200 lines", "source": { "doc": "docs/verification/online-mesh/README.md", "line": 61 } },
     { "id": "vectors-two", "value": 15671, "needle": "dafny-oracle.test.ts` feeds 15,671 vectors", "source": { "doc": "docs/verification/online-mesh/LEDGER.md", "line": 156 } },
-    { "id": "vectors-mesh", "value": 16536, "needle": "dafny-oracle.mesh.test.ts` feeds 16,536 vectors", "source": { "doc": "docs/verification/online-mesh/LEDGER.md", "line": 156 } }
+    { "id": "vectors-mesh", "value": 16536, "needle": "dafny-oracle.mesh.test.ts` feeds 16,536 vectors", "source": { "doc": "docs/verification/online-mesh/LEDGER.md", "line": 156 } },
+    { "id": "pairing-race-fails", "value": 4, "needle": "failed in 4 of 63 runs of the test file", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 21 } },
+    { "id": "pairing-race-runs", "value": 63, "needle": "failed in 4 of 63 runs of the test file", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 21 } },
+    { "id": "ai-seat-flake-fails", "value": 4, "needle": "failed in 4 of 43 runs under CPU load", "source": { "doc": "web/src/online/game/ai-seat.integration.test.ts", "line": 239 } },
+    { "id": "ai-seat-flake-runs", "value": 43, "needle": "failed in 4 of 43 runs under CPU load", "source": { "doc": "web/src/online/game/ai-seat.integration.test.ts", "line": 239 } },
+    { "id": "pairing-proof-date", "date": "2026-12-22", "needle": "On 2026-12-22 the verifier checked 66 proof obligations", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 3 } },
+    { "id": "pairing-proof-obligations", "value": 66, "needle": "the verifier checked 66 proof obligations with 0 errors", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 3 } },
+    { "id": "pairing-estimate-low", "value": 150, "needle": "estimated 150 to 250 lines of Dafny", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 23 } },
+    { "id": "pairing-estimate-high", "value": 250, "needle": "estimated 150 to 250 lines of Dafny", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 23 } },
+    { "id": "pairing-model-lines", "value": 360, "needle": "has 360 lines, above the estimate of 150 to 250", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 68 } },
+    { "id": "pairing-traces", "value": 5716, "needle": "A trace oracle replays 5,716 enumerated interleavings", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 3 } },
+    { "id": "pairing-old-diverge", "value": 4921, "needle": "4,921 of 5,716 traces diverge", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 223 } },
+    { "id": "pairing-mid-diverge", "value": 2728, "needle": "2,728 of 5,716 traces diverge from the model", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 222 } },
+    { "id": "pairing-oracle-runs", "value": 30, "needle": "in 30 of 30 runs in a row", "source": { "doc": "docs/verification/online-pairing/README.md", "line": 221 } }
   ]
 }

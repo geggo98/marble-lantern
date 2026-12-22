@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source": "fact sheet hyperparameters-and-literature.md, section 6, rows 1 to 27; rows 28 to 31: chapters of Russell and Norvig, AIMA 4th ed., Global Edition, chapter and section numbers checked against the book's table of contents on 2026-11-21 (they differ from the US edition); rows 32 to 44: fact sheet java-facts.md, table 'Further reading' (topic 'java'), each URL answered HTTP 200 on 2026-11-21; rows 70 to 73: topic 'network', each URL fetched on 2026-12-21 (title and authors read from the page or from the publication list of the author)",
+  "source": "fact sheet hyperparameters-and-literature.md, section 6, rows 1 to 27; rows 28 to 31: chapters of Russell and Norvig, AIMA 4th ed., Global Edition, chapter and section numbers checked against the book's table of contents on 2026-11-21 (they differ from the US edition); rows 32 to 44: fact sheet java-facts.md, table 'Further reading' (topic 'java'), each URL answered HTTP 200 on 2026-11-21; rows 70 to 73: topic 'network', each URL fetched on 2026-12-21 (title and authors read from the page or from the publication list of the author); row 74: topic 'network', Knuth's FAQ page fetched on 2026-12-22, the sentence and its source (memo of 1977 to P. van Emde Boas) read from the page",
   "verifiedOn": "2026-11-21",
   "items": [
     { "id": 1, "title": "Minimax", "authors": "Chessprogramming Wiki (community)", "url": "https://www.chessprogramming.org/Minimax", "level": "beginner", "verifiedOn": "2026-11-21" },
@@ -67,6 +67,7 @@
     { "id": 70, "title": "WebRTC API", "authors": "MDN Web Docs", "url": "https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API", "level": "beginner", "verifiedOn": "2026-12-21" },
     { "id": 71, "title": "Dafny Reference Manual", "authors": "Dafny project", "url": "https://dafny.org/latest/DafnyRef/DafnyRef", "level": "advanced", "verifiedOn": "2026-12-21" },
     { "id": 72, "title": "The Byzantine Generals Problem", "authors": "L. Lamport, R. Shostak, M. Pease", "year": 1982, "url": "https://lamport.azurewebsites.net/pubs/byz.pdf", "level": "advanced", "verifiedOn": "2026-12-21" },
-    { "id": 73, "title": "Time, Clocks, and the Ordering of Events in a Distributed System", "authors": "L. Lamport", "year": 1978, "url": "https://lamport.azurewebsites.net/pubs/time-clocks.pdf", "level": "beginner to advanced", "verifiedOn": "2026-12-21" }
+    { "id": 73, "title": "Time, Clocks, and the Ordering of Events in a Distributed System", "authors": "L. Lamport", "year": 1978, "url": "https://lamport.azurewebsites.net/pubs/time-clocks.pdf", "level": "beginner to advanced", "verifiedOn": "2026-12-21" },
+    { "id": 74, "title": "Knuth: Frequently Asked Questions", "authors": "D. E. Knuth", "url": "https://www-cs-faculty.stanford.edu/~knuth/faq.html", "level": "beginner", "verifiedOn": "2026-12-22" }
   ]
 }
