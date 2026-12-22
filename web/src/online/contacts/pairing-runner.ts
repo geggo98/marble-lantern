@@ -286,6 +286,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
     e.text = text ?? undefined; // the text and the end appear together: a view never shows "ended" without its text
     e.ended = true;
     stopEntry(e);
+    let deleted = false;
     try {
       let cap: Bytes | null = null;
       try {
@@ -297,12 +298,14 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       sendDelete(e, cap);
       try {
         await locked(e.id, () => store.deletePairing(e.id));
+        deleted = true;
       } catch (err) {
         if (err instanceof ConsentRequiredError) throw err; // the pairing did not end: the record stays and the caller learns it
         /* the store is closed: the record stays until the data are deleted */
       }
     } finally {
-      e.closingView = undefined;
+      // PF1: a failed delete leaves the record stored, so the view stays frozen (model variant `Proposed`, step Show): "ended" only when the record is gone
+      if (deleted) e.closingView = undefined;
     }
     emit();
     armDeadline();
