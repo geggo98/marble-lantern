@@ -847,6 +847,11 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
         const c = rec.comparison;
         const out = confirmSas(c, typed, clock.now());
         result = out.result;
+        if (e.ended) {
+          // PF4: an abort ended the entry while the record was loaded; it sent the one delete and deletes the record itself (ADR 0006, "Abort", effect 1)
+          result = 'bad-record';
+          return;
+        }
         if (out.result === 'match' || out.result === 'wrong') {
           if (!(await put(e, { ...rec, comparison: c }))) result = 'bad-record';
         } else if (out.result === 'mismatch' || out.result === 'collision' || out.result === 'expired') {

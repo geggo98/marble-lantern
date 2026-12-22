@@ -142,3 +142,39 @@ describe('PF3: a cancel while the write waits for its verifier', () => {
   });
 });
 
+describe('PF4: a cancel inside the third wrong entry of the inviter', () => {
+  // T5 / ADR 0006 "Abort" effect 1: one delete of the mailbox per pairing.
+  it('sends one delete, not two', async () => {
+    const viewA = await A.call(() => A.pairing.createInvite('Bea'));
+    if (viewA === 'contact-limit') throw new Error('limit');
+    const id = viewA.id;
+    const invite = parsePastedInvite(viewA.link!) as ParsedInvite;
+    await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    A.run(() => A.pairing.watch(id));
+    B.run(() => B.pairing.watch(id));
+    await until(async () => {
+      A.run(() => A.clock.advance(5_000));
+      B.run(() => B.clock.advance(5_000));
+      return viewOf(A, id)?.phase === 'comparing' && viewOf(A, id)?.acceptsEntries === true;
+    }, 'A comparing', 8_000);
+    const bad = ['111111', '222222', '333333'].find((c) => c !== viewOf(A, id)!.code && c !== viewOf(B, id)!.code)!;
+    for (let k = 0; k < 2; k++) expect(await A.call(() => A.pairing.enterCode(id, bad))).toBe('wrong');
+    const before = deletesOf(A).length;
+    const real = A.store.pairing.bind(A.store);
+    const g = gate();
+    vi.spyOn(A.store, 'pairing').mockImplementationOnce(async (pid: string) => {
+      await g.wait();
+      return real(pid);
+    });
+    const third = A.call(() => A.pairing.enterCode(id, bad)); // holds the lock, waits in its load
+    await until(() => g.hit, 'enterCode at its gate');
+    const cancelled = A.call(() => A.pairing.cancel(id)); // decides, reads the record, sends its delete, waits for the lock
+    await until(() => deletesOf(A).length === before + 1, 'the abort sent its delete');
+    g.release();
+    await Promise.all([third, cancelled]);
+    expect(deletesOf(A).length - before, 'one delete for the whole pairing').toBe(1);
+    expect(viewOf(A, id)!.phase).toBe('ended');
+    expect(await A.call(() => A.store.pairing(id))).toBeNull();
+  }, 30_000);
+});
+
