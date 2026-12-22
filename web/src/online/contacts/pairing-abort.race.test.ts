@@ -178,3 +178,18 @@ describe('PF4: a cancel inside the third wrong entry of the inviter', () => {
   }, 30_000);
 });
 
+describe('B11: a pass that throws ConsentRequiredError', () => {
+  // Decision: nothing ends after a withdrawal (ADR 0007 "What the app never does" item 1; `abort` says the same). The record stays, so the view must not say "ended": it is frozen
+  // without entries, as after a failed delete (PF1). The entry stops (no timers, no reads) until the data are deleted or the page is reloaded.
+  it('keeps the record, freezes the view and stops the entry', async () => {
+    vi.spyOn(A.store, 'pairing').mockRejectedValueOnce(new ConsentRequiredError());
+    const view = await A.call(() => A.pairing.createInvite('Bea'));
+    if (view === 'contact-limit') throw new Error('limit');
+    expect(view.phase, 'the record is stored, so the view must not show the end').not.toBe('ended');
+    expect(viewOf(A, view.id)!.phase).not.toBe('ended');
+    expect(viewOf(A, view.id)!.acceptsEntries).toBe(false);
+    expect(await A.call(() => A.store.pairing(view.id))).not.toBeNull();
+    expect(await A.call(() => A.store.usedSlots())).toBe(1);
+    expect(A.port.calls.filter((c) => c.fn !== 'delete').length, 'nothing is sent after the consent error').toBe(0);
+  });
+});

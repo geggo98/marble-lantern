@@ -694,6 +694,9 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
         await pass(e, job.wantRead);
       } catch (err) {
         if (err instanceof ConsentRequiredError) {
+          // B11: after a withdrawal nothing ends (ADR 0007, "What the app never does", item 1) and the record stays, so the view must not say "ended":
+          // it stays frozen without entries, as after a failed delete (PF1). `e.ended` stops the entry; an abort that threw has frozen the view already.
+          e.closingView ??= { ...viewOf(e), acceptsEntries: false };
           e.ended = true;
           stopEntry(e);
         } else if (!e.ended) e.text = 'C11'; // for example QuotaExceededError: the step failed before any blob was sent
