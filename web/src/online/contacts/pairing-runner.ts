@@ -434,7 +434,9 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       return 'stop';
     }
     const rec: PairingRecord = { id: e.id, kind: 'answered', pending: result.pending };
-    const outcome = await locked(e.id, () => store.putPairing(rec));
+    // PF2: an abort that ended the entry while the answer was computed has found no record to delete; storing one now would bring the cancelled pairing back after a reload
+    const outcome = await locked(e.id, async () => (e.ended ? ('ended' as const) : store.putPairing(rec)));
+    if (outcome === 'ended') return 'stop';
     if (outcome === 'limit') {
       await abort(e, 'C11');
       return 'stop';

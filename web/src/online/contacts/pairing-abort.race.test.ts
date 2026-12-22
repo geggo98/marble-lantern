@@ -101,3 +101,27 @@ describe('PF1: a failed delete of the abort', () => {
   });
 });
 
+describe('PF2: a cancel while B computes its answer', () => {
+  // T4: after the cancel the record stays gone, also after a reload.
+  it('stores no answered record after the entry ended, and a reload does not bring the pairing back', async () => {
+    const { id, invite } = await createInviteOnA();
+    const real = B.store.identity.bind(B.store);
+    const g = gate();
+    vi.spyOn(B.store, 'identity').mockImplementationOnce(async () => {
+      await g.wait();
+      return real();
+    });
+    const answering = B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+    await until(() => g.hit, 'stepAnswerOffer at its gate');
+    await B.call(() => B.pairing.cancel(id));
+    expect(viewOf(B, id)!.phase).toBe('ended');
+    g.release();
+    await answering;
+    expect(await B.call(() => B.store.pairing(id)), 'the cancelled pairing must not be stored').toBeNull();
+    expect(await B.call(() => B.store.usedSlots())).toBe(0);
+    expect(writesOf(B, 'answer')).toHaveLength(0);
+    await B.reload();
+    expect(viewOf(B, id)).toBeUndefined();
+  });
+});
+
