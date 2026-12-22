@@ -178,6 +178,75 @@ describe('PF4: a cancel inside the third wrong entry of the inviter', () => {
   }, 30_000);
 });
 
+/** Creates the invite on A, answers it on B and drives both until A accepts entries. */
+async function toComparing(): Promise<string> {
+  const { id, invite } = await createInviteOnA();
+  await B.call(() => B.pairing.answerInvite(invite, 'Anna'));
+  A.run(() => A.pairing.watch(id));
+  B.run(() => B.pairing.watch(id));
+  await until(async () => {
+    A.run(() => A.clock.advance(5_000));
+    B.run(() => B.clock.advance(5_000));
+    return viewOf(A, id)?.phase === 'comparing' && viewOf(A, id)?.acceptsEntries === true && viewOf(B, id)?.code !== undefined;
+  }, 'A comparing, B shows its code', 8_000);
+  return id;
+}
+
+describe('the text of an abort that decides inside an entry', () => {
+  // Oracle: the comment of `abort` ("the text and the end appear together: a view never shows 'ended' without its text") and ADR 0006, "Abort", effect 4 (the text of the abort).
+  // Regression pin for the review finding on `enterCode`: an abort that decides while the entry awaits its store write inside the lock must keep its text C11;
+  // before the fix the entry overwrote it with C7 (wrong), nothing (match) or C8 (mismatch). Coverage contribution: the `!e.ended` guards of the text assignments in `enterCode`.
+  // Texts are not in the model (README, limits), so only these tests see the window.
+  const codeFor = (id: string, which: 'match' | 'wrong'): string => {
+    const shownOnB = viewOf(B, id)!.code!;
+    return which === 'match' ? shownOnB : ['111111', '222222', '333333'].find((c) => c !== viewOf(A, id)!.code && c !== shownOnB)!;
+  };
+
+  it.each([['wrong'], ['match']] as const)('a cancel while the %s entry stores its record: the view ends with C11', async (which) => {
+    const id = await toComparing();
+    const typed = codeFor(id, which);
+    const real = A.store.putPairing.bind(A.store);
+    const g = gate();
+    vi.spyOn(A.store, 'putPairing').mockImplementationOnce(async (rec) => {
+      const r = await real(rec); // stored; the entry has not yet seen the result
+      await g.wait();
+      return r;
+    });
+    const entering = A.call(() => A.pairing.enterCode(id, typed)); // holds the lock, waits after its put
+    await until(() => g.hit, 'enterCode at its gate');
+    const cancelled = A.call(() => A.pairing.cancel(id)); // decides, sets C11, sends its delete, waits for the lock
+    await until(() => viewOf(A, id)!.acceptsEntries === false && deletesOf(A).length === 1, 'the abort decided and sent its delete');
+    g.release();
+    await Promise.all([entering, cancelled]);
+    expect(viewOf(A, id)!.phase).toBe('ended');
+    expect(viewOf(A, id)!.text, `the abort decided first, so its text C11 stays after the ${which} entry`).toBe('C11');
+    expect(await A.call(() => A.store.pairing(id))).toBeNull();
+    expect(deletesOf(A), 'one delete for the whole pairing').toHaveLength(1);
+  }, 30_000);
+
+  it('a cancel while the third wrong entry deletes the record: the view ends with C11', async () => {
+    const id = await toComparing();
+    const bad = codeFor(id, 'wrong');
+    for (let k = 0; k < 2; k++) expect(await A.call(() => A.pairing.enterCode(id, bad))).toBe('wrong');
+    const real = A.store.deletePairing.bind(A.store);
+    const g = gate();
+    vi.spyOn(A.store, 'deletePairing').mockImplementationOnce(async (pid: string) => {
+      await real(pid); // deleted; the entry has not yet seen it
+      await g.wait();
+    });
+    const third = A.call(() => A.pairing.enterCode(id, bad)); // mismatch: holds the lock, waits after its delete
+    await until(() => g.hit, 'enterCode at its gate');
+    const cancelled = A.call(() => A.pairing.cancel(id)); // decides and sets C11; its read finds no record, so it sends no delete
+    await until(() => viewOf(A, id)!.acceptsEntries === false, 'the abort decided');
+    g.release();
+    await Promise.all([third, cancelled]);
+    expect(viewOf(A, id)!.phase).toBe('ended');
+    expect(viewOf(A, id)!.text, 'the abort decided first, so its text C11 stays, not C8').toBe('C11');
+    expect(await A.call(() => A.store.pairing(id))).toBeNull();
+    expect(deletesOf(A), 'one delete for the whole pairing').toHaveLength(1);
+  }, 30_000);
+});
+
 describe('B11: a pass that throws ConsentRequiredError', () => {
   // Decision: nothing ends after a withdrawal (ADR 0007 "What the app never does" item 1; `abort` says the same). The record stays, so the view must not say "ended": it is frozen
   // without entries, as after a failed delete (PF1). The entry stops (no timers, no reads) until the data are deleted or the page is reloaded.

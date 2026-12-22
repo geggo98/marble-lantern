@@ -862,7 +862,8 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
           const cap = capOfRecord({ record: rec, raw: null });
           await store.deletePairing(id);
           endedCap = cap;
-          e.text = out.result === 'mismatch' ? 'C8' : 'C11';
+          // An abort that decided during the delete keeps its text (the comment of `abort`); its read found no record, so the delete below stays the only one.
+          if (!e.ended) e.text = out.result === 'mismatch' ? 'C8' : 'C11';
           e.ended = true;
           stopEntry(e);
         }
@@ -877,7 +878,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
         armDeadline();
         return result === 'mismatch' ? 'mismatch' : 'ended';
       }
-      e.text = result === 'own' ? 'C6' : result === 'wrong' ? 'C7' : undefined;
+      if (!e.ended) e.text = result === 'own' ? 'C6' : result === 'wrong' ? 'C7' : undefined; // an abort that decided during the put keeps its text C11
       emit();
       if (result === 'match' && e.sasMatched === false) {
         const rec = await load(e);
