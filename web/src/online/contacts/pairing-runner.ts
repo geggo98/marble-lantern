@@ -304,7 +304,7 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
         /* the store is closed: the record stays until the data are deleted */
       }
     } finally {
-      // PF1: a failed delete leaves the record stored, so the view stays frozen (model variant `Proposed`, step Show): "ended" only when the record is gone
+      // PF1: a failed delete leaves the record stored, so the view stays frozen (model variant `Code`, step Show): "ended" only when the record is gone
       if (deleted) e.closingView = undefined;
     }
     emit();

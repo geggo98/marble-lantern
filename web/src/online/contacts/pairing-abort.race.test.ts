@@ -3,7 +3,7 @@
  * Each test holds one step of the runner at a gate, lets the abort run through the gap, then releases the step. No timing, no sleeps: the order is fixed by the gates.
  *
  * Oracle: ADR 0006, "Abort": effect 1 = one delete of the mailbox, effect 2 = the record is deleted before the view shows the end, effect 3 = send nothing else after the end;
- * ADR 0007, "What the app never does" item 1 = after a withdrawal nothing ends. Model: `docs/verification/online-pairing/` (README findings PF1 to PF4, variant `Proposed`;
+ * ADR 0007, "What the app never does" item 1 = after a withdrawal nothing ends. Model: `docs/verification/online-pairing/` (README findings PF1 to PF4 and B11, variant `Code`;
  * properties T1 view "ended" only when the record is gone, T3 no write after the end, T4 a deleted record stays gone, T5 one delete).
  * Coverage contribution: the guards that PF1 (the frozen view after a failed delete), PF2 (no put after the end), PF3 (no write after the end), PF4 (no second delete) and B11 add.
  */
