@@ -637,7 +637,9 @@ export function createPairing(deps: { store: ContactsStore; mailbox: MailboxPort
       if (rec !== null && clock.now() >= e.retryAt) {
         const w = writeFor(rec, e);
         if (w) {
-          const out = await mailbox.write(e.mailboxId, w.slot, w.blob, await w.auth());
+          const auth = await w.auth();
+          if (e.ended) return; // PF3: an abort that ended the entry while the verifier was computed has sent its delete; ADR 0006, "Abort", effect 3: send nothing else
+          const out = await mailbox.write(e.mailboxId, w.slot, w.blob, auth);
           const kind = out.kind === 'accepted' ? 'accepted' : out.kind === 'final' ? out.reason : 'retry';
           if (out.kind === 'retry') scheduleRetry(e, out.notBefore);
           if (w.slot === 'offer') {

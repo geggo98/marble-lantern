@@ -125,3 +125,20 @@ describe('PF2: a cancel while B computes its answer', () => {
   });
 });
 
+describe('PF3: a cancel while the write waits for its verifier', () => {
+  // T3 / ADR 0006 "Abort" effect 3: nothing is sent after the end.
+  it('sends no write after the delete', async () => {
+    const g = gate();
+    hook.before = g.wait;
+    const creating = A.call(() => A.pairing.createInvite('Bea'));
+    await until(() => g.hit, 'the write at its gate');
+    const id = A.pairing.list()[0]!.id;
+    await A.call(() => A.pairing.cancel(id));
+    g.release();
+    await creating;
+    expect(writesOf(A, 'offer'), 'no offer write after the end').toHaveLength(0);
+    expect(server.boxes.size, 'the server holds no mailbox').toBe(0);
+    expect(deletesOf(A)).toHaveLength(1);
+  });
+});
+
