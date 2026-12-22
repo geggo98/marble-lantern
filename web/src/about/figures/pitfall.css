@@ -1,0 +1,91 @@
+/* The pitfall figure (PitfallFigure.tsx). Colours are tokens only. Teal marks what agrees, plum marks what contradicts; each has a second cue (a
+   check or a cross in the observer's eye, a hatched or filled bar). Motion exists only without the reduced-motion preference. */
+.ml-pitfall { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ml-space-5); min-width: 0; counter-reset: ml-pitfall-panel; }
+.ml-pitfall__panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ml-space-2); min-width: 0; align-content: start; }
+.ml-pitfall__h { margin: 0; font: var(--ml-weight-bold) var(--ml-text-sm)/1.3 var(--ml-font-ui); }
+.ml-pitfall__panel { counter-increment: ml-pitfall-panel; }
+/* the caption of the figure names the panels by number ("Panel 1", "Teil 2"), so the headings carry it */
+.ml-pitfall__h::before { content: counter(ml-pitfall-panel) ". "; }
+.ml-pitfall__lane-head { margin: 0; padding-inline-start: calc(1.5rem + 2 * var(--ml-space-3)); font-size: var(--ml-text-xs); font-weight: var(--ml-weight-medium); color: var(--ml-color-ink-muted); }
+@container ml-fig (min-width: 56rem) { .ml-pitfall { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--ml-space-6); align-items: start; } }
+
+/* panel 1: the timeline. Each row has two bars (what the view says, whether the record is stored) and a cell. */
+.ml-pitfall__tl { display: grid; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.ml-pitfall__tl > li { display: grid; grid-template-columns: 0.75rem 0.75rem minmax(0, 1fr); column-gap: var(--ml-space-3); min-width: 0; }
+.ml-pitfall__cell { display: flex; align-items: flex-start; gap: var(--ml-space-2); min-width: 0; padding-block: var(--ml-space-2); font-size: var(--ml-text-sm); line-height: 1.4; }
+.ml-pitfall__slot .ml-pitfall__cell { padding-block: 2px; min-height: 0; align-items: center; color: var(--ml-color-ink-muted); font-size: var(--ml-text-xs); }
+.ml-pitfall__slot[data-here] .ml-pitfall__cell { padding-block: var(--ml-space-2); padding-inline: var(--ml-space-2); border-radius: var(--ml-radius-sm); background: var(--ml-fig-accent-bg); color: var(--ml-color-ink); font-weight: var(--ml-weight-medium); }
+.ml-pitfall__slot[data-here][data-verdict="bad"] .ml-pitfall__cell, .ml-pitfall__slot[data-here][data-verdict="pf1"] .ml-pitfall__cell { background: var(--ml-fig-panel-bg); outline: 2px dashed var(--ml-fig-alt); outline-offset: -2px; }
+.ml-pitfall__step-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ml-pitfall__note { font-size: var(--ml-text-xs); color: var(--ml-color-ink-muted); }
+.ml-pitfall__step:not([data-done]) .ml-pitfall__step-text > span:first-child { color: var(--ml-color-ink-muted); }
+.ml-pitfall__step[data-fails] .ml-pitfall__step-text > span:first-child { color: var(--ml-fig-alt); }
+.ml-pitfall__lane-name { overflow-wrap: anywhere; }
+
+.ml-fig__stage svg.ml-pitfall__node { flex: none; width: 1rem; height: 1rem; margin-block-start: 0.15rem; overflow: visible; }
+.ml-pitfall__node circle { fill: var(--ml-fig-bg); stroke: var(--ml-fig-mark); stroke-width: 1.6; }
+.ml-pitfall__node[data-done] circle { fill: var(--ml-fig-mark); }
+.ml-pitfall__node[data-fails] circle { stroke: var(--ml-fig-alt); stroke-dasharray: 3 2; }
+.ml-pitfall__node[data-fails][data-done] circle { fill: var(--ml-fig-bg); }
+.ml-pitfall__node path { fill: none; stroke: var(--ml-fig-alt); stroke-width: 1.8; stroke-linecap: round; }
+
+.ml-fig__stage svg.ml-pitfall__eye { flex: none; width: 1.25rem; height: 1.25rem; overflow: visible; }
+.ml-pitfall__eye-lid { fill: var(--ml-fig-bg); stroke: var(--ml-fig-accent); stroke-width: 1.6; stroke-linejoin: round; }
+.ml-pitfall__eye-pupil { fill: var(--ml-fig-accent); }
+.ml-pitfall__eye-mark { fill: none; stroke: var(--ml-fig-accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ml-pitfall__eye[data-verdict="bad"] :is(.ml-pitfall__eye-lid, .ml-pitfall__eye-mark), .ml-pitfall__eye[data-verdict="pf1"] :is(.ml-pitfall__eye-lid, .ml-pitfall__eye-mark) { stroke: var(--ml-fig-alt); }
+.ml-pitfall__eye[data-verdict="bad"] .ml-pitfall__eye-pupil, .ml-pitfall__eye[data-verdict="pf1"] .ml-pitfall__eye-pupil { fill: var(--ml-fig-alt); }
+
+/* the bars: view (open, frozen, ended) and record (stored or deleted); the same swatches stand in the legend */
+.ml-pitfall__bar { display: block; align-self: stretch; box-sizing: border-box; border: 2px solid var(--ml-fig-mark); border-block-width: 0; }
+.ml-pitfall__bar[data-view="live"] { border-color: var(--ml-fig-accent); background: transparent; }
+.ml-pitfall__bar[data-view="frozen"] { border-color: var(--ml-fig-accent); background: repeating-linear-gradient(135deg, var(--ml-fig-accent) 0 2px, transparent 2px 5px); }
+.ml-pitfall__bar[data-view="ended"] { border-color: var(--ml-fig-mark); background: var(--ml-fig-mark); }
+.ml-pitfall__bar[data-stored="yes"] { border-color: var(--ml-color-ink-muted); background: var(--ml-color-ink-muted); }
+.ml-pitfall__bar[data-stored="no"] { border-color: var(--ml-fig-dim); border-style: dashed; background: transparent; }
+.ml-pitfall__sw rect { stroke-width: 2; }
+.ml-pitfall__sw[data-view="live"] rect { fill: none; stroke: var(--ml-fig-accent); }
+.ml-pitfall__sw[data-view="frozen"] rect { fill: none; stroke: var(--ml-fig-accent); }
+.ml-pitfall__sw[data-view="frozen"] path { fill: none; stroke: var(--ml-fig-accent); stroke-width: 1.5; }
+.ml-pitfall__sw[data-view="ended"] rect { fill: var(--ml-fig-mark); stroke: var(--ml-fig-mark); }
+.ml-pitfall__sw[data-stored="yes"] rect { fill: var(--ml-color-ink-muted); stroke: var(--ml-color-ink-muted); }
+.ml-pitfall__sw[data-stored="no"] rect { fill: none; stroke: var(--ml-fig-dim); stroke-dasharray: 3 2; }
+.ml-pitfall .ml-fig-legend__item { white-space: normal; }
+.ml-pitfall__trace { margin: 0; font: var(--ml-text-xs)/1.4 var(--ml-font-data); color: var(--ml-color-ink-muted); overflow-wrap: anywhere; }
+
+/* panel 2: nested boxes */
+.ml-pitfall__scope { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ml-space-3); min-width: 0; }
+.ml-fig__stage svg.ml-pitfall__svg { max-width: 30rem; justify-self: center; overflow: visible; }
+.ml-pitfall__box rect { fill: var(--ml-fig-bg); stroke: var(--ml-fig-mark); stroke-width: 1.5; }
+.ml-pitfall__box[data-level="world"] rect { fill: var(--ml-fig-panel-bg); stroke: var(--ml-fig-dim); stroke-dasharray: 5 3; }
+.ml-pitfall__box[data-level="proved"] rect { fill: var(--ml-fig-accent-bg); stroke: var(--ml-fig-accent); stroke-width: 2.5; }
+.ml-pitfall__box text { fill: var(--ml-color-ink); font-family: var(--ml-font-ui); font-weight: var(--ml-weight-medium); }
+.ml-pitfall__mark path, .ml-pitfall__mark rect, .ml-pitfall__mark circle { fill: var(--ml-fig-alt); stroke: var(--ml-fig-alt); stroke-width: 1.5; }
+.ml-pitfall__box[data-level="proved"] .ml-pitfall__mark path { fill: var(--ml-fig-bg); stroke: var(--ml-fig-accent); stroke-width: 2; }
+.ml-pitfall__mark[data-dashed] path { stroke-dasharray: 3 2; }
+.ml-pitfall__levels { display: grid; gap: var(--ml-space-2); margin: 0; padding: 0; list-style: none; font-size: var(--ml-text-sm); line-height: 1.4; }
+.ml-pitfall__levels > li { display: grid; gap: var(--ml-space-1); min-width: 0; padding-inline-start: calc(var(--ml-space-3) * var(--depth, 0)); }
+.ml-pitfall__levels > li[data-level="code"] { --depth: 1; }
+.ml-pitfall__levels > li[data-level="tested"] { --depth: 2; }
+.ml-pitfall__levels > li[data-level="model"] { --depth: 3; }
+.ml-pitfall__levels > li[data-level="proved"] { --depth: 4; }
+.ml-pitfall__level-name { font-weight: var(--ml-weight-medium); overflow-wrap: anywhere; }
+.ml-pitfall__mark-text { display: flex; align-items: flex-start; gap: var(--ml-space-2); font-size: var(--ml-text-xs); color: var(--ml-color-ink-muted); overflow-wrap: anywhere; }
+.ml-pitfall__mark-text code { overflow-wrap: anywhere; }
+.ml-fig__stage svg.ml-pitfall__mark-glyph { flex: none; width: 1rem; height: 1rem; margin-block-start: 0.1rem; overflow: visible; }
+.ml-pitfall__mark-glyph :is(path, rect, circle) { fill: var(--ml-fig-alt); stroke: var(--ml-fig-alt); stroke-width: 1.2; }
+.ml-pitfall__levels li[data-level="proved"] .ml-pitfall__mark-glyph path { fill: var(--ml-fig-bg); stroke: var(--ml-fig-accent); stroke-width: 1.8; }
+.ml-pitfall__mark-glyph[data-dashed] path { stroke-dasharray: 3 2; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ml-pitfall__bar, .ml-pitfall__slot .ml-pitfall__cell, .ml-pitfall__node circle { transition: background-color var(--ml-dur-base), border-color var(--ml-dur-base), fill var(--ml-dur-base); }
+}
+
+@media (forced-colors: active) {
+  .ml-pitfall__bar { border-color: CanvasText; }
+  .ml-pitfall__bar[data-view="ended"], .ml-pitfall__bar[data-stored="yes"] { background: CanvasText; }
+  .ml-pitfall__bar[data-view="frozen"] { background: repeating-linear-gradient(135deg, CanvasText 0 2px, transparent 2px 5px); }
+  .ml-pitfall__box rect, .ml-pitfall__node circle, .ml-pitfall__eye-lid { fill: Canvas; stroke: CanvasText; }
+  .ml-pitfall__box text { fill: CanvasText; }
+  .ml-pitfall__mark :is(path, rect, circle), .ml-pitfall__mark-glyph :is(path, rect, circle) { fill: CanvasText; stroke: CanvasText; }
+}

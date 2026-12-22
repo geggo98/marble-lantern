@@ -1,0 +1,15 @@
+{
+  "source": {"schema":"dafny-pairing-traces-v3","inputsSha256":"426def91654ac0ca3ef19063542cc33b9e52d3fbe824c3865d532c04fefbe781","traces":5716},
+  "cases": [
+    {"deleteFails":false,"position":0,"trace":6,"old":{"phase":"live","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":false,"position":1,"trace":5,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":false,"position":2,"trace":4,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":false,"position":3,"trace":3,"old":{"phase":"ended","usedSlots":0,"stored":false},"mid":{"phase":"live","usedSlots":0,"stored":false},"code":{"phase":"live","usedSlots":0,"stored":false}},
+    {"deleteFails":false,"position":4,"trace":2,"old":{"phase":"ended","usedSlots":0,"stored":false},"mid":{"phase":"ended","usedSlots":0,"stored":false},"code":{"phase":"ended","usedSlots":0,"stored":false}},
+    {"deleteFails":true,"position":0,"trace":11,"old":{"phase":"live","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":true,"position":1,"trace":10,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":true,"position":2,"trace":9,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":true,"position":3,"trace":8,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"live","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}},
+    {"deleteFails":true,"position":4,"trace":7,"old":{"phase":"ended","usedSlots":1,"stored":true},"mid":{"phase":"ended","usedSlots":1,"stored":true},"code":{"phase":"live","usedSlots":1,"stored":true}}
+  ]
+}
