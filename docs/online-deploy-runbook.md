@@ -28,7 +28,7 @@
 - **Owner:** the project owner. The owner holds the Cloudflare login, the GitHub account, the SSH key that decrypts the secrets of the infrastructure repository, and every decision of this runbook.
 - **Assistant:** the AI coding agent that works with the owner in the session.
 - **Service repository, `<service>`:** this repository. `<service>` is the path of a clean checkout of the commit that is deployed ([Pre-flight](#pre-flight-checklist), step 1).
-- **Infrastructure repository, `<infra>`:** the owner's separate repository that provisions Cloudflare resources with Pulumi ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md), section "Terms"; its name stays out of this repository). `<infra>` is the root of its checkout that holds the provisioning program `<infra>/infra/src/halma-signal.ts` and the recipes in `justfile`. Until [Deploy the stack](#deploy-the-stack), step 10, only the infrastructure feature branch holds the program and its `halmaSignal:` keys, so `<infra>` is a checkout of that branch. Its commit `e799d61` of 2026-12-19 adds the app Worker ([The network build](#the-network-build-origin-and-app-worker)). The working notes `<infra>/infra/halma-signal-notes.md` hold the facts of the preparation of 2026-12-18 that this runbook uses.
+- **Infrastructure repository, `<infra>`:** the owner's separate repository that provisions Cloudflare resources with Pulumi ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md), section "Terms"; its name stays out of this repository). `<infra>` is the root of its checkout that holds the provisioning program `<infra>/infra/src/halma-signal.ts` and the recipes in `justfile`. Until [Deploy the stack](#deploy-the-stack), step 10, only the infrastructure feature branch holds the program and its `halmaSignal:` keys, so `<infra>` is a checkout of that branch. Its commit `1d78b99` of 2026-12-19 adds the app Worker ([The network build](#the-network-build-origin-and-app-worker)). The working notes `<infra>/infra/halma-signal-notes.md` hold the facts of the preparation of 2026-12-18 that this runbook uses.
 - **sops:** the tool that keeps the secrets of `<infra>` encrypted in `<infra>/secrets/infra.enc.yaml`; the owner's SSH key decrypts it.
 - **Stack:** the Pulumi stack `prod` in Pulumi Cloud. The program declares the four resources of the Worker only when the configuration key `halmaSignal:enabled` is `true`.
 - **Bundle:** the built Worker, `index.js`, that `wrangler deploy --dry-run` writes. Pulumi uploads it.
@@ -145,6 +145,7 @@ Run these steps before the session, or at its start. Each step names its working
    ```text
    refs/stash
    refs/tags/backup/pre-rewrite-2026-12-19
+   refs/tags/backup/pre-structure-2026-12-22
    ```
 
    Any other line is a finding: show it to the owner before any push. After the owner has deleted the tag, the first command prints only the stash ref, and the second fails with `malformed object name`.
@@ -156,14 +157,14 @@ Run these steps before the session, or at its start. Each step names its working
    git rev-parse main origin/main
    git -C <infra> status --short
    git -C <infra> log --oneline -1
-   git -C <infra> merge-base --is-ancestor e799d61 HEAD; echo $?
+   git -C <infra> merge-base --is-ancestor 1d78b99 HEAD; echo $?
    ```
 
    Expected:
    - the first command prints `0` on the left: the branch is not behind `main`. On the right it prints the number of commits that the owner's final review of the branch covered; for the reviewed commit, that review number is the output of `git rev-list --count main..<commit>`. A higher number means commits that nobody reviewed: stop and show them to the owner (`git log --oneline <commit>..feat/online-mode`). A lower number means that the branch lost commits: stop;
    - `main` and `origin/main` print the same hash, `588b248…` on 2026-12-18;
    - `<infra>` has no uncommitted change;
-   - the newest commit of `<infra>` is commit `e799d61`, the first commit with the app Worker program ([The network build](#the-network-build-origin-and-app-worker)), or a later one: the last command prints `0`. Any other number is a stop sign, because [Publish the network build](#publish-the-network-build) needs the program and the `app…` keys of [the appendix](#appendix-stack-configuration-keys).
+   - the newest commit of `<infra>` is commit `1d78b99`, the first commit with the app Worker program ([The network build](#the-network-build-origin-and-app-worker)), or a later one: the last command prints `0`. Any other number is a stop sign, because [Publish the network build](#publish-the-network-build) needs the program and the `app…` keys of [the appendix](#appendix-stack-configuration-keys).
 
 7. **Build the bundle.** In `<infra>`:
 
@@ -234,7 +235,7 @@ The labels of the token editor may differ from these names; the exact labels wer
 
 **Decision of 2026-12-19.** The owner chose option B of [Open decisions](#open-decisions), item 1: a Cloudflare Worker with static assets serves the network build at `<app origin>`, in the zone of the signalling Worker. Option A, GitHub Pages with a custom domain, is dropped: a repository has one Pages site, and a custom domain would move the offline build away from the Pages project path. The offline build stays on the Pages project path, and `pages.yml` keeps building it without `VITE_ML_SIGNAL_URL`. The only later change of `pages.yml` is the line of [Link the offline build to the network version](#link-the-offline-build-to-the-network-version), step 1.
 
-**The deploy path** is the program of `<infra>`, as of commit `e799d61` on its feature branch (read on 2026-12-19 in `<infra>/infra/src/halma-signal.ts` and `<infra>/infra/halma-signal-notes.md`, section "The app on a Worker with static assets"). It changes nothing while `halmaSignal:appEnabled` is unset. With `appEnabled` set to `true`:
+**The deploy path** is the program of `<infra>`, as of commit `1d78b99` on its feature branch (read on 2026-12-19 in `<infra>/infra/src/halma-signal.ts` and `<infra>/infra/halma-signal-notes.md`, section "The app on a Worker with static assets"). It changes nothing while `halmaSignal:appEnabled` is unset. With `appEnabled` set to `true`:
 
 - The program declares three more resources: the app Worker `halma-app`, its `workers.dev` setting `halma-app-workers-dev` (off, so no second origin serves the same code), and its custom domain `halma-app-domain` on `<host>`.
 - The program uploads the files of the directory in `halmaSignal:appDistDir` as static assets. A relative path resolves against `<infra>/infra`. The directory must hold `index.html` and must not hold a `_headers` or `_redirects` file.
@@ -622,4 +623,4 @@ Namespace `halmaSignal`. Source: `readHalmaSignalSettings` in `<infra>/infra/src
 | `appSubdomain` | no | a default of `<infra>`, or the value of item 2 | one DNS label, not equal to `subdomain` |
 | `appScriptName` | no | a default of `<infra>` | as `scriptName`, not equal to `scriptName` |
 
-The four `app…` keys come from commit `e799d61` of `<infra>`, read on 2026-12-19 (`readAppSettings` in `<infra>/infra/src/halma-signal.ts`). While `appEnabled` is `true`, `subdomain` and `allowedOrigins` also get defaults of `<infra>`; this runbook sets both explicitly in deploy step 3.
+The four `app…` keys come from commit `1d78b99` of `<infra>`, read on 2026-12-19 (`readAppSettings` in `<infra>/infra/src/halma-signal.ts`). While `appEnabled` is `true`, `subdomain` and `allowedOrigins` also get defaults of `<infra>`; this runbook sets both explicitly in deploy step 3.
