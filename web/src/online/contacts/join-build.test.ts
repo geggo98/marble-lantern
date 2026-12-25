@@ -105,7 +105,8 @@ describe('criterion 14: the built join page', () => {
   });
   it('the entry module loads the online code only through a dynamic import', () => {
     const html = readFileSync(join(online, 'join', 'index.html'), 'utf8');
-    const eager = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((m) => m[1]!);
+    // the URLs start with the base of the build: "/" here, "/<repository>/" when BASE_PATH is set, as web:ci does
+    const eager = [...html.matchAll(/(?:src|href)="\/(?:[\w.-]+\/)*?(assets\/[^"]+\.js)"/g)].map((m) => m[1]!);
     expect(eager.length).toBeGreaterThanOrEqual(1);
     const marker = 'marble-lantern/online/v1/'; // the PREFIX constant of the crypto module (ADR 0006, "Conventions")
     for (const f of eager) expect([f, readFileSync(join(online, f), 'utf8').includes(marker)]).toEqual([f, false]);
