@@ -14,3 +14,36 @@ condition = "AND"
 targetRules = ["generic-api-key"]
 paths = ['''^docs/tornado\.md$''']
 regexes = ['''^7\.3\.1-jdk22plus$''']
+
+# False positives found on 2026-12-25, before the first push of the online mode. Every entry needs BOTH the path and
+# the form of the value, as above: another kind of secret in the same file is still reported.
+
+# Published known-answer vectors (Project Wycheproof, NIST ACVP) and the protocol vectors of this repository. Their
+# keys are test data by definition. Limit: a real 256-bit hex key pasted into one of these three files would pass.
+[[allowlists]]
+description = "hex keys in the crypto test vector files"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^web/src/online/crypto/vectors/(wycheproof-small|acvp-hash-hmac-aes|protocol-v1)\.json$''']
+regexes = ['''^[0-9a-f]{16,}$''']
+
+[[allowlists]]
+description = "placeholder token and the sample Sec-WebSocket-Key of RFC 6455 in signal tests"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^signal/test/(pure/turn\.property|workers/index-forward|workers/privacy)\.test\.ts$''']
+regexes = ['''^tok-SECRET-0123456789$''', '''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+description = "name of a localStorage entry"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^web/(e2e/helpers|src/strength/settings)\.ts$''']
+regexes = ['''^ml\.strength\.v1$''']
+
+[[allowlists]]
+description = "catalog key about the Java Vector API"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^web/src/about/i18n/(de|en)/java\.json$''']
+regexes = ['''^sec\.vector-api\.p[0-9]+$''']
