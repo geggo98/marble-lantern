@@ -12,15 +12,15 @@
     "fuzz": "fuzz/run.sh"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.9.0",
-    "@cloudflare/workers-types": "5.20261121.1",
+    "@cloudflare/vitest-plugin": "1.11.3",
+    "@cloudflare/workers-types": "5.20261209.1",
     "@jazzer.js/core": "4.0.0",
-    "@types/node": "22.15.17",
-    "@vitest/coverage-istanbul": "5.0.5",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-istanbul": "5.1.2",
     "fast-check": "4.11.0",
-    "typescript": "6.0.3",
-    "vitest": "5.0.5",
-    "wrangler": "4.166.0"
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
   },
   "overrides": {
     "ws": "8.23.0",
