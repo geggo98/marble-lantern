@@ -36,6 +36,7 @@ TL;DR: `signal/` is a TypeScript Cloudflare Worker with one SQLite-backed Durabl
   - `signal/src/protocol.ts`: message types and validators.
   - `signal/src/limits.ts`: token bucket and server limits.
   - `signal/src/turn.ts`: request to Cloudflare's TURN credential API, with an injectable `fetch` for the tests, and the revoke request of a credential.
+  - `signal/tools/`: tools that the Worker does not import: the jurisdiction probe (section "Test whether the Free plan accepts eu").
   - `signal/fuzz/`: the fuzz harness for the pure modules ([`signal/fuzz/README.md`](fuzz/README.md)).
 - `signal/spike-teavm/` is the throwaway spike of ADR 0004. Product code does not use it.
 
@@ -68,6 +69,7 @@ The Worker expects the bindings below. For deployment, the owner's infrastructur
 | `RL_PEPPER` | secret | HMAC key of the IP pseudonym |
 | `ALLOWED_ORIGINS` | variable | comma-separated origins that may open a WebSocket |
 | `STUN_URLS` | variable | comma-separated STUN server URLs that the `hello` frame sends to the client; `hello` is the first frame after the upgrade (spec, section "Server to client") |
+| `DO_JURISDICTION` | variable, optional | unset: the Durable Object runs without a jurisdiction. `eu`: the Worker addresses it through `env.RENDEZVOUS.jurisdiction("eu")`. Any other value, the empty string included, refuses every upgrade with 500. `signal/wrangler.jsonc` does not set it (section "Decision: jurisdiction of the Durable Object") |
 | `RELAY_MODE` | variable | `turn`, `ws` or `both`: the relay that the service offers, announced in `hello`; any other value refuses every upgrade with 500 (spec, section "Relay mode and the WebSocket relay"). The default is `ws` ([ADR 0008](../docs/adr/0008-relay-mode-websocket-default.md)); in mode `ws` the secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` stay unset |
 
 ## Privacy invariants
@@ -101,14 +103,30 @@ The consent screen of phase P6 shows the warning before a player opts in to the 
 
 ## Decision: jurisdiction of the Durable Object
 
-In phase P3 the Durable Object runs without a jurisdiction. At the first deployment on the Cloudflare edge, phase P7 tries the jurisdiction `eu` on the Workers Free plan. If the free plan accepts it, P7 uses it; ADR 0005 requires this in section "Requirements for P7", condition 4. If not, the Durable Object stays without a jurisdiction. In both cases P7 records the result in this README. Using the jurisdiction needs a change to `rendezvousStub` in `signal/src/rendezvous.ts`, which today calls `env.RENDEZVOUS.idFromName("v2")` without one. With or without it, the service does not promise that data stays in the EU. That part has the status: decided by delegation 2026-12-06, revisit after the first tests (ADR 0005, section "Decided items", item 2). For it, the first tests are the first deployments on the Cloudflare edge in phase P7.
+In phase P3 the Durable Object runs without a jurisdiction. At the first deployment on the Cloudflare edge, phase P7 tries the jurisdiction `eu` on the Workers Free plan. If the free plan accepts it, P7 uses it; ADR 0005 requires this in section "Requirements for P7", condition 4. If not, the Durable Object stays without a jurisdiction. In both cases P7 records the result in this README. Since 2026-12-26 the code supports it: the variable `DO_JURISDICTION` with the value `eu` makes `rendezvousStub` in `signal/src/rendezvous.ts` take the object ID from `env.RENDEZVOUS.jurisdiction("eu")` (section "Configuration"). Nothing sets the variable yet. The same name is a different object in another jurisdiction, so set the value before the first players arrive: a later change leaves the stored mailboxes and counters behind in the old object. With or without the jurisdiction, the service does not promise that data stays in the EU. That part has the status: decided by delegation 2026-12-06, revisit after the first tests (ADR 0005, section "Decided items", item 2). For it, the first tests are the first deployments on the Cloudflare edge in phase P7.
 
 - Origin: ADR 0005, condition 4, reads: "Durable Objects in the jurisdiction `eu`, if the Workers Free plan allows it (unconfirmed)." The spec, section "Decided", row "DO jurisdiction" (DO: Durable Object), decides "none in phase P3", because local workerd does not accept one. The same row says that it becomes `eu` if the free plan accepts `eu` on the Cloudflare edge. Condition 4 tells P7 to record that result in this README. On 2026-12-06 the owner accepted option 1 and handed each remaining open question to the developers: make a good guess and test it in the first versions. "No EU-only promise" is that guess for the question "Promise EU-only processing?".
 - Rationale: workerd does not accept a jurisdiction. Phase P3 builds and tests the Worker only in local workerd. So the Worker of phase P3 cannot use a jurisdiction, and no local test could cover one. In local workerd, `env.RENDEZVOUS.jurisdiction("eu")` throws "Jurisdiction restrictions are not implemented in workerd" (workerd 1.20261119.1 with wrangler 4.166.0, 2026-12-06). Whether the free plan accepts it is unconfirmed (ADR 0005, bullet "EU options"). Condition 4 keeps the stored mailbox in the EU where the platform allows it. An EU-only promise could not hold even then: with the jurisdiction, the Worker, STUN and TURN stay global (ADR 0005, bullet "EU options").
 - Limits: the jurisdiction covers only the Durable Object, that is, the stored mailbox and counters. It does not cover the IP addresses that the Worker, STUN, TURN and Cloudflare's edge process (section "Data location"). The owner may reopen the delegated decision at any time (ADR 0005, section "Decided items", "Limits").
 
+### Test whether the Free plan accepts eu
+
+`signal/tools/jurisdiction-probe/` is a throwaway Worker. It writes and reads one counter row in a SQLite-backed Durable Object, once without a jurisdiction (the control) and once in `eu`, and returns both results. It stores no client data. Locally, `wrangler dev` answered `{"plain":"ok: row 1","eu":"failed: Error: Jurisdiction restrictions are not implemented in workerd."}` on 2026-12-26, so only the Cloudflare edge can decide. Nobody has deployed it yet.
+
+The owner runs these steps from `signal/`, with the account on the Workers Free plan and after `npm ci --ignore-scripts`:
+
+1. Log in: `devenv shell -- npx wrangler login`.
+2. Deploy: `devenv shell -- npx wrangler deploy -c tools/jurisdiction-probe/wrangler.jsonc`. The output names the URL of the probe, a host `jurisdiction-probe.<account subdomain>.workers.dev`.
+3. Ask: `curl -s "$PROBE_URL"`, with `PROBE_URL` set to the URL of step 2. A new `workers.dev` route can take a moment to answer.
+4. Read the result. `eu` starts with `ok:`: the plan accepts the jurisdiction; set `DO_JURISDICTION` to `eu` for the signalling Worker. `plain` starts with `ok:` and `eu` with `failed:`: leave `DO_JURISDICTION` unset. `plain` starts with `failed:`: the test says nothing about `eu`; fix that first.
+5. Delete the Worker with its Durable Object: `devenv shell -- npx wrangler delete -c tools/jurisdiction-probe/wrangler.jsonc`.
+6. Record the date, the plan and both strings in section "Measured and not measured".
+
+If the deploy of step 2 fails with an error about the jurisdiction or the plan, record that error as the result.
+
 ## Measured and not measured
 
+- Jurisdiction `eu` on the Workers Free plan: not tested (section "Test whether the Free plan accepts eu").
 - Tests ran in local workerd (miniflare) only (section "Facts", item "Test state"). Nothing was run on the Cloudflare edge.
 - Checks for phase P7 (spec, section "Checks for phase P7"): P7-1 (logs), P7-2 (billing of the exact ping), P7-3 (a client that never answers the Close frame), P7-4 (deployed values, among them `RELAY_MODE` `ws`), P7-5 (whether a revoke ends a running TURN allocation; needed only before a switch to `turn` or `both`) and P7-6 (the manual test M7 of the transport spec: a game over the WebSocket relay on an iPhone on mobile data) have not run. P7 records each result here, with its date.
 - Test package: `@cloudflare/vitest-plugin` 1.9.0 replaces `@cloudflare/vitest-pool-workers`. npm marks the old package deprecated: "has been renamed to @cloudflare/vitest-plugin" (`npm view`, 2026-12-06).

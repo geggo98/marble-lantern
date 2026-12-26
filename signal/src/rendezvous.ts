@@ -74,6 +74,8 @@ export interface Env {
   STUN_URLS: string;
   /** The relay mode of the service: exactly `turn`, `ws` or `both` (spec, "Relay mode and the WebSocket relay"). */
   RELAY_MODE: string;
+  /** Jurisdiction of the Durable Object: unset (none) or exactly `eu` (signal/README.md, "Decision: jurisdiction of the Durable Object"). */
+  DO_JURISDICTION?: string;
 }
 
 /**
@@ -88,9 +90,21 @@ export async function checkLimit(limiter: Limiter | undefined, key: string): Pro
   }
 }
 
-/** All connections meet in this one object (spec, "Decided", row "Sharding": exactly one instance, named after the wire protocol version). */
-export function rendezvousStub(env: Pick<Env, "RENDEZVOUS">): DurableObjectStub<Rendezvous> {
-  return env.RENDEZVOUS.get(env.RENDEZVOUS.idFromName("v2"));
+/** True when DO_JURISDICTION is unset or exactly `eu`; an empty string is a set value and fails. */
+export function isValidJurisdiction(v: unknown): v is "eu" | undefined {
+  return v === undefined || v === "eu";
+}
+
+/**
+ * All connections meet in this one object (spec, "Decided", row "Sharding": exactly one instance, named after the wire protocol version).
+ * The same name is another object in another jurisdiction, so a changed DO_JURISDICTION starts from an empty store.
+ */
+export function rendezvousStub(env: Pick<Env, "RENDEZVOUS" | "DO_JURISDICTION">): DurableObjectStub<Rendezvous> {
+  const jurisdiction = env.DO_JURISDICTION;
+  if (!isValidJurisdiction(jurisdiction)) throw new Error('DO_JURISDICTION must be unset or "eu"');
+  const namespace = jurisdiction === undefined ? env.RENDEZVOUS : env.RENDEZVOUS.jurisdiction(jurisdiction);
+  // The ID carries the jurisdiction, so the one `get` of the unrestricted binding serves both cases (Cloudflare docs, "Data location").
+  return env.RENDEZVOUS.get(namespace.idFromName("v2"));
 }
 
 /** A TURN credential that a connection requested: the user name from the provider's answer, the token of the request and the expiry (ms). */

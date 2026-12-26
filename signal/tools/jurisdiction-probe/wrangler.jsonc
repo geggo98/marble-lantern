@@ -1,0 +1,11 @@
+{
+  // Throwaway Worker, see probe.mjs. It has a workers.dev URL, so that no zone or route is needed.
+  "name": "jurisdiction-probe",
+  "main": "probe.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "PROBE", "class_name": "Probe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Probe"] }]
+}

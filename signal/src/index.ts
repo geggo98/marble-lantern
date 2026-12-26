@@ -4,7 +4,7 @@
 import { normaliseIp } from "./ip";
 import { b64urlEncode, parseRelayMode } from "./protocol";
 import { RATE_LIMIT_PERIOD_SECONDS } from "./limits";
-import { checkLimit, rendezvousStub, type Env } from "./rendezvous";
+import { checkLimit, isValidJurisdiction, rendezvousStub, type Env } from "./rendezvous";
 
 export { Rendezvous } from "./rendezvous";
 export type { Env } from "./rendezvous";
@@ -40,8 +40,8 @@ export default {
     if (origin === null || !allowedOrigins(env).includes(origin)) return status(403);
 
     // Without the pepper the per-IP key cannot be formed without the raw IP: refuse. The same for a relay mode that is not exactly `turn`, `ws` or `both`
-    // (spec, "HTTP responses before the upgrade", row 4; checked before any rate limiter is asked).
-    if (!env.RL_PEPPER || parseRelayMode(env.RELAY_MODE) === null) return status(500);
+    // (spec, "HTTP responses before the upgrade", row 4; checked before any rate limiter is asked). A DO_JURISDICTION other than unset or `eu` refuses too.
+    if (!env.RL_PEPPER || parseRelayMode(env.RELAY_MODE) === null || !isValidJurisdiction(env.DO_JURISDICTION)) return status(500);
 
     // A missing header only happens outside Cloudflare's edge; all such requests share one key.
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";

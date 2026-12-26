@@ -242,7 +242,7 @@ The Worker checks a request against the rows in this order; the first row that m
 | 1 | a path other than `/v2/ws`, `/v1/ws` included, or a method other than `GET` | `404` |
 | 2 | no `Upgrade: websocket` header | `426` |
 | 3 | `Origin` fails the [origin policy](#origin-policy) | `403` |
-| 4 | the secret `RL_PEPPER` is missing (section "Privacy constraints"), or the variable `RELAY_MODE` is not exactly `turn`, `ws` or `both` ([Relay mode and the WebSocket relay](#relay-mode-and-the-websocket-relay)) | `500` |
+| 4 | the secret `RL_PEPPER` is missing (section "Privacy constraints"), or the variable `RELAY_MODE` is not exactly `turn`, `ws` or `both` ([Relay mode and the WebSocket relay](#relay-mode-and-the-websocket-relay)), or the variable `DO_JURISDICTION` is set and not exactly `eu` ([`signal/README.md`](../../signal/README.md#decision-jurisdiction-of-the-durable-object); added on 2026-12-26) | `500` |
 | 5 | connect limit reached, or the rate limiter fails | `429` with `Retry-After: 60` |
 | 6 | a connection cap is reached (section "Connections") | `429` with `Retry-After: 60` |
 | 7 | any other request | `101` |
