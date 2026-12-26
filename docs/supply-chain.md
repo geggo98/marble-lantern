@@ -56,7 +56,7 @@ The Vaadin Gradle plugin rewrites the `overrides` block of `app/package.json` (t
 
 ### Dependabot fixes of 2026-12-19
 
-On 2026-12-19 GitHub reported 8 open Dependabot alerts on `main`, 4 of them critical. The local branch `fix/dependabot-alerts`, on top of `main` at `d6ae7b3`, fixes all 8: 7 in commits `ddfe1de` and `fe0ce6a`, and the eighth, on `@vaadin/icon`, with the Vaadin platform update in commits `da87633` and `7717e8b`. The branch reached `feat/online-mode` in two merges of the same day: merge commit `79ae077` brought the first two commits (together with `main`), merge commit `095cf2c` the platform update. The branch is not pushed. GitHub closes an alert only when the fix reaches `main`, so after the second merge `gh api` still listed all 8 alerts as open.
+On 2026-12-19 GitHub reported 8 open Dependabot alerts on `main`, 4 of them critical. The local branch `fix/dependabot-alerts`, on top of `main` at `d6ae7b3`, fixes all 8: 7 in commits `ddfe1de` and `fe0ce6a`, and the eighth, on `@vaadin/icon`, with the Vaadin platform update in commits `da87633` and `7717e8b`. The branch reached `feat/online-mode` in two merges of the same day: merge commit `79ae077` brought the first two commits (together with `main`), merge commit `095cf2c` the platform update. GitHub closes an alert only when the fix reaches `main`, so after the second merge `gh api` still listed all 8 alerts as open. The fixes reached `main` on 2026-12-25, with `feat/online-mode`.
 
 | Package | Where | Before | After | Released | Alerts | Severity | Mechanism |
 |---|---|---|---|---|---|---|---|
@@ -82,7 +82,7 @@ The update has two effects outside the alert:
 
 After merge commit `095cf2c`, `npm audit` reported 0 vulnerabilities in `web/` and in `app/` (2026-12-19). Open items:
 
-- **The alerts on GitHub** stay open until the fixes reach `main`: through a pull request of `fix/dependabot-alerts`, or through the merge of `feat/online-mode`. The owner decides which.
+- **The alerts on GitHub: done.** The fixes reached `main` on 2026-12-25 through the merge of `feat/online-mode`. On 2026-12-26 `gh api` listed 13 alerts of the repository, all of them fixed.
 - **The Hilla production build** of `app/` (`./gradlew --no-build-cache :app:vaadinBuildFrontend`) fails, so the Hilla bundle with the new versions is not tested. After commit `fe0ce6a` it failed with 24 TypeScript errors from `vite-plugin-checker` in `web/src/`, the same 24 as on `main` at `d6ae7b3`. On `feat/online-mode` at `095cf2c` it failed on 2026-12-19 with 194 TypeScript errors in `web/src/`; 158 of them are TS5097, an import path that ends in `.ts`. Whether the platform update changed the count was not measured; CI does not run this build.
 
 ## Gradle: verification metadata, mirror, retries and cache
