@@ -323,7 +323,23 @@ Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; items 2
 
 ## Post-deploy checks
 
-Preconditions: the stack is deployed; the network build is not yet deployed, linked or announced anywhere, so no player uses the deployment, and it counts as the test deployment of the spec. The test clients send `Origin: https://<host>`, the one entry of `allowedOrigins` ([Open decisions](#open-decisions), item 11). No test client for P7-1 to P7-3 exists in either repository on 2026-12-18; item 11 also names who writes one.
+Preconditions: the stack is deployed; the network build is not yet deployed, linked or announced anywhere, so no player uses the deployment, and it counts as the test deployment of the spec. The test clients send `Origin: https://<host>`, the one entry of `allowedOrigins` ([Open decisions](#open-decisions), item 11). The test client for P7-1 to P7-3 is `signal/tools/edge-check.mjs` (added on 2026-12-26; it needs Node and no package). Run it from the root of `<service>`, one command at a time, from one address:
+
+```sh
+devenv shell -- node signal/tools/edge-check.mjs <command> <signal URL> https://<host>
+```
+
+| `<command>` | Check | Duration |
+|---|---|---|
+| `p7-1` | the requests of P7-1, step 2 | up to about 1 minute (connect delay) |
+| `p7-2` | P7-2, step 2: 20,000 exact pings (`--count`) | not measured on the edge |
+| `p7-3a` | P7-3, steps 1 and 2 | until the first `101`, at most 60 minutes (`--minutes`), one try every 30 s (`--interval`) |
+| `p7-3b` | P7-3, step 3 | 10 minutes (`--minutes`) |
+| `p7-3c` | P7-3, step 4 | about 2 minutes (`--idle`, seconds) plus the connect delay |
+
+Each result line carries the UTC time. Exit code 0 means that the part the client can see passed; the dashboard still decides P7-1, P7-2 and step 3 of P7-3. Exit code 1 means failed or inconclusive (the `FAIL` line says which), 2 a wrong call, 130 or 143 interrupted. The client cannot resume: an interrupted check starts again.
+
+On 2026-12-26 all five commands ran against `wrangler dev`. There `p7-3a` ended with `FAIL` after its shortened limit of 2 minutes, because local workerd did not end a dropped socket in that time. That says nothing about the edge.
 
 Record each result with its date in [`signal/README.md`](../signal/README.md#measured-and-not-measured), section "Measured and not measured". If a check fails, the online mode does not go live until the owner has decided.
 
@@ -591,7 +607,7 @@ The recommendations are proposals of this runbook of 2026-12-18. Items 1 and 16 
 | 8 | Relay mode | `ws`, no TURN key and no TURN secrets (owner decision R1 of 2026-12-10, ADR 0008, rules 1 and 2); confirm | deploy step 3 |
 | 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | stay on Workers Free; set the budget alert and a usage notice or the uptime check before the network build is linked anywhere | post-deploy checks |
 | 10 | The service commit | the commit that the push carries: `668d56b` on 2026-12-18, or the newest commit after the other open work is committed; rebuild the bundle from exactly that commit | pre-flight step 1 |
-| 11 | Who runs P7-1 to P7-4, and the test origin | the owner reads the dashboard; the assistant writes a small raw WebSocket client for P7-1 to P7-3 before the session (none exists); the test clients send `https://<host>` itself, so `allowedOrigins` holds one entry throughout and P7-4 needs no second deploy | post-deploy checks |
+| 11 | Who runs P7-1 to P7-4, and the test origin | the owner reads the dashboard; the assistant writes a small raw WebSocket client for P7-1 to P7-3 before the session (done on 2026-12-26: `signal/tools/edge-check.mjs`); the test clients send `https://<host>` itself, so `allowedOrigins` holds one entry throughout and P7-4 needs no second deploy | post-deploy checks |
 | 12 | The jurisdiction `eu` of the Durable Object (ADR 0005, condition 4) | before go-live, deploy a throwaway test Worker whose stub uses `jurisdiction("eu")` and record in `signal/README.md` whether the Free plan accepts it; nothing for this test is prepared | before the public deploy |
 | 13 | Where the device tests run | at `<app origin>` itself, before anyone links to it. With option B no existing address redirects to `<host>`, so no visitor arrives before the link | device tests |
 | 14 | Where `appDistDir` points | the absolute path of `<service>/web/dist`, built in pre-flight step 11 from the clean checkout of `<commit>`. No CI job builds the network build, and the values file stays on the owner's Mac. The path enters `Pulumi.prod.yaml`; it names no person, but it is valid only on the owner's Mac. If item 5 is "no", put it in the ESC environment | publish step 2 |
