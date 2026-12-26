@@ -3,8 +3,8 @@
   "note": "Topic 8 (network): every number and date in the catalogs i18n/{en,de}/network.json, each with the line of a repository document that states it. `needle` is the text that the cited line must contain; network-facts.test.ts checks every row against the repository and every {n:} value and date of both catalogs against these rows. Lines read on 2026-12-21, branch feat/online-mode; rows from pairing-race-fails on read on 2026-12-22, branch feat/online-mode, commit c702111; the rows of the pairing model after the fixes (proof obligations, model lines, traces, the two red runs, the oracle runs) re-read on 2026-12-22 against the README of that day.",
   "rows": [
     { "id": "invite-hours", "value": 24, "needle": "can be used for 24 hours", "source": { "doc": "docs/online-mode.md", "line": 69 } },
-    { "id": "pairing-hours", "value": 49, "needle": "encrypted pairing data for at most 49 hours", "source": { "doc": "docs/online-privacy-page.md", "line": 74 } },
-    { "id": "backup-days", "value": 30, "needle": "Cloudflare's backups can bring them back for up to 30 days", "source": { "doc": "docs/online-privacy-page.md", "line": 74 } },
+    { "id": "pairing-hours", "value": 49, "needle": "encrypted pairing data for at most 49 hours", "source": { "doc": "docs/online-privacy-page.md", "line": 78 } },
+    { "id": "backup-days", "value": 30, "needle": "Cloudflare's backups can bring them back for up to 30 days", "source": { "doc": "docs/online-privacy-page.md", "line": 78 } },
     { "id": "sas-digits", "value": 6, "needle": "Each device shows a 6-digit code", "source": { "doc": "docs/online-mode.md", "line": 72 } },
     { "id": "accept-seconds", "value": 120, "needle": "The guest has 120 seconds", "source": { "doc": "docs/online-mode.md", "line": 84 } },
     { "id": "relay-seconds", "value": 8, "needle": "switch to the relay after 8 seconds", "source": { "doc": "docs/online-mode.md", "line": 85 } },
