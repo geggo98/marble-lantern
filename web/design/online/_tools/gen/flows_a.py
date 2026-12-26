@@ -337,7 +337,7 @@ def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=F
     data = (f'<section class="ml-ol-section"><h2 class="ml-ol-section__title">{t("Data on this device", "Daten auf diesem Gerät")}</h2>'
             f'<div class="ml-ol-stack">{btn("Reset online identity", "Online-Identität zurücksetzen", ic="i-key")}{btn("Delete all online data", "Alle Online-Daten löschen", ic="i-trash")}</div>'
             f'<p class="ml-ol-muted">{t("Reset: a new identity, your contacts are deleted. Delete: everything of online mode on this device, online mode turns off.", "Zurücksetzen: eine neue Identität, deine Kontakte werden gelöscht. Löschen: alles vom Online-Modus auf diesem Gerät, der Online-Modus geht aus.")}</p></section>')
-    links = (f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice", "Datenschutzerklärung")}</a></div>'
+    links = (f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice and imprint", "Datenschutz und Impressum")}</a></div>'
              f'<p class="ml-ol-fine">{t("Text version 1.0 of 10 Dec 2026", "Textversion 1.0 vom 10.12.2026")}</p>')
     left = (f'{top}<div class="ml-ol-rows">{sw}</div>{strip}<section class="ml-ol-section"><h2 class="ml-ol-section__title">{t("Who sees what", "Wer was sieht")}</h2>'
             f'<div class="ml-ol-rows">{hide}{lobby_only}</div></section>')

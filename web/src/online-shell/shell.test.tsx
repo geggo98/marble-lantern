@@ -89,11 +89,11 @@ describe('OnlineTab, PrivacyMenuRow, FooterPrivacyLink', () => {
     expect(text(m.host)).toContain('Online-Privatsphäre');
     expect(text(m.host)).toContain('Online-Modus, IP-Adresse verbergen, Daten löschen');
   });
-  it('the footer link opens layer 3 without the online mode: #/privacy-notice, named Privacy notice / Datenschutzerklärung', async () => {
+  it('the footer link opens layer 3 without the online mode: #/privacy-notice, named Privacy notice and imprint / Datenschutz und Impressum (owner\'s decision of 2026-12-26)', async () => {
     await m.render(<FooterPrivacyLink />);
     expect(m.host.querySelector('a')!.getAttribute('href')).toBe('#/privacy-notice');
-    expect(text(m.host)).toBe('Privacy notice');
+    expect(text(m.host)).toBe('Privacy notice and imprint');
     await act(async () => i18n.setLanguage('de'));
-    expect(text(m.host)).toBe('Datenschutzerklärung');
+    expect(text(m.host)).toBe('Datenschutz und Impressum');
   });
 });

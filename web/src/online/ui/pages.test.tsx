@@ -171,7 +171,7 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     expect(sw('Online mode').checked).toBe(false);
     expect(text(m.host)).toContain('Off. The app sends nothing for online mode.');
     expect(byText(m.host, 'summary', 'More details')).not.toBeNull(); // layer 2 is one tap away here too (ADR 0007, "Layers")
-    expect(m.host.querySelector('a[href="#/privacy-notice"]')).not.toBeNull();
+    expect(text(m.host.querySelector('.ml-ol-links a[href="#/privacy-notice"]'))).toBe('Privacy notice and imprint');
     expect(text(m.host)).toContain('Your online identity and your contacts are still saved on this device.');
     expect(m.host.querySelectorAll('input[role="switch"]')).toHaveLength(1);
     expect(byText(m.host, 'button', 'Reset online identity')).toBeNull();

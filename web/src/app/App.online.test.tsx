@@ -91,7 +91,7 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     expect(q('.ml-ol-chip')?.textContent).toBe('Offline');
     expect(q('.ml-header .ml-badge:not(.ml-ol-chip)')).toBeNull(); // the chip replaces the badge (open question 4, recommendation)
     expect([...host.querySelectorAll('.ml-nav__link')].map((a) => a.textContent)).toEqual(['Play', 'Online', 'Benchmark', 'About']);
-    expect(q('.ml-footer a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice');
+    expect(q('.ml-footer a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice and imprint');
     expect(loaded.routes).toEqual([]); // no online screen was ever rendered
   });
   it('shows the row "Online privacy" in the side column of the play screen (state 9.1)', async () => {
@@ -159,7 +159,7 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
   });
   it('the About page links to layer 3 (criterion 56); an offline build does not', async () => {
     await open('#/about');
-    await vi.waitFor(() => expect(q('.ml-page a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice'));
+    await vi.waitFor(() => expect(q('.ml-page a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice and imprint'));
   });
   it('the tab is current on #/online and not on the play screen', async () => {
     await open('#/online');

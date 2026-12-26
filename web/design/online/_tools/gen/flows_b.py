@@ -632,7 +632,7 @@ def flow8():
 
 def menu_sheet():
     rows = ('<div class="ml-ol-rows">' + link_row(t('Online privacy', 'Online-Privatsphäre'), t('Online mode, hide your IP address, delete data', 'Online-Modus, IP-Adresse verbergen, Daten löschen'))
-            + link_row(t('Privacy notice', 'Datenschutzerklärung')) + '</div>')
+            + link_row(t('Privacy notice and imprint', 'Datenschutz und Impressum')) + '</div>')
     body = (f'<p class="ml-ol-muted">{t("Settings", "Einstellungen")}</p>{rows}'
             f'<p class="ml-ol-muted">{t("Move guides, last move, engine and the other settings follow below, as today.", "Zughilfen, letzter Zug, Engine und die übrigen Einstellungen folgen darunter wie bisher.")}</p>')
     return dialog(t('Menu', 'Menü'), body)

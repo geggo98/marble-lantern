@@ -8,6 +8,7 @@
  */
 import { useId } from 'react';
 import { i18n } from '../../i18n/i18n';
+import { FooterPrivacyLink } from '../../online-shell/FooterPrivacyLink';
 import { hrefOf } from '../../online-shell/routes';
 import { useOnlineT } from '../i18n/index';
 import type { OnlineKey } from '../i18n/index';
@@ -190,7 +191,7 @@ export function OnlinePrivacyPage(props: PrivacyPageProps): React.JSX.Element {
           )}
           <Layer2 />
           <div className="ml-ol-links">
-            <a href={hrefOf('notice')}>{t('online.consent.layer1.privacy_notice')}</a>
+            <FooterPrivacyLink />
           </div>
           <p className="ml-ol-fine">{fillConstants(t('online.privacy.text_version'), language)}</p>
         </div>
