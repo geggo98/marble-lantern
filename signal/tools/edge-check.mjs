@@ -158,6 +158,11 @@ const commands = {
     const interval = number("interval", 30) * 1000;
     const conns = await Promise.all(Array.from({ length: 8 }, () => claimed()));
     say("8 connections claimed");
+    // The later 101 says something only if the cap refuses now: otherwise the connections do not share one address, or no cap holds.
+    const before = await open();
+    before.destroy();
+    expect(before.status === 429, `ninth upgrade before the drop answered ${before.status}, expected 429 from the cap of 8 per address`);
+    say("ninth upgrade before the drop: 429");
     const t0 = Date.now();
     await Promise.all(conns.map(drop));
     say("8 connections dropped with 1003; no Close frame is answered");
@@ -208,6 +213,7 @@ const commands = {
     }
     say(`P7-3 step 3: ${sent} of ${frames} frames written in ${seconds(t0)}, ${conn.messages.length - before} replies. Read the incoming WebSocket messages in the Durable Object analytics.`);
     conn.destroy();
+    expect(sent === frames, `inconclusive: the socket was gone after ${sent} of ${frames} frames`);
   },
 
   async "p7-3c"() {
@@ -220,11 +226,15 @@ const commands = {
     say(`A dropped with 4000 and does not answer; both idle for ${idle} s`);
     await sleep(idle * 1000);
     expect(b.closeCode === null, `inconclusive: B closed with ${b.closeCode} while idle`);
-    expect(a.send(JSON.stringify({ t: "claim", id: ++id, connId })), "inconclusive: A's socket is gone, the claim could not be sent");
+    // A write into an ended stream succeeds locally, and B would stay open without the claim having arrived.
+    const gone = "inconclusive: the server ended A's TCP stream, so the claim cannot be shown to arrive";
+    expect(a.tcpEndedAt === null, gone);
+    expect(a.send(JSON.stringify({ t: "claim", id: ++id, connId })), gone);
     say("A sent its claim again");
     await b.waitFor(() => b.closeCode ?? undefined, 5000);
     checkStop();
     expect(b.closeCode === null, `B was closed with ${b.closeCode} after A's claim`);
+    expect(a.tcpEndedAt === null, gone);
     const answer = await request(b, { t: "unsubscribe", tokens: [b64(16)] });
     expect(answer.t === "ok", `B answered ${JSON.stringify(answer)}`);
     b.sendClose(1000);
