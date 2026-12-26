@@ -1,10 +1,10 @@
 # Online mode: deploy and publish runbook
 
-- **Status:** written on 2026-12-18; revised on 2026-12-19 for the app Worker and for the [link from the offline build](#link-the-offline-build-to-the-network-version); revised on 2026-12-26 for the go-live: the owner's decisions of that day ([Open decisions](#open-decisions)), the merge of `feat/online-mode` into `main`, the separate Cloudflare token, and the test of the EU jurisdiction. On 2026-12-26 no step that touches Cloudflare or Pulumi Cloud had run.
+- **Status:** written on 2026-12-18; revised on 2026-12-19 for the app Worker and for the [link from the offline build](#link-the-offline-build-to-the-network-version); revised on 2026-12-26 for the go-live: the owner's decisions of that day ([Open decisions](#open-decisions)), the merge of `feat/online-mode` into `main`, the separate Cloudflare token, and the test of the EU jurisdiction. On 2026-12-26 the owner created the separate token and checked three settings of the zone (pre-flight steps 9 and 10). Nothing was deployed, and no step had touched Pulumi Cloud.
 - **Readers:** the project owner and the assistant, together in one session at the end of phase P7.
 - **Kind:** how-to, with reference sections for the facts that the steps need.
 
-**TL;DR:** This runbook takes the online mode live on Cloudflare: first the signalling Worker, then the network build, which a second Worker serves as static assets. The [go-live checklist](#go-live-checklist) gives the order and names who does each step; the chapters after it hold the commands and the expected results. The assistant prepares and checks. The owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, the Cloudflare token, DNS ([Who does what](#who-does-what)). The owner decided most open points on 2026-12-26. Two still need an answer: the notice for an outage and the gaps of the imprint ([Open decisions](#open-decisions), items 9 and 17). [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service. [Cost watch](#cost-watch) says why the worst case on Workers Free is an outage until 00:00 UTC, not a bill.
+**TL;DR:** This runbook takes the online mode live on Cloudflare: first the signalling Worker, then the network build, which a second Worker serves as static assets. The [go-live checklist](#go-live-checklist) gives the order and names who does each step; the chapters after it hold the commands and the expected results. The assistant prepares and checks. The owner runs every step that publishes code or changes a shared system: `git push`, `just pulumi-up`, the Cloudflare token, DNS ([Who does what](#who-does-what)). The owner decided the open points on 2026-12-26, except four questions of ADR 0007 ([Open decisions](#open-decisions), item 17, part (c)). [Kill switch and rollback](#kill-switch-and-rollback) says how to stop the service. [Cost watch](#cost-watch) says why the worst case on Workers Free is an outage until 00:00 UTC, not a bill.
 
 ## Contents
 
@@ -32,12 +32,12 @@ One row per step, in this order. The linked section holds the commands and the e
 
 | # | Who | Step | Section |
 |---|---|---|---|
-| 1 | owner | Decide the open items: the notice for an outage (9) and the gaps of the imprint (17). A new label for the imprint link is a code change, so the assistant makes it before row 3 | [Open decisions](#open-decisions) |
+| 1 | owner | Answer the open questions 4 to 7 of ADR 0007; needed before row 17. The other open items were decided on 2026-12-26 | [Open decisions](#open-decisions), item 17, part (c) |
 | 2 | assistant | Merge `main` of the infrastructure repository into its feature branch and run its tests. This comes before row 5, which changes a file that `main` has re-encrypted. Merged on 2026-12-26; still open: install the packages and run the tests again | [Pre-flight](#pre-flight-checklist), step 4 |
 | 3 | assistant, then owner | The assistant scans the commits of `feat/online-mode` that are not on `main` yet. The owner reviews them, brings them to `main` and pushes | [Bring the service commits to `main`](#bring-the-service-commits-to-main) |
 | 4 | assistant | Check out the pushed `main`, run the suites, check both repositories | [Pre-flight](#pre-flight-checklist), steps 1 to 3 and 6 |
-| 5 | owner | Create the separate Cloudflare token and add it to the secrets file | [Pre-flight](#pre-flight-checklist), step 9 |
-| 6 | owner | Check the zone, also for what Cloudflare adds to its pages, the operator values file and the contact address | [Pre-flight](#pre-flight-checklist), steps 10 and 11 |
+| 5 | owner | Create the separate Cloudflare token and add it to the secrets file. Done on 2026-12-26; still open: check its expiry date and that the secrets file is committed | [Pre-flight](#pre-flight-checklist), step 9 |
+| 6 | owner | Check the zone, the operator values file and the contact address. The settings that add something to the pages are off since 2026-12-26; still open in the zone: the plan, the DNS records and the rate-limiting rules | [Pre-flight](#pre-flight-checklist), steps 10 and 11 |
 | 7 | owner | Test on Cloudflare whether the Free plan accepts the EU jurisdiction; delete the test Worker | [Pre-flight](#pre-flight-checklist), step 12 |
 | 8 | assistant, then owner | The assistant picks three rate-limit IDs; the owner checks in the dashboard that no other Worker uses them | [Pre-flight](#pre-flight-checklist), step 8 |
 | 9 | assistant | Build the bundle of the signalling Worker and the network build | [Pre-flight](#pre-flight-checklist), steps 7 and 11 |
@@ -58,8 +58,7 @@ One row per step, in this order. The linked section holds the commands and the e
 
 | # | Who | Step | Section |
 |---|---|---|---|
-| 17 | owner | Switch on the notice for an outage, as decided in row 1 | [Open decisions](#open-decisions), item 9 |
-| 18 | assistant, then owner | The assistant commits the address for the offline build; the owner publishes it. With this link the online mode is public | [Link the offline build to the network version](#link-the-offline-build-to-the-network-version) |
+| 17 | assistant, then owner | The assistant commits the address for the offline build; the owner publishes it. With this link the online mode is public | [Link the offline build to the network version](#link-the-offline-build-to-the-network-version) |
 
 ## Terms
 
@@ -280,7 +279,7 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
 
 9. **Create the Cloudflare token.** The owner, after step 4:
 
-   1. Create an API token in the Cloudflare dashboard (My Profile, API Tokens) with the four permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius) (Workers Scripts Edit, Workers Routes Edit, Zone WAF Edit, Zone Read), limited to the one account and to `<zone>`. The existing token stays as it is.
+   1. Create an API token in the Cloudflare dashboard (My Profile, API Tokens) with the four permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius) (Workers Scripts Edit, Workers Routes Edit, Zone WAF Edit, Zone Read), limited to the one account and to `<zone>`, with the expiry date 2027-12-26. The existing token stays as it is.
    2. Add it to the secrets file. The second command asks for the value, so the token does not reach the shell history:
 
       ```sh
@@ -292,17 +291,21 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
       Expected: exit 0, and the output names `HALMA_CLOUDFLARE_API_TOKEN` as present. Read that line: the secret is optional, so the check also exits 0 without it. The prompt was not tried; `secretspec` 0.21.0 passed a test with a throwaway file on 2026-12-26.
    3. Commit `secrets/infra.enc.yaml` on the feature branch of `<infra>`.
 
+   State on 2026-12-26: the token exists, the secrets file on the feature branch of `<infra>` holds it, and `just infra-secrets-check` reports `HALMA_CLOUDFLARE_API_TOKEN` as present. Two things are not confirmed. The owner checks in the dashboard that the token expires on 2027-12-26, and in `<infra>` that `git status --short secrets/` prints nothing.
+
    A clean `preview` does not prove the token ([Deploy the stack](#deploy-the-stack), step 5).
 
 10. **Check the zone.** The host names are decided: `<signal host>` is `lantern-signal.<zone>`, `<host>` is `lantern.<zone>`. The owner checks three things in the Cloudflare dashboard: `<zone>` is on the Free plan, it has no DNS record for either host name, and it has no rate-limiting rule. Expected: all three hold. An existing record or rule collides with the deploy; the owner decides first whether it can go. The deploy itself adds one rate-limiting rule, which applies to the path `/v2/ws` on every host of `<zone>`; a zone has one ruleset of this kind.
 
     Then the owner checks three settings of `<zone>`, because the privacy notice says that the app sets no cookies and contains no analytics ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#consequences), "Additions of Cloudflare to the page"):
 
-    - **Web Analytics** (real user monitoring) is off. Cloudflare enables it by default for "all free domains" since 2025-10-15 ([Cloudflare blog](https://blog.cloudflare.com/the-rum-diaries-enabling-web-analytics-by-default), read on 2026-12-26), so expect to find it on.
+    - **Web Analytics** (real user monitoring) is off. Cloudflare enables it by default for "all free domains" since 2025-10-15 ([Cloudflare blog](https://blog.cloudflare.com/the-rum-diaries-enabling-web-analytics-by-default), read on 2026-12-26), so a zone can have it on although nobody switched it on.
     - **Bot Fight Mode** is off. It would write a script into the pages and set the cookie `cf_clearance`. It may also stop the test client of [Post-deploy checks](#post-deploy-checks) (inferred).
     - **Network Error Logging** is off.
 
-    Where the dashboard shows these settings was not checked. Each one applies to the whole zone. If another site of the zone needs one of them, stop: the owner decides. If the setting stays on, heading 3 of the privacy notice changes first, and the go-live starts again at row 3 of the [go-live checklist](#go-live-checklist).
+    State on 2026-12-26: all three are off, read by the owner in the dashboard. The setting "Share site and page insights", which tells search and AI services about the pages of the zone, is off too. A request from outside to `www.<zone>` got neither a `NEL` nor a `Report-To` header on the same day. That says nothing about `<host>`, which does not exist yet, so step 5 of [Publish the network build](#publish-the-network-build) checks the headers there after the deploy.
+
+    Where the dashboard shows the three settings was not recorded. Each one applies to the whole zone. If another site of the zone needs one of them, stop: the owner decides. If the setting stays on, heading 3 of the privacy notice changes first, and the go-live starts again at row 3 of the [go-live checklist](#go-live-checklist).
 
 11. **Check the operator values file and build the network build.** The values stand in a JSON file outside every git working tree, for example `~/.config/ml-online/privacy-values.json`. If the file does not exist yet, the owner writes it. It maps each placeholder of [`docs/online-privacy-page.md`](online-privacy-page.md), section "For maintainers", to an English and a German value:
 
@@ -359,6 +362,8 @@ Two of the rows rest on Cloudflare's API reference, checked on 2026-12-26:
 The labels of the token editor may differ from these names; the exact labels were not looked up.
 
 **How the program gets it.** The secrets file of `<infra>` holds the token under the key `halma_cloudflare_api_token`. `just pulumi` passes it to the `pulumi` process only, as `HALMA_CLOUDFLARE_API_TOKEN`, and the program gives it to the provider `halma-cloudflare`, which creates every Halma resource. If `halmaSignal:enabled` is `true` and the variable is missing, the program stops with an error that names the variable. It does not fall back to `CLOUDFLARE_API_TOKEN`. Not tried: that the explicit token wins over the `CLOUDFLARE_API_TOKEN` in the same process.
+
+**Expiry.** The token is to expire on 2027-12-26 (owner's decision of 2026-12-26). From that day `just pulumi preview` and `just pulumi-up` fail for the Halma resources, while the deployed Workers keep running (both inferred). Before that day the owner creates a new token as in [Pre-flight](#pre-flight-checklist), step 9, and replaces the value in the secrets file. Then the owner deletes the old token. No notice about the date is set up.
 
 **What the permissions allow beyond the two Workers** (from the permission names and the API; none tried):
 
@@ -608,7 +613,7 @@ If the variable cannot be changed, the owner removes the custom domain of the Wo
 | Worst abuse, mode `ws`, Workers Paid, open connections | about 3,000 billed messages a second at the cap of 1,000 connections: about 1.95 USD a day, about 58 USD in 30 days (corrected on 2026-12-17; before, 1.30 USD a day) |
 | One dropped socket whose client never answers the Close frame, at 1,000 frames a second | about 0.65 USD a day; up to 1,000 such sockets can exist at once; no code bounds them (check P7-3) |
 | The app Worker, requests for existing files | 0 USD, and no use of the free Worker quota ([Open points of the app Worker](#open-points-of-the-app-worker), item 6) |
-| Uptime check of ADR 0005, condition 5, every 5 minutes | 288 Worker requests and 288 Durable Object requests a day, under 0.3 % of each free quota |
+| Uptime check of ADR 0005, condition 5, every 5 minutes (not set up) | 288 Worker requests and 288 Durable Object requests a day, under 0.3 % of each free quota |
 | Mode `turn` (not deployed) | up to about 75 USD a day without a spending limit, and only under two unconfirmed assumptions |
 
 **The burst close.** Cloudflare bills every frame that reaches the Durable Object, also a frame that the Worker refuses with `rate_limited`. Since commit `483bdc1` of 2026-12-16, more than 10 refusals within 10,000 ms close the connection with code 1008, so an open connection sends at most about 1 refused frame a second on average. The owner confirmed the numbers on 2026-12-18.
@@ -620,11 +625,11 @@ If the variable cannot be changed, the owner removes the custom domain of the Wo
 - **Budget alerts** "are available to Pay-as-you-go accounts only" ([Cloudflare docs, budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/)). They watch USD. A free quota that runs out costs nothing, so no budget alert fires.
 - **Usage notifications** for one product need "a Professional plan or higher" ([Cloudflare docs, usage-based billing](https://developers.cloudflare.com/billing/understand/usage-based-billing/#usage-based-billing-notifications)).
 
-That leaves the external uptime check of ADR 0005, condition 5. Nobody has prepared one ([Open decisions](#open-decisions), item 9).
+That leaves the external uptime check of ADR 0005, condition 5. The owner decided on 2026-12-26 to start without it ([Open decisions](#open-decisions), item 9).
 
 Rules for the account:
 
-1. The account stays on the Workers Free plan until a free daily limit runs out ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items), item 5). The external uptime check of condition 5 tells the owner; on Workers Free, Cloudflare probably offers no notice for it.
+1. The account stays on the Workers Free plan until a free daily limit runs out ([ADR 0005](adr/0005-signalling-hosting-cloudflare-vs-ionos.md#decided-items), item 5). Until external monitoring exists ([Open decisions](#open-decisions), item 9), nothing tells the owner about such a day. The usage figures of the dashboard show it, and games fail.
 2. The account moves to Workers Paid only after P7-3 has shown that the platform ends a dropped socket that never answers the Close frame, and within what time (ADR 0008, rule 5).
 3. On Workers Paid, the owner sets a spending limit for Workers and one for Durable Objects, each with an e-mail alert below it; ADR 0005 proposes 10 USD a month each. The worst case of open connections reaches 10 USD in about 5 days.
 4. If the dashboard offers budget alerts to the account (Manage Account, Billing, Billable Usage), one by e-mail watches the whole bill, 10 USD above the account's other monthly charges (ADR 0005, condition 2). In mode `ws` there is no TURN key, but the alert still shows a cost that nobody expected. On Workers Free the online mode itself costs nothing, so a missing alert is no obstacle there. At a move to Workers Paid, the owner sets it together with the limits of rule 3.
@@ -714,7 +719,7 @@ The offline build on the Pages site does not hide the online mode: it links to t
 
 Preconditions:
 
-- The [device tests](#device-tests-p7-6-and-the-smoke-test) passed. The link is the first place that links to the network build, so items 9, 15 and 17 of [Open decisions](#open-decisions) must be settled before it.
+- The [device tests](#device-tests-p7-6-and-the-smoke-test) passed. The link is the first place that links to the network build, so items 15 and 17 of [Open decisions](#open-decisions) must be settled before it.
 - The offline build is on the Pages project path, and the app Worker serves the network build at `<app origin>` (items 1 and 16 of [Open decisions](#open-decisions)).
 
 1. **Set the address in the Pages workflow.** The assistant adds one line to the `env` block of the job `build` in `.github/workflows/pages.yml`, beside `REPO_NAME`, and commits; the owner pushes it in a pull request:
@@ -747,7 +752,7 @@ The browser test of the link (`web/e2e/app-link.spec.ts`) builds its own site wi
 
 ## Open decisions
 
-Items 9 (in part) and 17 are open. The owner decided the others on the dates given, in working sessions whose messages are not stored in this repository. The numbers stay, because other documents cite them. The column "Used in" names the step that needs the answer.
+Only part (c) of item 17 is open. The owner decided the rest on the dates given, in working sessions whose messages are not stored in this repository. The numbers stay, because other documents cite them. The column "Used in" names the step that needs the answer.
 
 | # | Decision | State | Used in |
 |---|---|---|---|
@@ -756,10 +761,10 @@ Items 9 (in part) and 17 are open. The owner decided the others on the dates giv
 | 3 | The Worker names | **Decided on 2026-12-26:** `lantern-signal` (`scriptName`) and `lantern-app` (`appScriptName`), each like the first part of its address. Cloudflare's own length limit was not checked | deploy step 3 |
 | 4 | Three rate-limit namespace IDs | **Decided on 2026-12-26:** the assistant picks three free decimal numbers, not 1001 to 1003; the owner checks them in the dashboard | pre-flight step 8, deploy step 3 |
 | 5 | May `<infra>/infra/Pulumi.prod.yaml` hold the `halmaSignal:` values that are not secret in the public infrastructure repository? | **Decided on 2026-12-26: yes**, for the zone, the host names, the Worker names and the rate-limit IDs. The token and the pepper stay encrypted | deploy step 3 |
-| 6 | The Cloudflare token | **Decided on 2026-12-26:** a separate token for the Halma resources; the existing token is not extended. The program supports it since commit `9bb2570` of `<infra>` ([Cloudflare token](#cloudflare-token-scopes-and-blast-radius)) | pre-flight step 9 |
+| 6 | The Cloudflare token | **Decided on 2026-12-26:** a separate token for the Halma resources; the existing token is not extended. The program supports it since commit `9bb2570` of `<infra>` ([Cloudflare token](#cloudflare-token-scopes-and-blast-radius)). The token exists since that day and is to expire on 2027-12-26 | pre-flight step 9 |
 | 7 | The pepper | **Decided on 2026-12-26:** generated at the deploy, stored nowhere else | deploy step 3 |
 | 8 | Relay mode | **Decided on 2026-12-10 (R1), confirmed on 2026-12-26:** `ws`, no TURN key and no TURN secrets (ADR 0008, rules 1 and 2) | deploy step 3 |
-| 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | Plan **decided on 2026-12-26:** Workers Free. **Open:** the notice for the day on which the free quota runs out. Cloudflare probably offers none on this plan ([Cost watch](#cost-watch)). Recommendation: an external uptime check as in ADR 0005, condition 5; the owner names the service that runs it. The alternative is to accept that nobody is told; the service then refuses requests until 00:00 UTC | before the link |
+| 9 | Account plan and notices (ADR 0005, conditions 2, 5 and 6) | **Decided on 2026-12-26.** Plan: Workers Free. Notice for an outage: none at the start. When the free quota runs out or the service fails, nobody is told; without quota the service refuses requests until 00:00 UTC ([Cost watch](#cost-watch)). This departs from ADR 0005, condition 5, which asks for an external uptime check. External monitoring comes later, with Grafana, a service for dashboards and alerts. The owner says that the secrets file of `<infra>` holds an account for it; nobody has checked that. No date is set | no step of the go-live |
 | 10 | The service commit | **Decided on 2026-12-26:** the reviewed `main` at the time of the deploy; the bundle and the network build come from exactly that commit | pre-flight step 1 |
 | 11 | Who runs P7-1 to P7-4, and the test origin | **Decided on 2026-12-26:** the assistant runs the client `signal/tools/edge-check.mjs`, the owner reads the dashboard. The client sends `https://<host>` itself, so `allowedOrigins` holds one entry throughout and P7-4 needs no second deploy | post-deploy checks |
 | 12 | The jurisdiction `eu` of the Durable Object (ADR 0005, condition 4) | **Decided on 2026-12-26: yes**, if the Free plan accepts it. The test Worker is prepared; nobody has deployed it | pre-flight step 12, deploy step 3 |
@@ -767,7 +772,7 @@ Items 9 (in part) and 17 are open. The owner decided the others on the dates giv
 | 14 | Where `appDistDir` points | **Decided on 2026-12-26:** to `web/dist` of a clean checkout on the owner's Mac. No CI job builds the network build, and the values file stays on that Mac. This runbook uses `/Users/Shared/ml-deploy`, a path that names no person, because the path enters `Pulumi.prod.yaml`. It is valid only on that Mac | publish step 2 |
 | 15 | The conditions of ADR 0007, "Before public launch" | Announce the online mode only after layer 3 and the imprint carry real values. **Decided or done on 2026-12-26:** Cloudflare's Data Privacy Framework listing is checked ("Active"); the owner goes live without a lawyer's check of points L1 to L6 and accepts the risk; no Cloudflare source confirms the 60-second counter, so the texts dropped it | before the link |
 | 16 | Where the offline build stays (owner's wish of 2026-12-19: the Pages version links to the network version instead of only turning the online mode off) | **Decided on 2026-12-19 with item 1:** the offline build stays on the Pages project path, and the app Worker serves the network build at `<app origin>` | — |
-| 17 | The gaps of the imprint and the privacy notice, found on 2026-12-26 | **Open.** (a) No link is labelled "Imprint" or "Impressum"; the footer link says "Privacy notice" or "Datenschutzerklärung" (`web/src/online-shell/texts.ts`). ADR 0007 cites the duty to keep name and address "leicht erkennbar, unmittelbar erreichbar" (easy to recognise, directly reachable). Recommendation: "Privacy notice and imprint", "Datenschutz und Impressum". (b) The offline build has neither a privacy notice nor an imprint, although ADR 0007 requires both ([Consequences](adr/0007-online-consent-and-privacy-notice.md#consequences), "The static app"). The offline build is public already, so this go-live does not cause the gap. Recommendation: close it in a change of its own. (c) ADR 0007 records no answer to its open questions 4 to 7: the supervisory authority, the minimum age, local data after a withdrawal, and the firewall events. Recommendation: answer them there. A change for (a) belongs into the commits that go to `main` before pre-flight step 1; later it needs a second upload ([Publish a later build](#publish-a-later-build)) | (a) before pre-flight step 1, the rest before the link |
+| 17 | The gaps of the imprint and the privacy notice, found on 2026-12-26 | (a) **Decided and done on 2026-12-26:** the link in the footer, on the About page and on "Online privacy" says "Privacy notice and imprint", in German "Datenschutz und Impressum" (`web/src/online-shell/texts.ts`). Before, no link named the imprint. (b) **Decided on 2026-12-26:** the offline build gets no privacy notice and no imprint. The known consequence: GitHub receives the IP address of every visitor, and ADR 0007 had required a notice ([Consequences](adr/0007-online-consent-and-privacy-notice.md#consequences), "The static app"). (c) **Open.** ADR 0007 records no answer to its [open questions](adr/0007-online-consent-and-privacy-notice.md#open-questions-for-the-owner) 4 to 7: the supervisory authority, the minimum age, local data after a withdrawal, and the firewall events. Recommendation: answer them there | (c) before the link |
 
 ## Appendix: stack configuration keys
 
