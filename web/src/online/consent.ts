@@ -14,7 +14,7 @@ export const TEXT_REVISION_DATE = '2026-12-26';
 /** The date of the last check of Cloudflare's entry in the Data Privacy Framework list (the [date] of W-DETAILS, "Where"; the [DPF date] of layer 3). The owner updates it after each check. */
 export const DPF_CHECKED_DATE = '2026-12-26';
 /** SHA-256 of the consent text: see `testing/consent-digest.ts` and `consent.hash.test.ts`. */
-export const CONSENT_TEXT_HASH = '085c20c297ff3f9baf8e5245712b807a93a44e5020fbabf98e44ca139543fca4';
+export const CONSENT_TEXT_HASH = 'ec00f88e74e3f6700823ff8680b0249bbd9b45deb76c072304545d5b4395d8a3';
 
 export function isCurrentConsent(record: ConsentRecord | null, settings: OnlineSettings | null): boolean {
   return settings !== null && settings.onlineMode === true && record !== null && record.withdrawnAt === null && record.consentVersion === CONSENT_VERSION;
