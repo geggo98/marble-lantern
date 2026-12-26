@@ -156,7 +156,7 @@ Origin: owner decisions R6 and R8 of 2026-12-10; [P5 spec](plans/2026-12-10-onli
 - **The page address holds the moves of a game,** without names. The browser history keeps it, and "Delete all online data" cannot clear the browser history.
 - **You stay in control.** Turn the online mode off at any time, delete all online data, or reset your online identity.
 
-The full texts are W-CONSENT, W-DETAILS and the [privacy notice page](online-privacy-page.md). ADR 0007 is research and design, not legal advice; a lawyer should check its points L1 to L6 before the online mode goes public.
+The full texts are W-CONSENT, W-DETAILS and the [privacy notice page](online-privacy-page.md). ADR 0007 is research and design, not legal advice. It recommends that a lawyer check its points L1 to L6 before the online mode goes public; on 2026-12-26 the owner decided to go live without that check ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#owner-decisions-this-adr-builds-on), row 11).
 
 ## What the service sees
 
@@ -170,7 +170,7 @@ The full texts are W-CONSENT, W-DETAILS and the [privacy notice page](online-pri
 
 How long the service keeps what it sees, read in the code of commit `d8eebe6` (2026-12-15), which added a retention alarm to the Durable Object:
 
-- **The IP pseudonym** lives in memory while a connection from that address lives. Cloudflare's rate-limit counters hold it up to 60 seconds after the last counted request (inferred from their 60-second windows, not confirmed by Cloudflare).
+- **The IP pseudonym** lives in memory while a connection from that address lives. Cloudflare's rate-limit counters hold it too. They count in windows of 60 seconds, but no Cloudflare source says how long a counter lives (checked on 2026-12-26).
 - **The opener of a relay room.** In relay mode `ws`, a room record also holds the IP pseudonym of the connection that opened the room or last renewed it, also after that connection has ended. The service clears it when the room has ended, at the latest 5 minutes after. A room ends at most 2 hours after it was opened or last renewed.
 - **A presence token and the connection ID** live in memory until the connection ends. A token on which a relay room was opened also stays as the key of its day record.
 - **The day record of a relayed pair** holds the pair's presence token of that day and the bytes relayed in the room and on that day. The service deletes it at the later of two times: 00:00 UTC (Coordinated Universal Time) at the end of its day, and the end of its room. If a connection still holds the token then, the record goes when the last such connection ends.
@@ -179,7 +179,7 @@ How long the service keeps what it sees, read in the code of commit `d8eebe6` (2
 
 An alarm of the Durable Object deletes these data at their time, plus the delay with which the platform runs the alarm, which nobody has measured on the edge. The [signalling spec](plans/2026-12-06-signal-worker.spec.md#relay-mode-and-the-websocket-relay) keeps the day count until 00:00 UTC, as the code now does. It does not yet name the room's opener or the holder rule ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#data-inventory), rows D3, D4, D17 and D18).
 
-The Worker writes no log of its own (`observability.enabled = false`, no `console` call). Whether that setting turns off every log on the Cloudflare edge is check P7-1, which has not run. Cloudflare's point-in-time recovery can restore a deleted mailbox for up to 30 days. The Cloudflare firewall shows the operator the IP addresses of blocked requests for up to 31 days. Details: [`signal/README.md`](../signal/README.md#privacy-invariants), sections "Privacy invariants" and "Data location", and [ADR 0007](adr/0007-online-consent-and-privacy-notice.md#data-inventory), "Data inventory".
+The Worker writes no log of its own (`observability.enabled = false`, no `console` call). Whether that setting turns off every log on the Cloudflare edge is check P7-1, which has not run. Cloudflare's point-in-time recovery can restore a deleted mailbox for up to 30 days. Cloudflare's dashboard shows the operator the IP addresses of blocked requests, and of a sample of all requests to the operator's zone, for up to 31 days, whatever the Worker's log settings are (ADR 0007, row D11). Details: [`signal/README.md`](../signal/README.md#privacy-invariants), sections "Privacy invariants" and "Data location", and [ADR 0007](adr/0007-online-consent-and-privacy-notice.md#data-inventory), "Data inventory".
 
 ## Limits
 

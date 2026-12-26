@@ -1,9 +1,12 @@
 // The values that the app fills into the square brackets of the consent texts (ADR 0007, "Consent record and versioning"; UI spec, "Texts and languages", rules 6 and 10).
 // Oracle: ADR 0007: "The app shows these values in the square brackets of W-CONSENT, W-DETAILS and layer 3": [n].[r] is consent version and text revision, [date] in layer 1 is the date of the
 // text revision, [date] in W-DETAILS ("Where") and [DPF date] in layer 3 are the date of the last check of Cloudflare's listing; dates through Intl.DateTimeFormat of the active language.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CONSENT_VERSION, DPF_CHECKED_DATE, TEXT_REVISION, TEXT_REVISION_DATE } from '../consent.ts';
 import { fillConstants, formatDay } from './fill';
+
+// Two different days, set here: the real dates can fall on one day (since 2026-12-26 they do), and then a text that takes the wrong date would look right.
+vi.mock('../consent.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../consent.ts')>()), TEXT_REVISION_DATE: '2026-12-15', DPF_CHECKED_DATE: '2026-12-06' }));
 
 describe('formatDay', () => {
   it('writes a calendar day in the format of the language, whatever the time zone of the test machine', () => {

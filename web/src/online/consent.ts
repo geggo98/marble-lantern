@@ -10,11 +10,11 @@ import type { ConsentRecord, OnlineSettings } from './contract.ts';
 export const CONSENT_VERSION = 1; // whole number; raised by a material change (ADR 0007)
 export const TEXT_REVISION = 0; // whole number per consent version
 /** The date of the last change of the consent text (the [date] of layer 1; the version line reads "Text version [n].[r] of [date]"). */
-export const TEXT_REVISION_DATE = '2026-12-15';
+export const TEXT_REVISION_DATE = '2026-12-26';
 /** The date of the last check of Cloudflare's entry in the Data Privacy Framework list (the [date] of W-DETAILS, "Where"; the [DPF date] of layer 3). The owner updates it after each check. */
-export const DPF_CHECKED_DATE = '2026-12-06';
+export const DPF_CHECKED_DATE = '2026-12-26';
 /** SHA-256 of the consent text: see `testing/consent-digest.ts` and `consent.hash.test.ts`. */
-export const CONSENT_TEXT_HASH = '18bdf8b1337bafa01ec892c121de8b81f6f9545ad5d89ac3a9708c493b3000e3';
+export const CONSENT_TEXT_HASH = '085c20c297ff3f9baf8e5245712b807a93a44e5020fbabf98e44ca139543fca4';
 
 export function isCurrentConsent(record: ConsentRecord | null, settings: OnlineSettings | null): boolean {
   return settings !== null && settings.onlineMode === true && record !== null && record.withdrawnAt === null && record.consentVersion === CONSENT_VERSION;

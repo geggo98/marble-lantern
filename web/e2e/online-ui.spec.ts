@@ -257,7 +257,7 @@ test('criterion 56: layer 3 opens from the footer, from the About page and from 
 });
 
 test('criterion 77: with the operator\'s details outside the repository no placeholder in angle or square brackets is left in layers 1 to 3, in both languages', async ({ browser }) => {
-  for (const [locale, operator, version] of [['en-US', 'Test Operator', 'Text version 1.0 of Dec 15, 2026'], ['de-DE', 'Testbetreiber', 'Textversion 1.0 vom 15.12.2026']] as const) {
+  for (const [locale, operator, version] of [['en-US', 'Test Operator', 'Text version 1.0 of Dec 26, 2026'], ['de-DE', 'Testbetreiber', 'Textversion 1.0 vom 26.12.2026']] as const) {
     const { ctx } = await newContext(browser, locale);
     const p = await ctx.newPage();
     await p.goto(`${APP}#/online`); // the address opens the tab; the start dialog of a first visit does not cover it

@@ -90,7 +90,7 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
   });
   it('names the operator and the contact address and the text version with the constants of the app (ADR 0007, rows R1 and R2)', () => {
     // without a values file (the test runs like the dev server) the placeholders show as they stand
-    expect(text(dialog())).toContain('Operator: <operator name>, <contact address>. Text version 1.0 of Dec 15, 2026.');
+    expect(text(dialog())).toContain('Operator: <operator name>, <contact address>. Text version 1.0 of Dec 26, 2026.');
   });
   it('links to layer 3 (the privacy notice) and offers layer 2 under "More details"', () => {
     const link = [...dialog().querySelectorAll('a')].find((a) => text(a) === 'Privacy notice')!;
@@ -104,7 +104,7 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
   });
   it('layer 2 says where the DPF check date and the layer 3 link stand (the app fills the square brackets)', () => {
     const where = [...dialog().querySelectorAll('details details')].find((d) => text(d.querySelector('summary')) === 'Where')!;
-    expect(text(where)).toContain('Cloudflare is on that list (checked on Dec 6, 2026).');
+    expect(text(where)).toContain('Cloudflare is on that list (checked on Dec 26, 2026).');
     const resp = [...dialog().querySelectorAll('details details')].find((d) => text(d.querySelector('summary')) === 'Who is responsible')!;
     expect(resp.querySelector('a')?.getAttribute('href')).toBe('#/privacy-notice');
     expect(text(resp)).toContain('Full privacy notice: Privacy notice.');
@@ -142,7 +142,7 @@ describe('layer 1, W-CONSENT (criteria 2 and 3)', () => {
     await act(async () => i18n.setLanguage('de'));
     expect(text(dialog())).toContain('Online mit deinen Kontakten spielen');
     expect(buttonsOf(dialog().querySelector('.ml-ol-pair')!).map((b) => text(b))).toEqual(['Online-Modus einschalten', 'Jetzt nicht']);
-    expect(text(dialog())).toContain('Betreiber: <operator name>, <contact address>. Textversion 1.0 vom 15.12.2026.');
+    expect(text(dialog())).toContain('Betreiber: <operator name>, <contact address>. Textversion 1.0 vom 26.12.2026.');
   });
 });
 
