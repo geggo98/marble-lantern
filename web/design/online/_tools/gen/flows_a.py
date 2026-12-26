@@ -273,7 +273,7 @@ def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=F
     if mode == 'off':
         sw = switch_row(t('Online mode', 'Online-Modus'), t('Off. The app sends nothing for online mode.', 'Aus. Die App sendet nichts für den Online-Modus.'))
         rows = f'<div class="ml-ol-rows">{sw}</div>'
-        links = f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice", "Datenschutzerklärung")}</a></div>'
+        links = f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice and imprint", "Datenschutz und Impressum")}</a></div>'
         data = ''
         if stored:
             data = (f'<section class="ml-ol-section"><h2 class="ml-ol-section__title">{t("Data on this device", "Daten auf diesem Gerät")}</h2>'
@@ -291,7 +291,7 @@ def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=F
         rows = f'<div class="ml-ol-rows">{sw}</div><div class="ml-ol-stack">{btn("Review the change", "Änderung ansehen", kind="primary")}</div>'
         body = (f'{back("Settings", "Einstellungen")}<h1 class="ml-ol-page__title">{t("Online privacy", "Online-Privatsphäre")}</h1>'
                 f'<div class="ml-ol-cols ml-ol-cols--narrow"><div class="ml-ol-col">{top}{rows}'
-                f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice", "Datenschutzerklärung")}</a></div></div></div>')
+                f'<div class="ml-ol-links"><a href="#">{t("More details", "Mehr erfahren")}</a><a href="#">{t("Privacy notice and imprint", "Datenschutz und Impressum")}</a></div></div></div>')
         return app(page(body), active='play', chip='offline')
     online = mode == 'on-online'
     sw = switch_row(t('Online mode', 'Online-Modus'),

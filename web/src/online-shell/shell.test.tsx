@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The eager shell of the online mode: header chip, tab, menu row of "Online privacy", footer link (UI spec, "Shared components" and flows 1 and 9; criteria 1 and 84).
 // Oracle: the gallery (CHIP table of core.py: "Offline", "Connecting"/"Verbindet", "Online", "Not connected"/"Nicht verbunden"; the tab "Online"; the menu row "Online privacy"
-// with "Online mode, hide your IP address, delete data" and the entry "Privacy notice"); design rule 1 of the README ("The lantern: the shape carries the state; the text always names it").
+// with "Online mode, hide your IP address, delete data" and the entry "Privacy notice and imprint"); design rule 1 of the README ("The lantern: the shape carries the state; the text always names it").
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { i18n } from '../i18n/i18n';
