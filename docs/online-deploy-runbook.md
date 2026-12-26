@@ -37,7 +37,7 @@ One row per step, in this order. The linked section holds the commands and the e
 | 3 | assistant, then owner | The assistant scans the commits of `feat/online-mode` that are not on `main` yet. The owner reviews them, brings them to `main` and pushes | [Bring the service commits to `main`](#bring-the-service-commits-to-main) |
 | 4 | assistant | Check out the pushed `main`, run the suites, check both repositories | [Pre-flight](#pre-flight-checklist), steps 1 to 3 and 6 |
 | 5 | owner | Create the separate Cloudflare token and add it to the secrets file | [Pre-flight](#pre-flight-checklist), step 9 |
-| 6 | owner | Check the zone, the operator values file and the contact address | [Pre-flight](#pre-flight-checklist), steps 10 and 11 |
+| 6 | owner | Check the zone, also for what Cloudflare adds to its pages, the operator values file and the contact address | [Pre-flight](#pre-flight-checklist), steps 10 and 11 |
 | 7 | owner | Test on Cloudflare whether the Free plan accepts the EU jurisdiction; delete the test Worker | [Pre-flight](#pre-flight-checklist), step 12 |
 | 8 | assistant, then owner | The assistant picks three rate-limit IDs; the owner checks in the dashboard that no other Worker uses them | [Pre-flight](#pre-flight-checklist), step 8 |
 | 9 | assistant | Build the bundle of the signalling Worker and the network build | [Pre-flight](#pre-flight-checklist), steps 7 and 11 |
@@ -296,6 +296,14 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
 
 10. **Check the zone.** The host names are decided: `<signal host>` is `lantern-signal.<zone>`, `<host>` is `lantern.<zone>`. The owner checks three things in the Cloudflare dashboard: `<zone>` is on the Free plan, it has no DNS record for either host name, and it has no rate-limiting rule. Expected: all three hold. An existing record or rule collides with the deploy; the owner decides first whether it can go. The deploy itself adds one rate-limiting rule, which applies to the path `/v2/ws` on every host of `<zone>`; a zone has one ruleset of this kind.
 
+    Then the owner checks three settings of `<zone>`, because the privacy notice says that the app sets no cookies and contains no analytics ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md#consequences), "Additions of Cloudflare to the page"):
+
+    - **Web Analytics** (real user monitoring) is off. Cloudflare enables it by default for "all free domains" since 2025-10-15 ([Cloudflare blog](https://blog.cloudflare.com/the-rum-diaries-enabling-web-analytics-by-default), read on 2026-12-26), so expect to find it on.
+    - **Bot Fight Mode** is off. It would write a script into the pages and set the cookie `cf_clearance`. It may also stop the test client of [Post-deploy checks](#post-deploy-checks) (inferred).
+    - **Network Error Logging** is off.
+
+    Where the dashboard shows these settings was not checked. Each one applies to the whole zone. If another site of the zone needs one of them, stop: the owner decides. If the setting stays on, heading 3 of the privacy notice changes first, and the go-live starts again at row 3 of the [go-live checklist](#go-live-checklist).
+
 11. **Check the operator values file and build the network build.** The values stand in a JSON file outside every git working tree, for example `~/.config/ml-online/privacy-values.json`. If the file does not exist yet, the owner writes it. It maps each placeholder of [`docs/online-privacy-page.md`](online-privacy-page.md), section "For maintainers", to an English and a German value:
 
     ```json
@@ -442,7 +450,7 @@ Preconditions: the [pre-flight checklist](#pre-flight-checklist) passed; the bun
 
 7. **Preview again.** `just pulumi preview --diff`. Expected: no change, or an in-place update of `halma-signal` that removes the `migrations` block. A `replace` of `halma-signal` is a stop sign: a replacement deletes the Durable Object storage. `protect: true` on the script blocks it, but do not try.
 
-8. **Check the Worker answers.** `curl -sS -o /dev/null -w '%{http_code}\n' https://<signal host>/v2/ws`. Expected: `426` (the Worker refuses a request without `Upgrade: websocket`; measured on the local service on 2026-12-15). Then note in `<infra>/infra/halma-signal-notes.md`: the date, the service commit, the bundle hash of pre-flight step 7, and the outputs.
+8. **Check the Worker answers.** `curl -sS -o /dev/null -w '%{http_code}\n' https://<signal host>/v2/ws`. Expected: `426` (the Worker refuses a request without `Upgrade: websocket`; measured on the local service on 2026-12-15). Cloudflare issues the certificate and the DNS record of a new custom domain itself and names no duration ([Cloudflare docs, custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/), read on 2026-12-26). While `curl` prints `000`, the name or the certificate is not ready: repeat the command once a minute for at most 15 minutes, then stop (the limit is a choice of this runbook). Then note in `<infra>/infra/halma-signal-notes.md`: the date, the service commit, the bundle hash of pre-flight step 7, and the outputs.
 
 9. **Commit the configuration.** In `<infra>`: commit `<infra>/infra/Pulumi.prod.yaml` whole, and the notes. Expected: one commit; no push. The `rlPepper` value is Pulumi ciphertext (`secure: ...`).
 
@@ -498,7 +506,7 @@ Record each result with its date in [`signal/README.md`](../signal/README.md#mea
 1. Note the observability state that the dashboard shows for the Worker.
 2. From a test client, open three connections and send one each of `claim`, `subscribe`, `relay`, `mailbox.write` and `turn`. In mode `ws`, `turn` gets `turn_unavailable`.
 3. Wait 15 minutes.
-4. Pass: the dashboard views of the Worker for logs, invocations and traces show no entry of these requests, and the account has no Logpush job for Workers. The Security Analytics of the zone do not count here: they show the owner a sample of all requests with their IP addresses for up to 31 days on the Free plan, whatever the Worker logs, and the privacy notice says so ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md), row D11).
+4. Pass: the dashboard views of the Worker for logs, invocations, traces and issues show no entry of these requests, and the account has no Logpush job for Workers. The Security Analytics of the zone do not count here: they show the owner a sample of all requests with their IP addresses for up to 31 days on the Free plan, whatever the Worker logs, and the privacy notice says so ([ADR 0007](adr/0007-online-consent-and-privacy-notice.md), row D11).
 5. Fail: the owner turns off the setting that wrote the entry in the dashboard at once. Then a developer adds its key to `signal/wrangler.jsonc` and to `<infra>/infra/src/halma-signal.ts`, and extends criterion 21 of the signalling spec to it. Rebuild the bundle (pre-flight step 7), preview, and the owner runs `just pulumi-up`. Then run P7-1 again.
 
 ### P7-2: the exact ping is not billed
@@ -543,16 +551,24 @@ Preconditions: P7-1 to P7-4 passed; [Publish the network build](#publish-the-net
 
 Each case names its symptom first. Every `just pulumi-up` below is the owner's. Every `just pulumi` command runs in `<infra>`: before [Deploy the stack](#deploy-the-stack), step 10, on the feature branch only. A preview from the main branch of `<infra>` before that step shows deletes of `halma-signal-*`; never run `up` from there.
 
-Every preview and every `up` reads two build directories: the bundle in `<infra>/infra/.halma-signal-bundle` and, while `appEnabled` is `true`, `<service>/web/dist`. Keep both. If one is missing, the program stops, and every case that needs `just pulumi-up` waits until it is rebuilt (pre-flight steps 7 and 11). The dashboard way at the end of case A needs neither.
+Every preview and every `up` reads two build directories: the bundle in `<infra>/infra/.halma-signal-bundle` and, while `appEnabled` is `true`, `<service>/web/dist`. Keep both. If one is missing, the program stops, and every case that needs `just pulumi-up` waits until it is rebuilt (pre-flight steps 7 and 11). The dashboard ways of case A need neither.
 
-**A. Stop every new connection, keep the stored data.** Use this when anything goes wrong on the service and the cause is not yet known.
+**A. Stop every new connection, keep the stored data.** Use this when anything goes wrong on the service and the cause is not yet known. The way depends on `halmaSignal:appEnabled`, because the program accepts no `allowedOrigins` without the app origin while `appEnabled` is `true` ([The network build](#the-network-build-origin-and-app-worker)).
 
-1. `just pulumi config set halmaSignal:allowedOrigins https://off.example.test` (a reserved name that no browser sends; the program refuses an empty list).
+*While `appEnabled` is `true`*, that is, from [Publish the network build](#publish-the-network-build) on, the owner acts in the Cloudflare dashboard (not tried):
+
+1. Open the Worker `lantern-signal`, set the variable `ALLOWED_ORIGINS` to `https://off.example.test` (a reserved name that no browser sends) and deploy the change. Expected: every upgrade then gets 403. To see it, the assistant runs `devenv shell -- node signal/tools/edge-check.mjs p7-1 <signal URL> https://<host>` in the root of `<service>`: it ends with exit code 1 and `upgrade answered 403, expected 101`. The new script version restarts the Durable Object, which closes every open socket (inference from ADR 0008, rule 5, which calls a deploy a restart).
+2. Run no `just pulumi-up` that updates `halma-signal` while the stop must last. Pulumi does not know the change, and such an update puts the app origin back and ends the stop (inferred).
+3. To restore: set `ALLOWED_ORIGINS` back to `https://<host>` in the dashboard and deploy. A preview then shows no change.
+
+*While `appEnabled` is unset or `false`*, the configuration does it:
+
+1. `just pulumi config set halmaSignal:allowedOrigins https://off.example.test` (the program refuses an empty list).
 2. `just pulumi preview --diff`. Expected: an in-place update of `halma-signal`, changing only `ALLOWED_ORIGINS`.
-3. Owner: `just pulumi-up`. Expected: every upgrade then gets 403. The new script version restarts the Durable Object, which closes every open socket (inference from ADR 0008, rule 5, which calls a deploy a restart).
+3. Owner: `just pulumi-up`. Expected: every upgrade then gets 403, and every open socket closes, as above.
 4. To restore: set `allowedOrigins` back to `https://<host>`, preview, up.
 
-The owner can act faster in the dashboard: remove the custom domain of the Worker. The host then stops answering. This deletes the DNS record that the custom domain created, and the Pulumi state no longer matches; the next `just pulumi-up` creates the domain again.
+If the variable cannot be changed, the owner removes the custom domain of the Worker in the dashboard. The host then stops answering; whether open sockets close was not checked. The Pulumi state no longer matches, and only a later `just pulumi-up` that notices the missing domain creates it again (inferred).
 
 **B. The Durable Object requests keep rising without players** (ADR 0008, rule 5, a proposal of 2026-12-17). On Workers Paid the billing alert shows it; on Workers Free the service refuses requests before 00:00 UTC, and the usage figures in the dashboard show it:
 
@@ -642,22 +658,25 @@ Each step names who runs it ([Who does what](#who-does-what)).
 
 4. **Deploy.** The owner runs `just pulumi-up` and confirms only when the plan equals the preview of step 3. Expected: three resources created. If it fails with 403 "Authentication error", the separate token lacks the scope for the asset upload: stop, fix the token (pre-flight step 9), and start again at step 3.
 
-5. **Check what the app Worker serves.** The assistant:
+5. **Check what the app Worker serves.** The assistant, after `curl -sI https://<host>/` answers (wait as in step 8 of [Deploy the stack](#deploy-the-stack)):
 
    ```sh
    curl -sI https://<host>/ | perl -ne 'print if /^(content-security-policy|x-content-type-options|referrer-policy|cross-origin-opener-policy|cache-control):/i'
    curl -sI https://<host>/join/ | perl -ne 'print if /^content-security-policy:/i'
    curl -s https://<host>/sw.js | shasum -a 256; shasum -a 256 <service>/web/dist/sw.js
+   curl -s https://<host>/ | shasum -a 256; shasum -a 256 <service>/web/dist/index.html
+   curl -sI https://<host>/ | perl -ne 'print if /^(set-cookie|nel|report-to):/i'
    for p in /join/ /join /no-such-file; do curl -s -o /dev/null -w "$p %{http_code}\n" "https://<host>$p"; done
    ```
 
    Expected:
    - for `/`, one policy header with `connect-src 'self' wss://<signal host>` and `frame-ancestors 'none'`, and without a `sha256-` hash; the other headers are `nosniff`, `no-referrer`, `same-origin` and `no-cache`;
    - for `/join/`, exactly one policy header, with a `sha256-` hash and `frame-ancestors 'none'`. Two policies, or the policy of `/`, are a stop sign: invite links would not work;
-   - both hashes are equal, which shows that the upload carries this build;
+   - the two hashes of `sw.js` are equal, which shows that the upload carries this build;
+   - the two hashes of `index.html` are equal, and the next command prints nothing: Cloudflare adds no script, no cookie and no error reporting. Otherwise a setting of pre-flight step 10 is on: stop, because heading 3 of the privacy notice is then wrong. Equal hashes do not prove that Web Analytics is off, because its default leaves out visitors in the EU; the dashboard check of pre-flight step 10 decides;
    - `/join/` answers `200`, `/join` answers a redirect to `/join/` or `200`, and `/no-such-file` answers `404`.
 
-   The owner opens the Worker `lantern-app` in the dashboard. Expected: logs and traces are off, and it has no route on `workers.dev`. The privacy notice says that the operator keeps no log of page loads, and that holds only in this state.
+   The owner opens the Worker `lantern-app` in the dashboard. Expected: logs, traces and issues are off, and it has no route on `workers.dev`. The privacy notice says that the operator keeps no log of page loads, and that holds only in this state.
 
    Then the assistant notes in `<infra>/infra/halma-signal-notes.md` the date, `<commit>` and the results.
 
@@ -669,7 +688,7 @@ Run the [device tests](#device-tests-p7-6-and-the-smoke-test) next, before anyth
 
 An update of the app changes only the files in `appDistDir`. The provider may then report an error although the upload succeeded ([Open points of the app Worker](#open-points-of-the-app-worker), item 2). Every `just` command runs in `<infra>`.
 
-1. The assistant, in `<service>`: `git fetch origin && git checkout --detach origin/main`, then the build command of pre-flight step 11.
+1. The assistant, in `<service>`: `git fetch origin && git checkout --detach origin/main`, then the build command of pre-flight step 11 without `--mode single`. devenv then first runs the tasks that the build depends on, so the engines, the tables and the npm packages are those of the new commit and not the leftovers of the old one (read in `devenv.nix` and `devenv tasks run --help` on 2026-12-26; not tried with a signal URL).
 2. The owner, or the assistant after a yes: `just pulumi preview --diff`. Expected: an in-place update of `halma-app` only. If the preview shows no change although the build changed, go to step 5.
 3. The owner runs `just pulumi-up`. If it fails with "Provider produced inconsistent result after apply", do not repeat it yet.
 4. The assistant compares the two hashes of `sw.js` as in step 5 of [Publish the network build](#publish-the-network-build). If they are equal, the new build is live: run the preview again, and expect no change. If the preview still shows the update, the owner runs `just pulumi-up` once more.
@@ -694,7 +713,7 @@ Preconditions:
 
    The value is public, because the page shows it; it needs no secret. `scripts/web/build.zsh` runs `web/tooling/online-app-url-check.ts` before any work, which applies the rules of `web/tooling/online-app-url.ts` and stops the build on a wrong value. [`docs/web-ui.md`](web-ui.md#link-to-the-network-version), "The address", lists the rules.
 
-2. **Check the build locally.** In the root of a checkout of the commit: `ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh`. Expected: exit 0, and the line `web:build: link to the online version ok (…; the address stands only as the url of the anchor, in JavaScript, and nowhere else)`. The line keeps the old term; it is the literal output of `web/tooling/online-app-url-dist-check.ts`. Tried on 2026-12-19 with an invented address: exit 0.
+2. **Check the build locally.** In the root of a checkout of the commit, but not in `<service>`: this build overwrites `web/dist`, and `<service>/web/dist` must stay the network build. Run `ML_ONLINE_APP_URL=https://<host>/ ./scripts/web/build.zsh`. Expected: exit 0, and the line `web:build: link to the online version ok (…; the address stands only as the url of the anchor, in JavaScript, and nowhere else)`. The line keeps the old term; it is the literal output of `web/tooling/online-app-url-dist-check.ts`. Tried on 2026-12-19 with an invented address: exit 0.
 
 3. **Run the browser tests against a build with the link.** On 2026-12-19 no test of the default browser configuration ran against such a build. Run them locally before the pull request is merged, in the root of the same checkout:
 
