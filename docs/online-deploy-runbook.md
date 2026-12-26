@@ -33,7 +33,7 @@ One row per step, in this order. The linked section holds the commands and the e
 | # | Who | Step | Section |
 |---|---|---|---|
 | 1 | owner | Decide the open items: the notice for an outage (9) and the gaps of the imprint (17). A new label for the imprint link is a code change, so the assistant makes it before row 3 | [Open decisions](#open-decisions) |
-| 2 | assistant | Merge `main` of the infrastructure repository into its feature branch and run its tests. This comes before row 5, which changes a file that `main` has re-encrypted | [Pre-flight](#pre-flight-checklist), step 4 |
+| 2 | assistant | Merge `main` of the infrastructure repository into its feature branch and run its tests. This comes before row 5, which changes a file that `main` has re-encrypted. Merged on 2026-12-26; still open: install the packages and run the tests again | [Pre-flight](#pre-flight-checklist), step 4 |
 | 3 | assistant, then owner | The assistant scans the commits of `feat/online-mode` that are not on `main` yet. The owner reviews them, brings them to `main` and pushes | [Bring the service commits to `main`](#bring-the-service-commits-to-main) |
 | 4 | assistant | Check out the pushed `main`, run the suites, check both repositories | [Pre-flight](#pre-flight-checklist), steps 1 to 3 and 6 |
 | 5 | owner | Create the separate Cloudflare token and add it to the secrets file | [Pre-flight](#pre-flight-checklist), step 9 |
@@ -179,7 +179,7 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
 
    Expected: each command exits 0. `web:ci` is the check of the Pages job; it needs the real `rows2.bin` (not a Git LFS pointer), and its browser step took 53 minutes in CI on 2026-11-23 (comment in `.github/workflows/pages.yml`). Neither GitHub workflow runs `signal/`, the integration tests or `playwright.online.config.ts` (read on 2026-12-26), so this step and step 2 are the only gate for the online code.
 
-4. **Bring the infrastructure branch up to date and run its tests.** On 2026-12-26 the feature branch of `<infra>` was 77 commits behind its `main` and 10 ahead. Since 2026-12-19, `main` holds `secrets/infra.enc.yaml` re-encrypted for other keys. Merge before step 9 adds a secret to that file, because git cannot merge two versions of an encrypted file. In `<infra>`:
+4. **Bring the infrastructure branch up to date and run its tests.** The merge ran on 2026-12-26 without a conflict: commit `e2fe47e` on the feature branch of `<infra>`, which was 77 commits behind `main` until then. Run this step all the same. `main` may have new commits, and the merge changed the lock file. Its new packages are not installed yet: `protobufjs` 7.6.6 instead of 7.6.5, `semver` 7.8.6 instead of 7.8.5. Finish this step before step 9 adds a secret to `secrets/infra.enc.yaml`. `main` re-encrypted that file on 2026-12-19, and git cannot merge two versions of an encrypted file. In `<infra>`:
 
    ```sh
    git merge main
@@ -188,7 +188,7 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
    (cd infra && pnpm test)
    ```
 
-   Merge, and do not rebase: this runbook and the working notes cite commit hashes of the branch. If `pnpm` is not on the PATH, run the two steps of `pnpm test` in `<infra>/infra`: `./node_modules/.bin/tsc` and `node --test "dist/**/*.test.js"`. Expected: the merge reports no conflict (`git merge-tree` found none on 2026-12-26); the second command prints `0` on the left; the tests report `fail 0`. On 2026-12-26, before the merge, 87 tests passed.
+   Merge, and do not rebase: this runbook and the working notes cite commit hashes of the branch. If `pnpm` is not on the PATH, prefix the last two commands: `nix develop --no-pure-eval -c just pulumi-install` and `nix develop --no-pure-eval -c zsh -c 'cd infra && pnpm test'` (the shell provides `pnpm`, checked on 2026-12-26; the install itself was not run). Expected: the merge reports no conflict, or `Already up to date.`; the second command prints `0` on the left; after the install, `ls infra/node_modules/.pnpm` lists `protobufjs@7.6.6` and `semver@7.8.6`, or newer versions if `main` has changed the lock file again; the tests report `fail 0`. The tests alone do not show a missing install: on 2026-12-26, after the merge, 87 tests passed with the old packages.
 
 5. **Scan what the push makes public.** Run this step before the push of [Bring the service commits to `main`](#bring-the-service-commits-to-main); after the push the range is empty. The repository is public on GitHub (`gh repo view`, 2026-12-18), so every commit of the push becomes public. In any checkout of this repository:
 
@@ -280,7 +280,7 @@ Run these steps before the session. The [go-live checklist](#go-live-checklist) 
 
 9. **Create the Cloudflare token.** The owner, after step 4:
 
-   1. Create an API token in the Cloudflare dashboard (My Profile, API Tokens) with the four permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius), limited to the one account and to `<zone>`. The existing token stays as it is.
+   1. Create an API token in the Cloudflare dashboard (My Profile, API Tokens) with the four permissions of [Cloudflare token: scopes and blast radius](#cloudflare-token-scopes-and-blast-radius) (Workers Scripts Edit, Workers Routes Edit, Zone WAF Edit, Zone Read), limited to the one account and to `<zone>`. The existing token stays as it is.
    2. Add it to the secrets file. The second command asks for the value, so the token does not reach the shell history:
 
       ```sh
@@ -351,6 +351,11 @@ The Halma resources use an API token of their own (owner's decision of 2026-12-2
 | Zone, Zone WAF, Edit | `<zone>` | the `http_ratelimit` ruleset |
 | Zone, Zone, Read | `<zone>` | the lookup of the zone by its name |
 
+Two of the rows rest on Cloudflare's API reference, checked on 2026-12-26:
+
+- **Asset upload.** The request that starts an upload of static assets accepts a token with "Workers Scripts Write" ([Create Worker Assets Upload Session](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/assets/subresources/upload/methods/create/)). The API reference says "Write" where the token editor says "Edit" (inferred from the names). So the upload needs no permission beyond the first row.
+- **Zone lookup.** The program finds `<zone>` by its name, through the request "List Zones". For it the reference names Zone Read ([List Zones](https://developers.cloudflare.com/api/resources/zones/methods/list/)). Without this permission, `preview` may already fail at the lookup.
+
 The labels of the token editor may differ from these names; the exact labels were not looked up.
 
 **How the program gets it.** The secrets file of `<infra>` holds the token under the key `halma_cloudflare_api_token`. `just pulumi` passes it to the `pulumi` process only, as `HALMA_CLOUDFLARE_API_TOKEN`, and the program gives it to the provider `halma-cloudflare`, which creates every Halma resource. If `halmaSignal:enabled` is `true` and the variable is missing, the program stops with an error that names the variable. It does not fall back to `CLOUDFLARE_API_TOKEN`. Not tried: that the explicit token wins over the `CLOUDFLARE_API_TOKEN` in the same process.
@@ -390,7 +395,7 @@ State on 2026-12-26. Nothing was tried against Cloudflare; the program was teste
 
 1. **The policy of the join page: fixed, not yet seen on Cloudflare.** The first version sent the policy of the root page on every path. A browser enforces the header and the `<meta>` policy together, so it would have blocked the inline script of the join page, and invite links would have failed. Since commit `c6729e0` of `<infra>` (2026-12-19) each page gets its own policy, so the header of `/join/` carries the SHA-256 hash of that script. [Publish the network build](#publish-the-network-build), step 5, checks the header, and device test 2 (M6) checks the page in a browser.
 2. **The asset upload.** That `WorkersScript` with `content` and `assets.directory` uploads the files and accepts `assets.config.headers` in the Pulumi Cloudflare provider 6.22.1 is untested. [Publish the network build](#publish-the-network-build), step 5, compares a served file with the local one. A later upload that changes only the assets has a risk of its own. The Pulumi provider wraps Cloudflare's Terraform provider, and there such an apply can end with "Provider produced inconsistent result after apply" for `startup_time_ms` or `etag` ([issue 7446](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7446), [issue 7532](https://github.com/cloudflare/terraform-provider-cloudflare/issues/7532), both read on 2026-12-26). According to the reporters, the upload itself had succeeded. The fix for `etag` was merged on 2026-12-21 for the release after v5.30.0, so the Pulumi provider 6.22.1 of October 2026 cannot hold it (inferred from the dates). Whether Pulumi shows the same error is unknown. The first deploy creates the Worker and is not affected (inferred). [Publish a later build](#publish-a-later-build) says what to do.
-3. **The token scope.** Cloudflare's documentation names Workers Scripts Edit for the upload of static assets (read on 2026-12-26). The separate token holds it.
+3. **The token scope: settled by the documentation, not yet tried.** The upload of static assets needs Workers Scripts Edit, which the separate token gets ([Cloudflare token](#cloudflare-token-scopes-and-blast-radius), "Asset upload").
 4. **`notFoundHandling: none`.** A path without a file gets a 404, not `index.html`. The app uses hash routes such as `#/play` and one second page, `/join/`, built from `web/join/index.html`. Invite links have the form `<app URL>join/#i=…` (`web/src/online/crypto/invite.ts`). With `htmlHandling: auto-trailing-slash`, `none` should therefore serve every address that the app writes (by reading on 2026-12-19; not tried). Step 5 of [Publish the network build](#publish-the-network-build) checks `/join/`.
 5. **Caching of `/models/`, `/engines/` and `/tables/`: settled.** These files have names without a content hash, and the program sets no `Cache-Control` for them. Cloudflare's default for static assets is `public, max-age=0, must-revalidate` (Cloudflare docs, read on 2026-12-26). A browser therefore asks for the current version each time, and an update reaches it.
 6. **Cost of the app Worker: settled.** "Requests to static assets are free and unlimited" ([Cloudflare docs, billing of static assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/), read on 2026-12-26). One case remains: a request for a path without a file runs the 404 code of the app Worker and counts as a Worker request (inferred from the program). Such requests share the account's free daily quota with the signalling Worker.
@@ -476,13 +481,15 @@ devenv shell -- node signal/tools/edge-check.mjs <command> <signal URL> https://
 |---|---|---|
 | `p7-1` | the requests of P7-1, step 2 | up to about 1 minute (connect delay) |
 | `p7-2` | P7-2, step 2: 20,000 exact pings (`--count`) | not measured on the edge |
-| `p7-3a` | P7-3, steps 1 and 2 | until the first `101`, at most 60 minutes (`--minutes`), one try every 30 s (`--interval`) |
-| `p7-3b` | P7-3, step 3 | 10 minutes (`--minutes`) |
+| `p7-3a` | P7-3, steps 1 and 2; start it at least 60 seconds after the last connection from this address (P7-3, step 1) | until the first `101`, at most 60 minutes (`--minutes`), one try every 30 s (`--interval`) |
+| `p7-3b` | P7-3, step 3 | 10 minutes (`--minutes`), or until the connection is gone |
 | `p7-3c` | P7-3, step 4 | about 2 minutes (`--idle`, seconds) plus the connect delay |
 
-Each result line carries the UTC time. Exit code 0 means that the part the client can see passed; the dashboard still decides P7-1, P7-2 and step 3 of P7-3. Exit code 1 means failed or inconclusive (the `FAIL` line says which), 2 a wrong call, 130 or 143 interrupted. The client cannot resume: an interrupted check starts again.
+Each result line carries the UTC time. Exit code 0 means that the part the client can see passed; the dashboard still decides P7-1, P7-2 and step 3 of P7-3. Exit code 1 means failed or inconclusive, 2 a wrong call, 130 or 143 interrupted. The client cannot resume: an interrupted check starts again.
 
-On 2026-12-26 all five commands ran against `wrangler dev`. There `p7-3a` ended with `FAIL` after its shortened limit of 2 minutes, because local workerd did not end a dropped socket in that time. That says nothing about the edge.
+With exit code 1, the last line reads `<UTC time> FAIL <command>: <reason>`. If the reason starts with `inconclusive:`, the client could not carry out the check in full: the result counts neither as passed nor as failed. Only `p7-3b` and `p7-3c` report it. Three other reasons also mean that the check did not take place: `ninth upgrade before the drop answered ...`, `upgrade answered 429, expected 101` and `error: ...` (for example a network error). In all these cases, wait 60 seconds and run the command once more. If the same reason comes back, record the line; the owner decides how to go on.
+
+On 2026-12-26 all five commands ran against `wrangler dev`. There `p7-3a` ended with `FAIL` after its shortened limit of 2 minutes, because local workerd did not end a dropped socket in that time. That says nothing about the edge. These runs used the client before commit `ac479d5` of the same day, which added the `429` before the drop to `p7-3a` and new inconclusive results to `p7-3b` and `p7-3c`. `signal/test/pure/edge-check.test.ts` tests the changed client against a stand-in server.
 
 Record each result with its date in [`signal/README.md`](../signal/README.md#measured-and-not-measured), section "Measured and not measured". If a check fails, the online mode does not go live until the owner has decided.
 
@@ -521,10 +528,17 @@ Record each result with its date in [`signal/README.md`](../signal/README.md#mea
 
 Use a raw WebSocket client that never answers a Close frame, from one test address. The result decides whether the account may move to Workers Paid ([Cost watch](#cost-watch)).
 
-1. Open 8 connections, send a claim on each, and get each dropped with one binary frame (close code 1003).
+1. Open 8 connections and send a claim on each. Try a ninth upgrade from the same address (an addition to the steps of the spec): it must get `429`, because one address may hold at most 8 connections ([signalling spec](plans/2026-12-06-signal-worker.spec.md#connections), "Connections"). Then get each of the 8 dropped with one binary frame (close code 1003).
+   - Any other status ends `p7-3a` with `FAIL p7-3a: ninth upgrade before the drop answered <status>, expected 429 from the cap of 8 per address`. Then either the connections do not share one address, or the cap does not hold, and a later `101` would say nothing about the dropped sockets.
+   - The `429` does not say which limit refused. The connect rate limiter gives the same answer to every upgrade beyond 20 in 60 seconds from one address (`RL_CONNECT`). `p7-3a` itself makes only 9 upgrades up to this point. So open no other connection from this address in the 60 seconds before `p7-3a` starts; then the `429` comes from the cap (inferred). The pause also keeps the WAF rule out of the result, which blocks an address after 15 requests in 10 seconds.
 2. Every 30 seconds, try a ninth upgrade from the same address. The first `101` shows when the platform ended the first dropped socket. Record the time.
 3. On one dropped socket, send 1 frame a second for 10 minutes. Read the incoming WebSocket messages in the Durable Object analytics: they show whether the platform delivers and counts the frames of a dropped socket.
+   - `p7-3b` exits with 0 only if it wrote all 600 frames. If the connection is gone earlier, it ends with `FAIL p7-3b: inconclusive: the socket was gone after <n> of 600 frames`, and the analytics speak only for the frames before that.
+   - The line `the server ended the TCP stream after <n> frames` can appear in both cases, because the client goes on writing for a while. If it appears, compare the analytics with the `<n>` of this line: later frames may never have reached the platform.
+   - If the first `101` of `p7-3a` came in less than 10 minutes, a second run of `p7-3b` may be inconclusive for the same cause: the platform ends the dropped connection (inferred). By step 5 that is not a failure. Record the time of the `101` and `<n>` for the owner.
 4. Let connection A claim connection ID X, then let connection B claim X, so that the server drops A with code 4000; A never answers. Leave both idle for 2 minutes so that the Durable Object is evicted, then send a claim of X on A's socket. B must stay open.
+   - `p7-3c` ends with `FAIL p7-3c: inconclusive: the server ended A's TCP stream, so the claim cannot be shown to arrive` if the platform ends A's connection before the second claim or in the 5 seconds after it. That B is open then proves nothing, because the claim may never have arrived. If the first `101` of `p7-3a` came in less than 2 minutes, a second run will probably end the same way (inferred).
+   - It is also inconclusive if B closes while both are idle (`inconclusive: B closed with <code> while idle`).
 5. Fail: no dropped socket ends within 1 hour, or step 3 shows billed frames without end, or B is closed in step 4. Finding G2-1 of the [security argument](online-signalling-security-argument.md) stays open, and the owner decides before go-live.
 
 ### P7-5: not now
