@@ -69,6 +69,12 @@ describe('"Play directly this time" holds for the link whose relay failed only (
     r.a.games.relayChoice('direct-once');
     await r.clock.advance(100);
     expect(view(r.a)).toMatchObject({ relayOnly: false });
+    // a later relay-only session of the other link does not take the address back from B
+    last(r, 'A', 'C').drop();
+    await settle();
+    await r.clock.advance(20_000);
+    expect(r.a.online.connects.filter((c) => c.to === 'C').at(-1)).toMatchObject({ relayOnly: true });
+    expect(view(r.a)).toMatchObject({ relayOnly: false });
   });
 
   it('host: the choice stays with the link of B for every later session of the game (P5 spec: "for every later session of this game")', async () => {
