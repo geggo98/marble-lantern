@@ -53,6 +53,33 @@ const dialog = (p: Page) => p.getByRole('dialog');
 const strip = (p: Page) => p.locator('.ml-ol-conn__title');
 const databases = (p: Page): Promise<string[]> => p.evaluate(async () => (await indexedDB.databases()).map((d) => d.name ?? ''));
 
+/**
+ * Follows a link to the privacy notice on the join page and reads the new tab: the notice and the imprint (section 16) show with nothing over them, the tab stores nothing for the online mode and
+ * constructs no socket and no peer connection, nothing reaches the service, and the join page stays as it is. Expected values: ADR 0007 row R2 (layer 3 without consent), decision D8 (only a click
+ * connects), section 16 of docs/online-privacy-page.md with the values of the test build (playwright.online.config.ts).
+ */
+async function readNoticeInNewTab(visitor: { ctx: BrowserContext; net: NetLog; p: Page }, link: Locator, stored: boolean): Promise<void> {
+  const serviceBefore = visitor.net.service.length;
+  const address = visitor.p.url();
+  const opened = visitor.ctx.waitForEvent('page', { timeout: 15_000 });
+  await link.click();
+  const notice = await opened;
+  await expect(notice.getByRole('heading', { level: 1 })).toHaveText('Privacy notice');
+  expect(notice.url()).toMatch(/\/app\/#\/privacy-notice$/);
+  const imprint = notice.getByRole('region', { name: '16. Imprint' });
+  await imprint.scrollIntoViewIfNeeded();
+  await expect(imprint).toContainText('Test Operator, 1 Example Street, Example City, operator@example.invalid');
+  await notice.waitForTimeout(2_000); // anything the app opens or connects on its own happens after the first paint
+  await expect(notice.getByRole('dialog')).toHaveCount(0);
+  await imprint.getByRole('heading').click({ trial: true }); // nothing lies over the text
+  expect(await counts(notice)).toEqual({ ws: 0, pc: 0 });
+  expect((await databases(notice)).includes(DB)).toBe(stored);
+  expect(visitor.net.service.length, 'the notice is read without the online mode: nothing reaches the service').toBe(serviceBefore);
+  await notice.close();
+  expect(visitor.p.url()).toBe(address);
+}
+const footerLink = (p: Page): Locator => p.locator('#join-root footer.ml-footer').getByRole('link', { name: 'Privacy notice and imprint', exact: true });
+
 /** Layer 1 and its answer: the consent and the activation click of this page load; the strip then says that the tab is online. */
 async function consentAndGoOnline(p: Page, turnOn = 'Turn on online mode', online = 'You are online'): Promise<void> {
   await p.goto(`${APP}#/online`);
@@ -97,21 +124,16 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   expect(b.net.service).toEqual([]);
   expect(await counts(b.p)).toEqual({ ws: 0, pc: 0 });
   expect(await databases(b.p)).not.toContain(DB);
+  await readNoticeInNewTab(b, footerLink(b.p), false); // the footer link, before any tap on this page; the pairing below answers the same invite, so it survived
   await b.p.getByRole('textbox', { name: 'Name for the person who invited you' }).fill('Bea');
   await b.p.getByRole('button', { name: 'Continue' }).click(); // "Continue" opens layer 1
   await expect(dialog(b.p)).toBeVisible();
   expect(b.net.service).toEqual([]);
   // layer 3 from layer 1 keeps the invite (review finding, ui and shell security; ADR 0007 row R2: layer 3 is reachable from layer 1 before consent): the link opens the notice of the app in a new tab,
   // asks nothing of the service (D8), and this page, with its invite in memory, stays as it is. The tap on "Turn on online mode" below answers that same invite, so the pairing proves that it was not lost.
-  const opened = b.ctx.waitForEvent('page', { timeout: 15_000 });
-  await dialog(b.p).getByRole('link', { name: 'Privacy notice', exact: true }).first().click();
-  const notice = await opened;
-  await expect(notice.getByRole('heading', { level: 1 })).toHaveText('Privacy notice');
-  expect(notice.url()).toMatch(/\/app\/#\/privacy-notice$/);
-  expect(b.net.service, 'the notice is read without the online mode: nothing reaches the service').toEqual([]);
-  await notice.close();
+  await readNoticeInNewTab(b, dialog(b.p).getByRole('link', { name: 'Privacy notice', exact: true }).first(), false);
   await expect(dialog(b.p)).toBeVisible();
-  expect(b.p.url()).toMatch(/\/join\/$/); // the address of this page did not change
+  expect(b.p.url()).toMatch(/\/join\/$/); // the fragment stays out of the address
   await dialog(b.p).getByRole('button', { name: 'Turn on online mode', exact: true }).click(); // its tap is the activation click and answers the invite
   // ---- both screens reach the comparison; each shows its own code and asks for the other's
   await expect(a.p.getByRole('heading', { level: 1 })).toHaveText('Add Anna', { timeout: 60_000 });
@@ -165,6 +187,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await dialog(c.p).getByRole('button', { name: 'Turn on online mode', exact: true }).click();
   await expect(c.p.getByRole('heading', { level: 1 })).toHaveText(/Invite already used|Invite not valid/, { timeout: 60_000 });
   await expect(c.p.getByRole('button', { name: 'Open the game' })).toBeVisible();
+  await expect(footerLink(c.p)).toBeVisible(); // state 5.11 (or 5.10)
   usedMailbox();
   for (const x of [a, b, c]) await x.ctx.close();
 });
@@ -185,6 +208,7 @@ test('criterion 22: with consent the join page is offline until "Go online"; not
   await b.p.goto(link);
   await expect(b.p.getByRole('button', { name: 'Go online' })).toBeVisible();
   await expect(b.p.getByText('Online mode is on, but this page starts offline like every page.')).toBeVisible();
+  await readNoticeInNewTab(b, footerLink(b.p), true); // with consent there is no sheet: the footer is the only way to the notice on this page
   const before = b.net.service.length;
   expect(await counts(b.p)).toEqual({ ws: 0, pc: 0 });
   await b.p.waitForTimeout(2_000);
@@ -207,6 +231,8 @@ test('state 5.10: a link that is no invite shows "Invite not valid" and nothing 
     await x.p.goto(`${APP}join/#i=v1.tooshort`);
     await expect(x.p.getByRole('heading', { level: 1 })).toHaveText(title);
     await expect(x.p.getByRole('button', { name: button })).toBeVisible();
+    await expect(x.p.locator('#join-root footer.ml-footer a')).toHaveText(locale === 'de-DE' ? 'Datenschutz und Impressum' : 'Privacy notice and imprint');
+    if (locale === 'en-US') await readNoticeInNewTab(x, footerLink(x.p), false);
     await x.p.waitForTimeout(1_500);
     expect(x.net.service).toEqual([]);
     expect(await counts(x.p)).toEqual({ ws: 0, pc: 0 });
@@ -215,7 +241,7 @@ test('state 5.10: a link that is no invite shows "Invite not valid" and nothing 
 });
 
 // ---- criteria 58 and 69 for the screens of slice 2 that need no second person
-const SCOPE = 'main.ml-ol-page, [role="dialog"], .ml-ol-chip';
+const SCOPE = 'main.ml-ol-page, [role="dialog"], .ml-ol-chip, #join-root footer.ml-footer';
 const TEXT_SPACING = 'html { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; } p { margin-bottom: 2em !important; }';
 async function applyZoomAndSpacing(p: Page): Promise<void> {
   await p.evaluate((css) => {

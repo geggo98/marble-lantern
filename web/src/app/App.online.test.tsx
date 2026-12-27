@@ -92,6 +92,7 @@ describe('a signal-URL build (__ML_SIGNAL__ is true)', () => {
     expect(q('.ml-header .ml-badge:not(.ml-ol-chip)')).toBeNull(); // the chip replaces the badge (open question 4, recommendation)
     expect([...host.querySelectorAll('.ml-nav__link')].map((a) => a.textContent)).toEqual(['Play', 'Online', 'Benchmark', 'About']);
     expect(q('.ml-footer a[href="#/privacy-notice"]')?.textContent).toBe('Privacy notice and imprint');
+    expect(q('.ml-footer a[href="#/privacy-notice"]')?.getAttribute('target')).toBeNull(); // the app routes the notice itself: same tab (the join page alone opens a new one)
     expect(loaded.routes).toEqual([]); // no online screen was ever rendered
   });
   it('shows the row "Online privacy" in the side column of the play screen (state 9.1)', async () => {

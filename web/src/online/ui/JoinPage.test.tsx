@@ -415,3 +415,74 @@ describe('German', () => {
     expect(text(m.host.querySelector('h1'))).toBe('Du bist zum Online-Spielen eingeladen');
   });
 });
+
+// Owner's bug report of 2026-12-27: a person who joins through an invite link never saw the privacy notice (its only link sat at the end of the scrolled consent sheet, and a visitor with consent
+// gets no sheet). Oracle: ADR 0007 row R2 (layer 3 is reachable from the footer); the label of ADR 0007, "Labels of the controls" (owner's decision of 2026-12-26: it names the imprint too);
+// ADR 0006, "The invite page" (the invite stays in memory, so the link opens a new tab).
+// Contribution: the footer of JoinPage in every state of the page.
+describe('the footer link to the privacy notice and imprint, in every state of the join page', () => {
+  const expectFooterLink = (label = 'Privacy notice and imprint'): void => {
+    const links = [...m.host.querySelectorAll<HTMLAnchorElement>('footer.ml-footer a')];
+    expect(links.map((a) => text(a))).toEqual([label]);
+    expect(links[0]!.getAttribute('href')).toBe(`${import.meta.env.BASE_URL}#/privacy-notice`);
+    expect(links[0]!.getAttribute('target')).toBe('_blank');
+    expect((links[0]!.getAttribute('rel') ?? '').split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+    expect(links[0]!.closest('main'), 'a page footer, not a part of the page body').toBeNull();
+  };
+  const goOnlineAsGrandma = async (): Promise<void> => {
+    await optIn('en');
+    await page();
+    await until(() => button('Go online', m.host) !== null, 'the strip');
+    await type('Grandma');
+    await click(button('Go online', m.host));
+    await until(() => net.answer.mock.calls.length === 1, 'the answer');
+  };
+  it('first visit', async () => {
+    await page();
+    await until(() => button('Continue', m.host) !== null, 'the page');
+    expectFooterLink();
+  });
+  it('with consent', async () => {
+    await optIn('en');
+    await page();
+    await until(() => button('Go online', m.host) !== null, 'the strip');
+    expectFooterLink();
+  });
+  it('opening the invite', async () => {
+    net.answer = vi.fn(() => new Promise(() => undefined));
+    await goOnlineAsGrandma();
+    expect(text(m.host)).toContain('Opening the invite …');
+    expectFooterLink();
+  });
+  it.each([['invalid'], ['none']] as const)('a fragment that is %s', async (kind) => {
+    await page({ kind } as JoinState);
+    await until(() => text(m.host.querySelector('h1')) === 'Invite not valid', 'the page');
+    expectFooterLink();
+  });
+  it('contact limit', async () => {
+    net.answer = vi.fn(async () => 'contact-limit');
+    await goOnlineAsGrandma();
+    await until(() => text(m.host).includes('You have 96 contacts and open invites'), 'the notice');
+    expectFooterLink();
+  });
+  it('the pairing screens: waiting, comparison, added, invalid and used', async () => {
+    await goOnlineAsGrandma();
+    for (const [view, shows] of [
+      [pview({ phase: 'answered' }), "Waiting for Grandma's device …"],
+      [pview({ phase: 'comparing', code: '706251', acceptsEntries: true, triesLeft: 3 }), 'Compare codes with Grandma.'],
+      [pview({ phase: 'added', text: 'C10' }), 'Contact added.'],
+      [pview({ phase: 'ended', text: 'invalid-invite' }), 'Invite not valid'],
+      [pview({ phase: 'ended', text: 'invite-used' }), 'Invite already used'],
+    ] as const) {
+      await emit([view]);
+      expect(text(m.host)).toContain(shows);
+      expectFooterLink();
+    }
+  });
+  it('German', async () => {
+    i18n.setLanguage('de');
+    await page();
+    await until(() => button('Weiter', m.host) !== null, 'the page');
+    expectFooterLink('Datenschutz und Impressum');
+  });
+});
