@@ -150,3 +150,19 @@ test('reset in the panel returns to the standard rules and the next game has non
   await waitForHumanTurn(page);
   expect(new URL(page.url()).hash).not.toMatch(/j=long/);
 });
+
+// Oracle: the UI spec, "Accessibility" (Tab moves through the dialog). WebKit kept the focus on the summary that a mouse click had focused.
+// Contribution: the browser layer of src/ui/useDialog.tab.test.tsx: only a real browser shows where its own Tab goes.
+test('Tab moves on from "Adjust rules" after a click with the mouse, open and closed', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, 'en', '', 'ask');
+  const summary = page.locator('[data-rules-summary]');
+  await summary.click();
+  await expect(page.locator('[data-rules-panel]')).toHaveJSProperty('open', true);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-choice="jump-adjacent"]')).toBeFocused();
+  await summary.click();
+  await expect(page.locator('[data-rules-panel]')).toHaveJSProperty('open', false);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-choice="begin-yes"]')).toBeFocused();
+});

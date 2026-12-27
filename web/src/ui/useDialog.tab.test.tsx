@@ -45,3 +45,32 @@ describe('Tab in a dialog with a link', () => {
     expect(await tab('two', true)).toEqual({ prevented: false, at: 'two' });
   });
 });
+
+// Oracle: the same rule ("Tab stays inside", and Tab moves on). WebKit's own Tab does not leave a `<summary>` that a mouse click focused, so the hook takes every step from a summary.
+// Contribution: the branch of `onKeyDown` for a summary as the start of a step, in both directions.
+describe('Tab from a summary in a dialog', () => {
+  function WithSummary(): React.JSX.Element {
+    const { ref, onKeyDown } = useDialog<HTMLDivElement>({});
+    return (
+      <div ref={ref} role="dialog" tabIndex={-1} onKeyDown={onKeyDown}>
+        <button type="button">one</button>
+        <details>
+          <summary>rules</summary>
+          <button type="button">hidden</button>
+        </details>
+        <button type="button">two</button>
+      </div>
+    );
+  }
+  it.each([
+    [false, 'two'],
+    [true, 'one'],
+  ] as const)('Shift: %s: the hook moves the focus to %s', async (shiftKey, to) => {
+    await m.render(<WithSummary />);
+    const summary = m.host.querySelector('summary')!;
+    summary.focus();
+    const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    await act(async () => void summary.dispatchEvent(e));
+    expect({ prevented: e.defaultPrevented, at: document.activeElement?.textContent }).toEqual({ prevented: true, at: to });
+  });
+});

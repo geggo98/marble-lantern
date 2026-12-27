@@ -105,12 +105,14 @@ export function useDialog<T extends HTMLElement>({ onEscape, focusKey, isolate =
       event.preventDefault();
       firstEl.focus();
     } else {
-      // WebKit's own Tab skips links: it would step over one, and from the control before a last link out of the dialog. A step to a link is therefore taken here.
+      // WebKit's own Tab skips links: it would step over one, and from the control before a last link out of the dialog. It also stays on a `<summary>` that a mouse click focused. Such a step is therefore
+      // taken here: every step to a link, and every step from a summary.
       const at = items.indexOf(active as HTMLElement);
       const next = active === ref.current ? firstEl : at < 0 ? undefined : items[at + (event.shiftKey ? -1 : 1)];
-      if (!(next instanceof HTMLAnchorElement)) return;
+      const fromSummary = active instanceof HTMLElement && active.tagName === 'SUMMARY';
+      if (!next || !(fromSummary || next instanceof HTMLAnchorElement)) return;
       next.focus();
-      if (document.activeElement === next) event.preventDefault(); // a link that cannot take the focus is left to the browser
+      if (document.activeElement === next) event.preventDefault(); // a control that cannot take the focus is left to the browser
     }
   };
 
