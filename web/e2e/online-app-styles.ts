@@ -34,6 +34,9 @@ export async function missingAppStyles(p: Page, hrefs: string[]): Promise<string
           values['box'] = [r.x, r.y, r.width, r.height].map(Math.round).join(' ');
           return { name: `${e.tagName.toLowerCase()}.${e.getAttribute('class') ?? ''} "${(e.textContent ?? '').trim().slice(0, 25)}"`, values };
         });
+    // closed sections are compared open: their content has no layout, and Firefox resolves some of its values only once a sheet is added
+    const closed = [...document.querySelectorAll('details:not([open])')] as HTMLDetailsElement[];
+    for (const d of closed) d.open = true;
     await settle();
     const before = snapshot();
     const added: HTMLLinkElement[] = [];
@@ -49,6 +52,7 @@ export async function missingAppStyles(p: Page, hrefs: string[]): Promise<string
     await settle();
     const after = snapshot();
     for (const l of added) l.remove();
+    for (const d of closed) d.open = false;
     const out: string[] = [];
     before.forEach((b, i) => {
       for (const [prop, value] of Object.entries(b.values)) if (after[i]!.values[prop] !== value) out.push(`${b.name}: ${prop} ${value} -> ${after[i]!.values[prop]}`);

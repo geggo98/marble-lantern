@@ -70,8 +70,6 @@ for (const sheet of ['layer1', 'change', 'ios'] as const) {
       await expect(overlay).toHaveCSS('position', 'fixed');
       await expect(overlay).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       expect(await overlay.boundingBox()).toEqual({ x: 0, y: 0, ...size });
-      // layer 2 too: its sections are compared open (closed ones have no layout to compare)
-      await p.locator('[role="dialog"] details').evaluateAll((els) => els.forEach((e) => ((e as HTMLDetailsElement).open = true)));
       const hrefs = await appStylesheets(ctx, APP);
       const missing = await missingAppStyles(p, hrefs);
       expect(missing.slice(0, 30), `${size.width} px`).toEqual([]);
