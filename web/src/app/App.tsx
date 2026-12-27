@@ -312,6 +312,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
   const beginGame = (planned: PlannedGame, startPly = 0, moves?: readonly number[]): void => {
     strength.begin(planned, startPly);
     entryKeys.current.clear();
+    sync.forgetLags();
     if (moves) entryKeys.current.add(keyOfMoves(moves));
   };
   const netEngineNow = (): boolean => {
@@ -385,8 +386,7 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       setOnlineRoute(onlineRouteFromHash(event.hash));
       setAbout(aboutFromHash(event.hash));
       if (target === 'play' && flowRef.current.kind === 'playing' && !isDemo(setupRef.current)) {
-        nav.replace(formatGameFragment(snapshot())); // the way back from another screen: the address shows the game again
-        sync.adopt(snapshot()); // the entry holds this address now: the Back guard of a live online game compares with it
+        showGameAddress(); // the way back from another screen
       }
       return;
     }
@@ -416,7 +416,8 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         nav.go(1); // an older entry (the offline game's): the browser goes on to the game's entry
         return;
       }
-      travel(parsed.link); // Back or Forward through the entries of this page
+      if (sync.lags(event.hash, game.state.history)) showGameAddress(); // the way back to an entry that missed a move
+      else travel(parsed.link); // Back or Forward through the entries of this page
       return;
     }
     // a pasted link, or the first state of a page that waits for its dialog
@@ -493,10 +494,13 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
         applySetup({ ...current, variant: withRanking(variantOf(current), rankingOf(state.variant)) });
       }
       if (state.history === seen) return; // a patch (thinking, figures), not a move
+      const previous = seen;
       seen = state.history;
-      if (flowRef.current.kind !== 'playing' || isDemo(setupRef.current)) return;
-      // The entry of another screen (`#/online`, `#/about`, the privacy notice) is not the game's entry: a move that comes while it shows does not rewrite it. The way back to the play screen writes the address.
-      if (screenRef.current !== 'play') return;
+      if (isDemo(setupRef.current)) return;
+      // The entry of another screen (`#/online`, `#/about`, the privacy notice) is not the game's entry, and behind "New game" nothing is written either: the way back to the play screen writes the address.
+      // Behind the dialog of a link the entry holds that link, so there is no entry of the game to note.
+      if (flowRef.current.kind === 'begin' || (flowRef.current.kind === 'playing' && screenRef.current !== 'play')) return sync.missed(previous, state.history);
+      if (flowRef.current.kind !== 'playing') return;
       // An online game and a hot-seat game write an address without seats (spec "The address of an online game"): the controller says which.
       sync.observe(snapshotOfState(state));
     });
@@ -610,28 +614,33 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     startSetup(withBoardRows(withForeignCamps(humanVsEngine(humanSide, level, variant.jump), campsOf(variant)), rowsOf(variant)), moves, link);
   };
 
-  /** Escape, a click beside the dialog or "keep my game": the dialog closes, the running game goes on untouched, the address shows it again. */
-  const keepGame = (): void => {
-    setFlow({ kind: 'playing' });
-    tracker.pump(); // "New game" stopped the analysis of the person's moves; it picks up where it was
+  /** The entry that is current shows the running game at its position. Not for the engine demo: the entries belong to the person's own game. */
+  const showGameAddress = (): void => {
+    if (isDemo(setupRef.current)) return;
     const now = snapshot();
-    sync.adopt(now);
+    sync.adopt(now); // the entry holds this address now: the Back guard of a live online game compares with it
     nav.replace(formatGameFragment(now));
   };
 
+  const closeDialog = (): void => {
+    setFlow({ kind: 'playing' });
+    tracker.pump(); // "New game" stopped the analysis of the person's moves; it picks up where it was
+  };
+
+  /** Escape, a click beside the dialog or "keep my game": the dialog closes, the running game goes on untouched, the address shows it again. */
+  const keepGame = (): void => {
+    closeDialog();
+    showGameAddress();
+  };
+
   /**
-   * A link of the begin dialog is about to be followed. Over a running game, the entry gets the game's current address first: Back then returns to that position (a move may have come while the dialog
-   * stood, and an older address would read as an undo). A link that leaves the app gets no navigation event, so the dialog closes here, after the browser has taken the link.
+   * A link of the begin dialog is about to be followed. Over a running game, the entry gets the game's current address first, at once: Back then returns to that position. A link that leaves the app
+   * gets no navigation event, so the dialog closes here, after the browser has taken the link.
    */
   const followDialogLink = (external: boolean): void => {
     if (!started.current) return;
-    if (external) {
-      setTimeout(keepGame, 0);
-      return;
-    }
-    const now = snapshot();
-    sync.adopt(now);
-    nav.replace(formatGameFragment(now));
+    showGameAddress();
+    if (external) setTimeout(closeDialog, 0);
   };
 
   // While a link waits in the dialog, ask the engine whether its moves are legal as soon as the engine is ready.

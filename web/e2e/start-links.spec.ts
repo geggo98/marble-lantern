@@ -56,6 +56,39 @@ test('a link of the dialog over a running game keeps the game: Back and the Play
   errors.expectNone();
 });
 
+test('a move of the engine that comes while "About" shows stays after Back', async ({ page }) => {
+  const errors = watchPageErrors(page);
+  await openApp(page, 'en', '', 'ask');
+  await page.locator('[data-choice="begin-yes"]').click();
+  await waitForHumanTurn(page);
+  // "About" is clicked from inside the page in the task that shows the person's move, so the answer of the engine cannot arrive before it
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (!/\b1\s*\//.test(document.querySelector('.ml-status__ply')?.textContent ?? '')) return;
+      observer.disconnect();
+      document.querySelector<HTMLAnchorElement>('.ml-nav__link[href="#/about"]')!.click();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await playHumanMove(page);
+  await expect(page.getByRole('heading', { level: 1, name: 'About' })).toBeVisible();
+  await page.waitForTimeout(3000); // the engine answers
+  // every ply that the play screen shows from here on: after a takeback the engine answers again, so the last number alone cannot tell
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    (window as unknown as { seenPlies: Set<string> }).seenPlies = seen;
+    new MutationObserver(() => {
+      const ply = /(\d+)\s*\/\s*\d+/.exec(document.querySelector('.ml-status__ply')?.textContent ?? '')?.[1];
+      if (ply !== undefined) seen.add(ply);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await page.goBack();
+  await expect.poll(() => plyOf(page)).toBe(2);
+  await page.waitForTimeout(1500); // a takeback would load the older position now
+  expect(await page.evaluate(() => [...(window as unknown as { seenPlies: Set<string> }).seenPlies])).toEqual(['2']);
+  errors.expectNone();
+});
+
 for (const [name, width, height, rootSize] of [
   ['320px', 320, 568, '100%'],
   ['text-200', 390, 844, '200%'],

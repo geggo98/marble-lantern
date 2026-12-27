@@ -104,6 +104,8 @@ function lastMoverIsHuman(snapshot: UrlSnapshot): boolean {
 
 export class GameUrlSync {
   private written: UrlSnapshot | null = null;
+  /** Entries that lag behind the game: the address an entry still holds, to the moves the game reached from there while nothing was written. */
+  private readonly lagging = new Map<string, string>();
   private readonly nav: NavigationPort;
 
   constructor(nav: NavigationPort) {
@@ -140,6 +142,26 @@ export class GameUrlSync {
     if (how === 'push') this.nav.push(fragment);
     else this.nav.replace(fragment);
     return how;
+  }
+
+  /** A change of the history that is not written (another screen or "New game" shows): the entry lags from here on, if the change appends moves to what that entry, lagging or not, stands for. */
+  missed(previous: readonly number[], next: readonly number[]): void {
+    const entry = this.fragment;
+    if (this.written === null || entry === null) return;
+    const from = previous.join();
+    if (from !== this.written.moves.join() && from !== this.lagging.get(entry)) return;
+    if (!previous.every((m, i) => m === next[i])) return; // a new or another game
+    this.lagging.set(entry, next.join());
+  }
+
+  /** The entry with this address missed moves and the game stands where they led: going to it is the way back to the game, not a step back in it. */
+  lags(address: string, moves: readonly number[]): boolean {
+    return this.lagging.get(address) === moves.join();
+  }
+
+  /** Another game begins: no entry of the game before lags behind it. */
+  forgetLags(): void {
+    this.lagging.clear();
   }
 
   /** The address of the game's entry as this sync last wrote or adopted it; `null` before the first one. Moves that come while another screen shows are not written, so this is also the address that entry still holds. */
