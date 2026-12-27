@@ -246,6 +246,24 @@ describe('the storage warning on an iPhone', () => {
   });
 });
 
+// Oracle: UI spec, "Accessibility", rule 1 (a dialog returns the focus to the control that opened it), also when a second sheet replaced the first one. Contribution: the `SheetReturnFocus` of JoinPage.
+// jsdom's click gives a button no focus, as Safari's tap.
+describe('closing a sheet of the join page', () => {
+  it.each(['iPhone', 'other'] as const)('%s: Escape returns the focus to "Continue"', async (device) => {
+    if (device === 'iPhone') vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1');
+    await page();
+    await until(() => button('Continue', m.host) !== null, 'the page');
+    await type('Grandma');
+    await click(button('Continue', m.host));
+    await until(() => dialog() !== null, 'the sheet');
+    if (device === 'iPhone') await click(button('Continue in Safari'));
+    expect(button('Turn on online mode'), 'control: layer 1 is open').not.toBeNull();
+    await act(async () => void dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(button('Continue', m.host));
+  });
+});
+
 describe('with consent (state 5.8): the page starts offline like every page', () => {
   beforeEach(async () => {
     await optIn('en');

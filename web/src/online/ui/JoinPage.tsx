@@ -5,7 +5,7 @@
  * memory only); ADR 0006, "The invite page" and "Errors"; owner decision D8 (every page load starts offline; only a click connects); ADR 0007 row S1; the gallery (`join_page()`).
  * Rationale: the page is a container like the Online tab, with one job: answer the invite it shows. Every connection starts in a click handler of this file (`Continue` after the consent, `Go online`),
  * and the name is asked before either, so that the tap that connects can answer at once.
- * Every state carries the footer link to the privacy notice and imprint (ADR 0007, row R2: layer 3 reachable from the footer): a visitor with consent gets no sheet, and the sheet's own link sits at its end.
+ * Every state carries the footer link to the privacy notice and imprint (ADR 0007, row R2: layer 3 reachable from the footer): the link of a consent sheet is there only while the sheet is open, and a visitor with consent gets none unless the consent text changed.
  * Limits: the page has no header and no navigation (it is not the app); its footer holds that one link. "Open the game" and the ways back go to the app's address. A fragment that is no invite, or none, shows state 5.10 (the spec
  * draws no other state for a page without an invite).
  */
@@ -28,6 +28,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { IosStorageWarning } from './IosStorageWarning';
 import { iosWarningDue, markIosWarningShown } from './ios';
 import { JoinPageView } from './JoinPageView';
+import { SheetReturnFocus } from './OnlineDialog';
 import { goOffline, goOnline, onSession, session } from './load-network';
 import { useActivationFailure } from './use-activation-failure';
 import { MAX_ACTIVE_PAIRINGS_AND_CONTACTS } from '../contract.ts';
@@ -57,6 +58,8 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
   const [newContactId, setNewContactId] = useState<string | null>(null);
   const invite = state.kind === 'invite' ? state.invite : null;
   const answering = useRef(false);
+  // where the focus goes when the sheet closes, also after the storage warning gave way to layer 1: "Continue", which Safari's tap does not focus; without it, the control that has the focus
+  const focusBack = useRef<HTMLElement | null>(null);
 
   const load = useCallback(async (): Promise<ConsentStatus> => {
     try {
@@ -112,6 +115,7 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
     else if (r.kind === 'consent-required') openConsent(await load());
   };
   const openConsent = (s: ConsentStatus | null): void => {
+    focusBack.current = document.querySelector<HTMLElement>('main .ml-ol-stack .ml-btn') ?? (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
     if (s === 'change') return setSheet('change');
     if (iosWarningDue()) {
       markIosWarningShown();
@@ -234,9 +238,11 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
         </div>
       </footer>
       <Announcer message={announce} />
-      {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} noticeHref={noticeHref} />}
-      {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} noticeHref={noticeHref} />}
-      {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void onTurnOff()} noticeHref={noticeHref} />}
+      <SheetReturnFocus.Provider value={focusBack}>
+        {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} noticeHref={noticeHref} />}
+        {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} noticeHref={noticeHref} />}
+        {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void onTurnOff()} noticeHref={noticeHref} />}
+      </SheetReturnFocus.Provider>
     </div>
   );
 }
