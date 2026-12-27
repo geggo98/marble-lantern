@@ -408,7 +408,7 @@
   "online.relay.busy.title": "Deine IP-Adresse bleibt verborgen",
   "online.relay.direct_once": "Dieses Mal direkt spielen",
   "online.relay.notice.first": "Verbunden über einen Server von Cloudflare.",
-  "online.relay.notice.hidden": "{name} sieht deine IP-Adresse nicht.",
+  "online.relay.notice.hidden": "{name} bekommt in diesem Spiel deine IP-Adresse nicht.",
   "online.relay.try_later": "Später versuchen",
   "online.restart.after_undo": "Nach der Rücknahme weiterspielen (Halbzug {k})",
   "online.restart.cause.conflict": "Die Zuglisten unterscheiden sich nach Halbzug {k}.",

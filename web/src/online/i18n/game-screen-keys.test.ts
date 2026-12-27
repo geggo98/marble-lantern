@@ -43,7 +43,7 @@ const TABLE: [OnlineKey, string, string][] = [
   ['online.game.note.goes_on_directly', 'Your game with {name} goes on over the direct connection. “Reconnect” connects to the server again; the app needs it for new games and to repair this connection.', 'Dein Spiel mit {name} läuft über die direkte Verbindung weiter. „Neu verbinden“ verbindet wieder mit dem Server; die App braucht ihn für neue Spiele und um diese Verbindung zu reparieren.'],
   // W-RELAY (ADR 0007)
   ['online.relay.notice.first', 'Connected through a Cloudflare server.', 'Verbunden über einen Server von Cloudflare.'],
-  ['online.relay.notice.hidden', '{name} does not see your IP address.', '{name} sieht deine IP-Adresse nicht.'],
+  ['online.relay.notice.hidden', '{name} does not get your IP address in this game.', '{name} bekommt in diesem Spiel deine IP-Adresse nicht.'],
   // help disclosure (help spec)
   ['online.help.badge.none', 'No help', 'Ohne Hilfe'],
   ['online.help.badge.targets', 'Targets', 'Zielfelder'],

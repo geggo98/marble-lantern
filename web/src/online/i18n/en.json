@@ -408,7 +408,7 @@
   "online.relay.busy.title": "Your IP address stays hidden",
   "online.relay.direct_once": "Play directly this time",
   "online.relay.notice.first": "Connected through a Cloudflare server.",
-  "online.relay.notice.hidden": "{name} does not see your IP address.",
+  "online.relay.notice.hidden": "{name} does not get your IP address in this game.",
   "online.relay.try_later": "Try later",
   "online.restart.after_undo": "Continue after the take-back (ply {k})",
   "online.restart.cause.conflict": "The move lists differ after ply {k}.",

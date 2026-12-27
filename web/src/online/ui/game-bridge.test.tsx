@@ -647,11 +647,11 @@ describe('W-RELAY: the notice of the first relayed game (state 8.2)', () => {
     rig.stop();
     rig = await start(gameView('playing', { path: 'ws', relayOnly: true }), { relayNoticeShown: false, hideIp: true });
     await drawAll(slotsOf(rig));
-    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toBe('Connected through a Cloudflare server. Grandma does not see your IP address.');
+    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toBe('Connected through a Cloudflare server. Grandma does not get your IP address in this game.');
     rig.stop();
     rig = await start(gameView('playing', { path: 'ws', relayOnly: true }), { relayNoticeShown: false, ipChoice: 'hidden' });
     await drawAll(slotsOf(rig));
-    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toContain('does not see your IP address');
+    expect(text(m.host.querySelector('.ml-ol-gamenote'))).toContain('does not get your IP address in this game');
     rig.stop();
     rig = await start(gameView('playing', { path: 'ws', relayOnly: false }), { relayNoticeShown: false, hideIp: true });
     await drawAll(slotsOf(rig));
