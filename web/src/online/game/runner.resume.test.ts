@@ -732,6 +732,27 @@ describe('whether every session of the game was relay-only', () => {
   });
 });
 
+// Oracle: the same ADR 0007 row. `relayOnly` is kept in memory only, so after a reload nobody knows what the earlier sessions sent: a restored game never claims it.
+// Contribution: `resume` of a game of two people (the sentence online.relay.notice.hidden after a reload).
+describe('a restored game never says relay-only', () => {
+  it.each(['host', 'guest'] as const)('%s: the address went out before the reload, the sessions after it are relay-only', async (role) => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    await r.a.games.playLocal(firstLegal(r.a));
+    await r.clock.advance(10);
+    const old = role === 'host' ? r.a : r.b;
+    old.games.shutdown();
+    lastLink(r.a).drop();
+    old.online.hidden = true;
+    const fresh = await makeSide(old.label, old.online, old.store, r.clock, 9);
+    await fresh.games.resume([...fresh.store.games.keys()][0]!);
+    await r.clock.advance(30_000);
+    if (role === 'host') expect(lastLink(r.a).initiator.relayOnly, 'the new session is relay-only').toBe(true);
+    else expect(lastLink(r.a).responder.relayOnly, 'the new session is relay-only').toBe(true);
+    expect(gv(fresh)).toMatchObject({ phase: 'playing', relayOnly: false });
+  });
+});
+
 describe('the follower tab and a lost leadership (criterion 29)', () => {
   it('in a follower tab the instance sends nothing and rejects challenge, answer, playLocal and resume', async () => {
     const r = await makeRig();

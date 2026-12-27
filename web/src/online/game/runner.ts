@@ -890,6 +890,7 @@ export class Runner {
     g.pendingHelp = Math.max(rec.pendingHelp, g.pendingHelp) as LevelCode;
     g.stored = true;
     g.helloPassed = true;
+    g.relayOnly = false; // kept in memory only: a session before the reload may have sent an address (`GameView.relayOnly`)
     g.createdAt = rec.createdAt;
     g.since = this.#d.clock.now();
     g.episode = true;

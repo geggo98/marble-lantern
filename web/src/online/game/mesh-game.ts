@@ -238,6 +238,7 @@ export class MeshGame {
     if (p.stored) {
       // a game that resumes: it has started, and its record holds the history; the window of the next local move starts now, with the stored value (spec, "The level of a move")
       this.#stored = true;
+      this.#relayOnly = false; // kept in memory only: a session before the reload may have sent an address (`GameView.relayOnly`)
       this.#createdAt = p.stored.createdAt;
       this.#confirmed = { moves: [...p.stored.moves], levels: [...p.stored.levels] };
       this.#pendingHelp = Math.max(p.stored.pendingHelp, this.#levelInForce()) as LevelCode;

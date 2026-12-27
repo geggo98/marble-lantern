@@ -198,7 +198,7 @@ interface GameBase {
   rebuildAt: number | null;
   /**
    * Every session that this side's game has had since it was loaded was relay-only, so no co-player got an IP address of this side from it. False before the first session.
-   * A restored game knows only its sessions since the reload.
+   * False for a restored game: nobody knows what the sessions before the reload sent.
    */
   relayOnly: boolean;
   /** One entry per link, in seat order of the co-players: only in a game of three people (a game of two players or with an AI seat has one link and no list yet). */

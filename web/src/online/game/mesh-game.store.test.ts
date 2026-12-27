@@ -574,6 +574,20 @@ describe('a suspended game of three resumes (criterion 29: after B\'s resume all
     expect(only(fresh)).toMatchObject({ moves: encodeMoves([...m, m4, m5]), pendingHelp: 0 });
   });
 
+  // Oracle: ADR 0007, "Controls", row "Hide my IP address from other players": `relayOnly` is kept in memory only, so a restored game cannot know what was sent before the reload.
+  // Contribution: `relayOnly` of a resumed game of three.
+  it('a restored game never says relay-only, also when every session after the reload is', async () => {
+    const r = await makeMeshRig();
+    const { fresh } = await bKilled(r);
+    fresh.online.hiddenFrom.add('A');
+    fresh.online.hiddenFrom.add('C');
+    fresh.online.reachable = true;
+    await fresh.games.resume(only(fresh).id);
+    await r.clock.advance(60_000);
+    await settle();
+    expect(view(fresh)).toMatchObject({ phase: 'playing', relayOnly: false });
+  });
+
   it('the suspended list of the host names the first contact of the game', async () => {
     const r = await makeMeshRig();
     await startMeshGame(r);
