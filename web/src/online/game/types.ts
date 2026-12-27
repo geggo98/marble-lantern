@@ -44,6 +44,8 @@ export type SendOutcome = 'sent' | 'offline' | 'hidden' | 'not-connected';
 export interface PeerSessionLike {
   readonly contactId: string;
   readonly sessionId: Bytes;
+  /** The session was built to use the relay only: it sends none of this side's IP addresses to the other player. */
+  readonly relayOnly: boolean;
   state(): SessionState;
   onState(listener: (s: SessionState) => void): () => void;
   /** One app message, 0 to 16,365 bytes. */
@@ -194,6 +196,11 @@ interface GameBase {
   levels: readonly StoredLevel[];
   /** The time at which a "Rebuild connection" that waits for the `room.open` budget may start, or `null`. */
   rebuildAt: number | null;
+  /**
+   * Every session that this side's game has had since it was loaded was relay-only, so no co-player got an IP address of this side from it. False before the first session.
+   * A restored game knows only its sessions since the reload.
+   */
+  relayOnly: boolean;
   /** One entry per link, in seat order of the co-players: only in a game of three people (a game of two players or with an AI seat has one link and no list yet). */
   links?: LinkView[];
 }

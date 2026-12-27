@@ -215,6 +215,14 @@ describe('relay only (criterion 31)', () => {
     await answered(r, false);
     expect(r.pcI().configs[0]!.iceTransportPolicy).toBe('all');
   });
+
+  // Oracle: ADR 0007, "Controls", row "Hide my IP address from other players": the game must know whether a session can have sent an address. Contribution: `relayOnly` of both roles.
+  it('a session says whether it was built relay-only, for both roles', async () => {
+    const r = rig();
+    r.state.relayOnlyR = true;
+    const I = await answered(r, false);
+    expect([I.relayOnly, r.state.R!.relayOnly]).toEqual([false, true]);
+  });
 });
 
 describe('DTLS and the handshake (criteria 32, 33)', () => {

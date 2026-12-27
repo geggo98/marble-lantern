@@ -64,6 +64,8 @@ export class FakeSession {
   readonly sent: Uint8Array[] = [];
   readonly closeCalls: string[] = [];
   peer!: FakeSession;
+  /** Whether the transport built this session relay-only (`PeerSession.relayOnly`). */
+  relayOnly = false;
   /** While set, `send` resolves only after it: P4's `send` waits for `seal` (async crypto) and the wire; the record is handed over in call order at once. */
   sendGate: Promise<void> | null = null;
   /** While set, what this end sends is recorded in `sent` and kept here instead of reaching the peer: `deliverWithheld` hands it over later, in order. */
@@ -152,6 +154,7 @@ export class FakeOnline {
   peerReachable = true; // the peer answers a probe and takes signals
   autoOpen = true; // sessions open by themselves after `connect`
   expectAll = false; // a scripted peer without a P5 instance takes every offer
+  hidden = false; // this side hides its IP address: its sessions are relay-only, except with `directOnce` (`relayOnlyFor` of transport/index.ts)
   hangSignals = false; // sendAppSignal never resolves
   /** `sendAppSignal` hands the blob to the peer at once and resolves `sent` this many ms (of the fake clock) later. */
   sendDelayMs = 0;
@@ -233,6 +236,8 @@ export class FakeOnline {
     const initiator = new FakeSession(contactId, 'initiator', sessionId);
     const responder = new FakeSession(this.selfIdAtPeer, 'responder', sessionId);
     initiator.sendGate = this.sendGate;
+    initiator.relayOnly = !opts?.directOnce && this.hidden;
+    responder.relayOnly = this.peerNode.hidden && !this.peerNode.expects.find((e) => hexOf(e.sessionId) === hexOf(sessionId))?.directOnce;
     initiator.peer = responder;
     responder.peer = initiator;
     const link: Link = {

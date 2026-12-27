@@ -136,6 +136,8 @@ export class MeshOnline {
     const responder = new FakeSession(ID[this.name], 'responder', sessionId);
     initiator.peer = responder;
     responder.peer = initiator;
+    initiator.relayOnly = this.#relayOnly(contactId, opts?.directOnce);
+    responder.relayOnly = peer.#relayOnly(ID[this.name], peer.expects.find((e) => e.from === this.name && hexOf(e.sessionId) === hexOf(sessionId))?.directOnce);
     this.sessions.push(initiator);
     const link: MeshLink = {
       from: this.name, to, initiator, responder,

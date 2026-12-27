@@ -222,6 +222,8 @@ export class MeshGame {
   /** The merge in progress is the merge of the history of an END. */
   #fromEnd = false;
   readonly #opened = new WeakSet<PeerSessionLike>();
+  /** Whether every session attached to any link was relay-only; null before the first one. */
+  #relayOnly: boolean | null = null;
 
   constructor(env: MeshEnv, p: MeshParams, phase: 'challenging' | 'starting' | 'started') {
     this.#env = env;
@@ -582,6 +584,7 @@ export class MeshGame {
   #attach(l: MLink, s: PeerSessionLike): void {
     this.#detachSession(l, false);
     l.session = s;
+    this.#relayOnly = s.relayOnly && this.#relayOnly !== false;
     l.sessionPhase = 'before-hello';
     // a new session starts with a fresh state: nothing was accepted or received yet (`Fresh` of Node.dfy)
     l.hiAck = 0;
@@ -1766,7 +1769,7 @@ export class MeshGame {
       contactId: this.role === 'guest' ? this.#linkOfSeat(this.hostSeat).contactId : first.contactId, gameId: this.idText, role: this.role, variant: { ...this.variant }, players: 3 as const,
       localSeat: this.localSeat, hostSeat: this.hostSeat, kind: this.#start.length === 0 ? ('new' as const) : ('continued' as const), startPly: this.#start.length,
       seats: this.#seatViews(), levels: [...this.#levels], rebuildAt: this.#links.reduce<number | null>((m, l) => (l.rebuildAt === null ? m : m === null ? l.rebuildAt : Math.min(m, l.rebuildAt)), null),
-      links: this.#linkViews(),
+      links: this.#linkViews(), relayOnly: this.#relayOnly === true,
     };
     switch (this.phase) {
       case 'challenging':

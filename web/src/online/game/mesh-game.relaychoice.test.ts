@@ -53,6 +53,24 @@ describe('"Play directly this time" holds for the link whose relay failed only (
     expect(r.a.online.connects.some((c) => c.to === 'C' && c.relayOnly === false)).toBe(false);
   });
 
+  // Oracle: ADR 0007, "Controls", row "Hide my IP address from other players". Contribution: `relayOnly` of a game of three is false as soon as one link had a session that was not relay-only.
+  it('the view says relay-only while every session of every link was, and no longer after "Play directly this time" for one link', async () => {
+    const r = await makeMeshRig();
+    r.a.online.hiddenFrom.add('B');
+    r.a.online.hiddenFrom.add('C');
+    await startMeshGame(r);
+    await r.clock.advance(25_000);
+    expect(view(r.a)).toMatchObject({ relayOnly: true });
+    expect(view(r.c)).toMatchObject({ relayOnly: false });
+    r.net.blocked.add('AB');
+    last(r, 'A', 'B').fail('relay-unavailable', 'D');
+    await settle();
+    r.net.blocked.delete('AB');
+    r.a.games.relayChoice('direct-once');
+    await r.clock.advance(100);
+    expect(view(r.a)).toMatchObject({ relayOnly: false });
+  });
+
   it('host: the choice stays with the link of B for every later session of the game (P5 spec: "for every later session of this game")', async () => {
     const r = await makeMeshRig();
     r.a.online.hiddenFrom.add('B');

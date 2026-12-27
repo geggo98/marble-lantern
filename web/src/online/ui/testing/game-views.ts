@@ -24,6 +24,7 @@ export function gameView<P extends Phase>(phase: P, extra: Extra<P> = {}): Extra
     seats: seatsOf(),
     levels: [] as GameView['levels'],
     rebuildAt: null,
+    relayOnly: false,
   };
   const phased: Record<Phase, object> = {
     challenging: { answerBy: 0 },

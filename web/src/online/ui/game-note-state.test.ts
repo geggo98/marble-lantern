@@ -61,7 +61,12 @@ describe('the service ended its connection', () => {
 describe('the first relayed game (8.2, W-RELAY)', () => {
   it('names the relay once: the first sentence, and the second only while this player hides the IP address', () => {
     expect(keys(gameView('playing', { path: 'relay' }), { relayNoticeShown: false })).toEqual(['online.relay.notice.first']);
-    expect(keys(gameView('playing', { path: 'ws' }), { relayNoticeShown: false, hideIp: true })).toEqual(['online.relay.notice.first', 'online.relay.notice.hidden']);
+    expect(keys(gameView('playing', { path: 'ws', relayOnly: true }), { relayNoticeShown: false, hideIp: true })).toEqual(['online.relay.notice.first', 'online.relay.notice.hidden']);
+  });
+  // "Play directly this time", or hiding switched on during the game: the other player has the address already, so the sentence would be false.
+  it('the second sentence is missing while this player hides the IP address but the game had a session that was not relay-only', () => {
+    expect(keys(gameView('playing', { path: 'relay', relayOnly: false }), { relayNoticeShown: false, hideIp: true })).toEqual(['online.relay.notice.first']);
+    expect(keys(gameView('playing', { path: 'relay', relayOnly: true }), { relayNoticeShown: false, hideIp: false })).toEqual(['online.relay.notice.first']);
   });
   it('is gone once the notice has been shown, and never stands on a direct path', () => {
     expect(keys(gameView('playing', { path: 'relay' }), { relayNoticeShown: true })).toBeNull();

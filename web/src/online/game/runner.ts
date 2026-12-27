@@ -136,6 +136,8 @@ interface Loaded {
   hiAck: number;
   unconfirmed: boolean;
   directOnce: boolean;
+  /** Whether every session attached to this game was relay-only; null before the first one. */
+  relayOnly: boolean | null;
   attempting: boolean;
   /** The host's engine is choosing the move of the AI seat (`chooseMove` has not answered yet). */
   aiBusy: boolean;
@@ -309,7 +311,7 @@ export class Runner {
     const base = {
       contactId: g.contactId, gameId: g.idText, role: g.role, variant: { ...g.variant }, players: g.players, localSeat: g.localSeat, hostSeat: g.hostSeat,
       kind: g.start.length === 0 ? ('new' as const) : ('continued' as const), startPly: g.start.length,
-      seats: this.#seatViews(g), levels: [...g.levels], rebuildAt: g.rebuildAt,
+      seats: this.#seatViews(g), levels: [...g.levels], rebuildAt: g.rebuildAt, relayOnly: g.relayOnly === true,
     };
     switch (g.phase) {
       case 'challenging':
@@ -1040,7 +1042,7 @@ export class Runner {
       owner: Array.from({ length: seating.players }, (_, i): 0 | 1 => (i === seating.hostSeat || i === seating.aiSeat ? 0 : 1)),
       me: role === 'host' ? 0 : 1, peer: role === 'host' ? 1 : 0, phase, sentAt: now, since: now, cause: 'lost', auto: true, relayBusy: null, relayRestartAt: null,
       stored: false, helloPassed: false, held: false, confirmed: null, createdAt: now, session: null, sessionState: null, sessionPhase: 'before-hello', syncSent: false, episode: false, offs: [], path: 'direct',
-      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, attempting: false, aiBusy: false,
+      interrupted: false, expected: null, chain: Promise.resolve(), queued: 0, knownLen: 0, ackQ: [], hiAck: 0, unconfirmed: false, directOnce: false, relayOnly: null, attempting: false, aiBusy: false,
       levels: start.map((): StoredLevel => 3), pendingHelp: pending, forcedAi: false, peerHelp: null, peerFresh: false, helpSent: null, helpSentAt: null, peerSync: null, mergedLen: 0,
       helpWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), copyWin: new ArrivalWindow(FLOOD_MAX, FLOOD_WINDOW_MS), graceUntil: 0, maxAck: 0,
       compared: 0, finalMoves: null, rebuildAt: null, rebuildWanted: false,
@@ -1643,6 +1645,7 @@ export class Runner {
     g.unconfirmed = false;
     g.interrupted = false;
     g.queued = 0;
+    g.relayOnly = s.relayOnly && g.relayOnly !== false;
     g.offs.push(
       s.onState((st) => this.#onSessionState(g, s, st)),
       s.onMessage((body) => this.#onMessage(g, s, body)),

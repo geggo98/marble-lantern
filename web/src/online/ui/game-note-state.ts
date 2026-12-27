@@ -14,7 +14,7 @@ import type { IconName } from './icons';
 
 export interface NoteContext {
   connection: ConnectionState | null;
-  /** This player hides the IP address (globally or for this contact): W-RELAY adds its second sentence. */
+  /** This player hides the IP address (globally or for this contact): W-RELAY adds its second sentence, if the view also says `relayOnly` (else the co-player has the address already). */
   hideIp: boolean;
   /** The setting `relayNoticeShown`: W-RELAY has been shown on this device. */
   relayNoticeShown: boolean;
@@ -61,7 +61,7 @@ export function gameNoteOf(game: GameView, ctx: NoteContext): NoteView | null {
       if (ended) return note('info', ENDED[ended], 'online.game.note.goes_on_directly');
       if (game.unconfirmed) return { ...note('wait', 'online.game.note.unconfirmed'), contactId: about((l) => l.unconfirmed) };
       if (aiOnTurn) return note('wait', 'online.three.ai_thinking');
-      if ((game.path === 'relay' || game.path === 'ws') && !ctx.relayNoticeShown) return note('relay', 'online.relay.notice.first', ...(ctx.hideIp ? (['online.relay.notice.hidden'] as const) : []));
+      if ((game.path === 'relay' || game.path === 'ws') && !ctx.relayNoticeShown) return note('relay', 'online.relay.notice.first', ...(ctx.hideIp && game.relayOnly ? (['online.relay.notice.hidden'] as const) : []));
       return null;
     case 'waiting-for-opponent': {
       if (aiOnTurn && game.cause === 'lost') return note('broken', 'online.three.ai_waits');

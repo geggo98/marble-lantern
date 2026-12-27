@@ -697,6 +697,41 @@ describe('play directly this time and try later (criterion 26)', () => {
   });
 });
 
+// `relayOnly` of the view says whether the other player can have received this side's address in this game: true only while every session of the game was relay-only.
+// Oracle: ADR 0007, "Controls", row "Hide my IP address from other players" (a hidden address is sent to nobody; "Play directly this time" sends it for that game).
+// Contribution: the game view's `relayOnly` across a reconnect, a switch of the setting and `directOnce`.
+describe('whether every session of the game was relay-only', () => {
+  it('true on the side that hides from the start, also after a reconnect; false on the side that does not hide', async () => {
+    const r = await makeRig();
+    r.a.online.hidden = true;
+    await startGame(r, 0);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing', relayOnly: true });
+    expect(gv(r.b)).toMatchObject({ phase: 'playing', relayOnly: false });
+    lastLink(r.a).drop();
+    await r.clock.advance(100);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing', relayOnly: true });
+  });
+  it('hiding switched on after the game started: false, also with the relay-only session of the next reconnect', async () => {
+    const r = await makeRig();
+    await startGame(r, 0);
+    r.a.online.hidden = true;
+    lastLink(r.a).drop();
+    await r.clock.advance(100);
+    expect(lastLink(r.a).initiator.relayOnly, 'the new session is relay-only').toBe(true);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing', relayOnly: false });
+  });
+  it('"Play directly this time": false on the side that chose it', async () => {
+    const r = await makeRig();
+    r.a.online.hidden = true;
+    await startGame(r, 0);
+    lastLink(r.a).fail('relay-unavailable', 'A');
+    await settle();
+    r.a.games.relayChoice('direct-once');
+    await r.clock.advance(100);
+    expect(gv(r.a)).toMatchObject({ phase: 'playing', relayOnly: false });
+  });
+});
+
 describe('the follower tab and a lost leadership (criterion 29)', () => {
   it('in a follower tab the instance sends nothing and rejects challenge, answer, playLocal and resume', async () => {
     const r = await makeRig();

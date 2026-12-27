@@ -29,6 +29,8 @@ export interface PeerSession {
   readonly contactId: string;
   readonly role: 'initiator' | 'responder';
   readonly sessionId: Bytes;
+  /** Built to use the relay only (the player hides the IP address and did not choose "Play directly this time"). */
+  readonly relayOnly: boolean;
   state(): SessionState;
   onState(listener: (s: SessionState) => void): () => void;
   /** One app message, innerType 0x01, 0 to 16,365 bytes. */
@@ -255,6 +257,9 @@ export class PeerSessionImpl implements PeerSession {
   onMessage(l: (b: Uint8Array) => void): () => void {
     this.#msgs.add(l);
     return () => void this.#msgs.delete(l);
+  }
+  get relayOnly(): boolean {
+    return this.#relayOnly;
   }
   view(): SessionView {
     return { role: this.role, awaitingAnswer: this.role === 'initiator' && !this.#answered && !this.#ended, restartPending: this.#restartPending };
