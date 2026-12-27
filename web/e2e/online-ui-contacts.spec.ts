@@ -6,6 +6,7 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 import { line, scan } from './a11y-scan.ts';
+import { appStylesheets, missingAppStyles } from './online-app-styles.ts';
 import { guard, expectNoRegisteredViolations } from './csp-guard.ts';
 import { instrument } from './online-instrument.ts';
 import { mailboxWindow, usedMailbox } from './online-mailbox-window.ts';
@@ -143,6 +144,8 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   expect(codeA).toMatch(CODE);
   expect(codeB).toMatch(CODE);
   expect(codeA).not.toBe(codeB);
+  const appCss = await appStylesheets(c.ctx, APP); // a third visitor reads which stylesheets the app holds
+  expect((await missingAppStyles(b.p, appCss)).slice(0, 30), 'the code comparison of the join page').toEqual([]);
   // the own code is not selectable text and no field holds it; a wrong code costs a try and shows C7 with its count
   expect(await a.p.locator('.ml-ol-code__digits').evaluate((e) => getComputedStyle(e).userSelect)).toBe('none');
   await expect(a.p.getByText('This page must come from')).toHaveCount(0); // C3 on the inviter's screen, C4 on the invitee's
@@ -161,6 +164,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await typeCode(a.p, codeB);
   await expect(a.p.getByText('Contact added.')).toBeVisible({ timeout: 60_000 });
   await expect(b.p.getByText('Contact added.')).toBeVisible({ timeout: 60_000 });
+  expect((await missingAppStyles(b.p, appCss)).slice(0, 30), '"Contact added" on the join page').toEqual([]);
   // ---- both list the new contact: A in its lobby, B in the app after "Back to the lobby"
   await a.p.getByRole('button', { name: 'Back to the lobby' }).click();
   await expect(a.p.locator('a.ml-ol-item__name', { hasText: 'Anna' })).toBeVisible();
@@ -188,6 +192,7 @@ test('criteria 22 and 25: two browsers pair through the screens by typing each o
   await expect(c.p.getByRole('heading', { level: 1 })).toHaveText(/Invite already used|Invite not valid/, { timeout: 60_000 });
   await expect(c.p.getByRole('button', { name: 'Open the game' })).toBeVisible();
   await expect(footerLink(c.p)).toBeVisible(); // state 5.11 (or 5.10)
+  expect((await missingAppStyles(c.p, appCss)).slice(0, 30), 'the used invite on the join page').toEqual([]);
   usedMailbox();
   for (const x of [a, b, c]) await x.ctx.close();
 });
