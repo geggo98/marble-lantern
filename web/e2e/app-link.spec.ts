@@ -10,6 +10,8 @@ import { scan, line } from './a11y-scan';
 import { openApp, watchPageErrors } from './helpers';
 
 const HOST = new URL(LINK_TARGET).host;
+/** The link goes straight to the online lobby of the network version (owner's decision of 2026-12-27). */
+const LOBBY = `${LINK_TARGET}#/online`;
 
 /** Routes every request to the target's host to a recorder (nothing leaves the machine) and returns the list of them. */
 async function recordTarget(page: Page): Promise<Request[]> {
@@ -26,7 +28,7 @@ test('the footer holds the link: the address, noopener noreferrer, no referrer; 
   await openApp(page);
   const a = page.locator('.ml-footer .ml-online-link a');
   await expect(a).toHaveCount(1);
-  await expect(a).toHaveAttribute('href', LINK_TARGET);
+  await expect(a).toHaveAttribute('href', LOBBY);
   await expect(a).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(a).toHaveAttribute('referrerpolicy', 'no-referrer');
   errors.expectNone();
@@ -59,7 +61,8 @@ test('the click is the one navigation to the address: no Referer header, and the
   await openApp(page);
   await page.locator('.ml-footer .ml-online-link a').click();
   await expect.poll(() => requests.length, 'the navigation reached the address').toBe(1);
-  expect(requests[0]!.url()).toBe(LINK_TARGET);
+  expect(requests[0]!.url(), 'a request carries no fragment').toBe(LINK_TARGET);
+  await expect(page).toHaveURL(LOBBY);
   expect(requests[0]!.isNavigationRequest()).toBe(true);
   expect(await requests[0]!.headerValue('referer'), 'Referer of the navigation').toBeNull();
   errors.expectNone();
@@ -70,6 +73,23 @@ test('the page keeps its policy: connect-src names the site only, as without the
   const csp = await page.evaluate(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? '');
   expect(csp).toContain("connect-src 'self'");
   expect(csp).not.toContain(HOST);
+});
+
+test('the start dialog holds the link with its notice at the end, and the click reaches the lobby of the network version; no request before it', async ({ page }) => {
+  const errors = watchPageErrors(page);
+  const requests = await recordTarget(page);
+  await openApp(page, 'en', '', 'ask');
+  await expect(page.locator('.ml-start a')).toHaveText(['About', 'Open the network version', 'Benchmark']);
+  const a = page.locator('.ml-start .ml-online-link a');
+  await expect(a).toHaveAccessibleDescription(/^The network version lets you play/);
+  await a.scrollIntoViewIfNeeded();
+  await a.hover();
+  await page.waitForTimeout(1000);
+  expect(requests, 'requests before the click').toHaveLength(0);
+  await a.click();
+  await expect(page).toHaveURL(LOBBY);
+  expect(requests).toHaveLength(1);
+  errors.expectNone();
 });
 
 for (const scheme of ['light', 'dark'] as const) {

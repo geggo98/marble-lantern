@@ -68,6 +68,8 @@ import type { ExplainTarget, LiveInput } from '../about/live/types';
 import type { BenchRunner } from '../ui/Screens';
 import { StartDialog } from '../ui/StartDialog';
 import type { StartDialogModel } from '../ui/StartDialog';
+import { useHeadingFocus } from '../ui/useHeadingFocus';
+import { OnlineStartRow } from '../online-shell/OnlineStartRow';
 import { PlayScreen } from './PlayScreen';
 import type { PlayModel } from './PlayScreen';
 import { UpdateNotice } from '../ui/PwaUi';
@@ -362,11 +364,23 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     })().catch(() => setFlow({ kind: 'broken', reason: 'moves' }));
   };
 
+  /** Counts the times a screen replaced the begin dialog: the focus then goes to the heading of that screen. */
+  const [headingRequest, setHeadingRequest] = useState(0);
+  useHeadingFocus(headingRequest);
+
   const onNav = (event: NavEvent): void => {
     bootDialog.current = false; // a navigation opens every later dialog: the line after a reload belongs to the dialog of the page load only
     const parsed = parseHash(event.hash);
     if (parsed.kind === 'screen') {
       const target = screenFromHash(event.hash);
+      if (screenRef.current === 'play' && target !== 'play' && flowRef.current.kind === 'begin') {
+        // The begin dialog was left for another screen. Over a running game this is "keep my game": the game goes on, and the play screen shows it, not the dialog.
+        if (started.current) {
+          setFlow({ kind: 'playing' });
+          tracker.pump();
+        }
+        setHeadingRequest((n) => n + 1);
+      }
       setScreen(target);
       setOnlineRoute(onlineRouteFromHash(event.hash));
       setAbout(aboutFromHash(event.hash));
@@ -605,6 +619,21 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
     nav.replace(formatGameFragment(now));
   };
 
+  /**
+   * A link of the begin dialog is about to be followed. Over a running game, the entry gets the game's current address first: Back then returns to that position (a move may have come while the dialog
+   * stood, and an older address would read as an undo). A link that leaves the app gets no navigation event, so the dialog closes here, after the browser has taken the link.
+   */
+  const followDialogLink = (external: boolean): void => {
+    if (!started.current) return;
+    if (external) {
+      setTimeout(keepGame, 0);
+      return;
+    }
+    const now = snapshot();
+    sync.adopt(now);
+    nav.replace(formatGameFragment(now));
+  };
+
   // While a link waits in the dialog, ask the engine whether its moves are legal as soon as the engine is ready.
   useEffect(() => {
     if (flow.kind !== 'link' || sessionState.phase !== 'ready') return;
@@ -764,6 +793,9 @@ export function App({ manifestLoader, benchRunner = null, navigation, ledgerStor
       kind: 'begin',
       initial: loadChoice(),
       net: netStore,
+      // the ways out of the dialog that differ per build; the constants make the rest dead code, so a build holds only its own
+      ...(__ML_SIGNAL__ ? { onlineRow: <OnlineStartRow />, privacyLink: <FooterPrivacyLink /> } : __ML_ONLINE_APP_URL__ !== '' ? { appLink: <OnlineAppLink url={__ML_ONLINE_APP_URL__} variant="start" /> } : {}),
+      onFollowLink: followDialogLink,
       onStart: (choice, humanBegins) => {
         saveChoice(choice);
         startSetup(setupOfChoice(choice, humanBegins, levelRef.current));

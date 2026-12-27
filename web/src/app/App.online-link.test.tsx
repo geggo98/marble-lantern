@@ -3,6 +3,7 @@
 // Oracle: the owner's wish of 2026-12-19: "the Pages version must not just disable the online mode, it must point to the online version with a link"; the task: "when it is set, the OFFLINE build
 // shows a small notice with a link ...; when unset, nothing is shown" and "the build is byte-identical to today's" (the byte part: scripts/web/build.zsh, check 6d). A signal-URL build is the
 // online version itself and never carries the link (vite.config.ts defines the address as '' there; the test stubs it to prove that the app does not depend on that alone).
+// Owner decision of 2026-12-27: the link goes straight to the online lobby, `<address>#/online`.
 // Contribution: covers the three outcomes of the wiring in App.tsx (no address, address in an offline build, address in a signal-URL build) on the pages that have a footer and on the play screen.
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -65,7 +66,7 @@ describe('an address of the online version (the offline build with ML_ONLINE_APP
   it.each(['#/play', '#/about', '#/bench'])('%s has the link in the footer: the address, noopener noreferrer, no referrer', async (hash) => {
     await open(hash);
     const a = q<HTMLAnchorElement>('.ml-footer .ml-online-link a');
-    expect(a?.getAttribute('href')).toBe(ONLINE);
+    expect(a?.getAttribute('href')).toBe(`${ONLINE}#/online`);
     expect(a?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(a?.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(host.querySelectorAll('.ml-footer .ml-online-link')).toHaveLength(1);
@@ -73,11 +74,11 @@ describe('an address of the online version (the offline build with ML_ONLINE_APP
   });
   it('keeps the source link of the footer', async () => {
     await open('#/play');
-    expect([...host.querySelectorAll('.ml-footer a')].map((a) => a.getAttribute('href'))).toEqual([REPO_URL, ONLINE]);
+    expect([...host.querySelectorAll('.ml-footer a')].map((a) => a.getAttribute('href'))).toEqual([REPO_URL, `${ONLINE}#/online`]);
   });
   it('the play screen also has the row in its side column (it is the way to the link on a small screen, where the footer is hidden)', async () => {
     await open('#/play');
-    expect(q('.ml-play__side .ml-card.ml-online-link a')?.getAttribute('href')).toBe(ONLINE);
+    expect(q('.ml-play__side .ml-card.ml-online-link a')?.getAttribute('href')).toBe(`${ONLINE}#/online`);
   });
   it('the menu of a small screen has the row', async () => {
     window.matchMedia = noMatchMedia(true);
@@ -85,7 +86,7 @@ describe('an address of the online version (the offline build with ML_ONLINE_APP
     expect(q('.ml-play__side')).toBeNull();
     const menuButton = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-haspopup') === 'dialog')!;
     await act(async () => void menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
-    expect(document.querySelector('#ml-menu .ml-card.ml-online-link a')?.getAttribute('href')).toBe(ONLINE);
+    expect(document.querySelector('#ml-menu .ml-card.ml-online-link a')?.getAttribute('href')).toBe(`${ONLINE}#/online`);
   });
   it('a build that also has the online mode (__ML_SIGNAL__) links to nothing: it is the online version', async () => {
     vi.stubGlobal('__ML_SIGNAL__', true);

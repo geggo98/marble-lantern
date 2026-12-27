@@ -19,6 +19,7 @@ import type { SelectionEvaluation } from '../engines/net/selection';
 import { listDefinitions } from '../engines/registry';
 import { NetWarnings } from './net-warnings';
 import { StepControl } from './StepControl';
+import { hrefFor } from './Chrome';
 import { Icon } from './primitives';
 import { DialogLanguageRow } from './LanguageToggle';
 import { useT } from './texts';
@@ -35,6 +36,18 @@ export type StartDialogModel =
       onStart: (choice: StartChoice, humanBegins: boolean) => void;
       /** The selection of the net engines: when the selected net engine or model cannot play the variant chosen here, the dialog says so. */
       net?: NetSelectionStore;
+      /*
+       * The ways out of the dialog (design variant A, approved on 2026-12-27). The dialog itself offers "Info" and "Benchmark"; the parts that differ per build come in as slots,
+       * because this file is eager in every build and must import neither `online-shell/` nor `online-link/`.
+       */
+      /** Below the game mode: the row to the online lobby (network build). */
+      onlineRow?: React.ReactNode;
+      /** At the end: the link to the network version (offline build with its address). */
+      appLink?: React.ReactNode;
+      /** At the end, after "Benchmark": the privacy notice (network build). */
+      privacyLink?: React.ReactNode;
+      /** A plain click on one of the links of this dialog, before the browser follows it; `external` for a link that leaves the app. */
+      onFollowLink?: (external: boolean) => void;
     }
   | {
       kind: 'link';
@@ -127,6 +140,11 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
           </button>
         )}
         <DialogLanguageRow />
+        {model.appLink}
+        <nav className="ml-start__more" aria-label={t('start_more_label')}>
+          <a href={hrefFor('bench')}>{t('nav_bench')}</a>
+          {model.privacyLink}
+        </nav>
       </div>
     );
   } else if (model.kind === 'link') {
@@ -246,10 +264,24 @@ function StartDialogBody({ model, onCancel }: StartDialogProps): React.JSX.Eleme
         aria-describedby={bodyId}
         data-dialog={model.kind}
         onKeyDown={onKeyDown}
+        onClick={(e) => {
+          if (model.kind !== 'begin') return;
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // opens elsewhere: this page stays as it is
+          const href = (e.target as Element).closest('a')?.getAttribute('href');
+          if (href) model.onFollowLink?.(!href.startsWith('#'));
+        }}
       >
-        <h2 className="ml-sheet__title" id={titleId}>{title}</h2>
+        <div className="ml-sheet__head ml-start__head">
+          <h2 className="ml-sheet__title" id={titleId}>{title}</h2>
+          {model.kind === 'begin' && (
+            <a className="ml-btn ml-btn--quiet ml-start__info" href={hrefFor('about')}>
+              <Icon name="info" />
+              <span>{t('nav_about')}</span>
+            </a>
+          )}
+        </div>
         {body}
-        {model.kind === 'begin' && <BeginChoices choice={choice} onChange={setChoice} net={model.net} />}
+        {model.kind === 'begin' && <BeginChoices choice={choice} onChange={setChoice} net={model.net} onlineRow={model.onlineRow} />}
         {model.kind === 'begin' && model.net && <StartNetWarning store={model.net} variant={variantOfChoice(choice)} />}
         {model.kind === 'link' && model.net && model.variant && <StartNetWarning store={model.net} variant={model.variant} />}
         <div className="ml-start__actions" {...(model.kind === 'begin' && choice.mode === 'two' ? { 'data-two': '' } : {})}>{actions}</div>
@@ -353,7 +385,7 @@ function Radios<T extends string | number>(props: {
   );
 }
 
-function BeginChoices({ choice, onChange, net }: { choice: StartChoice; onChange: (c: StartChoice) => void; net: NetSelectionStore | undefined }): React.JSX.Element {
+function BeginChoices({ choice, onChange, net, onlineRow }: { choice: StartChoice; onChange: (c: StartChoice) => void; net: NetSelectionStore | undefined; onlineRow: React.ReactNode }): React.JSX.Element {
   const { t } = useT();
   const seats = (name: string): Option<Player>[] =>
     ([0, 1, 2] as const).map((seat) => ({ value: seat, label: t(`start_seat_${seat + 1}` as 'start_seat_1'), choice: `${name}-${seat + 1}` }));
@@ -403,6 +435,7 @@ function BeginChoices({ choice, onChange, net }: { choice: StartChoice; onChange
         />
       )}
       {choice.mode !== 'two' && <p className="ml-hint">{t('start_seat_hint')}</p>}
+      {onlineRow}
       {net ? <NetRulesPanel choice={choice} onChange={onChange} store={net} /> : <RulesPanel choice={choice} onChange={onChange} stateOf={engineStateOf} />}
     </div>
   );

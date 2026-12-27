@@ -1,6 +1,6 @@
 // The language switch (EN / DE). One component for the header and for every modal sheet: a modal sheet covers the header
 // (and makes it inert), so a person who meets the "New game" dialog first could not change the language otherwise.
-// In a dialog it stands LAST in the tab order, so useDialog's first focus stays on the primary button (data-autofocus).
+// In a dialog it stands after the primary buttons, so useDialog's first focus stays on the primary button (data-autofocus); only the links of the begin dialog's foot follow it.
 import { i18n } from '../i18n/i18n';
 import { LANGUAGES } from '../i18n/keys';
 import { useT } from './texts';

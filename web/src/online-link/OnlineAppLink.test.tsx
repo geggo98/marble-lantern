@@ -2,7 +2,8 @@
 // The link of the offline build to the online version (footer and menu row of the play screen).
 // Oracle: the owner's wish of 2026-12-19: "the Pages version must not just disable the online mode, it must point to the online version with a link"; the task's rules: a plain anchor with
 // rel='noopener noreferrer' and no referrer; strings only through typed eager i18n keys in German and English, with `[[TEXT NEEDED: purpose]]` placeholders until the writer fills them.
-// Contribution: covers both variants of OnlineAppLink and both languages of the texts; the attribute tests kill a link that leaks the referrer or the window.
+// Owner decision of 2026-12-27 (start-dialog design): the link goes straight to the online lobby of the network version, `<address>#/online`; the variant `start` is the row in the start dialog, whose notice describes the link and is no part of its name.
+// Contribution: covers all variants of OnlineAppLink and both languages of the texts; the attribute tests kill a link that leaks the referrer or the window.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act } from 'react';
 import { i18n } from '../i18n/i18n';
@@ -36,12 +37,12 @@ describe('the texts', () => {
   });
 });
 
-describe.each(['footer', 'menu'] as const)('OnlineAppLink, variant %s', (variant) => {
+describe.each(['footer', 'menu', 'start'] as const)('OnlineAppLink, variant %s', (variant) => {
   it('is one plain anchor to the given address: no script, no other element that loads something', async () => {
     await m.render(<OnlineAppLink url={URL_} variant={variant} />);
     const anchors = m.host.querySelectorAll('a');
     expect(anchors).toHaveLength(1);
-    expect(anchors[0]!.getAttribute('href')).toBe(URL_);
+    expect(anchors[0]!.getAttribute('href')).toBe(`${URL_}#/online`);
     expect(m.host.querySelectorAll('script, link, iframe, img, form, button').length).toBe(0);
   });
   it('opens without the opener and without the referrer: rel="noopener noreferrer" and referrerpolicy="no-referrer"', async () => {
@@ -57,6 +58,17 @@ describe.each(['footer', 'menu'] as const)('OnlineAppLink, variant %s', (variant
     await act(async () => i18n.setLanguage('de'));
     expect(text(m.host)).toContain(linkDe['online.link.notice' as keyof typeof linkDe]!);
     expect(text(m.host.querySelector('a'))).toBe(linkDe['online.link.anchor' as keyof typeof linkDe]);
+  });
+});
+
+describe('the start variant', () => {
+  it('is a row of the start dialog: the notice describes the link and is no part of it', async () => {
+    await m.render(<OnlineAppLink url={URL_} variant="start" />);
+    const a = m.host.querySelector('a')!;
+    const notice = m.host.querySelector(`[id="${a.getAttribute('aria-describedby')}"]`);
+    expect(m.host.querySelector('.ml-start__way a.ml-start__way-link')).toBe(a);
+    expect(text(notice)).toBe(linkEn['online.link.notice']);
+    expect(a.contains(notice)).toBe(false);
   });
 });
 

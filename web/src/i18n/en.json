@@ -217,6 +217,7 @@
   "about_notfound": "This page does not exist. Here is the overview instead.",
   "start_title": "New game",
   "start_lead": "Choose the game, then start.",
+  "start_more_label": "More places",
   "start_yes": "Yes, I begin",
   "start_no": "No, the engine begins",
   "link_title": "Continue this game?",

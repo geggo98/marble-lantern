@@ -30,8 +30,8 @@ const click = async (el: Element): Promise<void> => {
   });
 };
 
-async function open(onStart: (c: StartChoice, b: boolean) => void, initial: StartChoice = DEFAULT_CHOICE, onCancel?: () => void): Promise<void> {
-  const model: StartDialogModel = { kind: 'begin', initial, onStart };
+async function open(onStart: (c: StartChoice, b: boolean) => void, initial: StartChoice = DEFAULT_CHOICE, onCancel?: () => void, slots: Partial<Extract<StartDialogModel, { kind: 'begin' }>> = {}): Promise<void> {
+  const model: StartDialogModel = { ...slots, kind: 'begin', initial, onStart };
   await act(async () => {
     root.render(<StartDialog model={model} onCancel={onCancel} />);
   });
@@ -233,22 +233,47 @@ describe('the begin dialog', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
-  it('Tab at the last button wraps to the first Tab stop, which is the checked radio (unchecked radios are skipped)', async () => {
+  // The order of the approved design of 2026-12-27: "Info" in the head, the choices, the answers, the language, then the links of the foot.
+  it('Tab wraps between "Benchmark" at the end and "Info" in the head; the next stop after "Info" is the checked radio (unchecked radios are skipped)', async () => {
     await open(vi.fn());
-    const last = q<HTMLElement>('[data-language="de"]')!; // the language toggle closes the dialog
-    last.focus();
-    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    await act(async () => {
-      last.dispatchEvent(event);
-    });
-    expect(event.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(choice('rows-5')); // the board size is the first group; 5 rows is the default
-    const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
-    await act(async () => {
-      choice('rows-5').dispatchEvent(back);
-    });
-    expect(back.defaultPrevented).toBe(true);
+    const first = q<HTMLElement>('a[href="#/about"]')!;
+    const last = q<HTMLElement>('a[href="#/bench"]')!;
+    const tab = async (from: HTMLElement, shiftKey = false): Promise<KeyboardEvent> => {
+      from.focus();
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      await act(async () => {
+        from.dispatchEvent(event);
+      });
+      return event;
+    };
+    expect((await tab(last)).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect((await tab(first, true)).defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(last);
+    expect((await tab(choice('rows-5'), true)).defaultPrevented).toBe(true); // a step back to a link is taken by the dialog (WebKit's Tab skips links)
+    expect(document.activeElement, 'the board size is the first group; 5 rows is the default').toBe(first);
+  });
+
+  it('follows none of its links itself; a plain click tells the caller, a click that opens a new tab does not', async () => {
+    const onFollowLink = vi.fn();
+    await open(vi.fn(), undefined, undefined, { onFollowLink, appLink: <a href="https://play.example.test/">app</a> });
+    const click = async (selector: string, init: MouseEventInit = {}): Promise<void> => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init });
+      const keep = (e: Event): void => e.preventDefault(); // jsdom would try to navigate
+      window.addEventListener('click', keep);
+      await act(async () => {
+        q(selector)!.dispatchEvent(event);
+      });
+      window.removeEventListener('click', keep);
+    };
+    await click('a[href="#/about"]', { ctrlKey: true });
+    await click('a[href="#/about"]', { metaKey: true });
+    await click('a[href="#/about"]', { shiftKey: true });
+    await click('a[href="#/about"]', { button: 1 });
+    expect(onFollowLink).not.toHaveBeenCalled();
+    await click('a[href="#/about"] span');
+    await click('a[href="https://play.example.test/"]');
+    expect(onFollowLink.mock.calls).toEqual([[false], [true]]);
   });
 });
 

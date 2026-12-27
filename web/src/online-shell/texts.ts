@@ -1,5 +1,6 @@
 /**
- * The texts of the eager shell of the online mode: header chip, tab, menu row of "Online privacy" and the footer link to the privacy notice.
+ * The texts of the eager shell of the online mode: header chip, tab, menu row of "Online privacy", the footer link to the privacy notice and the row of the start dialog to the lobby
+ * (`online.shell.start.*`, approved by the owner on 2026-12-27 with the start-dialog design).
  *
  * Origin: UI spec docs/plans/2026-12-15-online-ui.spec.md, "Online parts inside eager components", rule 4 (keys `online.shell.*`); texts from the signed-off design gallery
  * (`web/design/online/_tools/gen/core.py`, `CHIP`, and `flows_b.py`, `menu_sheet`), the label of the link to the notice from ADR 0007, "Labels of the controls": it names the
@@ -20,6 +21,8 @@ export const shellEn = {
   'online.shell.menu_privacy.label': 'Online privacy',
   'online.shell.menu_privacy.hint': 'Online mode, hide your IP address, delete data',
   'online.shell.footer_privacy': 'Privacy notice and imprint',
+  'online.shell.start.label': 'Online: with friends over the internet',
+  'online.shell.start.hint': 'Opens the online lobby. You stay offline until you select “Go online” there.',
 } as const;
 export type ShellKey = keyof typeof shellEn;
 
@@ -32,6 +35,8 @@ export const shellDe: Record<ShellKey, string> = {
   'online.shell.menu_privacy.label': 'Online-Privatsphäre',
   'online.shell.menu_privacy.hint': 'Online-Modus, IP-Adresse verbergen, Daten löschen',
   'online.shell.footer_privacy': 'Datenschutz und Impressum',
+  'online.shell.start.label': 'Online: mit Freunden übers Internet',
+  'online.shell.start.hint': 'Öffnet die Online-Lobby. Du bleibst offline, bis du dort „Online gehen“ wählst.',
 };
 
 /** The text of a key in the active language; German falls back to English, never to an empty string. */

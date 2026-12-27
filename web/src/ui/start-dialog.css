@@ -43,6 +43,26 @@
 .ml-seg--touch .ml-seg__opt { min-width: var(--ml-size-control); min-height: var(--ml-size-control); }
 .ml-langrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ml-space-3); color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
 
+/* The ways out of the begin dialog (design variant A, 2026-12-27). "Info" beside the title: the quiet button as a link, pulled to the edge so that its text lines up with the sheet's padding. */
+.ml-start__head { flex-wrap: wrap; min-block-size: var(--ml-size-control); }
+.ml-start__info { flex: none; margin-inline: auto calc(-1 * var(--ml-space-2)); padding-inline: var(--ml-space-2); color: var(--ml-color-ink-muted); }
+.ml-start__info:hover { color: var(--ml-color-ink); }
+/* One bordered row that is a link, and its description below. The link itself is the 44 px target; the description is no part of it. */
+.ml-start__way { display: grid; border: var(--ml-border) solid var(--ml-color-line-strong); border-radius: var(--ml-radius-md); background: var(--ml-color-surface); }
+.ml-start__way-link { display: flex; align-items: center; justify-content: space-between; gap: var(--ml-space-3); min-block-size: var(--ml-size-control); padding: 0.375rem var(--ml-space-3); border-radius: var(--ml-radius-md); color: var(--ml-color-ink); text-decoration: none; font: var(--ml-weight-medium) var(--ml-text-sm)/1.25 var(--ml-font-ui); }
+/* the ring lies inside the row, so that it does not cover the description below (as `.ml-rules__more` does) */
+.ml-start__way-link:focus-visible { outline-offset: calc(-1 * var(--ml-focus-width)); }
+.ml-start__way-link > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.ml-start__way-link .ml-icon { flex: none; color: var(--ml-color-ink-muted); }
+.ml-start__way-link:hover { background: var(--ml-color-surface-sunken); }
+.ml-start__way-desc { margin: 0; padding: 0 var(--ml-space-3) var(--ml-space-2); color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); line-height: 1.35; }
+/* what the page footer and the header offer, which the dialog covers */
+.ml-start__more { display: flex; flex-wrap: wrap; column-gap: var(--ml-space-4); color: var(--ml-color-ink-muted); font-size: var(--ml-text-sm); }
+.ml-start__more a { display: inline-flex; align-items: center; min-block-size: var(--ml-size-control); }
+@media (forced-colors: active) {
+  .ml-start__way { border-color: CanvasText; }
+}
+
 /* The rules panel (docs/web-ui.md, "Rules panel"): a native <details>, collapsed whenever the dialog opens. */
 .ml-start__group > legend { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--ml-space-2); }
 .ml-start__changed { font: var(--ml-weight-medium) var(--ml-text-xs)/1 var(--ml-font-ui); color: var(--ml-color-ink); text-transform: none; }

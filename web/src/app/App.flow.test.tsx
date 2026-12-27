@@ -125,12 +125,12 @@ describe('the start dialog', () => {
   it('puts the focus on the primary button, keeps Tab inside at both ends, and does not close on Escape', async () => {
     await mount(new FakeNavigation(''));
     const yes = choice('begin-yes');
-    const lastStop = q<HTMLElement>('.ml-start [data-language="de"]')!; // the language toggle is the last stop of the dialog
+    const lastStop = q<HTMLElement>('.ml-start a[href="#/bench"]')!; // the links of the foot end the dialog
     expect(document.activeElement).toBe(yes);
     lastStop.focus();
     const forward = await key(lastStop, 'Tab');
     expect(forward.defaultPrevented).toBe(true); // wraps to the first stop instead of leaving the dialog
-    const firstStop = choice('rows-5'); // the checked radio of the first group (the board size; 5 rows is the default) (unchecked radios are no Tab stops)
+    const firstStop = q<HTMLElement>('.ml-start a[href="#/about"]')!; // "Info" in the head
     firstStop.focus();
     const backward = await key(firstStop, 'Tab', { shiftKey: true });
     expect(backward.defaultPrevented).toBe(true);
