@@ -34,6 +34,7 @@ const net = vi.hoisted(() => ({
   stateOf: null as unknown as () => unknown,
   contacts: [] as { id: string; name: string; createdAt: number }[],
   presence: {} as Record<string, string>,
+  holdProbe: false,
 }));
 vi.mock('../transport/index.ts', () => ({
   ConsentRequiredError: class extends Error {},
@@ -58,6 +59,7 @@ vi.mock('../contacts/store.ts', async (orig) => {
   const real = await orig<typeof import('../contacts/store.ts')>();
   return {
     ...real,
+    probeConsent: () => (net.holdProbe ? new Promise<never>(() => undefined) : real.probeConsent()),
     openStore: async (...a: Parameters<typeof real.openStore>) => {
       const store = await real.openStore(...a);
       store.health = async () => ({ state: 'ok' as const, skippedContacts: 0 });
@@ -127,6 +129,7 @@ beforeEach(() => {
   net.stateListeners.clear();
   net.contacts = [];
   net.presence = {};
+  net.holdProbe = false;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as never;
 });
 afterEach(async () => {
@@ -453,6 +456,12 @@ describe('the footer link to the privacy notice and imprint, in every state of t
     await click(button('Go online', m.host));
     await until(() => net.answer.mock.calls.length === 1, 'the answer');
   };
+  it('while the consent status still loads', async () => {
+    net.holdProbe = true;
+    await page();
+    expect(m.host.querySelector('main[aria-busy="true"]'), 'control: the status has not arrived').not.toBeNull();
+    expectFooterLink();
+  });
   it('first visit', async () => {
     await page();
     await until(() => button('Continue', m.host) !== null, 'the page');

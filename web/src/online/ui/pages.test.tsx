@@ -214,6 +214,10 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     // Oracle: ADR 0007, "Controls", row "Hide my IP address from other players": in mode ws the other players see a Cloudflare address (their own app connects to Cloudflare's server), not the player's
     expect(ws).toContain('The other player does not see your IP address, only an address of Cloudflare.');
     expect(ws).not.toContain('The Cloudflare relay (TURN) sees');
+    await act(async () => i18n.setLanguage('de'));
+    await render({ settings: { hideIp: true, lobbyOnly: false }, relayMode: 'ws' });
+    expect(text(m.host.querySelector('details'))).toContain('Dein Mitspieler sieht deine IP-Adresse nicht, nur eine Adresse von Cloudflare.');
+    await act(async () => i18n.setLanguage('en'));
     await render({ settings: { hideIp: true, lobbyOnly: false }, relayMode: 'turn' });
     expect(text(m.host.querySelector('details'))).toContain('The Cloudflare relay (TURN) sees the IP addresses of both players.');
   });
