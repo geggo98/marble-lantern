@@ -234,7 +234,7 @@ export function JoinPage({ state }: { state: JoinState }): React.JSX.Element {
         </div>
       </footer>
       <Announcer message={announce} />
-      {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} />}
+      {sheet === 'ios' && <IosStorageWarning onContinue={() => setSheet('layer1')} onClose={() => setSheet(null)} noticeHref={noticeHref} />}
       {sheet === 'layer1' && <ConsentSheet onTurnOn={() => void onTurnOn()} onNotNow={() => setSheet(null)} noticeHref={noticeHref} />}
       {sheet === 'change' && <ConsentChangeSheet onKeep={() => void onKeep()} onTurnOff={() => void onTurnOff()} noticeHref={noticeHref} />}
     </div>

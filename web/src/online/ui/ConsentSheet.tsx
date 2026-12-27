@@ -50,6 +50,15 @@ export function NoticeLink({ label, noticeHref }: { label: string; noticeHref?: 
   );
 }
 
+/** The link to layer 3 inside the sticky foot of a sheet, below the answers: it stays in view however far the sheet is scrolled. */
+export function FootNotice(props: { label: string; noticeHref?: string | undefined }): React.JSX.Element {
+  return (
+    <div className="ml-ol-links ml-ol-links--foot">
+      <NoticeLink label={props.label} noticeHref={props.noticeHref} />
+    </div>
+  );
+}
+
 /** A text with `[link]`: the link to layer 3 (W-DETAILS). */
 function WithLink({ text, label, noticeHref }: { text: string; label: string; noticeHref?: string | undefined }): React.JSX.Element {
   const parts = text.split('[link]');
@@ -108,6 +117,7 @@ export function ConsentSheet(props: { onTurnOn: () => void; onNotNow: () => void
       foot={
         <div className="ml-ol-sticky">
           <AnswerPair first={{ label: t('online.consent.layer1.turn_on'), onClick: props.onTurnOn }} second={{ label: t('online.consent.layer1.not_now'), onClick: props.onNotNow }} />
+          <FootNotice label={t('online.consent.layer1.privacy_notice')} noticeHref={props.noticeHref} />
         </div>
       }
     >
@@ -128,9 +138,6 @@ export function ConsentSheet(props: { onTurnOn: () => void; onNotNow: () => void
       <p>{t('online.consent.layer1.age')}</p>
       <p>{t('online.consent.layer1.settings')}</p>
       <Layer2 noticeHref={props.noticeHref} />
-      <div className="ml-ol-links">
-        <NoticeLink label={t('online.consent.layer1.privacy_notice')} noticeHref={props.noticeHref} />
-      </div>
       <p className="ml-ol-fine">{fill('online.consent.layer1.operator')}</p>
     </OnlineDialog>
   );

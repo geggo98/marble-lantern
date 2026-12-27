@@ -227,6 +227,22 @@ describe('layer 3 from the consent sheets of the join page keeps the invite', ()
   });
 });
 
+// Oracle: as in dialogs.test.tsx (the notice is reachable while a sheet is open), and "The invite page" of ADR 0006: a new tab, so the invite stays. Contribution: the `noticeHref` that JoinPage gives the
+// storage warning.
+describe('the storage warning on an iPhone', () => {
+  it('links to the notice of the app in a new tab', async () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1');
+    await page();
+    await until(() => button('Continue', m.host) !== null, 'the page');
+    await type('Grandma');
+    await click(button('Continue', m.host));
+    await until(() => dialog() !== null, 'W-IOS');
+    expect(button('Continue in Safari'), 'control: the sheet is the storage warning').not.toBeNull();
+    const a = [...dialog()!.querySelectorAll('a')].find((l) => text(l) === 'Privacy notice')!;
+    expect([a.getAttribute('href'), a.getAttribute('target')]).toEqual([`${import.meta.env.BASE_URL}#/privacy-notice`, '_blank']);
+  });
+});
+
 describe('with consent (state 5.8): the page starts offline like every page', () => {
   beforeEach(async () => {
     await optIn('en');

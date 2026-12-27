@@ -224,6 +224,7 @@
 .ml-ol-stack .ml-btn { inline-size: 100%; }
 .ml-ol-links { display: flex; flex-wrap: wrap; gap: 0 var(--ml-space-4); font-size: var(--ml-text-sm); }
 .ml-ol-links a { display: inline-flex; align-items: center; min-height: var(--ml-size-control); }
+.ml-ol-links--foot { justify-content: center; margin-block-end: calc(-1 * var(--ml-space-2)); } /* the link to the notice below the answers of a sheet */
 .ml-ol-fine { color: var(--ml-color-ink-muted); font-size: var(--ml-text-xs); line-height: 1.4; }
 
 /* lists inside the consent text */

@@ -4,7 +4,7 @@
  */
 import { useOnlineT } from '../i18n/index';
 import { AnswerPair } from './AnswerPair';
-import { NoticeLink } from './ConsentSheet';
+import { FootNotice } from './ConsentSheet';
 import { OnlineDialog } from './OnlineDialog';
 
 export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () => void; noticeHref?: string | undefined }): React.JSX.Element {
@@ -17,6 +17,7 @@ export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () =>
       foot={
         <div className="ml-ol-sticky">
           <AnswerPair first={{ label: t('online.consent.change.keep'), onClick: props.onKeep }} second={{ label: t('online.consent.change.turn_off'), onClick: props.onTurnOff }} />
+          <FootNotice label={t('online.consent.change.full_notice')} noticeHref={props.noticeHref} />
         </div>
       }
     >
@@ -25,9 +26,6 @@ export function ConsentChangeSheet(props: { onKeep: () => void; onTurnOff: () =>
         <li>{t('online.consent.change.lines')}</li>
       </ul>
       <p>{t('online.consent.change.paused')}</p>
-      <div className="ml-ol-links">
-        <NoticeLink label={t('online.consent.change.full_notice')} noticeHref={props.noticeHref} />
-      </div>
     </OnlineDialog>
   );
 }

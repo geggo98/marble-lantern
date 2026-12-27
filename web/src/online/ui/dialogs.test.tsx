@@ -182,6 +182,29 @@ describe('W-CHANGE (criteria 3 and 6)', () => {
   });
 });
 
+// Oracle: the owner's decision after the go-live test (2026-12-27): the privacy notice is reachable while a consent sheet or the storage warning is open, without scrolling to its end, so its link stands in
+// the sticky foot (`.ml-ol-sticky`) below the answers, once; the labels are the ones the sheets had. Contribution: the foot of ConsentSheet, ConsentChangeSheet and IosStorageWarning.
+describe('the link to the privacy notice in the sticky foot of every consent sheet', () => {
+  const sheets = [
+    ['layer 1', 'Privacy notice', (href?: string) => <ConsentSheet onTurnOn={() => undefined} onNotNow={() => undefined} noticeHref={href} />],
+    ['W-CHANGE', 'Full privacy notice', (href?: string) => <ConsentChangeSheet onKeep={() => undefined} onTurnOff={() => undefined} noticeHref={href} />],
+    ['W-IOS', 'Privacy notice', (href?: string) => <IosStorageWarning onContinue={() => undefined} onClose={() => undefined} noticeHref={href} />],
+  ] as const;
+  it.each(sheets)('%s: the foot holds the link after the two answers, and no second one stands in the text', async (_name, label, sheet) => {
+    for (const [href, expected, target] of [[undefined, '#/privacy-notice', null], ['/base/#/privacy-notice', '/base/#/privacy-notice', '_blank']] as const) {
+      await m.render(sheet(href));
+      const foot = dialog().querySelector<HTMLElement>(':scope > .ml-ol-sticky')!;
+      const links = [...foot.querySelectorAll('a')];
+      expect(links.map((a) => [text(a), a.getAttribute('href'), a.getAttribute('target')])).toEqual([[label, expected, target]]);
+      expect(buttonsOf(foot)).toHaveLength(2);
+      expect(buttonsOf(foot)[1]!.compareDocumentPosition(links[0]!) & Node.DOCUMENT_POSITION_FOLLOWING, 'after the answers').toBeTruthy();
+      // outside the foot only the link inside the running text of "Who is responsible" (layer 2) may stand
+      const outside = [...dialog().querySelectorAll('a')].filter((a) => !foot.contains(a) && !a.closest('details'));
+      expect(outside).toEqual([]);
+    }
+  });
+});
+
 describe('W-IOS (criterion 5)', () => {
   it('shows the heading and the text, and the two buttons', async () => {
     await m.render(<IosStorageWarning onContinue={() => undefined} onClose={() => undefined} />);
