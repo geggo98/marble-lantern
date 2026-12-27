@@ -142,11 +142,40 @@ describe.each([
 describe('a running game and the history', () => {
   it('Back after a link returns to the game at the position it had, not to an older one', async () => {
     const nav = await newGameOverRunningGame();
+    const current = nav.hash;
     nav.replace('#g=v1.&h=1&l=2'); // the entry holds an older position, as after an engine move that came while the dialog stood
     await follow(nav, '#/about');
+    expect(nav.hashes.at(-2), 'the entry left behind holds the current position').toBe(current);
     await act(async () => nav.back());
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30)))); // a travel to an older position would load it now
     expect(dialog()).toBeNull();
+    expect(nav.hash, 'the entry holds the current position, not the older one').toBe(current);
     expect(plies()).toBe(1);
+  });
+  it('before the first game a link writes no game into the address: Back shows "New game" again', async () => {
+    const nav = await open('');
+    await follow(nav, '#/about');
+    await act(async () => nav.back());
+    expect(nav.hash).toBe('');
+    expect(dialog()?.getAttribute('data-dialog')).toBe('begin');
+  });
+  it('a header tab during a game, without the dialog, moves no focus to the heading', async () => {
+    const nav = await newGameOverRunningGame();
+    await click(inDialog('[data-choice="begin-keep"]')!);
+    const tab = host.querySelector<HTMLElement>('.ml-nav__link[href="#/about"]')!;
+    tab.focus();
+    await act(async () => nav.userNavigates('#/about'));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    expect(document.activeElement).toBe(tab);
+  });
+  it('the dialog of a pasted game link is not "kept away": it still asks after a visit to another screen', async () => {
+    const nav = await newGameOverRunningGame();
+    await click(inDialog('[data-choice="begin-keep"]')!);
+    await act(async () => nav.userNavigates('#g=v1.&h=0&l=0'));
+    expect(dialog()?.getAttribute('data-dialog')).toBe('link');
+    await act(async () => nav.userNavigates('#/about'));
+    await act(async () => nav.userNavigates('#/play'));
+    expect(dialog()?.getAttribute('data-dialog')).toBe('link');
   });
   it('a click that opens a new tab leaves the dialog and the address as they are', async () => {
     const nav = await newGameOverRunningGame();
