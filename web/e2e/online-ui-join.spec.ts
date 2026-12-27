@@ -92,6 +92,63 @@ for (const sheet of ['layer1', 'change', 'ios'] as const) {
         expect(box.width).toBeGreaterThanOrEqual(43.5);
         await link.click({ trial: true }); // nothing lies over it
         expect(await sheetBox.evaluate((e) => e.scrollWidth - e.clientWidth), 'no sideways scrolling').toBeLessThanOrEqual(1);
+        // the sticky foot closes the sheet: no strip of the scrolling text shows below it
+        const below = await sheetBox.evaluate((e) => e.getBoundingClientRect().bottom - e.querySelector(':scope > .ml-ol-sticky')!.getBoundingClientRect().bottom);
+        expect(Math.abs(below), `gap below the foot at ${size.width} px`).toBeLessThanOrEqual(1);
+        await ctx.close();
+      }
+    });
+  }
+}
+
+// Expected value: a modal keeps the focus (WCAG 2.4.3; UI spec, "Accessibility", rule 1) in every browser, also in WebKit, whose own Tab skips links: the link to the notice is the last control of a sheet.
+for (const where of ['join', 'app'] as const) {
+  for (const sheet of ['layer1', 'change', 'ios'] as const) {
+    test(`${where}, ${sheet}: Tab and Shift+Tab stay inside the sheet and reach the link in its foot`, async ({ browser }) => {
+      const { ctx, p } = await newContext(browser, sheet, { width: 390, height: 700 });
+      await openSheet(p, where, sheet);
+      for (const key of ['Shift+Tab', 'Tab']) {
+        let onFootLink = 0;
+        for (let i = 0; i < 24; i++) {
+          await p.keyboard.press(key);
+          const at = await p.evaluate(() => {
+            const a = document.activeElement;
+            return { inside: !!a?.closest('[role="dialog"]'), foot: !!a?.closest('.ml-ol-sticky') && a.tagName === 'A' };
+          });
+          expect(at.inside, `${key} number ${i + 1} left the sheet`).toBe(true);
+          if (at.foot) onFootLink++;
+        }
+        expect(onFootLink, `${key} reaches the link`).toBeGreaterThan(0);
+      }
+      await ctx.close();
+    });
+  }
+}
+
+// Expected value (go-live review of 2026-12-27): on a short screen with large text the text of the sheet keeps at least half of the sheet; the link stays in the foot, the targets stay 44 px.
+for (const where of ['join', 'app'] as const) {
+  for (const sheet of ['layer1', 'ios'] as const) {
+    test(`${where}, ${sheet}: at 320 x 568 px with 200 % text the foot leaves at least half of the sheet to the text (German and English)`, async ({ browser }) => {
+      for (const locale of ['de-DE', 'en-US']) {
+        const ctx = await browser.newContext({ locale, viewport: { width: 320, height: 568 }, reducedMotion: 'reduce', ...(sheet === 'ios' ? { userAgent: IPHONE } : {}) });
+        guard(ctx);
+        const p = await ctx.newPage();
+        if (where === 'join') {
+          await p.goto(INVITE);
+          await p.getByRole('textbox').fill('Bea');
+          await p.locator('main .ml-btn--primary').click();
+        } else await p.goto(`${APP}#/online`);
+        await expect(dialog(p)).toBeVisible();
+        await p.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
+        const foot = p.locator('[role="dialog"] > .ml-ol-sticky');
+        await expect(foot.getByRole('link')).toBeInViewport({ ratio: 1 });
+        const share = () => foot.evaluate((f) => f.getBoundingClientRect().height / f.parentElement!.getBoundingClientRect().height);
+        await expect.poll(share, { message: `${locale}: share of the foot`, timeout: 5_000 }).toBeLessThanOrEqual(0.5);
+        for (const target of await foot.locator('a, button').all()) {
+          const box = (await target.boundingBox())!;
+          expect(Math.min(box.width, box.height), locale).toBeGreaterThanOrEqual(43.5);
+        }
+        expect(await p.locator('[role="dialog"]').evaluate((e) => e.scrollWidth - e.clientWidth), 'no sideways scrolling').toBeLessThanOrEqual(1);
         await ctx.close();
       }
     });

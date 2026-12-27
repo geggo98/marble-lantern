@@ -362,10 +362,20 @@
 .ml-ol-sheet { overflow-wrap: anywhere; }
 .ml-ol-sheet:focus { outline: none; } /* the sheet takes the focus only so that Enter answers nothing; the focus ring belongs to controls */
 .ml-ol-sheet__body { display: grid; gap: var(--ml-space-3); }
-.ml-ol-sheet--consent { padding-bottom: 0; }
+/* no padding below the sticky foot, or the scrolling text shows there; two classes of the app's sheet so that this beats `.ml-overlay .ml-sheet` of mobile.css. The foot itself keeps the safe area. */
+.ml-overlay .ml-sheet.ml-ol-sheet--consent { padding-bottom: 0; }
 .ml-ol-sheet .ml-ol-sticky { margin-inline: calc(-1 * var(--ml-gutter)); }
 @media (min-width: 40rem) { .ml-ol-sheet .ml-ol-sticky { margin-inline: calc(-1 * var(--ml-space-5)); padding-inline: var(--ml-space-5); } }
 .ml-ol-sheet .ml-ol-pair { margin-top: var(--ml-space-2); }
+/* a short viewport (a small phone, a phone held sideways): with large text the foot would leave the text a few lines only, so its spaces are fixed and small there; every target stays 44 px or more.
+   `rem` in a media query is the browser's default size, not the size of the root element. */
+@media (max-height: 36rem) {
+  .ml-ol-sheet--consent .ml-ol-sticky { gap: 4px; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+  .ml-ol-sheet--consent .ml-ol-sticky .ml-ol-pair { margin-top: 0; gap: 4px; }
+  .ml-ol-sheet--consent .ml-ol-sticky .ml-btn { padding: 4px 0; }
+  .ml-ol-sheet--consent .ml-ol-links--foot { margin-block-end: 0; }
+  .ml-ol-sheet--consent .ml-ol-links--foot a { min-height: 44px; }
+}
 .ml-ol-sheet .ml-ol-more > :not(summary) .ml-ol-dialog__body { padding: 0; }
 
 /* layer 3: the table of contents, the tables of the page and the notice that stands above a page */
