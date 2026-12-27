@@ -303,10 +303,10 @@ def privacy_settings(mode='on-offline', paused=False, hide_ip=False, cost_open=F
     # ws, the default since 2026-12-10 (owner decision R1), or turn, the mode the operator can switch to
     if relay == 'ws':
         cost_body = tb('<ul class="ml-ol-bullets"><li>Games can react a little slower.</li>'
-                       '<li>Your encrypted moves go through the Cloudflare game server. The other player sees no IP address at all, not even one of Cloudflare.</li>'
+                       '<li>Your encrypted moves go through the Cloudflare game server. The other player does not see your IP address, only an address of Cloudflare.</li>'
                        '<li>The server has limits for each pair of players, for data and for time. When a limit is used up, the app asks you before a game starts directly.</li></ul>',
                        '<ul class="ml-ol-bullets"><li>Spiele können etwas langsamer reagieren.</li>'
-                       '<li>Deine verschlüsselten Züge gehen über den Spielserver von Cloudflare. Dein Mitspieler sieht überhaupt keine IP-Adresse, auch keine von Cloudflare.</li>'
+                       '<li>Deine verschlüsselten Züge gehen über den Spielserver von Cloudflare. Dein Mitspieler sieht deine IP-Adresse nicht, nur eine Adresse von Cloudflare.</li>'
                        '<li>Der Server hat Limits für jedes Spielerpaar, für Daten und für Zeit. Ist ein Limit aufgebraucht, fragt dich die App, bevor ein Spiel direkt startet.</li></ul>')
     else:
         cost_body = tb('<ul class="ml-ol-bullets"><li>Games can react a little slower.</li>'

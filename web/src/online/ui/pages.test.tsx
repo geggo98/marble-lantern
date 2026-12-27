@@ -53,7 +53,7 @@ describe('layer 3, the privacy notice (criteria 56 and 77)', () => {
   it('fills the square brackets of the three values from the constants of the app', async () => {
     await m.render(<PrivacyNoticePage />);
     expect(text(m.host)).not.toMatch(/\[(n|r|date|DPF date)\]/);
-    expect(text(m.host)).toContain('Text version 1.0 of Dec 26, 2026');
+    expect(text(m.host)).toContain('Text version 1.0 of Dec 27, 2026');
   });
   it('offers the way back and a table of contents that does not leave the route', async () => {
     await m.render(<PrivacyNoticePage />);
@@ -205,13 +205,14 @@ describe('"Online privacy" (states 2.10, 2.11, 9.2 to 9.8; criteria 6 and 8)', (
     await click(byText(m.host, 'button', 'Reset online identity'));
     expect(p.onDeleteAll).toHaveBeenCalledTimes(1);
     expect(p.onReset).toHaveBeenCalledTimes(1);
-    expect(text(m.host)).toContain('Text version 1.0 of Dec 26, 2026');
+    expect(text(m.host)).toContain('Text version 1.0 of Dec 27, 2026');
   });
   it('costs in the relay mode ws (9.3, the default) and turn (9.8)', async () => {
     await render({ settings: { hideIp: true, lobbyOnly: false }, relayMode: 'ws' });
     const ws = text(m.host.querySelector('details'));
     expect(ws).toContain('What this costs');
-    expect(ws).toContain('The other player sees no IP address at all, not even one of Cloudflare.');
+    // Oracle: ADR 0007, "Controls", row "Hide my IP address from other players": in mode ws the other players see a Cloudflare address (their own app connects to Cloudflare's server), not the player's
+    expect(ws).toContain('The other player does not see your IP address, only an address of Cloudflare.');
     expect(ws).not.toContain('The Cloudflare relay (TURN) sees');
     await render({ settings: { hideIp: true, lobbyOnly: false }, relayMode: 'turn' });
     expect(text(m.host.querySelector('details'))).toContain('The Cloudflare relay (TURN) sees the IP addresses of both players.');

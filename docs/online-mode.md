@@ -149,7 +149,7 @@ Origin: owner decisions R6 and R8 of 2026-12-10; [P5 spec](plans/2026-12-10-onli
 ## Privacy in plain words
 
 - **Cloudflare sees your IP address** whenever your app is online, because the signalling service, STUN and the relay run on Cloudflare's worldwide network. That network can process it outside the European Union (EU), and Cloudflare can send data to the United States of America (USA). Cloudflare does not say how long it keeps IP addresses.
-- **The other players see your IP address,** unless you hide it. Their apps get it while a game is set up. "Hide my IP address", for all games or for one contact, sends every game through the relay instead. Then the co-players see no address, and the game can be a little slower.
+- **The other players see your IP address,** unless you hide it. Their apps get it while a game is set up. "Hide my IP address", for all games or for one contact, sends every game through the relay instead. Then the co-players see only an address of Cloudflare, not yours, and the game can be a little slower.
 - **Nobody else can read your moves.** The game is end-to-end encrypted between the players' apps; the service and the operator cannot read it.
 - **Your co-players see your help level,** with each move.
 - **Your data stay on your device:** your online identity, your contacts with the names you gave them, your saved games and a note of what you agreed to. There is no account. Device backups can contain these data.

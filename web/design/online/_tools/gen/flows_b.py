@@ -538,7 +538,7 @@ def flow8():
           game_screen(game_conn('relay'), turn='them'),
           'The relay icon draws the path through a server node; the direct icon draws a straight line. A label, not a toast over the board. '
           'The screen is the same in both relay modes. In mode ws, the default since 2026-12-10, the encrypted game records travel over the two signalling connections and no peer connection exists, '
-          'so the other player sees no address at all. In mode turn, the game runs through Cloudflare TURN. Where the modes differ, the texts differ: the costs in Online privacy (9.3 for ws, 9.8 for turn), '
+          'so the other player sees only an address of Cloudflare, not the address of this player. In mode turn, the game runs through Cloudflare TURN. Where the modes differ, the texts differ: the costs in Online privacy (9.3 for ws, 9.8 for turn), '
           'the relay lines A to F (7.12 to 7.17), and what happens when the server connection ends during a relayed game (8.25).'),
         S('8.4', 'Connection interrupted, the app restores it; your move is allowed', f'P4 spec, "Interruptions and ICE restarts"; {GS}, playing with interrupted, "Events and the view on both sides", row "P4 reports interrupted"; owner decision R7',
           gstate('interrupted', ('The connection to Grandma is interrupted. The app is trying to restore it. You can still move; the app sends your move when the connection is back.',
@@ -653,7 +653,7 @@ def flow9():
         S('9.3', 'Online privacy: IP address hidden, costs opened, relay mode ws (default)', 'ADR 0007 "Controls", row "Hide my IP address from other players" (relay mode ws) and its costs; ADR 0008; owner decisions R1, D12',
           privacy_settings('on-online', hide_ip=True, cost_open=True),
           'The costs are in plain words without numbers; the numbers (4 MB or 2 hours at a time, 16 MB a day per pair) live in layer 3. In mode ws no peer connection exists, '
-          'so the second line can promise that the other player sees no address at all. The texts of "What this costs" are new in this design; ADR 0007 gives the facts, not the wording.'),
+          'so the second line can promise that the other player sees only an address of Cloudflare, not the address of this player. The texts of "What this costs" are new in this design; ADR 0007 gives the facts, not the wording.'),
         S('9.8', 'Online privacy: costs in relay mode turn', 'ADR 0007 "Controls", row "Hide my IP address from other players" (relay mode turn); ADR 0008 (switch back to turn); delegated decision 6e; owner decision D9',
           privacy_settings('on-online', hide_ip=True, cost_open=True, relay='turn'),
           'What the players see after the operator switches back to turn. Only the costs change: TURN sees both addresses, the other player sees a Cloudflare address, '

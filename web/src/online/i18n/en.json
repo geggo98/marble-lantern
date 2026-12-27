@@ -373,7 +373,7 @@
   "online.privacy.costs.turn.server": "The Cloudflare relay (TURN) sees the IP addresses of both players. The other player sees an address of Cloudflare.",
   "online.privacy.costs.turn.slower": "Games can react a little slower.",
   "online.privacy.costs.ws.limits": "The server has limits for each pair of players, for data and for time. When a limit is used up, the app asks you before a game starts directly.",
-  "online.privacy.costs.ws.server": "Your encrypted moves go through the Cloudflare game server. The other player sees no IP address at all, not even one of Cloudflare.",
+  "online.privacy.costs.ws.server": "Your encrypted moves go through the Cloudflare game server. The other player does not see your IP address, only an address of Cloudflare.",
   "online.privacy.costs.ws.slower": "Games can react a little slower.",
   "online.privacy.data_heading": "Data on this device",
   "online.privacy.data_note": "Reset gives you a new online identity and deletes your contacts. Delete removes all online data from this device and turns online mode off.",

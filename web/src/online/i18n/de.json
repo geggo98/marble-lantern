@@ -373,7 +373,7 @@
   "online.privacy.costs.turn.server": "Die Weiterleitung von Cloudflare (TURN) sieht die IP-Adressen beider Spieler. Dein Mitspieler sieht eine Adresse von Cloudflare.",
   "online.privacy.costs.turn.slower": "Spiele können etwas langsamer reagieren.",
   "online.privacy.costs.ws.limits": "Der Server hat Limits für jedes Spielerpaar, für Daten und für Zeit. Ist ein Limit aufgebraucht, fragt dich die App, bevor ein Spiel direkt startet.",
-  "online.privacy.costs.ws.server": "Deine verschlüsselten Züge gehen über den Spielserver von Cloudflare. Dein Mitspieler sieht überhaupt keine IP-Adresse, auch keine von Cloudflare.",
+  "online.privacy.costs.ws.server": "Deine verschlüsselten Züge gehen über den Spielserver von Cloudflare. Dein Mitspieler sieht deine IP-Adresse nicht, nur eine Adresse von Cloudflare.",
   "online.privacy.costs.ws.slower": "Spiele können etwas langsamer reagieren.",
   "online.privacy.data_heading": "Daten auf diesem Gerät",
   "online.privacy.data_note": "Zurücksetzen gibt dir eine neue Online-Identität und löscht deine Kontakte. Löschen entfernt alle Online-Daten von diesem Gerät und schaltet den Online-Modus aus.",
