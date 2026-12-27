@@ -715,7 +715,7 @@ An update of the app changes only the files in `appDistDir`. The provider may th
 
 ## Link the offline build to the network version
 
-The offline build on the Pages site does not hide the online mode: it links to the network version. Since 2026-12-19 the offline build can show this link in two places: in the footer, and on the play screen in the row that the network build uses for "Online privacy", in the side column on a wide screen and in the menu on a small screen. The link appears only in a build that has the address in the build variable `ML_ONLINE_APP_URL`. On 2026-12-19 a build without the address was byte-identical to a build of the commit before the link existed (one comparison with `diff -r`; [`docs/web-ui.md`](web-ui.md#link-to-the-network-version), section "Link to the network version").
+The offline build on the Pages site does not hide the online mode: it links to the network version. The offline build can show this link in three places. The first is the footer. The second is the play screen, in the row that the network build uses for "Online privacy": in the side column on a wide screen, in the menu on a small screen. The third, since 2026-12-27, is the end of the dialog "New game". The link opens the online lobby of the network version. The link appears only in a build that has the address in the build variable `ML_ONLINE_APP_URL`. On 2026-12-19 a build without the address was byte-identical to a build of the commit before the link existed (one comparison with `diff -r`; [`docs/web-ui.md`](web-ui.md#link-to-the-network-version), section "Link to the network version").
 
 Preconditions:
 
@@ -744,7 +744,7 @@ Preconditions:
 
 4. **Rebuild the site.** Owner: merge the pull request into `main`, or start `pages.yml` with "Run workflow" when the line is already on `main`. Expected: the run passes, and its log of the step "Test and build the offline UI" holds the line of step 2. `pages.yml` runs `scripts/web/ci.zsh` through `devenv tasks run`; `REPO_NAME` reaches `ci.zsh` that way, so `ML_ONLINE_APP_URL` is expected to reach `build.zsh` as well (not tried in CI). If the log says `no address: the build holds nothing of the link`, the variable did not arrive.
 
-5. **Check the published page.** Open the Pages site: the footer, and the play screen on a wide and on a small screen. Expected: the notice "The network version lets you play with friends over the internet. It loads from Cloudflare servers, also outside the EU, and its online mode stays off until you turn it on. This page sends nothing there." and the link "Open the network version" (German "Netzwerk-Version öffnen"); the link opens `<app origin>` in the same tab.
+5. **Check the published page.** Open the Pages site: the dialog "New game", the footer, and the play screen on a wide and on a small screen. Expected in each place: the notice "The network version lets you play with friends over the internet. It loads from Cloudflare servers, also outside the EU, and its online mode stays off until you turn it on. This page sends nothing there." and the link "Open the network version" (German "Netzwerk-Version öffnen"); the link opens the online lobby, `<app origin>/#/online`, in the same tab. On a first visit the lobby shows the consent screen at once.
 
 To remove the link, delete the line of step 1 and rebuild. An installed offline app shows the link until its service worker updates.
 

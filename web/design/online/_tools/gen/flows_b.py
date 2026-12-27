@@ -530,9 +530,10 @@ def flow8():
           'No engine helps during a live game against a person (R9): no move marks, no net hints, no advantage strip, no "Explain this position". The board still shows the legal targets '
           'of the selected marble (guide level "Targets"), because they show the rules, not an evaluation. The line of R9 stands in the slot of the advantage strip, so the board does not move '
           'when the game ends and the strip comes back. On a desktop the side column offers "Continue from here", which opens a new tab.'),
-        S('8.2', 'Relayed connection, first time on this device: W-RELAY', 'ADR 0007 row S9; W-RELAY (form with the second sentence while "Hide my IP address" is on)',
+        S('8.2', 'Relayed connection, first time on this device: W-RELAY', 'ADR 0007 row S9; W-RELAY (form with the second sentence; row S9 names its conditions)',
           gstate('relay', (f'Connected through a Cloudflare server. {N0} does not see your IP address.', f'Verbunden über einen Server von Cloudflare. {N1} sieht deine IP-Adresse nicht.'), ic='i-relay', turn='them'),
-          'The second sentence appears only while this player hides the IP address; otherwise the setup messages have already shown the address. '
+          'The second sentence appears only while this player hides the IP address and every session of the game was relay-only; otherwise the setup messages have already shown the address. '
+          'After "Resume", as after a reload, the app does not know what the earlier sessions sent, so the sentence stays away. '
           'The note below the action bar stays for this first relayed game; it moves nothing when it goes.'),
         S('8.3', 'Relayed connection: the label "Via Cloudflare", in relay mode ws (default) and turn', f'ADR 0007 row S9; label of the relay icon; ADR 0008 ("The UI texts call the relay \'a Cloudflare server\' in both modes"); {GS}, view path relay or ws; owner decision R1',
           game_screen(game_conn('relay'), turn='them'),

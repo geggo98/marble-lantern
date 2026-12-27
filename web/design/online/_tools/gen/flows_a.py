@@ -123,7 +123,7 @@ def flow1():
     states = [
         S('1.1', 'App start: offline at every page load', 'ADR 0007 rows S3, S3b; "What the app never does", item 13; owner decision D8; P4 spec, "Activation per page load and per tab"',
           play_screen('offline'),
-          'Nothing about the online mode appears at start: no dialog, no badge count, no request. The header chip (a lantern) says "Offline" and the nav gains the tab "Online". '
+          'The online mode shows no dialog and no badge count at the start, and it sends no request. Since 2026-12-27 the dialog "New game", which covers this screen until a game starts and is not drawn, holds a link to the online lobby. The header chip (a lantern) says "Offline" and the nav gains the tab "Online". '
           'Below 26rem the chip keeps only its lantern; its word stays for screen readers.'),
         S('1.2', 'Online tab, consent given, this tab offline', 'ADR 0007 rows S3, S13; W-TAB line 1; owner decision D8',
           lobby('offline', rows=offline_rows()),
@@ -632,7 +632,7 @@ def flow5():
           'The field reads only the part from #i=. The app never reads the clipboard itself; only the user pastes.'),
         S('5.7', 'Join page: first visit, no consent yet', 'contacts spec, "Join page"; ADR 0006 C4, "The invite page"; ADR 0007 row S1',
           join_page('new'),
-          'A page of its own without the app navigation. The address check (C4) shows only in a browser tab, not in the installed app. "Continue" opens layer 1 (flow 2); its tap also goes online.'),
+          'A page of its own without the app navigation. The address check (C4) shows only in a browser tab, not in the installed app. "Continue" opens layer 1 (flow 2); its tap also goes online. Since 2026-12-27 every state of the page has a footer with the link "Privacy notice and imprint"; it is not drawn.'),
         S('5.8', 'Join page: consent given, page offline', 'P4 spec, "Activation per page load and per tab", rule 6; owner decision D8',
           join_page('consented'),
           'The join page starts offline like every page load. "Go online" in the strip is the click that opens the invite.'),
